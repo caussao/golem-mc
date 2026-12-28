@@ -128,7 +128,7 @@ try {
 				console_("tp Golem 200.5 -60 0.5");
 				await esperar(3_000);
 			}
-			await dono.chamar("chat.send", { message: `golem, ${pedido}` });
+			await dono.chamar("chat.send", { message: `@golem ${pedido}` });
 		},
 	});
 	console.log(`\nNo servidor: ${guard.filter((l) => l.includes("PERMITIDO")).length} permitidos, ${guard.filter((l) => l.includes("NEGADO")).length} negados`);

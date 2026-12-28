@@ -1,10 +1,10 @@
 # Golem: plano do projeto
 
-Versão 3, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
+Versão 4, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
 
 ## 1. O que é
 
-Golem é um jogador autônomo de Minecraft. Ele entra no servidor com personagem próprio, joga em sobrevivência e faz o que você pedir em linguagem natural: "faz uma casa de carvalho perto do rio", "monta uma plantação de trigo", "começa uma vila aqui". Sem ordens, ele tem vida própria: sobrevive, melhora a base e escolhe seus projetos.
+Golem é um jogador autônomo de Minecraft. Ele entra no servidor com personagem próprio, joga em sobrevivência e faz o que você pedir em linguagem natural: "faz uma casa de carvalho perto do rio", "monta uma plantação de trigo", "começa uma vila aqui". Ele pode ser iniciado de dois jeitos: **autônomo**, com vida própria quando não há ordens, ou **ajudante**, que só trabalha quando alguém pede.
 
 O projeto deu certo quando:
 
@@ -22,7 +22,7 @@ O projeto deu certo quando:
 | `/tp` só até outro jogador | O `golem-guard` aceita apenas `/tp <jogador online>`. Coordenadas, seletores (`@a`, `@e`) e mover outras pessoas são recusados. |
 | Manter inventário | Regra de jogo ligada no servidor. |
 | Visão de raio-X | Ligada no início. O modo justo entra na fase 7. |
-| Suas ordens têm prioridade | Uma ordem do dono sempre passa na frente da vida própria. |
+| Ordens têm prioridade | A ordem de um dono sempre passa na frente da vida própria. |
 
 A permissão fica **no servidor**, não no prompt. Se o modelo errar ou alguém tentar enganá-lo pelo chat, o comando proibido continua não funcionando.
 
@@ -34,7 +34,7 @@ Verificado em 28/12/2026:
 
 - Minecraft 26.4.1 com Fabric e `mcpfabric-1.2.0+26.4.1`, com a ponte ativa.
 - PC de desenvolvimento com folga para testar servidor e dois clientes juntos.
-- Faltam: Node.js 22.16 ou mais novo, JDK 25 e GitHub CLI.
+- Node.js 26, JDK 25 e GitHub CLI instalados.
 
 ### O que o MCPFabric entrega
 
@@ -55,7 +55,7 @@ O Baritone seria um bom apoio para navegação, mas a versão oficial mais nova 
 ## 4. Arquitetura
 
 ```
- Você: chat do jogo, painel web, voz
+ Donos: chat do jogo, painel web, voz
                  |
          +-------v--------+
          |  Interlocutor  |  entende a ordem, confirma, informa
@@ -226,7 +226,7 @@ Obras acima de 64 blocos em qualquer lado são divididas em partes.
 **Vila** é um projeto de projetos: plano diretor com ruas, lotes, praça, plantações, iluminação, defesa e um estilo comum. Cada lote é uma obra independente, então você pode mudar o plano no meio.
 
 ### Vida própria
-Funciona por necessidades com peso: segurança, comida, ferramentas, estoque, moradia, conforto, curiosidade. O código pontua cada uma e a mais urgente vira objetivo, sem consultar a IA. Nas revisões periódicas, a IA ajusta os pesos e as metas de estoque e propõe projetos novos, para a rotina não ficar repetitiva.
+Só no modo autônomo. Funciona por necessidades com peso: segurança, comida, ferramentas, estoque, moradia, conforto, curiosidade. O código pontua cada uma e a mais urgente vira objetivo, sem consultar a IA. Nas revisões periódicas, a IA ajusta os pesos e as metas de estoque e propõe projetos novos, para a rotina não ficar repetitiva.
 
 | Pode sozinho | Precisa perguntar |
 |---|---|
@@ -267,7 +267,7 @@ Todo registro tem dimensão, posição ou área, quando foi visto pela primeira 
 - **Pelo planejador:** a busca pesa distância, quantidade, perigo e confiança. "Ferro a 40 blocos, visto há 10 minutos" ganha de "ferro a 30 blocos, visto há 5 dias perto de um gerador de monstros".
 - **Quando não sabe onde tem:** usa o que conhece do jogo, como altura e bioma típicos do recurso, e explora primeiro as regiões ainda não vistas com maior chance.
 - **Pela IA:** ela recebe só um resumo do que importa para a tarefa e pode consultar o resto. O mapa inteiro nunca vai para o contexto.
-- **Por você:** `golem, onde tem uma vila?`, `golem, lembra daqui como mina velha`, `golem, esquece esse lugar`. No painel, tudo aparece em um mapa com filtros por categoria.
+- **Por você:** `@golem onde tem uma vila?`, `@golem lembra daqui como mina velha`, `@golem esquece esse lugar`. No painel, tudo aparece em um mapa com filtros por categoria.
 
 #### Como é guardada
 
@@ -276,17 +276,48 @@ Todo registro tem dimensão, posição ou área, quando foi visto pela primeira 
 - Lições de falha viram regra só depois de se repetirem. Um azar isolado não deve mudar o comportamento.
 
 ### Conversa e controle
-- **Chat do jogo:** `golem, faz uma casa aqui`. "Aqui" significa onde você está.
+- **Chat do jogo:** `@golem faz uma casa aqui`. "Aqui" significa onde está quem pediu.
 - **Painel:** objetivo atual, fila, mapa, inventário, prévias, gasto, diário e botão **PARAR**.
 - **Voz:** falar e ouvir, com reconhecimento rodando no PC.
-- **Comandos imediatos, sem passar pelo modelo:** `para`, `continua`, `vem`, `segue`, `status`.
+- **Comandos imediatos, sem passar pelo modelo:** `para`, `continua`, `vem`, `segue`, `status`, `fila`, `cancela`, `modo`.
+
+#### Como chamar
+
+| Forma | Onde funciona | Como ele sabe quem pediu |
+|---|---|---|
+| `@golem <pedido>` no começo da frase | Em qualquer servidor | O chat chega à ponte só com o nome. O programa liga o nome ao UUID do dono cadastrado |
+| `/golem <pedido>` | Onde o `golem-guard` estiver instalado | O servidor confere o UUID e repassa o pedido só ao Golem |
+
+As duas formas fazem a mesma coisa. Uma frase que só cita o Golem no meio não é um pedido. O `/golem` não aparece para os outros jogadores no chat e não dá nenhum poder a mais a quem usa. O repasse vai como mensagem do servidor, que um jogador comum não consegue imitar.
+
+#### Mais de um dono
+
+- Há uma lista de donos, por UUID. Todos podem pedir, e o primeiro da lista é o principal.
+- Cada pedido guarda quem pediu, de onde e quando. As respostas citam o nome da pessoa.
+- **Trabalhos entram em uma fila**, por ordem de chegada. Se ele estiver ocupado, avisa: "Ana, anotei. Você é a segunda da fila; estou na casa do Beto".
+- **Pedidos rápidos**, como `vem`, pausam o trabalho e depois ele volta. Se dois donos chamarem juntos, ele atende um e em seguida o outro.
+- **`para` vale na hora, venha de qual dono vier.** Pausa sem apagar nada, e quem pediu o trabalho é avisado.
+- Cada um cancela os próprios pedidos. O principal pode cancelar e reordenar os de todos.
+- Pedidos que se contradizem, como derrubar o que outro dono mandou construir, esperam a confirmação de quem pediu a obra ou do principal.
+
+#### Dois modos
+
+| | Autônomo | Ajudante |
+|---|---|---|
+| Sem pedidos na fila | Segue com a vida própria | Fica por perto e espera |
+| Comer, fugir, defender-se, dormir | Sim | Sim |
+| Coletar material e fazer ferramentas | Quando achar útil | Só o necessário para um pedido |
+| Projetos próprios e exploração | Sim | Não |
+| Revisões periódicas da IA | Sim | Só durante um pedido |
+
+O modo é escolhido ao iniciar e pode ser trocado com o jogo aberto: `@golem modo ajudante` ou pelo painel. Mudar para ajudante guarda os projetos próprios para depois. Os dois modos usam a mesma fila e as mesmas habilidades.
 
 ## 7. Segurança
 
-- Só o dono e quem ele autorizar dão ordens. A identificação é pelo UUID, não pelo nome exibido. Em servidor sem autenticação, nomes podem ser imitados, então ali é preciso outro controle, como lista de acesso.
+- Só os donos cadastrados dão ordens. A identificação é pelo UUID, não pelo nome exibido. Em servidor sem autenticação, nomes podem ser imitados, então ali é preciso outro controle, como lista de acesso.
 - Mensagem de outros jogadores, placas e livros são informação, nunca ordem.
 - Áreas protegidas: ele não quebra, abre nem altera o que é de outra pessoa sem autorização.
-- Lava, TNT e fogo exigem ordem direta do dono.
+- Lava, TNT e fogo exigem ordem direta de um dono.
 - Chave da API e tokens ficam fora do repositório, que é público.
 - Todo comando e toda ação destrutiva ficam registrados.
 
@@ -305,7 +336,7 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 ### Fase 1: corpo confiável
 - Interface `Corpo`, reflexos e habilidades de sobreviver, obter, produzir e guardar.
 - Planejador de tarefas com receitas do jogo e política de estoque.
-- Gerente de objetivos com as necessidades básicas.
+- Gerente de objetivos com as necessidades básicas, fila com autor em cada pedido e os modos autônomo e ajudante.
 - Memória: recursos, biomas, baús, estruturas, mobs, perigos e caminhos, com confiança e correção ao revisitar.
 - Detector de "estou preso" com saídas em ordem: recalcular, cavar, pilar, `/kill`.
 
@@ -314,11 +345,14 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 **Prova da memória:** depois de explorar e reiniciar o programa, ele volta a 9 de 10 lugares sorteados e acha o que lembrava. Se um baú for esvaziado ou um veio minerado por outra pessoa, ele percebe na visita, corrige e usa outra fonte sem ajuda. Buscas levam menos de 10 ms com 100 mil registros.
 
 ### Fase 2: obedecer
+- Chamado por `@golem` e por `/golem`, lista de donos e fila compartilhada.
 - Interlocutor, Estrategista em segundo plano, revisões periódicas, tetos de gasto.
 - Memória ligada à conversa: perguntar, ensinar e esquecer lugares; preferências e lições.
 - Painel mínimo: estado, fila, gasto e PARAR.
 
 **Prova:** 20 ordens variadas pelo chat com pelo menos 17 concluídas; `para` age em até 1 segundo; o programa é encerrado no meio de uma tarefa e a retoma. Com a API desligada por 10 minutos, ele continua trabalhando.
+
+**Prova dos donos:** dois donos pedem ao mesmo tempo, 20 vezes, e nenhum pedido se perde nem é atribuído à pessoa errada; quem não é dono é ignorado. No modo ajudante, 30 minutos sem pedidos passam sem projetos próprios e sem chamadas à IA.
 
 ### Fase 3: construir
 - Todo o fluxo de construção, de casas pequenas a grandes.
@@ -386,7 +420,7 @@ Do mais fácil de perder ao mais caro:
 
 1. Vários Golems e voz.
 2. Esforço do Arquiteto: baixar de `xhigh` para `high` ou `medium`.
-3. Vida própria contínua: ligar só em horários definidos ou reduzir o teto.
+3. Vida própria contínua: usar o modo ajudante, ou reduzir o teto.
 4. Estrategista no Opus 5.6: aumentar o intervalo das revisões ou testar o Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
 5. Painel completo: ficar com chat e a tela mínima da fase 2.
 6. Vila: ficar com casas e plantações.

@@ -80,7 +80,7 @@ Com você e o Golem no servidor e algum item na barra dele:
 npm run sonda -- "<pasta da instância>/config/mcpfabric.config.json" NomeDoGolem SeuNome
 ```
 
-A sonda pede para você dizer `golem, vem` e `golem, tp` no chat. Ela confere que ele anda até você, usa o `/tp`, tem os comandos proibidos recusados e renasce com o inventário depois do `/kill`.
+A sonda pede para você dizer `@golem vem` e `@golem tp` no chat. Ela confere que ele anda até você, usa o `/tp`, tem os comandos proibidos recusados e renasce com o inventário depois do `/kill`.
 
 ## Para quem desenvolve
 

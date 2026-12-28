@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
-import { type Evento, Ponte } from "@golem/corpo";
+import { type Evento, lerChamado, Ponte } from "@golem/corpo";
 
 interface Posicao { x: number; y: number; z: number }
 interface Estado extends Posicao { health: number; gameMode: string }
@@ -19,7 +19,7 @@ export interface Provas {
 	dono: string;
 	/** Os jogadores ao redor vêm da ponte sem nome, só com UUID. */
 	donoUuid: string;
-	/** Chamado antes de esperar o dono dizer `golem, <pedido>` no chat. */
+	/** Chamado antes de esperar o dono dizer `@golem <pedido>` no chat. */
 	aoPedir: (pedido: "vem" | "tp") => void | Promise<void>;
 	registrar: (linha: string) => void;
 	prazoChatMs?: number;
@@ -47,8 +47,8 @@ export async function provar({ ponte, golem, dono, donoUuid, aoPedir, registrar,
 		const desde = await ultimoEvento();
 		await aoPedir(pedido);
 		await esperarEvento(desde, "chat", (e) => {
-			const { sender, kind, text } = e.data as { sender?: string; kind?: string; text?: string };
-			return sender === dono && kind === "chat" && new RegExp(`golem,? +${pedido}\\b`, "i").test(text ?? "");
+			const chamado = lerChamado(e);
+			return chamado?.de === dono && chamado.pedido.toLowerCase() === pedido;
 		}, prazoChatMs);
 	}
 
@@ -150,8 +150,8 @@ if (import.meta.main) {
 		donoUuid,
 		registrar: (l) => console.log(l),
 		aoPedir: (p) => console.log(p === "vem"
-			? "\n>> Fique entre 5 e 40 blocos do Golem e diga no chat: golem, vem"
-			: "\n>> Vá para longe e diga no chat: golem, tp"),
+			? "\n>> Fique entre 5 e 40 blocos do Golem e diga no chat: @golem vem"
+			: "\n>> Vá para longe e diga no chat: @golem tp"),
 	});
 	console.log("\nFase 0 aprovada.");
 }
