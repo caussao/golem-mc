@@ -132,8 +132,8 @@ Os itens são chamados pelo nome do jogo, em inglês. Enquanto a fornalha trabal
 | `./gradlew build` (em `mods`) | Testes do guard, inclusive dentro de um servidor real |
 | `npm run painel` | Só no Windows: uma janela com a imagem ao vivo de todos os jogos de teste e o que cada Golem está fazendo. Enquanto está aberta, os jogos somem da tela e da barra de tarefas |
 | `npm run prova:fase0` | Prova completa sem contas: um servidor descartável e dois clientes de desenvolvimento. Abre duas janelas do jogo |
-| `npm run prova:fase1` | Do zero ao ferro e à base em 10 mundos, 5 por vez. Pede uns 25 GB de memória livre; use `-- --sementes 1,2` para menos |
+| `npm run prova:fase1` | Do zero ao ferro e à base em 10 mundos, 5 por vez. Pede uns 25 GB de memória livre; use `-- --sementes 1,2` para menos e `--noite` para começar ao anoitecer, o pior caso |
 | `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
-| `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, cura, fornalha, dois donos, baú, ferramenta certa, veio inteiro e prisão. Use `-- --so cama,fome` para rodar só alguns casos |
+| `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, cura, fornalha, dois donos, baú, ferramenta certa, veio inteiro, morro de neve e prisão. Use `-- --so cama,fome` para rodar só alguns casos; repetir um nome repete o caso. Com `--vaga 8` em outro terminal, os casos rodam em dois jogos |
 
 Abra no máximo 5 jogos ao mesmo tempo, somando todas as provas: acima disso o computador engasga e o resultado não vale. O diário de cada mundo fica em `run/teste/diarios`.

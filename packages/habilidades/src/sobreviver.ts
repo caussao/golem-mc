@@ -2,10 +2,12 @@ import type { Entidade, Estado, Pos } from "@golem/corpo";
 import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
-import { temBloco } from "./minerar.ts";
+import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
 
 const VIDA_CRITICA = 8;
+/** Fechar o abrigo leva de 3 a 4 segundos, e um zumbi anda uns 3 blocos por segundo. */
+const FOLGA_PARA_ABRIGO = 14;
 /** Só atacam se provocados. */
 const NEUTROS = new Set(["enderman", "zombified_piglin"]);
 const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
@@ -70,6 +72,7 @@ export class Reflexos {
 		if (arma && arma.espaco < 9) await corpo.selecionar(arma.espaco);
 		const espera = arma?.item.endsWith("_axe") ? 1100 : 640;
 		let alvo: string | undefined;
+		let vidaDoAlvo = Infinity;
 		let semAcertar = Date.now();
 		let ultimoGolpe = 0;
 		try {
@@ -86,18 +89,24 @@ export class Reflexos {
 				if (x.tipo === "creeper" && x.distancia < 4) return this.#afastar(e, [x]);
 				if (x.uuid !== alvo) {
 					alvo = x.uuid;
+					vidaDoAlvo = x.vida ?? Infinity;
 					semAcertar = Date.now();
+				}
+				// O jogo aceita o golpe mesmo com uma parede no meio: só vale se a vida do alvo cair.
+				if (x.vida !== undefined && x.vida < vidaDoAlvo) {
+					vidaDoAlvo = x.vida;
+					semAcertar = Date.now();
+				}
+				if (Date.now() - semAcertar > 4000) {
+					this.#ignorar.set(x.uuid, Date.now() + 15_000);
+					continue;
 				}
 				await corpo.olhar({ x: x.x, y: x.y + 1, z: x.z });
 				if (x.distancia <= 3) {
 					await corpo.teclas({});
-					if (Date.now() - ultimoGolpe >= espera && await corpo.atacar(x.uuid)) {
-						ultimoGolpe = Date.now();
-						semAcertar = Date.now();
-					}
+					if (Date.now() - ultimoGolpe >= espera && await corpo.atacar(x.uuid)) ultimoGolpe = Date.now();
 				} else {
 					await corpo.teclas({ frente: true, correr: true, pular: Date.now() - semAcertar > 800 });
-					if (Date.now() - semAcertar > 4000) this.#ignorar.set(x.uuid, Date.now() + 15_000);
 				}
 				await this.#ctx.respirar(60);
 			}
@@ -110,8 +119,16 @@ export class Reflexos {
 	/** Com pouca vida: abre distância, fecha-se em blocos, come e se recupera. */
 	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
 		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
-		// Fechar o abrigo leva uns 3 segundos. Com alguém colado, o golpe chega antes da parede.
-		if (inimigos.some((i) => i.distancia < 7) && !(await estaFechado(this.#ctx))) await this.#afastar(e, inimigos);
+		if (!(await estaFechado(this.#ctx))) {
+			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
+			for (let i = 0; i < 4; i++) {
+				const agora = await this.#ctx.corpo.estado();
+				if (agora.vida <= 0) throw new Morreu("morri fugindo");
+				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
+				if (perto.length === 0) break;
+				await this.#afastar(agora, perto);
+			}
+		}
 		if (Date.now() > this.#semAbrigoAte) {
 			try {
 				await abrigar(this.#ctx);
@@ -177,25 +194,59 @@ export async function estaFechado(ctx: Contexto): Promise<boolean> {
 	return (await ctx.corpo.blocos(paredes(pes(await ctx.corpo.estado())))).every(temBloco);
 }
 
-/** Abrigo de emergência: fecha todos os lados com blocos comuns. */
+/**
+ * Cava três blocos para baixo e tampa. Em terreno firme as paredes já estão prontas, então é mais
+ * rápido que erguer um abrigo e funciona em encosta, onde a parede não teria apoio.
+ */
+async function enterrar(ctx: Contexto, p: Pos, tampar: (onde: Pos) => Promise<boolean>): Promise<boolean> {
+	const { corpo } = ctx;
+	const fundo = [-1, -2, -3].map((y) => mais(p, 0, y, 0));
+	const poco = await corpo.blocos(fundo, true);
+	const emVolta = await corpo.blocos([mais(p, 0, -4, 0), ...fundo.flatMap((f) => [mais(f, 1, 0, 0), mais(f, -1, 0, 0), mais(f, 0, 0, 1), mais(f, 0, 0, -1)])]);
+	if (!poco.every((b) => temBloco(b) && b.dureza >= 0 && b.dureza <= 2 && b.soltaItem !== false) || !emVolta.every(temBloco)) return false;
+	for (const b of fundo) {
+		if (!(await quebrar(ctx, b))) return false;
+		// Só depois de pousar: no meio da queda a cabeça ainda ocupa o lugar da tampa.
+		await esperarAte(ctx, 800, async () => {
+			const e = await corpo.estado();
+			return e.noChao && pes(e).y <= b.y;
+		});
+	}
+	return await tampar(fundo[0]!) && estaFechado(ctx);
+}
+
+/** Abrigo de emergência: enterra-se ou, se o chão não deixar, fecha todos os lados com blocos comuns. */
 export async function abrigar(ctx: Contexto): Promise<void> {
 	const { corpo } = ctx;
 	if (await estaFechado(ctx)) return;
-	const p = pes(await corpo.estado());
-	const abertas = (await corpo.blocos(paredes(p))).filter((b) => !temBloco(b)).length;
+	let p = pes(await corpo.estado());
 	const itens = contar(await corpo.inventario());
 	const material = BLOCOS_COMUNS.filter((b) => (itens.get(b) ?? 0) > 0).sort((a, b) => itens.get(b)! - itens.get(a)!);
-	if (material.reduce((s, b) => s + itens.get(b)!, 0) < abertas + 1) throw new Falha("poucos blocos para um abrigo");
 	const por = async (onde: Pos): Promise<boolean> => {
 		if (temBloco((await corpo.blocos([onde]))[0])) return true;
 		for (const b of material) {
-			if ((contar(await corpo.inventario()).get(b) ?? 0) > 0) return colocar(ctx, onde, b);
+			if ((contar(await corpo.inventario()).get(b) ?? 0) === 0) continue;
+			if (await colocar(ctx, onde, b)) return true;
+			// Com um monstro no lugar da parede o jogo recusa o bloco: um golpe o empurra para fora.
+			const intruso = (await corpo.entidades(4, ["hostile"])).find((x) => noPlano(x, centro(onde)) < 1.2 && Math.abs(x.y - onde.y) < 2);
+			if (!intruso) return false;
+			await corpo.olhar({ x: intruso.x, y: intruso.y + 1, z: intruso.z });
+			await corpo.atacar(intruso.uuid);
+			await ctx.respirar(150);
+			return colocar(ctx, onde, b);
 		}
 		return false;
 	};
 	// No meio da célula o corpo não atrapalha a colocação.
 	await corpo.parar();
 	await centralizar(ctx, p);
+	if (material.length > 0 && await enterrar(ctx, p, por)) {
+		ctx.registrar(`abrigo cavado em ${texto(p)}`);
+		return;
+	}
+	p = pes(await corpo.estado());
+	const abertas = (await corpo.blocos(paredes(p))).filter((b) => !temBloco(b)).length;
+	if (material.reduce((s, b) => s + itens.get(b)!, 0) < abertas + 1) throw new Falha("poucos blocos para um abrigo");
 	const teto = mais(p, 0, 2, 0);
 	// O lado de onde vem o perigo fecha primeiro.
 	const perigo = (await corpo.entidades(16, ["hostile"]))[0];

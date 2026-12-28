@@ -22,14 +22,16 @@ import { Gerente } from "../apps/golem/src/gerente.ts";
 import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
 import { ligar, SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { so: { type: "string" } } });
-const VAGA = 9;
+const { values } = parseArgs({ options: { so: { type: "string" }, vaga: { type: "string", default: "9" } } });
+/** Com vagas diferentes, dá para dividir os casos em dois jogos ao mesmo tempo. */
+const VAGA = Number(values.vaga);
+const DIARIO = `situacoes-${VAGA}.log`;
 const ANA = { nome: "Ana", uuid: "00000000-0000-3000-8000-00000000000a" };
 const BETO = { nome: "Beto", uuid: "00000000-0000-3000-8000-00000000000b" };
 
 await mkdir(join(TESTE, "diarios"), { recursive: true });
 const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
-const diario = createWriteStream(join(TESTE, "diarios", "situacoes.log"));
+const diario = createWriteStream(join(TESTE, "diarios", DIARIO));
 const linhas: string[] = [];
 const inicio = Date.now();
 const registrar = (t: string) => {
@@ -63,6 +65,9 @@ try {
 	const memoria = new Memoria(":memory:");
 	const gerente = new Gerente({ corpo, memoria, jogo, donos: [ANA, BETO], modo: "ajudante", registrar });
 	const rodando = gerente.rodar();
+	// Um retrato a cada 5 s só no diário: mostra o que ele fazia quando nada foi dito.
+	const retrato = setInterval(() => void Promise.all([corpo.estado(), corpo.entidades(16, ["hostile"]), corpo.navegacao()]).then(([e, m, n]) =>
+		diario.write(`        · vida ${e.vida.toFixed(0)}, fome ${e.fome}, em ${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)}, andando ${n.ativa}; ${m.map((x) => `${x.tipo} a ${x.distancia.toFixed(1)} (y ${x.y.toFixed(1)}, vida ${x.vida})`).join(", ")}\n`)).catch(() => {}), 5_000);
 	const ate = async (s: number, pronto: () => Promise<boolean> | boolean) => {
 		for (const fim = Date.now() + s * 1000; Date.now() < fim; await esperar(150)) if (await pronto()) return true;
 		return false;
@@ -77,13 +82,16 @@ try {
 		await esperar(1_500);
 	};
 
-	await anotarVaga(VAGA, "situações", "situacoes.log");
+	await anotarVaga(VAGA, "situações", DIARIO);
+	let casos = 0;
 	const comecar = async (...itens: string[]) => {
 		dizer("Ana", "para");
 		dizer("Ana", "cancela");
 		dizer("Beto", "cancela");
 		await esperar(900);
 		console_("time set midnight");
+		// Cada caso em um terreno intacto: o abrigo ou o buraco de um mudaria o resultado do seguinte.
+		console_(`tp Golem ${++casos * 80} -60 0`);
 		await limpar();
 		for (const i of itens) console_(`give Golem minecraft:${i}`);
 		dizer("Ana", "continua");
@@ -143,7 +151,7 @@ try {
 			console_("damage Golem 14");
 			await esperar(300);
 			console_(...[5, -5].map((x) => `execute at Golem run summon minecraft:zombie ~${x} ~ ~3`), "execute at Golem run summon minecraft:zombie ~ ~ ~-5");
-			const fechou = await ate(20, () => estaFechado(gerente.ctx));
+			const fechou = await ate(30, () => estaFechado(gerente.ctx));
 			const curou = await ate(60, async () => (await corpo.estado()).vida >= 14);
 			conferir("com pouca vida, foge, se fecha e se recupera", fechou && curou && morreu() === 0, `fechou ${fechou ? "sim" : "não"}, ${await vida()}, mortes ${morreu()}`);
 		},
@@ -281,6 +289,23 @@ try {
 			const caidos = (await corpo.entidades(20, ["item"])).filter((i) => i.item?.id === "raw_iron");
 			conferir("pede 2 ferros e leva o veio inteiro, sem ir atrás de outro", terminou && pegou === 5, `${pegou} de 5; ${ficou} na parede; caídos: ${caidos.map((c) => `${(c.x - o.x).toFixed(1)},${(c.y - o.y).toFixed(1)},${(c.z - o.z).toFixed(1)}`).join(" ") || "nenhum"}`);
 		},
+		neve: async () => {
+			// Para o navegador, neve alta é um bloco inteiro: ele planeja um pulo de 1 onde faltam quase 2.
+			await comecar();
+			const o = pes(await corpo.estado());
+			for (let i = 0; i < 4; i++) {
+				const x = o.x + 4 + i * 2;
+				const y = o.y + i * 2;
+				console_(`fill ${x} ${o.y} ${o.z - 9} ${x + 12} ${y + 1} ${o.z + 9} minecraft:dirt`,
+					`fill ${x} ${y} ${o.z - 9} ${x} ${y + 1} ${o.z + 9} minecraft:air`, `fill ${x} ${y} ${o.z - 9} ${x} ${y} ${o.z + 9} minecraft:snow[layers=4]`);
+			}
+			console_(`setblock ${o.x + 15} ${o.y + 8} ${o.z} minecraft:oak_log`);
+			await esperar(1_000);
+			const antes = Date.now();
+			dizer("Ana", "pega 1 oak log");
+			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("sobe um morro de neve sem ficar pulando no lugar", terminou, `${((Date.now() - antes) / 1000).toFixed(0)} s`);
+		},
 		prisao: async () => {
 			await comecar();
 			const o = pes(await corpo.estado());
@@ -297,6 +322,7 @@ try {
 		await situacoes[nome]();
 	}
 
+	clearInterval(retrato);
 	gerente.encerrar();
 	await rodando;
 	memoria.fechar();

@@ -4,6 +4,7 @@
  *
  *   npm run prova:fase1                              10 sementes, 5 mundos por vez
  *   npm run prova:fase1 -- --sementes 7 --minutos 30
+ *   npm run prova:fase1 -- --sementes 7 --noite     começa ao anoitecer
  *
  * O diário de cada mundo fica em run/teste/diarios.
  */
@@ -24,6 +25,8 @@ import { ligar, SERVIDOR_REAL } from "./servidor.ts";
 const { values } = parseArgs({ options: {
 	sementes: { type: "string", default: "1,2,3,4,5,6,7,8,9,10" },
 	minutos: { type: "string", default: "30" },
+	/** Começa ao anoitecer: o pior caso, sem ferramenta nenhuma e com monstros em volta. */
+	noite: { type: "boolean", default: false },
 } });
 const sementes = values.sementes.split(",");
 const prazo = Number(values.minutos) * 60_000;
@@ -87,6 +90,7 @@ for (let i = 0; i < sementes.length; i += VAGAS) {
 		// Cinco jogos carregando juntos ocupam o processador inteiro e podem derrubar a conexão: joga só depois.
 		const entradas = pontes.map((p) => esperarNoMundo(p, "Golem", clientes));
 		await Promise.allSettled(entradas);
+		if (values.noite) for (const s of servidores) s.stdin!.write("time set 13000\n");
 		await esperar(10_000);
 		resultados.push(...await Promise.all(lote.map(async (semente, k) => {
 			try {

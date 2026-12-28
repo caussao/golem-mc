@@ -40,8 +40,9 @@ export async function apanhar(ctx: Contexto, item: string | undefined, raio = 7)
 		const alvo = (await ctx.corpo.entidades(raio, ["item"])).find((e) => !desistir.has(e.uuid) && (!item || e.item?.id === item));
 		if (!alvo) return;
 		desistir.add(alvo.uuid);
-		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 10, empilhar: false })) {
-			await aguardarTrajeto(ctx, 10);
+		// Dá tempo de abrir uma parede de pedra com a mão, uns 10 s por bloco; menos que isso recomeçaria sem fim.
+		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false })) {
+			if (await aguardarTrajeto(ctx, 40) === "preso") return;
 		}
 		// O item recém-solto só pode ser pego depois de meio segundo.
 		await esperarAte(ctx, 900, async () => !(await ctx.corpo.entidades(raio, ["item"])).some((e) => e.uuid === alvo.uuid));
