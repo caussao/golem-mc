@@ -1,0 +1,7 @@
+{
+	"name": "@golem/app",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"dependencies": { "@golem/corpo": "0.1.0" }
+}

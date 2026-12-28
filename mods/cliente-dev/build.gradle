@@ -1,0 +1,25 @@
+// Clientes de desenvolvimento para a prova no jogo. Não gera nenhum mod.
+// Usam contas de teste sem login, então só entram no servidor de testes local (online-mode=false).
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+loom {
+	runs {
+		['Golem', 'Dono'].each { jogador ->
+			create("cliente${jogador}") {
+				client()
+				runDir "../../run/teste/${jogador.toLowerCase()}"
+				vmArg '-Xmx2G'
+				programArgs '--username', jogador, '--width', '640', '--height', '360',
+						'--quickPlayMultiplayer', '127.0.0.1:25590'
+			}
+		}
+	}
+}
