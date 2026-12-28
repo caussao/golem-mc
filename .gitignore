@@ -1,0 +1,29 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Java / Gradle
+.gradle/
+build/
+out/
+
+# Dados locais do Golem e do servidor de testes
+data/
+run/
+*.db
+*.db-shm
+*.db-wal
+logs/
+
+# Editores e sistema
+.idea/
+.vscode/
+.claude/settings.local.json
+Thumbs.db
+.DS_Store
