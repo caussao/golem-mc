@@ -205,19 +205,24 @@ class Busca {
 			if (custo < Infinity) opcoes.push({ custo, fazer: () => this.#executar(r, vezes, dentro) });
 		}
 		opcoes.sort((a, b) => a.custo - b.custo);
-		let motivo = new SemPlano(`não sei como conseguir ${item}`);
-		for (const o of opcoes) {
+		this.#primeiraQueDer(opcoes.map((o) => o.fazer), `não sei como conseguir ${item}`);
+	}
+
+	/** Tenta as opções em ordem, desfazendo as que não dão certo. O motivo que vale é o da melhor delas. */
+	#primeiraQueDer(opcoes: readonly (() => void)[], semOpcao: string): void {
+		let motivo: SemPlano | undefined;
+		for (const fazer of opcoes) {
 			const volta = this.#marcar();
 			try {
-				o.fazer();
+				fazer();
 				return;
 			} catch (e) {
 				if (!(e instanceof SemPlano)) throw e;
-				motivo = e;
+				motivo ??= e;
 				volta();
 			}
 		}
-		throw motivo;
+		throw motivo ?? new SemPlano(semOpcao);
 	}
 
 	/** Guarda o estado para desfazer uma opção que não deu certo. */
@@ -294,10 +299,11 @@ class Busca {
 	#garantirFerramenta(servem: readonly string[], pilha: ReadonlySet<string>): void {
 		if (servem.some((t) => (this.#livre.get(t) ?? 0) > 0 || (this.#situacao.inventario.get(t) ?? 0) > 0)) return;
 		const ordem = servem.filter((t) => !pilha.has(t)).sort((a, b) => this.#custoDe(a) - this.#custoDe(b));
-		const escolhida = ordem[0];
-		if (!escolhida || this.#custoDe(escolhida) === Infinity) throw new SemPlano(`sem ferramenta possível entre ${servem.join(", ")}`);
-		this.#buscarNosBaus(escolhida, 1);
-		if ((this.#livre.get(escolhida) ?? 0) === 0) this.#produzir(escolhida, 1, pilha);
+		// A mais barata pode depender do próprio item que se quer, como picareta de cobre para pegar cobre.
+		this.#primeiraQueDer(ordem.filter((t) => this.#custoDe(t) < Infinity).map((t) => () => {
+			this.#buscarNosBaus(t, 1);
+			if ((this.#livre.get(t) ?? 0) === 0) this.#produzir(t, 1, pilha);
+		}), `sem ferramenta possível entre ${servem.join(", ")}`);
 	}
 
 	#executar(r: Receita, vezes: number, pilha: ReadonlySet<string>): void {
@@ -308,17 +314,32 @@ class Busca {
 		// Primeiro o material, depois a bancada: assim uma viagem só traz a madeira dos dois.
 		const mesa = !r.cabeNoInventario;
 		if (mesa && !this.#mesa) this.#garantirEstacao("crafting_table", pilha);
-		const gasto = new Map<string, number>();
-		const escolha = r.grade.map((aceitos) => {
-			if (!aceitos) return null;
-			const item = this.#escolher(aceitos, vezes, pilha, gasto);
-			if (!item) throw new SemPlano(`sem ingrediente possível para ${r.id}`);
-			gasto.set(item, (gasto.get(item) ?? 0) + vezes);
-			return item;
-		});
-		for (const [item, n] of gasto) this.#usar(item, n, pilha);
-		this.#passos.push({ tipo: "fabricar", receita: r, vezes, escolha, mesa });
-		this.#ganhar(r.resultado, vezes * r.quantidade);
+		// Ingrediente que não dá certo sai da escolha: tábua de bambu pede bancada, então não serve para fazer uma.
+		const evitar = new Set(pilha);
+		for (let motivo: SemPlano | undefined; ; ) {
+			const gasto = new Map<string, number>();
+			const escolha = r.grade.map((aceitos) => {
+				if (!aceitos) return null;
+				const item = this.#escolher(aceitos, vezes, evitar, gasto);
+				if (!item) throw motivo ?? new SemPlano(`sem ingrediente possível para ${r.id}`);
+				gasto.set(item, (gasto.get(item) ?? 0) + vezes);
+				return item;
+			});
+			const volta = this.#marcar();
+			let atual = "";
+			try {
+				for (const [item, n] of gasto) this.#usar(atual = item, n, pilha);
+			} catch (e) {
+				if (!(e instanceof SemPlano) || evitar.has(atual)) throw e;
+				motivo ??= e;
+				evitar.add(atual);
+				volta();
+				continue;
+			}
+			this.#passos.push({ tipo: "fabricar", receita: r, vezes, escolha, mesa });
+			this.#ganhar(r.resultado, vezes * r.quantidade);
+			return;
+		}
 	}
 
 	#garantirEstacao(estacao: "crafting_table" | "furnace", pilha: ReadonlySet<string>): void {

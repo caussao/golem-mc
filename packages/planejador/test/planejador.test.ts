@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Classe, Jogo, NIVEIS, type Passo, Planejador, type Receita, SemPlano, type Situacao } from "../src/index.ts";
+import { type Classe, FONTES, Jogo, NIVEIS, type Passo, Planejador, type Receita, SemPlano, type Situacao } from "../src/index.ts";
 
 const tabuas = ["oak_planks", "birch_planks"];
 const mesa = (resultado: string, quantidade: number, linhas: string[], chave: Record<string, string[]>): Receita => {
@@ -139,4 +139,23 @@ test("com os dados reais do jogo: todo plano é executável, e o da picareta de 
 		}
 	}
 	assert.ok(possiveis > 700, `só ${possiveis} planos possíveis`);
+});
+
+test("com o jogo de verdade, nunca desiste do que dá para conseguir, seja qual for a distância das fontes", { skip: !existsSync(JAR) }, async () => {
+	const jogo = await Jogo.doJar(JAR);
+	const planejador = new Planejador(jogo);
+	// Sorteio com semente fixa: as mesmas situações em toda execução.
+	let s = 7;
+	const sorte = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+	const coisas = ["oak_log", "oak_planks", "stick", "cobblestone", "coal", "raw_iron", "iron_ingot", "copper_ingot", "raw_copper"];
+	for (let k = 0; k < 150; k++) {
+		const longe = new Map(FONTES.map((f) => [f, sorte() < 0.4 ? undefined : sorte() * (sorte() < 0.3 ? 5 : 300)]));
+		const inventario: Record<string, number> = {};
+		for (const i of coisas) if (sorte() < 0.2) inventario[i] = 1 + Math.floor(sorte() * 5);
+		const s1 = situacao(inventario, { distancia: (f) => longe.get(f) });
+		for (const item of ["crafting_table", "stone_pickaxe", "furnace", "torch", "chest", "iron_pickaxe", "iron_axe", "iron_sword", "white_bed", "bucket"]) {
+			const passos = planejador.planejar({ tipo: "ter", item, quantidade: 1 }, s1);
+			assert.ok((simular(passos, s1).get(item) ?? 0) >= 1, item);
+		}
+	}
 });
