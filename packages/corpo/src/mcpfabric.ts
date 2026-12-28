@@ -1,4 +1,4 @@
-import { lerChamado } from "./chamado.ts";
+import { lerChamado, lerPedidoDoServidor } from "./chamado.ts";
 import type {
 	Bloco, Corpo, Entidade, Especie, Estado, Fala, Janela, Navegacao, OpcoesIr, Pilha, Pos, Varredura,
 } from "./corpo.ts";
@@ -200,7 +200,7 @@ export class CorpoMcpFabric implements Corpo {
 		const { eventos, ultimo } = await this.#ponte.eventos(this.#ultimoEvento, ["chat", "system_message"]);
 		this.#ultimoEvento = Math.max(ultimo, this.#ultimoEvento);
 		return eventos.flatMap((e: Evento): Fala[] => {
-			if (e.type === "system_message") return [{ texto: String(e.data.text), sistema: true }];
+			if (e.type === "system_message") return [lerPedidoDoServidor(e) ?? { texto: String(e.data.text), sistema: true }];
 			const chamado = lerChamado(e);
 			return chamado ? [{ de: chamado.de, texto: chamado.pedido, sistema: false }] : [];
 		});
@@ -208,6 +208,11 @@ export class CorpoMcpFabric implements Corpo {
 
 	async mundo(): Promise<string> {
 		return String((await this.#c("session.info")).worldId).replace(/[^\w-]+/g, "_");
+	}
+
+	async nomesAVista(alcance: number): Promise<{ uuid: string; tipo: string; nome: string }[]> {
+		const r = await this.#c("vision.describeScene", { maxDistance: alcance, rayColumns: 1, rayRows: 1 });
+		return r.entities.map((e: Bruto) => ({ uuid: e.uuid, tipo: curto(e.type), nome: e.name }));
 	}
 }
 

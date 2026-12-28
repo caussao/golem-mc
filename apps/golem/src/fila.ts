@@ -1,17 +1,32 @@
+import type { Tarefa } from "@golem/cerebro";
 import type { Memoria } from "@golem/memoria";
-import type { Pedido } from "@golem/planejador";
 
 export interface Dono { nome: string; uuid: string }
-export interface Trabalho {
+/** Por onde o pedido chegou: é por ali que ele avisa quando termina. */
+export type Via = "chat" | "terminal";
+
+/** Uma tarefa e o quanto dela já foi feito. Vai para o disco, para retomar certo depois de uma queda. */
+export interface Andamento {
+	tarefa: Tarefa;
+	/** Total a ter no inventário. Fixado ao começar. */
+	meta?: number;
+	/** Bichos já caçados ou itens já entregues. */
+	feito?: number;
+	/** Já conseguiu tudo; falta levar. Sem isto, entregar parte faria ele coletar de novo. */
+	entregando?: boolean;
+	falhas: number;
+}
+
+export interface Trabalho extends Andamento {
 	id: number;
 	autor: Dono;
 	texto: string;
-	pedido: Pedido;
+	via: Via;
 	criado: number;
-	/** Total a ter no inventário. Fixado ao começar, para retomar certo depois de uma queda. */
-	meta?: number;
-	falhas: number;
 }
+
+/** Como a fila era gravada na fase 1. */
+interface Antigo { pedido?: { tipo: "ter" | "fazer"; item: string; quantidade: number } }
 
 /** Pedidos dos donos, por ordem de chegada. Fica em disco a cada mudança. */
 export class Fila {
@@ -21,8 +36,9 @@ export class Fila {
 
 	constructor(memoria: Memoria) {
 		this.#memoria = memoria;
-		const salvo = memoria.guardado<{ itens: Trabalho[]; proximo: number }>("fila");
-		this.#itens = salvo?.itens ?? [];
+		const salvo = memoria.guardado<{ itens: (Trabalho & Antigo)[]; proximo: number }>("fila");
+		this.#itens = (salvo?.itens ?? []).map(({ pedido, ...t }) =>
+			pedido ? { ...t, via: "chat", tarefa: { tipo: "obter", modo: pedido.tipo, item: pedido.item, quantidade: pedido.quantidade, entregar: false } } : t);
 		this.#proximo = salvo?.proximo ?? 1;
 	}
 
@@ -34,8 +50,8 @@ export class Fila {
 		return this.#itens[0];
 	}
 
-	entrar(autor: Dono, texto: string, pedido: Pedido): Trabalho {
-		const t: Trabalho = { id: this.#proximo++, autor, texto, pedido, criado: Date.now(), falhas: 0 };
+	entrar(autor: Dono, texto: string, tarefa: Tarefa, via: Via = "chat"): Trabalho {
+		const t: Trabalho = { id: this.#proximo++, autor, texto, tarefa, via, criado: Date.now(), falhas: 0 };
 		this.#itens.push(t);
 		this.salvar();
 		return t;

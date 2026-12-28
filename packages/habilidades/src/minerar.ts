@@ -3,7 +3,7 @@ import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, serve, texto,
 } from "./contexto.ts";
 import { explorar } from "./explorar.ts";
-import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, melhorArma, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
@@ -93,6 +93,8 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 	const conhecidos = new Set<string>();
 	let falhas = 0;
 	let alem = 0;
+	/** Destinos que falharam sem ele sair do lugar: a culpa pode ser de onde ele está, e não deles. */
+	const semSair: (Pos & { id: string })[] = [];
 	for (;;) {
 		await arrumarBarra(ctx);
 		const itens = await tenho(ctx);
@@ -125,11 +127,13 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? "resto do veio" : `faltam ${falta} ${item}`})`);
 			try {
 				await irPara(ctx, centro(bloco), { alcance: 2.6, prazo: 150 });
+				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (!(x instanceof Falha)) throw x;
 				pular.add(chave(bloco));
-				evitarLugar(ctx, bloco.id, bloco);
 				ctx.registrar(x.message);
+				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
+				else if (semSair.push(bloco) >= 3) throw new Falha(`não consigo sair de ${texto(e)}`);
 				if (!completo && ++falhas > 12) throw new Falha(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
@@ -223,11 +227,11 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	}
 }
 
-/** Persegue e bate até o bicho morrer. */
-async function abater(ctx: Contexto, presa: Entidade): Promise<boolean> {
+/** Persegue e bate até o bicho morrer. A espada também fere quem estiver encostado: `semEspada` evita isso. */
+export async function abater(ctx: Contexto, presa: Entidade, semEspada = false): Promise<boolean> {
 	ctx.registrar(`caçando ${presa.tipo} em ${texto(presa)}`);
 	const pilhas = await ctx.corpo.inventario();
-	const arma = melhorArma(pilhas);
+	const arma = melhorArma(semEspada ? pilhas.filter((p) => p.espaco < 9 && !p.item.endsWith("_sword")) : pilhas);
 	const espera = arma?.item.endsWith("_axe") ? 1150 : 640;
 	for (const fim = Date.now() + 45_000; Date.now() < fim; ) {
 		const agora = (await ctx.corpo.entidades(56)).find((x) => x.uuid === presa.uuid);
@@ -240,6 +244,7 @@ async function abater(ctx: Contexto, presa: Entidade): Promise<boolean> {
 		}
 		await ctx.corpo.parar();
 		if (arma) await ctx.corpo.selecionar(arma.espaco < 9 ? arma.espaco : BARRA.espada);
+		else if (semEspada) await ctx.corpo.selecionar(espacoSemDesgaste(pilhas) ?? BARRA.comida);
 		await ctx.corpo.olhar({ x: agora.x, y: agora.y + 0.6, z: agora.z });
 		await ctx.corpo.atacar(agora.uuid);
 		await ctx.respirar(espera);

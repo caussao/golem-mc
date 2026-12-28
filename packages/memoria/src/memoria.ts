@@ -1,9 +1,14 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+
+export * from "./conversa.ts";
+export { lugarComum, radical, semAcento } from "./lugares.ts";
 
 export type Tipo =
-	| "recurso" | "bioma" | "estrutura" | "construcao" | "bau" | "estacao" | "mob" | "perigo" | "caminho" | "acontecimento";
+	| "recurso" | "bioma" | "estrutura" | "construcao" | "bau" | "estacao" | "mob" | "perigo" | "caminho" | "acontecimento"
+	/** Lugar que um dono batizou. */
+	| "marcado";
 /** De onde veio a lembrança. O modo justo vai poder ignorar o que veio por raio-X. */
 export type Origem = "visto" | "raio-x" | "contado" | "deduzido";
 
@@ -50,6 +55,7 @@ const MEIA_VIDA: Readonly<Record<Tipo, number>> = {
 	perigo: 0.25 * HORA,
 	caminho: 48 * HORA,
 	acontecimento: Infinity,
+	marcado: Infinity,
 };
 
 /** De 1 (acabou de ver) a quase 0. */
@@ -62,6 +68,7 @@ export function confianca(l: Pick<Lugar, "tipo" | "vistoUltimo" | "origem">, ago
 /** Blocos de distância que valem a pena andar a mais para ir a um lugar com o dobro de confiança. */
 const PESO_CONFIANCA = 60;
 const PESO_PERIGO = 80;
+const COPIAS = 3;
 
 type Linha = Record<string, string | number | null>;
 
@@ -161,10 +168,12 @@ export class Memoria {
 		const { perto, limite = 5, raio = Infinity } = q;
 		const agora = this.#agora();
 		const achados = new Map<number, Achado & { nota: number }>();
+		const chaves = q.chaves.filter((c) => this.#sql("SELECT 1 FROM lugar WHERE dimensao = ? AND tipo = ? AND chave = ? AND esgotado = 0 LIMIT 1").get(perto.dimensao, q.tipo, c));
+		if (chaves.length === 0) return [];
 		// Abre a busca aos poucos. Para quando nada fora da faixa atual poderia ganhar do que já achou.
 		for (const faixa of [32, 128, 512, 2048, 1e8]) {
 			const f = Math.min(faixa, raio);
-			for (const chave of q.chaves) {
+			for (const chave of chaves) {
 				for (const linha of this.#noQuadrado(perto, f, q.tipo, chave)) {
 					if (achados.has(Number(linha.id))) continue;
 					const l = ler(linha);
@@ -214,8 +223,12 @@ export class Memoria {
 		return Number(l!.n);
 	}
 
-	todos(tipo: Tipo, dimensao: string): Lugar[] {
-		return this.#sql("SELECT * FROM lugar WHERE tipo = ? AND dimensao = ?").all(tipo, dimensao).map((l) => ler(l as Linha));
+	/** Sem dimensão, olha o banco inteiro: não use em algo que roda o tempo todo. */
+	todos(tipo: Tipo, dimensao?: string): Lugar[] {
+		const linhas = dimensao === undefined
+			? this.#sql("SELECT * FROM lugar WHERE tipo = ?").all(tipo)
+			: this.#sql("SELECT * FROM lugar WHERE tipo = ? AND dimensao = ?").all(tipo, dimensao);
+		return linhas.map((l) => ler(l as Linha));
 	}
 
 	/** Estado do programa que precisa sobreviver a uma queda: fila, modo, base. */
@@ -226,6 +239,23 @@ export class Memoria {
 	guardado<T>(chave: string): T | undefined {
 		const l = this.#sql("SELECT valor FROM estado WHERE chave = ?").get(chave);
 		return l && (JSON.parse(String(l.valor)) as T);
+	}
+
+	/**
+	 * Cópia de segurança em `<arquivo>.<data>`, com o banco em uso. Ficam só as 3 mais novas.
+	 * Devolve o caminho da cópia.
+	 */
+	async copiar(arquivo: string): Promise<string> {
+		const pasta = dirname(arquivo);
+		mkdirSync(pasta, { recursive: true });
+		const copia = `${arquivo}.${new Date(this.#agora()).toISOString().replace(/[:.]/g, "-")}`;
+		// Só ganha o nome final quando está inteira.
+		await backup(this.#db, `${copia}.parcial`);
+		renameSync(`${copia}.parcial`, copia);
+		const inicio = `${basename(arquivo)}.`;
+		const copias = readdirSync(pasta).filter((n) => n.startsWith(inicio) && /^\d{4}-\d\d-\d\dT[\d-]+Z$/.test(n.slice(inicio.length))).sort();
+		for (const velha of copias.slice(0, -COPIAS)) rmSync(join(pasta, velha));
+		return copia;
 	}
 }
 

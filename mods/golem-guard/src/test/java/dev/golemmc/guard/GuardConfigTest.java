@@ -33,14 +33,28 @@ class GuardConfigTest {
 	@Test
 	void leGolemsEIntervalos() throws IOException {
 		UUID id = UUID.randomUUID();
-		assertEquals(new GuardConfig(Set.of(id), 5, 7),
+		assertEquals(new GuardConfig(Set.of(id), Set.of(), 5, 7),
 				load("{\"golems\":[\"" + id + "\"],\"killCooldownSeconds\":5,\"tpCooldownSeconds\":7}"));
+	}
+
+	@Test
+	void leDonos() throws IOException {
+		UUID golem = UUID.randomUUID();
+		UUID dono = UUID.randomUUID();
+		assertEquals(Set.of(dono), load("{\"golems\":[\"" + golem + "\"],\"owners\":[\"" + dono + "\"]}").owners());
+	}
+
+	@Test
+	void oGolemNaoPodeSerDono() {
+		String id = "\"" + UUID.randomUUID() + "\"";
+		assertThrows(IllegalStateException.class, () -> load("{\"golems\":[" + id + "],\"owners\":[" + id + "]}"));
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {
 			"", "nada", "[]", "{\"golems\":null}", "{\"golems\":[\"Golem\"]}", "{\"golems\":[\"1-1-1-1-1\"]}",
-			"{\"golems\":[null]}", "{\"golems\":[],\"tpCooldownSeconds\":-1}"})
+			"{\"golems\":[null]}", "{\"golems\":[],\"owners\":null}", "{\"golems\":[],\"owners\":[\"Ana\"]}",
+			"{\"golems\":[],\"owners\":\"Ana\"}", "{\"golems\":[],\"tpCooldownSeconds\":-1}"})
 	void recusaArquivoInvalido(String json) {
 		assertThrows(IllegalStateException.class, () -> load(json));
 	}

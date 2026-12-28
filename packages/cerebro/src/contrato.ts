@@ -14,6 +14,8 @@ export type Tarefa =
 	/** Anda por terreno novo. Com `procurar`, para quando achar. */
 	| { tipo: "explorar"; procurar?: string }
 	| { tipo: "guardar" }
+	/** Voltar a quem pediu depois do resto: "pega 6 ferros e depois vem". */
+	| { tipo: "vir" }
 	| { tipo: "dormir" };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */

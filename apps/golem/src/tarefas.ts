@@ -1,0 +1,110 @@
+import type { Tarefa } from "@golem/cerebro";
+import { cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, irAoLugar, procurar, tenho } from "@golem/habilidades";
+import type { Tipo } from "@golem/memoria";
+import type { Pedido } from "@golem/planejador";
+import type { Andamento, Dono } from "./fila.ts";
+import { acharDestino } from "./lugares.ts";
+import { acharLugarComum, nomeEmPortugues } from "./nomes.ts";
+
+/** `esperando`: só falta o que ainda está na fornalha. */
+export type Avanco = "pronto" | "andou" | "esperando";
+
+export function descreverTarefa(t: Tarefa): string {
+	const n = (item: string, q?: number) => nomeEmPortugues(item, q);
+	switch (t.tipo) {
+		case "obter": return `${t.modo === "ter" ? "ter" : "conseguir"} ${t.quantidade} ${n(t.item, t.quantidade)}${t.entregar ? " e entregar" : ""}`;
+		case "entregar": return `entregar ${t.quantidade ?? "todo o estoque de"} ${n(t.item, t.quantidade)}`;
+		case "ir": return `ir até ${n(t.lugar)}`;
+		case "cacar": return `caçar ${t.quantidade} ${n(t.bicho, t.quantidade)}`;
+		case "explorar": return t.procurar ? `procurar ${n(t.procurar)}` : "explorar";
+		case "guardar": return "guardar as coisas no baú";
+		case "dormir": return "dormir";
+		case "vir": return "voltar até você";
+	}
+}
+
+const BIOMA = /plains|forest|taiga|desert|jungle|savanna|swamp|badlands|ocean|river|beach|peaks|slopes|grove|meadow|birch|tundra/;
+const tipoDe = (chave: string): Tipo =>
+	/_ore$|_log$|^(sugar_cane|pumpkin|melon|bamboo|clay|sweet_berry_bush)$/.test(chave) ? "recurso" : BIOMA.test(chave) ? "bioma"
+		: /^(vila|masmorra|camara_de_desafio|portal_do_nether|fortaleza)$/.test(chave) ? "estrutura" : "mob";
+
+export interface Meios {
+	/** Um passo do planejador rumo ao pedido. */
+	avancar(pedido: Pedido): Promise<Avanco>;
+	salvar(): void;
+}
+
+/** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
+export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | undefined, meios: Meios): Promise<Avanco> {
+	const { tarefa } = t;
+	switch (tarefa.tipo) {
+		case "obter": {
+			if (t.meta === undefined) {
+				const tem = (await tenho(ctx)).get(tarefa.item) ?? 0;
+				t.meta = tarefa.modo === "ter" ? tarefa.quantidade : tem + tarefa.quantidade;
+				meios.salvar();
+			}
+			if (!t.entregando) {
+				const r = await meios.avancar({ tipo: "ter", item: tarefa.item, quantidade: t.meta });
+				if (r !== "pronto" || !tarefa.entregar || !autor) return r;
+				t.entregando = true;
+				meios.salvar();
+			}
+			return levar(ctx, t, autor!, tarefa.item, tarefa.quantidade, meios);
+		}
+		case "entregar":
+			if (!autor) throw new Falha("não há a quem entregar");
+			return levar(ctx, t, autor, tarefa.item, tarefa.quantidade, meios);
+		case "ir": {
+			const e = await ctx.corpo.estado();
+			const onde = acharDestino(ctx, tarefa.lugar, e);
+			if (!onde) throw new Falha(`não sei onde fica ${nomeEmPortugues(tarefa.lugar)}`);
+			await irAoLugar(ctx, onde);
+			return "pronto";
+		}
+		case "cacar": {
+			const falta = tarefa.quantidade - (t.feito ?? 0);
+			if (falta > 0) {
+				t.feito = (t.feito ?? 0) + await cacarBichos(ctx, tarefa.bicho, 1);
+				meios.salvar();
+			}
+			return t.feito! >= tarefa.quantidade ? "pronto" : "andou";
+		}
+		case "explorar": {
+			if (tarefa.procurar) {
+				const chave = acharLugarComum(tarefa.procurar) ?? tarefa.procurar;
+				const chaves = chave.endsWith("_ore") ? [chave, `deepslate_${chave}`] : [chave];
+				await procurar(ctx, chaves, tipoDe(chave));
+				return "pronto";
+			}
+			await explorar(ctx);
+			t.feito = (t.feito ?? 0) + 1;
+			meios.salvar();
+			return t.feito >= 4 ? "pronto" : "andou";
+		}
+		case "guardar": await guardarTudo(ctx); return "pronto";
+		case "dormir": await dormirAgora(ctx); return "pronto";
+		case "vir":
+			if (!autor) throw new Falha("não há até quem voltar");
+			await chegarPerto(ctx, autor);
+			return "pronto";
+	}
+}
+
+async function levar(ctx: Contexto, t: Andamento, autor: Dono, item: string, quantidade: number | undefined, meios: Meios): Promise<Avanco> {
+	const falta = quantidade === undefined ? undefined : quantidade - (t.feito ?? 0);
+	if (falta !== undefined && falta <= 0) return "pronto";
+	let foi: number;
+	try {
+		foi = await entregar(ctx, autor, item, falta);
+	} catch (e) {
+		// "Tudo o que tiver" acaba quando não sobra nada.
+		if (falta === undefined && t.feito && e instanceof Falha) return "pronto";
+		throw e;
+	}
+	t.feito = (t.feito ?? 0) + foi;
+	meios.salvar();
+	// Interrompido no meio, ele devolve o que já saiu: é aqui que a ordem de parar volta a valer.
+	await ctx.respirar(0);
+	return falta === undefined || foi >= falta ? "pronto" : "andou";
+}

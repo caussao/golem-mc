@@ -116,7 +116,7 @@ Princípios:
 | Cérebro e habilidades | TypeScript em Node.js | O servidor MCP do MCPFabric já exige Node |
 | Mods | Java 25, Fabric | Exigência do Minecraft 26.x |
 | Dados | SQLite | Arquivo único, sem serviço para instalar |
-| Painel | Aplicação web local | Funciona no PC e no celular da mesma rede |
+| Painel | Aplicação web local | Por enquanto só no próprio PC; no celular da mesma rede, mais tarde |
 | Modelo | API da Claude, com laço próprio | As ferramentas estão no seu PC e precisamos interromper o agente a qualquer momento |
 
 ### Estrutura do repositório
@@ -308,7 +308,7 @@ As duas formas fazem a mesma coisa. Uma frase que só cita o Golem no meio não 
 | Comer, fugir, defender-se, dormir | Sim | Sim |
 | Coletar material e fazer ferramentas | Quando achar útil | Só o necessário para um pedido |
 | Projetos próprios e exploração | Sim | Não |
-| Revisões periódicas da IA | Sim | Só durante um pedido |
+| Revisões periódicas da IA | Sim, sem pedidos na fila | Não: não haveria nada a mudar |
 
 O modo é escolhido ao iniciar e pode ser trocado com o jogo aberto: `@golem modo ajudante` ou pelo painel. Mudar para ajudante guarda os projetos próprios para depois. Os dois modos usam a mesma fila e as mesmas habilidades.
 
@@ -393,6 +393,7 @@ Limites conhecidos:
 ### Fase 6: vila e equipe
 - Plano diretor, obras em sequência, estilo comum, aldeões.
 - Orquestrador: você fala com ele pelo terminal ou pelo chat, e ele divide o trabalho entre vários Golems no mesmo mundo. O planejamento é da IA; a divisão e a entrega das tarefas são código.
+- O orquestrador não precisa de conta nem de personagem no jogo. Ele é um programa à parte, que vê tudo pelo que os Golems informam (posição, inventário, memória do mundo, andamento) e fala com você pelo terminal e pelo painel. No chat, quem responde por ele é um dos Golems.
 - Cada Golem reserva a obra, o veio ou o baú em que vai mexer, para dois não disputarem o mesmo bloco. Se um cair ou travar, a tarefa volta para a fila e outro assume.
 - Memória do mundo e estoque compartilhados; inventário, vida e reflexos de cada um.
 

@@ -99,4 +99,9 @@ export interface Corpo {
 	ouvir(): Promise<Fala[]>;
 	/** Identifica o mundo, para separar as memórias. */
 	mundo(): Promise<string>;
+	/**
+	 * Como se chamam os bichos e jogadores que ele enxerga à frente, sem nada no meio. Quem não ganhou
+	 * nome vem com o da espécie, no idioma do jogo dele. Pesado: chame só quando precisar.
+	 */
+	nomesAVista(alcance: number): Promise<{ uuid: string; tipo: string; nome: string }[]>;
 }

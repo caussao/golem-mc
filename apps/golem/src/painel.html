@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<title>Golem</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23cfc8bb' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23b3372b' d='M1 3h2v1H1zM5 3h2v1H5z'/%3E%3Cpath fill='%23a99f8e' d='M3 4h2v3H3z'/%3E%3C/svg%3E">
+<style>
+/* As cores saem do golem de ferro: ferro claro, trepadeira e a papoula que ele oferece. */
+:root {
+	--fundo: light-dark(#d9d6cd, #1d1f1e);
+	--placa: light-dark(#efede6, #2a2d2b);
+	--fresta: light-dark(#c9c5b9, #191b1a);
+	--luz: light-dark(#ffffff, #414642);
+	--sombra: light-dark(#aba698, #101211);
+	--tinta: light-dark(#24261f, #e6e4db);
+	--apagada: light-dark(#4a4b42, #a5a79d);
+	--papoula: #b3372b;
+	--papoula-luz: #d8604f;
+	--papoula-sombra: #751f17;
+	--folha: light-dark(#3f6b2c, #8dba6f);
+	--ouro: light-dark(#8f6410, #dfae4a);
+	--vida: light-dark(#b3372b, #e2604f);
+	--fome: light-dark(#94602a, #cf9250);
+	--vazio: light-dark(#b9b4a6, #474b47);
+	color-scheme: light dark;
+	font: 16px/1.45 Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { background: var(--fundo); color: var(--tinta); min-height: 100dvh; display: flow-root; }
+h1, h2 { font-weight: 600; line-height: 1.2; }
+h2 { font-size: 1.05rem; margin-bottom: .6rem; }
+button, input, select { font: inherit; color: inherit; border-radius: 0; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ouro); outline-offset: 2px; }
+ul, ol { list-style: none; padding: 0; }
+.apagada { color: var(--apagada); }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Relevo de bloco: luz em cima e à esquerda, sombra embaixo e à direita. */
+.placa, .botao { border: 3px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); }
+.placa { padding: .9rem 1rem 1rem; min-width: 0; }
+.botao { padding: .35rem .8rem; min-height: 2.75rem; }
+.botao:hover { background: var(--fresta); }
+.botao:active, .botao[aria-pressed="true"] { border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); }
+.botao[aria-pressed="true"] { font-weight: 600; }
+.campo { border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .35rem .6rem; min-height: 2.75rem; min-width: 0; }
+
+.topo { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--placa); border-bottom: 3px solid var(--sombra); }
+.rosto { width: 3.75rem; height: 3.75rem; display: block; }
+.rosto .olho { fill: var(--papoula); }
+.parado .rosto .olho, .fora .rosto .olho { fill: #857c6c; }
+h1 { font-size: 1rem; }
+#atividade { font-size: 1.35rem; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#parar { min-width: 13rem; padding: .7rem 1.6rem; border: 4px solid; border-color: var(--papoula-luz) var(--papoula-sombra) var(--papoula-sombra) var(--papoula-luz); background: var(--papoula); color: #fff; font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+#parar:hover { background: #a02e23; }
+#parar:active { border-color: var(--papoula-sombra) var(--papoula-luz) var(--papoula-luz) var(--papoula-sombra); }
+#parar.continuar { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; }
+#parar.continuar:hover { background: #365d26; }
+
+#aviso { padding: .6rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--ouro); color: light-dark(#fff, #1d1f1e); font-weight: 600; }
+main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; padding: 1rem; max-width: 84rem; margin: 0 auto; align-items: start; }
+.coluna { display: grid; gap: 1rem; min-width: 0; }
+
+.medida { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .7rem; margin-bottom: .35rem; }
+.medida > span:first-child { width: 3rem; }
+.icones { display: flex; gap: 2px; }
+.icones svg { width: 1.2rem; height: 1.2rem; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem 1rem; margin: .7rem 0 .9rem; }
+dt { color: var(--apagada); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.modos { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+.linhas li { display: flex; align-items: center; gap: .7rem; padding: .45rem 0; border-top: 2px solid var(--fresta); }
+.linhas li:first-child { border-top: 0; }
+.linhas .texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.linhas small { display: block; color: var(--apagada); font-size: .875rem; }
+.linhas .atual { color: var(--folha); font-weight: 600; }
+
+#inventario { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr)); gap: 4px; }
+#inventario li { border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .35rem .5rem; min-height: 3.6rem; display: flex; flex-direction: column; justify-content: space-between; font-size: .875rem; line-height: 1.2; overflow-wrap: anywhere; }
+#inventario b { align-self: end; font-size: 1.1rem; }
+
+.gasto { margin-bottom: .7rem; }
+.gasto div { display: flex; justify-content: space-between; gap: 1rem; }
+meter { display: block; width: 100%; height: .8rem; margin-top: .2rem; appearance: none; border: 0; background: none; }
+meter::-webkit-meter-inner-element { display: block; height: 100%; }
+meter::-webkit-meter-bar { height: 100%; border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); border-radius: 0; background: var(--fresta); }
+meter::-webkit-meter-optimum-value { background: var(--folha); border-radius: 0; }
+meter::-webkit-meter-suboptimum-value { background: var(--ouro); border-radius: 0; }
+.gasto div span:last-child { white-space: nowrap; }
+meter::-moz-meter-bar { background: var(--folha); }
+meter:-moz-meter-sub-optimum::-moz-meter-bar { background: var(--ouro); }
+
+.rolagem { overflow-y: auto; overscroll-behavior: contain; }
+#conversa { height: clamp(12rem, 44dvh, 30rem); display: flex; flex-direction: column; gap: .55rem; padding: .2rem .4rem .6rem 0; }
+#conversa li { align-self: start; max-width: 88%; padding: .4rem .7rem; overflow-wrap: anywhere; background: var(--fresta); border-left: 4px solid var(--folha); }
+#conversa li:first-child { margin-top: auto; }
+#conversa .meu { align-self: end; background: none; border: 2px solid var(--sombra); border-right: 4px solid var(--ouro); }
+#conversa .erro { border-left-color: var(--papoula); }
+#conversa time { display: block; font-size: .8rem; color: var(--apagada); }
+#modo-texto { margin-top: .5rem; }
+#conversa .vazia, #diario .vazia { background: none; border: 0; padding: 0; color: var(--apagada); }
+#falar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; margin-top: .6rem; }
+#quem { grid-column: 1 / -1; display: flex; align-items: center; gap: .6rem; }
+#diario { max-height: 18rem; font-size: .925rem; }
+#diario li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: .6rem; padding: .15rem 0; overflow-wrap: anywhere; }
+#diario time { color: var(--apagada); }
+
+#entrada { max-width: 34rem; margin: 12vh auto; }
+#entrada code { display: inline-block; padding: .1rem .4rem; background: var(--fresta); font-family: Consolas, ui-monospace, monospace; }
+#entrada ol { list-style: decimal; padding-left: 1.4rem; margin-top: .7rem; }
+#entrada li { margin-bottom: .4rem; }
+
+@media (max-width: 56rem) {
+	main { grid-template-columns: minmax(0, 1fr); padding: .7rem; padding-bottom: 6.5rem; gap: .7rem; }
+	.coluna { display: contents; }
+	#caixa-diario { order: 1; }
+	.medida { gap: .5rem; }
+	.medida > span:first-child { width: 2.7rem; }
+	.icones { gap: 1px; }
+	.icones svg { width: 1rem; height: 1rem; }
+	.topo { grid-template-columns: auto minmax(0, 1fr); padding: .6rem .8rem; gap: .8rem; }
+	.rosto { width: 2.75rem; height: 2.75rem; }
+	#atividade { font-size: 1.1rem; }
+	#parar { position: fixed; inset: auto .7rem max(.7rem, env(safe-area-inset-bottom)); width: auto; box-shadow: 0 0 0 .7rem var(--fundo); }
+	#conversa { height: 34dvh; }
+}
+</style>
+</head>
+<body>
+<section id="entrada" class="placa" hidden>
+	<h1 id="entrada-titulo"></h1>
+	<ol>
+		<li>Deixe o Golem ligado com <code>npm start</code>.</li>
+		<li>Em outro terminal, rode <code>npm run conversar</code>.</li>
+		<li>Digite <code>/painel</code>. A página abre sozinha.</li>
+	</ol>
+</section>
+
+<div id="painel" hidden>
+	<header class="topo">
+		<svg class="rosto" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+			<path fill="#cfc8bb" d="M0 0h8v8H0z"/>
+			<path fill="#ddd7cb" d="M0 0h8v1H0zM1 1h2v1H1z"/>
+			<path fill="#8f8778" d="M1 2h6v1H1z"/>
+			<path class="olho" d="M1 3h2v1H1zM5 3h2v1H5z"/>
+			<path fill="#a99f8e" d="M3 3h2v4H3z"/>
+			<path fill="#6d8b45" d="M7 0h1v3H7zM6 0h1v1H6zM0 6h1v2H0zM1 7h1v1H1z"/>
+		</svg>
+		<div>
+			<h1 id="nome">Golem</h1>
+			<p id="atividade">Chamando o Golem…</p>
+		</div>
+		<button id="parar" type="button">PARAR</button>
+	</header>
+	<p id="aviso" role="alert" hidden></p>
+	<main>
+		<div class="coluna">
+			<section class="placa" aria-labelledby="t-conversa">
+				<h2 id="t-conversa">Conversa</h2>
+				<ol id="conversa" class="rolagem" role="log" tabindex="0" aria-labelledby="t-conversa"><li class="vazia">Nada foi dito ainda. Peça algo aqui embaixo.</li></ol>
+				<form id="falar">
+					<label id="quem" hidden>Falando como <select id="dono" class="campo"></select></label>
+					<label class="so-leitor" for="frase">Pedido para o Golem</label>
+					<input id="frase" class="campo" autocomplete="off" maxlength="500" enterkeyhint="send" placeholder="pega 6 ferros">
+					<button class="botao">Pedir</button>
+				</form>
+			</section>
+			<section class="placa" aria-labelledby="t-fila">
+				<h2 id="t-fila">Fila de pedidos</h2>
+				<ol id="fila" class="linhas"></ol>
+			</section>
+			<section id="caixa-diario" class="placa" aria-labelledby="t-diario">
+				<h2 id="t-diario">Diário</h2>
+				<ol id="diario" class="rolagem" tabindex="0" aria-labelledby="t-diario"><li class="vazia">Ainda sem registros.</li></ol>
+			</section>
+		</div>
+		<div class="coluna">
+			<section class="placa" aria-labelledby="t-estado">
+				<h2 id="t-estado">Estado</h2>
+				<div id="corpo">
+					<p class="medida"><span>Vida</span><span id="vida" class="icones" aria-hidden="true"></span><span id="vida-texto"></span></p>
+					<p class="medida"><span>Fome</span><span id="fome" class="icones" aria-hidden="true"></span><span id="fome-texto"></span></p>
+				</div>
+				<p id="sem-corpo" class="apagada" hidden>O jogo do Golem não respondeu.</p>
+				<dl>
+					<dt>Lugar</dt><dd id="lugar"></dd>
+					<dt>Mortes</dt><dd id="mortes"></dd>
+				</dl>
+				<div class="modos" role="group" aria-label="Modo">
+					<button type="button" class="botao" data-modo="autonomo">Autônomo</button>
+					<button type="button" class="botao" data-modo="ajudante">Ajudante</button>
+				</div>
+				<p id="modo-texto" class="apagada"></p>
+			</section>
+			<section class="placa" aria-labelledby="t-inventario">
+				<h2 id="t-inventario">Inventário</h2>
+				<ul id="inventario"></ul>
+				<p id="sem-itens" class="apagada" hidden>Está de mãos vazias.</p>
+			</section>
+			<section class="placa" aria-labelledby="t-metas">
+				<h2 id="t-metas">Estoque que ele mantém</h2>
+				<ul id="metas" class="linhas"></ul>
+			</section>
+			<section class="placa" aria-labelledby="t-gasto">
+				<h2 id="t-gasto">Gasto com a IA</h2>
+				<div id="gasto"></div>
+				<p id="gasto-total" class="apagada"></p>
+			</section>
+		</div>
+	</main>
+</div>
+
+<script>
+"use strict";
+// Nomes, falas e itens vêm do jogo e não são confiáveis: aqui só se usa textContent.
+const $ = (id) => document.getElementById(id);
+const novo = (marca, texto, classe) => {
+	const e = document.createElement(marca);
+	if (texto !== undefined) e.textContent = texto;
+	if (classe) e.className = classe;
+	return e;
+};
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const hora = (t) => new Date(t).toLocaleTimeString("pt-BR");
+const legivel = (item) => item.replaceAll("_", " ");
+
+/* Entrada: o token chega no fragmento, que o navegador nunca envia, e some da barra de endereço. */
+let token = "";
+function lerToken() {
+	const doLink = location.hash.slice(1);
+	if (doLink) history.replaceState(null, "", location.pathname);
+	if (/^[\w-]+$/.test(doLink)) sessionStorage.setItem("token", doLink);
+	token = sessionStorage.getItem("token") ?? "";
+}
+function trancar(motivo) {
+	token = "";
+	document.title = "Golem";
+	sessionStorage.removeItem("token");
+	$("entrada-titulo").textContent = motivo;
+	$("entrada").hidden = false;
+	$("painel").hidden = true;
+}
+
+async function chamar(rota, opcoes = {}) {
+	const usado = token;
+	const r = await fetch(rota, { ...opcoes, headers: { ...opcoes.headers, authorization: `Bearer ${usado}` } });
+	if (r.ok) return r;
+	if (r.status === 401 && usado === token) trancar("Este endereço não vale mais. Peça um novo:");
+	const { erro } = await r.json().catch(() => ({}));
+	const e = new Error(erro ?? `erro ${r.status}`);
+	e.recusado = true;
+	throw e;
+}
+let respondidos = 0;
+async function pedir(frase) {
+	const corpo = { frase };
+	if ($("dono").value) corpo.dono = $("dono").value;
+	const r = await chamar("/pedir", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo) });
+	respondidos++;
+	return (await r.json()).resposta;
+}
+const explicar = (e) => e.recusado ? `Não deu: ${e.message}.` : "Sem contato com o Golem. Esse pedido não chegou.";
+
+/* Conversa e diário */
+function juntar(lista, item) {
+	lista.querySelector(".vazia")?.remove();
+	const noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 40;
+	lista.append(item);
+	while (lista.children.length > 200) lista.firstChild.remove();
+	if (noFim) lista.scrollTop = lista.scrollHeight;
+}
+function dizer(texto, classe, quando = Date.now()) {
+	const li = novo("li", undefined, classe);
+	li.append(novo("span", texto), novo("time", hora(quando)));
+	juntar($("conversa"), li);
+}
+function anotar({ quando, texto }) {
+	const li = novo("li");
+	li.append(novo("time", hora(quando)), novo("span", texto));
+	juntar($("diario"), li);
+}
+async function falar(frase) {
+	try {
+		dizer(await pedir(frase));
+	} catch (e) {
+		if (token) dizer(explicar(e), "erro");
+	}
+	atualizar();
+}
+
+/* O navegador abre no máximo 6 conexões com o Golem. Com 3 pedidos à espera, ainda sobra uma para o PARAR. */
+let esperando = 0;
+$("falar").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	const frase = $("frase").value.trim();
+	if (!frase) return;
+	if (esperando >= 3) return dizer("Ainda estou pensando nos outros pedidos. Espere um pouco e mande de novo.", "erro");
+	$("frase").value = "";
+	$("conversa").scrollTop = $("conversa").scrollHeight;
+	dizer(frase, "meu");
+	esperando++;
+	await falar(frase);
+	esperando--;
+});
+
+/* PARAR */
+let pausado = false;
+let trava = 0;
+function mostrarPausa(p) {
+	if (p !== pausado) trava = Date.now() + 1000;
+	pausado = p;
+	$("parar").textContent = p ? "CONTINUAR" : "PARAR";
+	$("parar").classList.toggle("continuar", p);
+	$("painel").classList.toggle("parado", p);
+}
+$("parar").addEventListener("click", async () => {
+	// O botão acabou de trocar: um segundo clique nervoso em PARAR não pode virar CONTINUAR.
+	if (pausado && Date.now() < trava) return;
+	const frase = pausado ? "continua" : "para";
+	try {
+		dizer(await pedir(frase));
+		mostrarPausa(frase === "para");
+	} catch (e) {
+		if (token) avisar(frase === "para" ? `O PARAR não chegou. ${explicar(e)}` : explicar(e));
+	}
+	atualizar();
+});
+for (const b of document.querySelectorAll("[data-modo]")) b.addEventListener("click", () => falar(`modo ${b.dataset.modo}`));
+
+let relogioDoAviso;
+function avisar(texto) {
+	clearTimeout(relogioDoAviso);
+	$("aviso").textContent = texto;
+	$("aviso").hidden = false;
+	relogioDoAviso = setTimeout(() => { if (!fora) $("aviso").hidden = true; }, 8000);
+}
+
+/* Retrato */
+const SVG = "http://www.w3.org/2000/svg";
+const DESENHOS = {
+	vida: ["M1 1h2v1h2V1h2v1h1v3H7v1H6v1H5v1H3V7H2V6H1V5H0V2h1z", "M1 1h2v1h1v6H3V7H2V6H1V5H0V2h1z"],
+	fome: ["M4 0h3v1h1v3H7v1H5v1H4v1H3V6H2v1h1v1H1V7H0V6h2V5h1V2h1z", "M4 0h1v5h0v1H4v1H3V6H2v1h1v1H1V7H0V6h2V5h1V2h1z"],
+};
+function icones(qual, valor) {
+	const v = Math.ceil(valor);
+	$(`${qual}-texto`).textContent = `${v} de 20`;
+	$(qual).replaceChildren(...Array.from({ length: 10 }, (_, i) => {
+		const svg = document.createElementNS(SVG, "svg");
+		svg.setAttribute("viewBox", "0 0 8 8");
+		svg.setAttribute("shape-rendering", "crispEdges");
+		const pintar = (d, cor) => {
+			const p = document.createElementNS(SVG, "path");
+			p.setAttribute("d", d);
+			p.setAttribute("fill", `var(--${cor})`);
+			svg.append(p);
+		};
+		const [cheio, metade] = DESENHOS[qual];
+		pintar(cheio, "vazio");
+		if (v >= i * 2 + 2) pintar(cheio, qual);
+		else if (v === i * 2 + 1) pintar(metade, qual);
+		return svg;
+	}));
+}
+const LUGARES = { overworld: "superfície", the_nether: "Nether", the_end: "End" };
+const dolar = (v) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Só mexe na tela quando mudou: refazer a fila a cada 2 s tiraria o foco do botão de cancelar. */
+const vistos = {};
+function seMudou(parte, valor, desenhar) {
+	const agora = JSON.stringify(valor) ?? "";
+	if (vistos[parte] === agora) return;
+	vistos[parte] = agora;
+	desenhar(valor);
+}
+
+function desenhar(r) {
+	document.title = `${r.nome}: ${r.pausado ? "parado" : r.atividade}`;
+	$("nome").textContent = r.nome;
+	const atividade = r.pausado ? "Parado. O trabalho está guardado." : r.atividade.charAt(0).toUpperCase() + r.atividade.slice(1);
+	if ($("atividade").textContent !== atividade) $("atividade").textContent = atividade;
+	mostrarPausa(r.pausado);
+	$("mortes").textContent = r.mortes;
+	$("corpo").hidden = !r.corpo;
+	$("sem-corpo").hidden = !!r.corpo;
+	$("lugar").textContent = r.corpo ? `${[r.corpo.x, r.corpo.y, r.corpo.z].map(Math.floor).join(", ")} (${LUGARES[r.corpo.dimensao] ?? legivel(r.corpo.dimensao)})` : "não sei";
+	if (r.corpo) seMudou("corpo", [r.corpo.vida, r.corpo.fome], ([vida, fome]) => { icones("vida", vida); icones("fome", fome); });
+	for (const b of document.querySelectorAll("[data-modo]")) b.setAttribute("aria-pressed", b.dataset.modo === r.modo);
+	$("modo-texto").textContent = r.modo === "autonomo" ? "Sem pedidos, ele cuida da própria vida." : "Sem pedidos, ele espera parado.";
+
+	seMudou("donos", r.donos, (donos) => {
+		const antes = $("dono").value;
+		$("dono").replaceChildren(...donos.map((d) => novo("option", d)));
+		if (donos.includes(antes)) $("dono").value = antes;
+		$("quem").hidden = donos.length < 2;
+	});
+	seMudou("fila", r.fila, (fila) => {
+		$("fila").replaceChildren(...fila.map((t) => {
+			const li = novo("li");
+			const texto = novo("span", t.texto, "texto");
+			const quem = novo("small", `#${t.id}, de ${t.autor}`);
+			if (t.atual) quem.append(" · ", novo("span", "fazendo agora", "atual"));
+			texto.append(quem);
+			const cancelar = novo("button", "Cancelar", "botao");
+			cancelar.type = "button";
+			cancelar.setAttribute("aria-label", `Cancelar o pedido ${t.id}: ${t.texto}`);
+			cancelar.addEventListener("click", async () => {
+				cancelar.disabled = true;
+				await falar(`cancela ${t.id}`);
+				cancelar.disabled = false;
+			});
+			li.append(texto, cancelar);
+			return li;
+		}));
+		if (fila.length === 0) $("fila").append(novo("li", "Nenhum pedido. É só escrever na conversa.", "apagada"));
+	});
+	seMudou("inventario", r.inventario, (inventario) => {
+		const itens = Object.entries(inventario).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+		$("inventario").replaceChildren(...itens.map(([item, n]) => {
+			const li = novo("li");
+			li.append(novo("span", legivel(item)), novo("b", n));
+			return li;
+		}));
+		$("sem-itens").hidden = itens.length > 0;
+	});
+	seMudou("metas", r.metas, (metas) => {
+		const linhas = Object.entries(metas).map(([item, n]) => {
+			const li = novo("li");
+			li.append(novo("span", legivel(item), "texto"), novo("b", n));
+			return li;
+		});
+		$("metas").replaceChildren(...linhas);
+		if (linhas.length === 0) $("metas").append(novo("li", "Nenhuma meta. Diga “mantenha 32 pães”, por exemplo.", "apagada"));
+	});
+	seMudou("gasto", r.gasto, (g) => {
+		$("gasto").replaceChildren(...(g ? [["Nesta hora", g.hora, g.tetos.hora], ["Hoje", g.dia, g.tetos.dia], ["Hoje, por conta própria", g.vidaPropriaDia, g.tetos.vidaPropriaDia]] : []).map(([nome, valor, teto]) => {
+			const div = novo("div", undefined, "gasto");
+			const linha = novo("div");
+			linha.append(novo("span", nome), novo("span", `${dolar(valor)} de ${dolar(teto)}`));
+			const barra = novo("meter");
+			// Depois de 80% do teto a barra muda de cor.
+			Object.assign(barra, { max: teto || 1, low: (teto || 1) * .8, high: teto || 1, optimum: 0, value: valor });
+			barra.setAttribute("aria-label", nome);
+			div.append(linha, barra);
+			return div;
+		}));
+		$("gasto-total").textContent = g ? `${dolar(g.total)} desde o começo, em ${g.chamadas.toLocaleString("pt-BR")} ${g.chamadas === 1 ? "chamada" : "chamadas"}.` : "A IA está desligada. Ele segue atendendo às ordens simples.";
+	});
+}
+
+let fora = false;
+function contato(ok, motivo) {
+	if (ok && fora) $("aviso").hidden = true;
+	fora = !ok;
+	$("painel").classList.toggle("fora", fora);
+	if (!ok) avisar(motivo);
+}
+let consulta;
+function atualizar() {
+	return consulta ??= (async () => {
+		try {
+			let r;
+			let antes;
+			// Um retrato tirado antes da resposta traria o estado velho e o PARAR piscaria.
+			do {
+				antes = respondidos;
+				r = await (await chamar("/retrato", { signal: AbortSignal.timeout(20000) })).json();
+			} while (antes !== respondidos);
+			desenhar(r);
+			contato(true);
+		} catch (e) {
+			if (token) contato(false, e.recusado ? `O estado não veio: ${e.message}.` : "Sem contato com o Golem. Tentando de novo…");
+		}
+	})().finally(() => { consulta = undefined; });
+}
+
+/* Avisos. Uma aba escondida solta a conexão e, ao voltar, pede só o que perdeu. */
+let ultimo = "";
+let conexao;
+async function ouvir() {
+	while (token && !document.hidden) {
+		conexao = new AbortController();
+		try {
+			const r = await chamar("/avisos", { signal: conexao.signal, headers: ultimo ? { "last-event-id": ultimo } : {} });
+			const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
+			let resto = "";
+			for (let p = await leitor.read(); !p.done; p = await leitor.read()) {
+				const blocos = (resto + p.value).split("\n\n");
+				resto = blocos.pop();
+				for (const b of blocos) {
+					const e = Object.fromEntries(b.split("\n").map((l) => [l.slice(0, l.indexOf(": ")), l.slice(l.indexOf(": ") + 2)]));
+					if (!e.id) continue;
+					ultimo = e.id;
+					const a = JSON.parse(e.data);
+					if (a.tipo === "fala") dizer(a.texto, "", a.quando);
+					else anotar(a);
+				}
+			}
+		} catch { /* tenta de novo */ }
+		if (!document.hidden) await esperar(2000);
+	}
+}
+let ouvindo;
+const garantirEscuta = () => { ouvindo ??= ouvir().finally(() => { ouvindo = undefined; if (token && !document.hidden) garantirEscuta(); }); };
+document.addEventListener("visibilitychange", () => {
+	if (document.hidden) return conexao?.abort();
+	garantirEscuta();
+	atualizar();
+});
+
+function entrar() {
+	const antes = token;
+	lerToken();
+	if (!token) return trancar("Para abrir o painel:");
+	if (token !== antes) ultimo = "";
+	$("entrada").hidden = true;
+	$("painel").hidden = false;
+	conexao?.abort();
+	garantirEscuta();
+	atualizar();
+}
+window.addEventListener("hashchange", entrar);
+setInterval(() => { if (token && !document.hidden) atualizar(); }, 2000);
+entrar();
+</script>
+</body>
+</html>

@@ -4,22 +4,25 @@
  *   npm start                        usa o último modo
  *   npm start -- --modo ajudante     só trabalha quando alguém pede
  *   npm start -- --modo autonomo     vida própria quando não há pedidos
+ *   npm start -- --sem-ia            só as frases que o código entende; não gasta nada
  */
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { CerebroClaude, lerConfigIA } from "@golem/cerebro";
 import { CorpoMcpFabric, Ponte } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import type { Dono } from "./fila.ts";
 import { Gerente } from "./gerente.ts";
 import type { Modo } from "./ordens.ts";
+import { abrirPorta } from "./porta.ts";
 
 const RAIZ = join(import.meta.dirname, "../../..");
-const { values } = parseArgs({ options: { modo: { type: "string" }, config: { type: "string", default: join(RAIZ, "data", "golem.json") } } });
+const { values } = parseArgs({ options: { modo: { type: "string" }, config: { type: "string", default: join(RAIZ, "data", "golem.json") }, "sem-ia": { type: "boolean", default: false } } });
 
-interface Config { ponte: string; golem: string; donos: Dono[]; jogo?: string }
+interface Config { ponte: string; golem: string; donos: Dono[]; jogo?: string; guard?: boolean; ia?: unknown }
 
 function falhar(motivo: string): never {
 	console.error(motivo);
@@ -35,14 +38,31 @@ if (config.donos.some((d) => !d.nome || !/^[0-9a-f-]{36}$/i.test(d.uuid))) falha
 const ponte = await Ponte.daConfiguracao(resolve(RAIZ, config.ponte));
 await ponte.conferir(config.golem);
 const corpo = new CorpoMcpFabric(ponte);
+if (config.guard !== true) {
+	// Sem o golem-guard no servidor, ninguém confere quem mandou um `/golem`: ele poderia ser imitado.
+	const ouvir = corpo.ouvir.bind(corpo);
+	corpo.ouvir = async () => (await ouvir()).filter((f) => f.uuid === undefined);
+}
 const jogo = await Jogo.doJar(resolve(RAIZ, config.jogo ?? "run/servidor/versions/26.4.1/server-26.4.1.jar"));
-const memoria = new Memoria(join(RAIZ, "data", "mundos", `${await corpo.mundo()}.db`));
+const arquivoDaMemoria = join(RAIZ, "data", "mundos", `${await corpo.mundo()}.db`);
+const memoria = new Memoria(arquivoDaMemoria);
+await memoria.copiar(arquivoDaMemoria).catch((e) => console.error(`Não consegui fazer a cópia de segurança da memória: ${(e as Error).message}`));
+const registrar = (t: string) => console.log(`${new Date().toLocaleTimeString("pt-BR")}  ${t}`);
+const ia = lerConfigIA(config.ia);
+// Só com "ia" no arquivo: uma chave esquecida no ambiente não pode começar a gastar sozinha.
+const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
 const gerente = new Gerente({
-	corpo, memoria, jogo, donos: config.donos,
+	corpo, memoria, jogo, donos: config.donos, nome: config.golem, registrar,
 	...(values.modo ? { modo: values.modo as Modo } : {}),
-	registrar: (t) => console.log(`${new Date().toLocaleTimeString("pt-BR")}  ${t}`),
+	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(RAIZ, "data", "gasto.json"), registrar }) } : {}),
 });
+const porta = await abrirPorta(gerente, { arquivo: join(RAIZ, "data", "porta.json") });
 process.once("SIGINT", () => gerente.encerrar());
-console.log(`${config.golem} no modo ${gerente.modo}. Ctrl+C encerra; a fila e a memória ficam salvas.`);
-await gerente.rodar();
-memoria.fechar();
+console.log(`${config.golem} no modo ${gerente.modo}. Ctrl+C encerra; a fila e a memória ficam salvas.\nPara conversar sem abrir o jogo: npm run conversar`);
+console.log(comIA ? `IA ligada: até US$ ${ia.tetos.hora} por hora e US$ ${ia.tetos.dia} por dia.` : "IA desligada: ele entende só as frases mais comuns. Para ligar, veja docs/INSTALACAO.md.");
+try {
+	await gerente.rodar();
+} finally {
+	await porta.fechar();
+	memoria.fechar();
+}

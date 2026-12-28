@@ -28,8 +28,12 @@ abstract class ServerGamePacketListenerImplMixin {
 	}
 
 	private void golemGuard$intercept(String command, CallbackInfo ci) {
-		if (!GolemGuard.isGolem(player.getUUID())) return;
-		ci.cancel();
-		GolemGuard.handleCommand(player, command);
+		if (GolemGuard.isGolem(player.getUUID())) {
+			ci.cancel();
+			GolemGuard.handleCommand(player, command);
+		} else if (GolemGuard.isRequest(command)) {
+			ci.cancel();
+			GolemGuard.handleRequest(player, command);
+		}
 	}
 }

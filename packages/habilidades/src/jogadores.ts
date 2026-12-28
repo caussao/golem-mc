@@ -1,0 +1,251 @@
+import type { Entidade, Pilha, Pos } from "@golem/corpo";
+import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano } from "./contexto.ts";
+import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
+import { espacoNaJanela } from "./fabricar.ts";
+import { tenho } from "./inventario.ts";
+import { irPara } from "./mover.ts";
+
+export interface Jogador { nome: string; uuid: string }
+
+/** Só andando: perto de alguém ele não cava nem empilha blocos. */
+const SO_ANDAR = { cavar: false, empilhar: false } as const;
+/** Entre um `/tp` e outro. O servidor recusa pedidos a menos de 10 s do último que deu certo. */
+const ENTRE_TPS = 4_000;
+
+const acharJogador = async (ctx: Contexto, j: Jogador): Promise<Entidade | undefined> =>
+	(await ctx.corpo.entidades(64, ["player"])).find((p) => p.uuid.toLowerCase() === j.uuid.toLowerCase());
+
+/** Pede o `/tp` uma vez e diz se chegou. */
+async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {
+	await ctx.corpo.parar();
+	await ctx.corpo.fechar();
+	await ctx.corpo.falar(`/tp ${j.nome}`);
+	// Ao trocar de dimensão, o jogo fica alguns instantes sem mundo e a leitura falha.
+	const chegou = await esperarAte(ctx, 2_000, async () => ((await acharJogador(ctx, j).catch(() => undefined))?.distancia ?? Infinity) < 2.5);
+	// O `/tp` põe um dentro do outro, e o jogo empurraria os dois.
+	if (chegou) await darEspaco(ctx, j);
+	return chegou;
+}
+
+/** Sai de cima do jogador e fica a uns 3 blocos dele. */
+async function darEspaco(ctx: Contexto, j: Jogador): Promise<void> {
+	const { corpo } = ctx;
+	const alvo = await acharJogador(ctx, j);
+	if (!alvo || alvo.distancia >= 2) return;
+	const e = await corpo.estado();
+	const base = noPlano(e, alvo) < 0.2 ? Math.random() * Math.PI * 2 : Math.atan2(e.z - alvo.z, e.x - alvo.x);
+	for (const desvio of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, Math.PI]) {
+		const p = { x: alvo.x + Math.cos(base + desvio) * 3, y: e.y, z: alvo.z + Math.sin(base + desvio) * 3 };
+		if (!(await corpo.ir(p, { ...SO_ANDAR, alcance: 0.8, correr: false, segundos: 3 }))) continue;
+		await esperarAte(ctx, 2_500, async () => !(await corpo.navegacao()).ativa);
+		await corpo.parar();
+		return;
+	}
+}
+
+/** Anda até o jogador, corrigindo o rumo se ele se mexer. `false` se perdeu de vista ou não há caminho. */
+async function andarAte(ctx: Contexto, j: Jogador, alcance: number): Promise<boolean> {
+	const { corpo } = ctx;
+	let destino: Pos | undefined;
+	let menor = Infinity;
+	let avancou = Date.now();
+	try {
+		for (;;) {
+			const alvo = await acharJogador(ctx, j);
+			if (!alvo) return false;
+			if (alvo.distancia <= alcance) return true;
+			if (alvo.distancia < menor - 0.5) {
+				menor = alvo.distancia;
+				avancou = Date.now();
+			}
+			if (Date.now() - avancou > 4_000) return false;
+			if (!destino || distancia(destino, alvo) > 1.5 || !(await corpo.navegacao()).ativa) {
+				if (!(await corpo.ir(alvo, { ...SO_ANDAR, alcance: Math.max(1, alcance - 0.6), segundos: 30 }))) return false;
+				destino = alvo;
+			}
+			if (await ctx.respirar(150)) {
+				destino = undefined;
+				avancou = Date.now();
+			}
+		}
+	} finally {
+		await corpo.parar();
+	}
+}
+
+/** Vai até o jogador. Longe, fora de vista ou sem caminho, usa `/tp`. */
+export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3): Promise<void> {
+	// Quem pede para vir pode estar andando: a chegada vale com um passo de folga.
+	const perto = async () => ((await acharJogador(ctx, jogador))?.distancia ?? Infinity) <= alcance + 1;
+	for (let i = 0; i < 4; i++) {
+		if (await perto() || await andarAte(ctx, jogador, alcance)) return;
+		const pediu = Date.now();
+		if (await teleportar(ctx, jogador)) {
+			if (await perto()) return;
+			continue;
+		}
+		await esperarAte(ctx, ENTRE_TPS - (Date.now() - pediu), perto);
+	}
+	const alvo = await acharJogador(ctx, jogador);
+	if (!alvo) throw new Falha(`não encontrei ${jogador.nome}: pode ter saído do servidor`);
+	// Sem `/tp` neste servidor, resta abrir caminho.
+	await irPara(ctx, alvo, { alcance, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+	if (!(await perto())) throw new Falha(`não achei caminho até ${jogador.nome}`);
+}
+
+const resta = (p: Pilha) => (p.resistencia ? 1 - (p.desgaste ?? 0) / p.resistencia : 1);
+/** As pilhas do item, as menos gastas primeiro. Sem quantidade pedida, a quase quebrada fica se houver melhor. */
+export function paraEntregar(pilhas: readonly Pilha[], item: string, tudo: boolean): Pilha[] {
+	const minhas = pilhas.filter((p) => p.item === item).sort((a, b) => resta(b) - resta(a));
+	return tudo && minhas.some((p) => resta(p) >= 0.1) ? minhas.filter((p) => resta(p) >= 0.1) : minhas;
+}
+
+/** O próximo gesto para soltar exatamente `falta`: uma pilha inteira, um item só ou partir uma pilha ao meio. */
+export function proximoGesto(pilhas: readonly Pilha[], falta: number, temVaga: boolean): { gesto: "pilha" | "um" | "partir"; pilha: Pilha } | undefined {
+	const cabem = pilhas.filter((p) => p.quantidade <= falta);
+	// Ferramentas não empilham, e a ordem delas já é a de preferência.
+	const inteira = cabem.reduce<Pilha | undefined>((m, p) => (!m || p.quantidade > m.quantidade ? p : m), undefined);
+	if (inteira) return { gesto: "pilha", pilha: inteira };
+	const menor = pilhas.reduce<Pilha | undefined>((m, p) => (!m || p.quantidade < m.quantidade ? p : m), undefined);
+	if (!menor) return undefined;
+	return { gesto: temVaga && falta > 3 ? "partir" : "um", pilha: menor };
+}
+
+/**
+ * Joga a quantidade exata na direção do jogador e espera ele apanhar. Devolve quanto saiu, também se
+ * for interrompido no meio: quem chamou precisa saber, ou entregaria de novo o que já foi.
+ */
+async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean): Promise<number> {
+	const { corpo } = ctx;
+	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
+	const antes = await conta();
+	try {
+		for (let i = 0; i < 200; i++) {
+			const falta = quantidade - (antes - await conta());
+			if (falta <= 0) break;
+			const alvo = await acharJogador(ctx, jogador);
+			if (!alvo || alvo.distancia > 5) break;
+			await corpo.fechar();
+			await corpo.olhar({ x: alvo.x, y: alvo.y + 1.2, z: alvo.z });
+			// O servidor precisa receber para onde ele olha antes de o item sair.
+			if (i === 0) await ctx.respirar(200);
+			const pilhas = await corpo.inventario();
+			const vaga = Array.from({ length: 36 }, (_, s) => s).find((s) => !pilhas.some((p) => p.espaco === s));
+			const g = proximoGesto(paraEntregar(pilhas, item, tudo), falta, vaga !== undefined);
+			if (!g) break;
+			if (g.gesto === "partir") {
+				const nenhuma = { aberta: false, tipo: "", tamanho: 0 };
+				await corpo.clicar(espacoNaJanela(nenhuma, g.pilha.espaco), "pegar", 1);
+				await corpo.clicar(espacoNaJanela(nenhuma, vaga!), "pegar");
+			} else {
+				await corpo.largar(g.pilha.espaco, g.gesto === "um");
+			}
+			await ctx.respirar(60);
+		}
+		// Item recém-jogado só pode ser apanhado depois de 2 s, por qualquer um: até lá ele precisa estar longe.
+		await darEspaco(ctx, jogador);
+		await esperarAte(ctx, 4_000, async () => !(await corpo.entidades(8, ["item"])).some((x) => x.item?.id === item));
+	} catch (x) {
+		if (!(x instanceof Interrompida) || await conta() >= antes) throw x;
+	}
+	return antes - await conta();
+}
+
+/** Traz dos baús dele até `falta` unidades. Devolve quanto trouxe. */
+async function buscarNosBaus(ctx: Contexto, item: string, falta: number): Promise<number> {
+	const e = await ctx.corpo.estado();
+	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
+	const antes = await conta();
+	const baus = meusBaus(ctx, e.dimensao).filter((b) => (itensDoBau(b).get(item) ?? 0) > 0).sort((a, b) => distancia(a, e) - distancia(b, e));
+	for (const b of baus) {
+		const ainda = falta - (await conta() - antes);
+		if (ainda <= 0) break;
+		try {
+			await tirarDoBau(ctx, b, item, Math.min(ainda, itensDoBau(b).get(item)!));
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(x.message);
+		}
+	}
+	return await conta() - antes;
+}
+
+/**
+ * Leva o item até o jogador e joga a quantidade exata; sem quantidade, tudo o que tiver.
+ * O que falta na mochila vem dos baús dele. Devolve quanto entregou.
+ */
+export async function entregar(ctx: Contexto, jogador: Jogador, item: string, quantidade?: number): Promise<number> {
+	const tudo = quantidade === undefined;
+	let entregue = 0;
+	let tive = false;
+	for (let viagem = 0; viagem < 6; viagem++) {
+		try {
+			const falta = tudo ? Infinity : quantidade - entregue;
+			if (falta <= 0) break;
+			const comigo = async () => paraEntregar(await ctx.corpo.inventario(), item, tudo).reduce((s, p) => s + p.quantidade, 0);
+			const tinha = await comigo();
+			const trouxe = tinha < falta ? await buscarNosBaus(ctx, item, falta - tinha) : 0;
+			const n = Math.min(falta, await comigo());
+			if (n === 0 || (tudo && viagem > 0 && trouxe === 0)) break;
+			tive = true;
+			await chegarPerto(ctx, jogador, 3);
+			await darEspaco(ctx, jogador);
+			const foi = await jogar(ctx, jogador, item, n, tudo);
+			entregue += Math.max(0, foi);
+			ctx.registrar(`entreguei ${foi} de ${n} ${item} a ${jogador.nome}`);
+		} catch (x) {
+			// O que já saiu está entregue, mesmo que o resto não dê certo.
+			if (entregue === 0 || !(x instanceof Falha || x instanceof Interrompida)) throw x;
+			return entregue;
+		}
+	}
+	if (entregue === 0) throw new Falha(tive ? `${jogador.nome} não ficou perto de mim para receber` : `não tenho ${item} para entregar, nem comigo nem nos meus baús`);
+	return entregue;
+}
+
+/** Acompanha o jogador, a uns 3 blocos, até alguém mandar parar. */
+export async function seguir(ctx: Contexto, jogador: Jogador): Promise<void> {
+	const { corpo } = ctx;
+	let destino: Pos | undefined;
+	let ultimoTp = 0;
+	let sumiuEm: number | undefined;
+	let colado = 0;
+	/** Onde ele estava quando se mexeu pela última vez. */
+	let marco = { x: 0, y: 0, z: 0, quando: Date.now() };
+	try {
+		for (;;) {
+			const alvo = await acharJogador(ctx, jogador).catch(() => undefined);
+			const agora = Date.now();
+			if (alvo) sumiuEm = undefined;
+			else if (agora - (sumiuEm ??= agora) > 25_000) throw new Falha(`perdi ${jogador.nome} de vista e não consegui ir até lá: pode ter saído do servidor`);
+
+			if (alvo && alvo.distancia <= 3) {
+				if (destino) await corpo.parar();
+				destino = undefined;
+				marco = { ...alvo, quando: agora };
+				// Quem está passando por ele não precisa que ele saia da frente.
+				colado = alvo.distancia < 1.5 ? colado + 1 : 0;
+				if (colado >= 3) await darEspaco(ctx, jogador);
+				await ctx.respirar(200);
+				continue;
+			}
+			const e = await corpo.estado().catch(() => undefined);
+			// Parado de propósito não conta como empacado.
+			if (e && (distancia(e, marco) > 1 || (!destino && alvo && alvo.distancia <= 4))) marco = { x: e.x, y: e.y, z: e.z, quando: agora };
+			const empacado = agora - marco.quando > 4_000;
+			if ((!alvo || alvo.distancia > 32 || (empacado && alvo.distancia > 5)) && agora - ultimoTp > ENTRE_TPS) {
+				ultimoTp = agora;
+				destino = undefined;
+				await teleportar(ctx, jogador);
+				continue;
+			}
+			// Entre 3 e 4 blocos, só termina o trecho que já começou.
+			if (alvo && (alvo.distancia > 4 || destino) && (!destino || distancia(destino, alvo) > 1.5 || !(await corpo.navegacao()).ativa)) {
+				destino = await corpo.ir(alvo, { ...SO_ANDAR, alcance: 2.6, segundos: 30 }) ? alvo : undefined;
+			}
+			if (await ctx.respirar(destino ? 120 : 250)) destino = undefined;
+		}
+	} finally {
+		await corpo.parar().catch(() => undefined);
+	}
+}

@@ -3,6 +3,7 @@ import {
 	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
+import { metas, pesos } from "./revisor.ts";
 
 /** Uma vontade do Golem no modo autônomo. A maior nota vira a próxima ação, sem consultar IA. */
 export interface Necessidade {
@@ -18,6 +19,9 @@ const NIVEL = ["wooden", "stone", "copper", "iron", "diamond", "netherite"];
 /** O que carrega sempre; o resto vai para o baú quando o inventário enche. */
 const FICAR = new Map(Object.entries({ cobblestone: 64, dirt: 32, coal: 16, torch: 32, stick: 8, oak_log: 8 }));
 const ferramenta = (i: string) => /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bucket|crafting_table|furnace)$/.test(i) || /^cooked_|^bread$/.test(i);
+
+/** Só repõe quando cai um quarto; senão, cada tocha usada viraria uma viagem. */
+export const faltaParaMeta = (tem: number, quer: number) => tem < quer && (quer < 4 || tem < quer * 0.75);
 
 export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
 	const itens = await tenho(ctx);
@@ -79,9 +83,19 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const [bau] = meusBaus(ctx, e.dimensao).sort((a, b) => distancia(a, e) - distancia(b, e));
 	if (bau && espacos >= 26) {
 		const perto = noPlano(bau, e) < 200;
-		if (perto) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarNoBau(c, bau, FICAR, ferramenta) } });
+		const ficar = new Map(FICAR);
+		for (const [item, m] of Object.entries(metas(ctx.memoria))) ficar.set(item, Math.max(ficar.get(item) ?? 0, m.quantidade));
+		if (perto) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarNoBau(c, bau, ficar, ferramenta) } });
+	}
+	if (pedra) {
+		for (const [item, m] of Object.entries(metas(ctx.memoria))) {
+			if (m.de === "ia" && faltaParaMeta(n(item), m.quantidade)) lista.push({ nome: `meta: ${item}`, nota: 35, fazer: ter(item, m.quantidade) });
+		}
 	}
 	lista.push({ nome: "curiosidade", nota: 10, fazer: { acao: explorar } });
+	const fatores = pesos(ctx.memoria);
+	// Sobreviver não se negocia: a IA pode subir uma vontade urgente, não baixar.
+	for (const v of lista) v.nota *= Math.max(v.nota >= 70 ? 1 : 0.5, Math.min(1.5, fatores[v.nome] ?? 1));
 	return lista.sort((a, b) => b.nota - a.nota);
 }
 

@@ -9,13 +9,17 @@
 		"tipos": "tsc",
 		"test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
 		"start": "node apps/golem/src/main.ts",
+		"conversar": "node apps/golem/src/conversar.ts",
 		"servidor": "node ferramentas/servidor.ts",
 		"sonda": "node apps/golem/src/sonda.ts",
 		"painel": "powershell -NoProfile -ExecutionPolicy Bypass -STA -File ferramentas/painel.ps1",
 		"prova:fase0": "node ferramentas/prova-fase0.ts",
 		"prova:fase1": "node ferramentas/prova-fase1.ts",
+		"prova:habilidades": "node ferramentas/prova-habilidades.ts",
 		"prova:memoria": "node ferramentas/prova-memoria.ts",
-		"prova:situacoes": "node ferramentas/prova-situacoes.ts"
+		"prova:situacoes": "node ferramentas/prova-situacoes.ts",
+		"prova:ordens": "node ferramentas/prova-ordens.ts",
+		"prova:donos": "node ferramentas/prova-donos.ts"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.12",

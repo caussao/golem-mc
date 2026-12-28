@@ -76,12 +76,16 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 	throw new Falha(`não consegui abrir ${qual}`);
 }
 
-/** Leva embora a estação que ele mesmo pôs no caminho, para usar no próximo lugar. */
-async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
-	if (await quebrar(ctx, onde)) {
-		marcarMeu(ctx, onde, false);
-		await apanhar(ctx, item, 5);
-	}
+/** Leva embora o que ele mesmo pôs no caminho, como a bancada, para usar no próximo lugar. */
+export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
+	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
+	const antes = await conta();
+	if (!(await quebrar(ctx, onde))) return;
+	marcarMeu(ctx, onde, false);
+	const veio = async () => await conta() > antes;
+	// Quem mira o item ainda no ar vai para onde ele não está mais: espera cair e, se preciso, tenta de novo.
+	for (let i = 0; i < 3 && !(await esperarAte(ctx, 700, veio)); i++) await apanhar(ctx, item, 7);
+	if (!(await veio())) ctx.registrar(`deixei ${item} para trás em ${texto(onde)}`);
 }
 
 /** Onde cada espaço do inventário aparece na janela aberta. */

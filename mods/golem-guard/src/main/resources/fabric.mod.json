@@ -3,7 +3,7 @@
 	"id": "golem-guard",
 	"version": "${version}",
 	"name": "Golem Guard",
-	"description": "Limita os comandos do Golem no servidor: só /kill nele mesmo e /tp até jogadores.",
+	"description": "Limita os comandos do Golem no servidor: só /kill nele mesmo e /tp até jogadores. Entrega a ele os pedidos dos donos, por /golem.",
 	"contact": {
 		"sources": "https://github.com/caussao/golem-mc"
 	},

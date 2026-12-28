@@ -8,7 +8,7 @@ import { Fila } from "../src/fila.ts";
 
 const ana = { nome: "Ana", uuid: "a" };
 const beto = { nome: "Beto", uuid: "b" };
-const pedido = { tipo: "fazer", item: "torch", quantidade: 4 } as const;
+const pedido = { tipo: "obter", modo: "fazer", item: "torch", quantidade: 4, entregar: false } as const;
 
 test("a fila guarda autor e ordem, e sobrevive a um reinício", () => {
 	const pasta = mkdtempSync(join(tmpdir(), "golem-"));
@@ -37,5 +37,13 @@ test("cada dono cancela só o que pediu; o principal cancela qualquer um pelo n�
 	assert.equal(f.cancelar(beto, ana, a.id).length, 0);
 	assert.deepEqual(f.cancelar(ana, ana, b.id).map((t) => t.id), [b.id]);
 	assert.deepEqual(f.cancelar(ana, ana).map((t) => t.id), [a.id]);
+	m.fechar();
+});
+
+test("a fila gravada pela fase 1 continua valendo", () => {
+	const m = new Memoria(":memory:");
+	m.guardar("fila", { itens: [{ id: 7, autor: ana, texto: "pega 4 torch", pedido: { tipo: "fazer", item: "torch", quantidade: 4 }, criado: 1, meta: 9, falhas: 0 }], proximo: 8 });
+	const [t] = new Fila(m).itens;
+	assert.deepEqual(t, { id: 7, autor: ana, texto: "pega 4 torch", tarefa: pedido, via: "chat", criado: 1, meta: 9, falhas: 0 });
 	m.fechar();
 });

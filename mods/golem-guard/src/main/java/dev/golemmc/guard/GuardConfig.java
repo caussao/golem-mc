@@ -12,13 +12,17 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** Conteúdo de {@code config/golem-guard.json}. */
-public record GuardConfig(Set<UUID> golems, long killCooldownSeconds, long tpCooldownSeconds) {
+public record GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownSeconds, long tpCooldownSeconds) {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final long DEFAULT_KILL = 30;
 	private static final long DEFAULT_TP = 10;
 
 	public GuardConfig {
 		golems = Set.copyOf(golems);
+		owners = Set.copyOf(owners);
+		if (owners.stream().anyMatch(golems::contains)) {
+			throw new IllegalArgumentException("o mesmo UUID está em \"golems\" e em \"owners\"");
+		}
 		if (killCooldownSeconds < 0 || tpCooldownSeconds < 0) {
 			throw new IllegalArgumentException("os intervalos não podem ser negativos");
 		}
@@ -26,6 +30,8 @@ public record GuardConfig(Set<UUID> golems, long killCooldownSeconds, long tpCoo
 
 	private static final class Raw {
 		List<String> golems = List.of();
+		/** Quem pode usar {@code /golem}. */
+		List<String> owners = List.of();
 		long killCooldownSeconds = DEFAULT_KILL;
 		long tpCooldownSeconds = DEFAULT_TP;
 	}
@@ -42,11 +48,15 @@ public record GuardConfig(Set<UUID> golems, long killCooldownSeconds, long tpCoo
 		try {
 			Raw raw = GSON.fromJson(Files.readString(file), Raw.class);
 			if (raw == null || raw.golems == null) throw new IllegalArgumentException("falta a lista \"golems\"");
-			Set<UUID> ids = raw.golems.stream().map(GuardConfig::uuid).collect(Collectors.toSet());
-			return new GuardConfig(ids, raw.killCooldownSeconds, raw.tpCooldownSeconds);
+			if (raw.owners == null) throw new IllegalArgumentException("\"owners\" precisa ser uma lista; use [] se não houver donos");
+			return new GuardConfig(uuids(raw.golems), uuids(raw.owners), raw.killCooldownSeconds, raw.tpCooldownSeconds);
 		} catch (JsonParseException | IllegalArgumentException e) {
 			throw new IllegalStateException("[golem-guard] configuração inválida em " + file + ": " + e.getMessage(), e);
 		}
+	}
+
+	private static Set<UUID> uuids(List<String> texts) {
+		return texts.stream().map(GuardConfig::uuid).collect(Collectors.toSet());
 	}
 
 	private static UUID uuid(String text) {

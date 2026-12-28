@@ -1,0 +1,84 @@
+/** Formatos que a IA é obrigada a seguir. Cada nome aqui é um campo de `contrato.ts`. */
+
+type Esquema = { [campo: string]: unknown };
+
+const texto = (description: string): Esquema => ({ type: "string", description });
+const inteiro = (description: string): Esquema => ({ type: "integer", description });
+const lista = (items: Esquema, description: string): Esquema => ({ type: "array", items, description });
+const objeto = (properties: Record<string, Esquema>, opcionais: readonly string[] = []): Esquema => ({
+	type: "object", properties, required: Object.keys(properties).filter((p) => !opcionais.includes(p)), additionalProperties: false,
+});
+const caso = (tipo: string, campos: Record<string, Esquema> = {}, opcionais: readonly string[] = []): Esquema => objeto({ tipo: { type: "string", const: tipo }, ...campos }, opcionais);
+
+/** O que ele pode caçar. Gente, aldeões, golens e bichos de estimação ficam de fora de propósito. */
+const BICHOS = [
+	"chicken", "cow", "mooshroom", "pig", "sheep", "rabbit", "goat", "cod", "salmon", "tropical_fish", "pufferfish", "squid", "glow_squid",
+	"zombie", "husk", "drowned", "zombie_villager", "skeleton", "stray", "bogged", "wither_skeleton", "creeper", "spider", "cave_spider",
+	"enderman", "endermite", "silverfish", "slime", "magma_cube", "witch", "phantom", "blaze", "ghast", "breeze",
+	"piglin", "piglin_brute", "zombified_piglin", "hoglin", "zoglin", "guardian", "elder_guardian", "shulker",
+	"pillager", "vindicator", "evoker", "vex", "ravager",
+];
+
+const item = texto("Nome do item no jogo, em inglês, como iron_ingot");
+const entregar = caso("entregar", { item, quantidade: inteiro("Sem quantidade, entrega tudo o que tiver") }, ["quantidade"]);
+/** `propria`: tarefa que ele mesmo inventou, sem ninguém para receber. */
+const tarefa = (propria: boolean): Esquema => ({
+	anyOf: [
+		caso("obter", {
+			modo: { type: "string", enum: ["ter", "fazer"], description: "ter: garante o total. fazer: consegue essa quantidade a mais" },
+			item, quantidade: inteiro("1 ou mais"),
+			...(propria ? {} : { entregar: { type: "boolean", description: "true se quem pediu quer receber" } }),
+		}),
+		...(propria ? [] : [entregar]),
+		caso("ir", { lugar: texto("Nome dado por um dono, ou o tipo em inglês: village, iron_ore, base") }),
+		caso("cacar", { bicho: { type: "string", enum: BICHOS }, quantidade: inteiro("1 ou mais") }),
+		caso("explorar", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês") }, ["procurar"]),
+		caso("guardar"),
+		caso("dormir"),
+	],
+});
+
+const ordens = lista({
+	anyOf: [
+		...["para", "continua", "vem", "segue", "status", "fila"].map((t) => caso(t)),
+		caso("cancela", { id: inteiro("Número do pedido na fila. Sem número, cancela todos os de quem falou") }, ["id"]),
+		caso("modo", { modo: { type: "string", enum: ["autonomo", "ajudante"] } }),
+		caso("trabalho", { tarefa: tarefa(false) }),
+		caso("manter", { item, quantidade: inteiro("0 desfaz a meta") }),
+		caso("onde", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês, ou o nome dado por um dono") }),
+		caso("marcar", { nome: texto("Nome do lugar, como o dono disse") }),
+		caso("esquecer", { nome: texto("Nome do lugar, como o dono disse") }),
+		caso("preferir", { texto: texto("A preferência, em uma frase curta") }),
+		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
+	],
+}, "Na sequência em que devem valer");
+
+export const ESQUEMA_TRIAGEM = objeto({ complexa: { type: "boolean", description: "true se a frase precisa de um modelo mais capaz; então ordens fica vazia" }, ordens });
+export const ESQUEMA_ORDENS = objeto({ ordens });
+export const ESQUEMA_AJUSTES = objeto({
+	pesos: lista(objeto({ necessidade: texto("Um dos nomes recebidos"), fator: { type: "number", description: "De 0.5 a 1.5" } }), "Vazia se nada muda"),
+	metas: lista(objeto({ item, quantidade: inteiro("De 0 a 256. 0 desfaz a meta") }), "Vazia se nada muda"),
+	projeto: objeto({ nome: texto("Curto, em português"), tarefas: lista(tarefa(true), "De 1 a 5, em ordem") }),
+	motivo: texto("Uma frase curta em português"),
+}, ["projeto"]);
+
+/** Confere a resposta contra o esquema. Entende só o que os esquemas acima usam. */
+export function segue(e: Esquema, v: unknown): boolean {
+	if (Array.isArray(e.anyOf)) return e.anyOf.some((x) => segue(x as Esquema, v));
+	if ("const" in e && v !== e.const) return false;
+	if (Array.isArray(e.enum) && !e.enum.includes(v)) return false;
+	switch (e.type) {
+		case "string": return typeof v === "string";
+		case "boolean": return typeof v === "boolean";
+		case "integer": return Number.isSafeInteger(v);
+		case "number": return Number.isFinite(v);
+		case "array": return Array.isArray(v) && v.every((x) => segue(e.items as Esquema, x));
+		case "object": {
+			if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+			const campos = e.properties as Record<string, Esquema>;
+			return (e.required as string[]).every((c) => Object.hasOwn(v, c))
+				&& Object.entries(v).every(([c, x]) => Object.hasOwn(campos, c) && segue(campos[c]!, x));
+		}
+		default: return false;
+	}
+}

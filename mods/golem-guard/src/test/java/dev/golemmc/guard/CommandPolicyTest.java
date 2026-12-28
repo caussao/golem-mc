@@ -53,7 +53,8 @@ class CommandPolicyTest {
 			"execute as Ana run kill", "execute at Ana run tp @s ~ ~ ~", "execute run kill", "return run kill",
 			"function x:y", "schedule function x:y 1t", "gamemode creative", "give @s diamond", "op Golem",
 			"damage Ana 1000", "summon tnt", "setblock 0 0 0 stone", "effect give @s speed", "spreadplayers 0 0 1 5 false @s",
-			"ride @s mount Ana", "gamerule keep_inventory false", "say oi", "msg Ana oi", "help", "killall", "tpa Ana"})
+			"ride @s mount Ana", "gamerule keep_inventory false", "say oi", "msg Ana oi", "help", "killall", "tpa Ana",
+			"golem vem", "golem @Golem vem", "golem"})
 	void negaTodoOResto(String command) {
 		assertInstanceOf(CommandPolicy.Deny.class, decide(command));
 	}
