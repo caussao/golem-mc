@@ -1,0 +1,101 @@
+/** O que liga a IA ao resto do programa. Quem está fora deste pacote só conhece estes tipos. */
+
+export type Modo = "autonomo" | "ajudante";
+
+/** Trabalho que entra na fila. O código descobre como fazer; aqui só está o resultado pedido. */
+export type Tarefa =
+	/** `ter`: garante o total. `fazer`: consegue essa quantidade a mais. `entregar`: leva a quem pediu. */
+	| { tipo: "obter"; modo: "ter" | "fazer"; item: string; quantidade: number; entregar: boolean }
+	/** Leva a quem pediu o que já está com ele ou nos baús dele. Sem quantidade, tudo o que tiver. */
+	| { tipo: "entregar"; item: string; quantidade?: number }
+	/** Lugar pelo nome dado por um dono ("mina velha") ou pelo que é (`village`, `iron_ore`, `base`). */
+	| { tipo: "ir"; lugar: string }
+	| { tipo: "cacar"; bicho: string; quantidade: number }
+	/** Anda por terreno novo. Com `procurar`, para quando achar. */
+	| { tipo: "explorar"; procurar?: string }
+	| { tipo: "guardar" }
+	| { tipo: "dormir" };
+
+/** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
+export type Ordem =
+	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem" } | { tipo: "segue" } | { tipo: "status" } | { tipo: "fila" }
+	| { tipo: "cancela"; id?: number }
+	| { tipo: "modo"; modo: Modo }
+	| { tipo: "trabalho"; tarefa: Tarefa }
+	/** Meta permanente de estoque. Quantidade 0 desfaz. */
+	| { tipo: "manter"; item: string; quantidade: number }
+	| { tipo: "onde"; procurar: string }
+	| { tipo: "marcar"; nome: string }
+	| { tipo: "esquecer"; nome: string }
+	| { tipo: "preferir"; texto: string }
+	/** Conversa, resposta a pergunta ou aviso de que ainda não sabe fazer aquilo. */
+	| { tipo: "responder"; texto: string };
+
+/** O que a IA fica sabendo ao ler uma frase. Curto de propósito: o mapa inteiro nunca vai. */
+export interface Situacao {
+	modo: Modo;
+	atividade: string;
+	vida: number;
+	fome: number;
+	dimensao: string;
+	posicao: { x: number; y: number; z: number };
+	inventario: Readonly<Record<string, number>>;
+	fila: readonly { id: number; autor: string; texto: string }[];
+	/** Lugares com nome e o que ele conhece por perto, um por linha. */
+	lugares: readonly string[];
+	preferencias: readonly string[];
+}
+
+export interface PedidoDeFala { de: string; frase: string; situacao: Situacao }
+
+export interface PedidoDeRevisao {
+	motivo: "periodica" | "morte" | "falhou" | "terminou";
+	situacao: Situacao;
+	/** Nome e nota das vontades de agora, da maior para a menor. */
+	necessidades: readonly { nome: string; nota: number }[];
+	metas: Readonly<Record<string, number>>;
+	/** Últimos acontecimentos do diário, do mais antigo ao mais novo. */
+	recentes: readonly string[];
+	licoes: readonly string[];
+}
+
+/** O que a revisão pode mudar. O código confere tudo antes de aplicar. */
+export interface Ajustes {
+	/** Multiplica a nota de uma vontade, de 0,5 a 1,5. Só vale até a próxima revisão. */
+	pesos: { necessidade: string; fator: number }[];
+	/** Metas de estoque dele. Quantidade 0 desfaz. Não mexe nas que um dono pediu. */
+	metas: { item: string; quantidade: number }[];
+	/** Projeto próprio, só no modo autônomo: tarefas em ordem. */
+	projeto?: { nome: string; tarefas: Tarefa[] };
+	motivo: string;
+}
+
+export type SemIAMotivo = "desligada" | "sem-acesso" | "teto" | "prazo" | "fora-do-ar" | "recusada" | "resposta-invalida";
+
+/** A IA não respondeu. Nunca é um erro grave: o código segue com o que já tinha. */
+export class SemIA extends Error {
+	readonly motivo: SemIAMotivo;
+	constructor(motivo: SemIAMotivo, detalhe = "") {
+		super(detalhe || motivo);
+		this.motivo = motivo;
+	}
+}
+
+/** Valores em dólares. */
+export interface Gasto {
+	hora: number;
+	dia: number;
+	vidaPropriaDia: number;
+	total: number;
+	chamadas: number;
+	tetos: Tetos;
+}
+export interface Tetos { hora: number; dia: number; vidaPropriaDia: number }
+
+export interface Cerebro {
+	/** Frase livre → ordens, na sequência em que devem valer. Rejeita com `SemIA`. */
+	entender(p: PedidoDeFala, sinal?: AbortSignal): Promise<Ordem[]>;
+	/** Revisão em segundo plano. Gasta do teto da vida própria. Rejeita com `SemIA`. */
+	rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes>;
+	gasto(): Gasto;
+}

@@ -163,8 +163,8 @@ export class CorpoMcpFabric implements Corpo {
 		await this.#c("inventory.swapSlots", { slotA: a, slotB: b });
 	}
 
-	async largar(espaco: number): Promise<void> {
-		await this.#c("inventory.dropSlot", { slot: espaco, wholeStack: true });
+	async largar(espaco: number, um = false): Promise<void> {
+		await this.#c("inventory.dropSlot", { slot: espaco, wholeStack: !um });
 	}
 
 	async abrir(bloco: Pos): Promise<void> {

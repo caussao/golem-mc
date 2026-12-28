@@ -49,7 +49,13 @@ export interface Varredura {
 export interface Navegacao { ativa: boolean; estado: string; restante: number; distancia: number; movimento: string }
 export interface OpcoesIr { alcance?: number; cavar?: boolean; empilhar?: boolean; nadar?: boolean; correr?: boolean; segundos?: number }
 export interface Janela { aberta: boolean; tipo: string; tamanho: number; itens: { espaco: number; item: string; quantidade: number }[] }
-export interface Fala { de?: string; texto: string; sistema: boolean }
+export interface Fala {
+	de?: string;
+	/** Só quando o servidor conferiu quem falou, pelo `/golem`. */
+	uuid?: string;
+	texto: string;
+	sistema: boolean;
+}
 
 /**
  * Tudo o que o Golem consegue fazer no jogo. O resto do programa só conhece esta interface: é o que
@@ -79,7 +85,8 @@ export interface Corpo {
 
 	selecionar(espaco: number): Promise<void>;
 	trocar(a: number, b: number): Promise<void>;
-	largar(espaco: number): Promise<void>;
+	/** Joga no chão a pilha inteira ou, com `um`, só um item. */
+	largar(espaco: number, um?: boolean): Promise<void>;
 
 	abrir(bloco: Pos): Promise<void>;
 	janela(): Promise<Janela>;
