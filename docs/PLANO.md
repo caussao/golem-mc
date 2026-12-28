@@ -1,6 +1,6 @@
 # Golem: plano do projeto
 
-Versão 1, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
+Versão 2, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
 
 ## 1. O que é
 
@@ -67,8 +67,10 @@ O Baritone seria um bom apoio para navegação, mas a versão oficial mais nova 
  +---------------+----------------+     +-------------------+
                  |
      +-----------v-----------+     +-----------------------+
-     |       Executivo       |<--->|       Arquiteto       |
-     | decide o próximo passo|     | projeta casas e vilas |
+     | Planejador de tarefas |<~~~>| IA em segundo plano   |
+     | código: como obter,   |     | Estrategista: revisa  |
+     | quanto fazer, em que  |     | Arquiteto: projeta    |
+     | ordem                 |     | casas e vilas         |
      +-----------+-----------+     +-----------------------+
                  |
      +-----------v-----------+     +-----------------------+
@@ -87,11 +89,25 @@ O Baritone seria um bom apoio para navegação, mas a versão oficial mais nova 
 
 Princípios:
 
-1. **O modelo decide; o código executa.** Colocar 800 blocos não pode custar 800 chamadas ao modelo. Ele pede "construa o plano X" e a habilidade faz o resto.
-2. **Reflexos não esperam o modelo.** Um creeper chega antes da resposta de qualquer API.
-3. **Tudo pode ser pausado e retomado.** O estado de cada tarefa fica em disco. Se o programa cair, ele continua de onde parou.
-4. **Nada está pronto sem conferência.** Toda habilidade verifica o resultado no mundo antes de declarar sucesso.
-5. **O corpo é trocável.** O resto do sistema só conhece a interface `Corpo`. É isso que permite trocar o MCPFabric sem reescrever o projeto.
+1. **A IA pede resultados; o código descobre como.** Ela diz "1 picareta de pedra" ou "construa o projeto X". Inventário, receitas, coleta e ordem dos passos são problema do código.
+2. **O jogo nunca espera a IA.** Ela roda em segundo plano. Enquanto pensa, o Golem segue com a tarefa atual ou adianta algo útil, como juntar madeira.
+3. **O código decide a rotina.** Fugir, comer, dormir, repor estoque e trocar ferramenta não passam por modelo nenhum.
+4. **Resposta da IA é conferida antes de valer.** O mundo muda enquanto ela pensa. O código checa se o pedido ainda faz sentido e descarta o que ficou velho.
+5. **Tudo pode ser pausado e retomado.** O estado de cada tarefa fica em disco. Se o programa cair, ele continua de onde parou.
+6. **Nada está pronto sem conferência.** Toda habilidade verifica o resultado no mundo antes de declarar sucesso.
+7. **O corpo é trocável.** O resto do sistema só conhece a interface `Corpo`. É isso que permite trocar o MCPFabric sem reescrever o projeto.
+
+### Quem decide o quê
+
+| Decisão | Quem decide |
+|---|---|
+| Fugir, comer, lutar, destravar | Reflexos, em código |
+| O que fazer agora entre as necessidades | Gerente de objetivos, em código, por pontuação |
+| Como obter um item e quantos fazer | Planejador de tarefas, em código |
+| Entender uma ordem em linguagem natural | IA |
+| Projetar casas e vilas | IA |
+| Rever prioridades e propor projetos | IA, em segundo plano |
+| Falha que o código não conseguiu contornar | IA |
 
 ### Tecnologias
 
@@ -110,7 +126,8 @@ apps/golem        programa principal
 apps/painel       painel web
 packages/corpo    interface Corpo e adaptador do MCPFabric
 packages/habilidades
-packages/cerebro  executivo, arquiteto, interlocutor, vida própria
+packages/planejador  receitas, coleta, quantidades, ordem (só código)
+packages/cerebro  estrategista, arquiteto, interlocutor, vida própria
 packages/construcao  projeto, validação, materiais, obra
 packages/memoria
 mods/golem-guard  permissões no servidor
@@ -124,12 +141,25 @@ docs/
 | Papel | Modelo | Preço por 1M de tokens (entrada / saída) | Quando roda |
 |---|---|---|---|
 | Arquiteto | Claude Fable 5.2 | US$ 8 / US$ 40 | Projetar construção ou vila; replanejar algo que falhou muito |
-| Executivo | Claude Opus 5.6 | US$ 4 / US$ 20 | Escolher o próximo passo, lidar com imprevistos |
-| Triagem | Claude Haiku 5.5 | US$ 0,10 / US$ 0,50 | Classificar mensagens, resumir registros |
+| Estrategista | Claude Opus 5.6 | US$ 4 / US$ 20 | Rever prioridades, transformar ordens complexas em objetivos, resolver imprevistos |
+| Triagem | Claude Haiku 5.5 | US$ 0,10 / US$ 0,50 | Entender ordens simples, classificar mensagens, resumir registros |
 
 Preços de tabela da API, consultados em referência de 10/12/2026.
 
-**Ordem de grandeza do custo do executivo:** com 40 mil tokens de contexto em cache, 2 mil novos e 800 de saída, cada decisão sai por cerca de US$ 0,03. Uma decisão a cada 30 segundos dá uns US$ 4 por hora, ou perto de US$ 100 por dia se ele nunca parar. É uma estimativa a confirmar com medição na fase 2.
+### Quando a IA é chamada
+
+- Chegou uma ordem que os comandos imediatos não resolvem.
+- Um objetivo grande terminou, ou falhou depois de o código tentar as alternativas dele.
+- Aconteceu algo importante: morte, base danificada, descoberta rara, jogador novo por perto.
+- Revisão periódica a cada 10 minutos de jogo ativo, metade de um dia do Minecraft. O intervalo é configurável.
+
+Na revisão, ela recebe um resumo curto (estado, estoque, objetivos, falhas recentes) e pode reordenar a fila, mudar metas de estoque, cancelar algo ou propor um projeto. Se nada precisa mudar, responde isso e pronto.
+
+**Para ela não pensar demais:** esforço baixo em ordens e revisões, alto só para projetar; resposta curta e em formato fixo; contexto enxuto; prazo máximo por chamada. Se o prazo passar, o código continua com o plano que já tinha. Ordens simples vão para o modelo mais rápido.
+
+**Ordem de grandeza do custo do Estrategista:** com 10 mil tokens de contexto sem cache e 800 de saída, cada chamada sai por cerca de US$ 0,06. Seis revisões e umas 10 outras chamadas por hora dão perto de US$ 0,90 por hora, ou US$ 22 por dia se ele nunca parar. Projetos do Arquiteto são à parte. É uma estimativa a confirmar com medição na fase 2.
+
+**Modelo local:** fica como opção futura, para jogar sem internet ou entender ordens curtas. Só entra se for melhor que o Haiku 5.5 em teste no próprio PC, com o jogo aberto.
 
 Por isso o programa tem, desde a fase 2: teto de gasto por hora e por dia, teto separado e menor para a vida própria, e pausa segura quando o teto chega. O modelo de cada papel é configurável.
 
@@ -141,6 +171,30 @@ Interface única: perceber, mover, minerar, colocar, usar, inventário, baú, at
 - mirar **sempre** a instância `golem` pelo nome. O padrão do MCPFabric é o jogo aberto mais recente, que pode ser o seu;
 - rodar com `enableWorldWrite`, `enableUiControl` e `enableDevTools` desligados. `enableCommands` fica ligado, pois é o que permite enviar `/kill` e `/tp` pelo chat;
 - **não** instalar o MCPFabric no servidor. Lá ele oferece ferramentas de administrador, como criar blocos e dar itens.
+
+### Planejador de tarefas
+É código puro e resolve pedidos como "tenha 1 picareta de pedra":
+
+1. **Já tem?** Olha o inventário e depois os baús conhecidos. Se tiver uma em bom estado, termina aqui.
+2. **O que falta?** Abre a receita e as receitas dos ingredientes, até chegar ao que se coleta no mundo.
+3. **De onde vem?** Compara as fontes possíveis: baú, fabricar, fundir, minerar. Escolhe a mais barata em tempo e risco.
+4. **Quantos fazer?** Aplica a política de estoque.
+5. **Em que ordem?** Junta etapas iguais e viagens próximas, e garante ferramenta e bancada antes de precisar delas.
+6. **Executa e confere.** Se algo mudar no caminho, recalcula na hora.
+
+O pedido tem três formas:
+
+| Pedido | Significado |
+|---|---|
+| `ter 1 picareta de pedra` | Garante que exista uma; não faz outra se já houver |
+| `fazer 3 picaretas de pedra` | Fabrica três novas |
+| `manter 2 picaretas de pedra` | Meta permanente: repõe sozinho quando faltar |
+
+**Política de estoque.** Saber quantas *podem* ser feitas não significa fazer todas. O código calcula o máximo possível, mas fabrica só o pedido mais a reserva, e não gasta material separado para uma obra ou abaixo do mínimo guardado.
+
+Exemplo: pediram 1 picareta de pedra, e ele tem 10 pedregulhos, 4 gravetos e uma bancada perto. Cada picareta usa 3 pedregulhos e 2 gravetos, então dá para fazer 2. Com reserva de 1, ele faz as duas e fica com 4 pedregulhos. Sem reserva, faz só uma. Nenhuma chamada à IA nos dois casos.
+
+As receitas vêm dos dados do próprio jogo, não de uma lista escrita à mão.
 
 ### Habilidades
 Cada uma tem precondições, execução retomável, verificação e motivo de falha legível pelo modelo.
@@ -170,7 +224,7 @@ Obras acima de 64 blocos em qualquer lado são divididas em partes.
 **Vila** é um projeto de projetos: plano diretor com ruas, lotes, praça, plantações, iluminação, defesa e um estilo comum. Cada lote é uma obra independente, então você pode mudar o plano no meio.
 
 ### Vida própria
-Funciona por necessidades com peso: segurança, comida, ferramentas, estoque, moradia, conforto, curiosidade. A mais urgente gera um objetivo. Com o básico resolvido, ele propõe projetos próprios.
+Funciona por necessidades com peso: segurança, comida, ferramentas, estoque, moradia, conforto, curiosidade. O código pontua cada uma e a mais urgente vira objetivo, sem consultar a IA. Nas revisões periódicas, a IA ajusta os pesos e as metas de estoque e propõe projetos novos, para a rotina não ficar repetitiva.
 
 | Pode sozinho | Precisa perguntar |
 |---|---|
@@ -210,15 +264,17 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 
 ### Fase 1: corpo confiável
 - Interface `Corpo`, reflexos e habilidades de sobreviver, obter, produzir e guardar.
+- Planejador de tarefas com receitas do jogo e política de estoque.
+- Gerente de objetivos com as necessidades básicas.
 - Detector de "estou preso" com saídas em ordem: recalcular, cavar, pilar, `/kill`.
 
-**Prova:** do zero a ferramentas de ferro e abrigo, sem nenhum modelo de IA, em 8 de 10 mundos diferentes.
+**Prova:** do zero a ferramentas de ferro e abrigo, sem nenhum modelo de IA, em 8 de 10 mundos diferentes. O planejador calcula o caminho até uma picareta de ferro em menos de 50 ms, medido no PC de desenvolvimento.
 
 ### Fase 2: obedecer
-- Interlocutor, gerente de objetivos, executivo, memória, tetos de gasto.
+- Interlocutor, Estrategista em segundo plano, revisões periódicas, memória, tetos de gasto.
 - Painel mínimo: estado, fila, gasto e PARAR.
 
-**Prova:** 20 ordens variadas pelo chat com pelo menos 17 concluídas; `para` age em até 1 segundo; o programa é encerrado no meio de uma tarefa e a retoma.
+**Prova:** 20 ordens variadas pelo chat com pelo menos 17 concluídas; `para` age em até 1 segundo; o programa é encerrado no meio de uma tarefa e a retoma. Com a API desligada por 10 minutos, ele continua trabalhando.
 
 ### Fase 3: construir
 - Todo o fluxo de construção, de casas pequenas a grandes.
@@ -231,7 +287,7 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 **Prova:** uma fazenda se mantém por 10 dias do jogo e sobra comida.
 
 ### Fase 5: vida própria
-- Necessidades, projetos próprios, diário, regras do que exige permissão.
+- Todas as necessidades, projetos propostos pela IA, diário, regras do que exige permissão.
 
 **Prova:** 8 horas sozinho, sem ficar preso por mais de 5 minutos, sem tocar em área protegida e dentro do teto de gasto.
 
@@ -274,7 +330,9 @@ A troca é gradual, uma função por vez, atrás da interface `Corpo`. Correçõ
 | MCPFabric é um projeto pequeno e pode parar | Interface `Corpo`; a licença MIT permite manter uma cópia |
 | Navegação falha em terreno difícil | Detector de travamento na fase 1; mod próprio se persistir |
 | Construções corretas, mas feias | Revisão por imagem, biblioteca de estilos e suas avaliações |
-| Custo foge do controle | Tetos desde a fase 2, cache e habilidades em código |
+| Custo foge do controle | Tetos desde a fase 2, contexto enxuto e rotina em código |
+| IA lenta ou fora do ar | Roda em segundo plano, com prazo; o código segue com o último plano |
+| Código só resolve o que foi previsto | A falha vai para a IA com o motivo; casos repetidos viram código novo |
 | Vida própria irrita outros jogadores | Áreas protegidas e tabela de permissões |
 
 ## 11. O que cortar primeiro
@@ -284,11 +342,11 @@ Do mais fácil de perder ao mais caro:
 1. Vários Golems e voz.
 2. Arquiteto no Fable 5.2: usar Opus 5.6 também para projetar.
 3. Vida própria contínua: ligar só em horários definidos ou reduzir o teto.
-4. Executivo no Opus 5.6: testar Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
+4. Estrategista no Opus 5.6: aumentar o intervalo das revisões ou testar o Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
 5. Painel completo: ficar com chat e a tela mínima da fase 2.
 6. Vila: ficar com casas e plantações.
 
-**Não cortar:** `golem-guard`, reflexos, botão de parar, tetos de gasto e verificação de resultado.
+**Não cortar:** `golem-guard`, reflexos, planejador de tarefas, botão de parar, tetos de gasto e verificação de resultado.
 
 ## 12. O que depende de você
 
