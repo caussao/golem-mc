@@ -1,6 +1,6 @@
 # Golem: plano do projeto
 
-Versão 2, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
+Versão 3, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
 
 ## 1. O que é
 
@@ -138,11 +138,13 @@ docs/
 
 ## 5. Modelos
 
-| Papel | Modelo | Preço por 1M de tokens (entrada / saída) | Quando roda |
-|---|---|---|---|
-| Arquiteto | Claude Fable 5.2 | US$ 8 / US$ 40 | Projetar construção ou vila; replanejar algo que falhou muito |
-| Estrategista | Claude Opus 5.6 | US$ 4 / US$ 20 | Rever prioridades, transformar ordens complexas em objetivos, resolver imprevistos |
-| Triagem | Claude Haiku 5.5 | US$ 0,10 / US$ 0,50 | Entender ordens simples, classificar mensagens, resumir registros |
+| Papel | Modelo | Esforço | Preço por 1M de tokens (entrada / saída) | Quando roda |
+|---|---|---|---|---|
+| Arquiteto | Claude Opus 5.6 | `xhigh` | US$ 4 / US$ 20 | Projetar construção ou vila; replanejar algo que falhou muito |
+| Estrategista | Claude Opus 5.6 | `low`; `medium` em imprevistos | US$ 4 / US$ 20 | Rever prioridades, transformar ordens complexas em objetivos, resolver imprevistos |
+| Triagem | Claude Haiku 5.5 | `low` | US$ 0,10 / US$ 0,50 | Entender ordens simples, classificar mensagens, resumir registros |
+
+O Arquiteto e o Estrategista usam o mesmo modelo; o que muda é quanto ele pensa. O Arquiteto pode demorar porque trabalha em segundo plano. Na fase 3, os mesmos projetos serão feitos em `high` e `xhigh`: se `xhigh` não der casas melhores, fica o mais barato.
 
 Preços de tabela da API, consultados em referência de 10/12/2026.
 
@@ -177,7 +179,7 @@ Interface única: perceber, mover, minerar, colocar, usar, inventário, baú, at
 
 1. **Já tem?** Olha o inventário e depois os baús conhecidos. Se tiver uma em bom estado, termina aqui.
 2. **O que falta?** Abre a receita e as receitas dos ingredientes, até chegar ao que se coleta no mundo.
-3. **De onde vem?** Compara as fontes possíveis: baú, fabricar, fundir, minerar. Escolhe a mais barata em tempo e risco.
+3. **De onde vem?** Consulta a memória e compara as fontes: baú, fabricar, fundir, negociar, minerar, caçar. Escolhe a mais barata em tempo e risco. Sem fonte conhecida, explora onde é mais provável achar.
 4. **Quantos fazer?** Aplica a política de estoque.
 5. **Em que ordem?** Junta etapas iguais e viagens próximas, e garante ferramenta e bancada antes de precisar delas.
 6. **Executa e confere.** Se algo mudar no caminho, recalcula na hora.
@@ -233,7 +235,45 @@ Funciona por necessidades com peso: segurança, comida, ferramentas, estoque, mo
 | Usar os próprios baús | Mexer em baú, animal ou construção de outra pessoa |
 
 ### Memória
-Lugares, baús e conteúdo, construções, áreas de cada jogador, recursos vistos, preferências suas ("gosta de abeto"), lições de falhas e um diário curto. Cada fato guarda quando foi visto, porque o mundo muda.
+A memória é um mapa do mundo que o código preenche sozinho enquanto o Golem anda, sem gastar IA. Ela responde a perguntas como "onde tem ferro?", "qual a vila mais perto?" e "em que baú está o carvão?".
+
+#### O que ele lembra
+
+| Categoria | Exemplos | O que guarda além do lugar |
+|---|---|---|
+| Recursos | Veios de minério, florestas, areia, argila, água, lava | Quantidade vista, ferramenta necessária, se já esgotou |
+| Biomas | Planície, deserto, taiga, cavernas | Área conhecida, o que costuma ter ali |
+| Vilas e estruturas | Vilas, templos, portais, fortalezas, masmorras | O que já foi explorado e saqueado |
+| Construções | Casas, pontes, fazendas, minas, a base | Dono, projeto usado, estado, reparos pendentes |
+| Baús e máquinas | Baús, fornalhas, bancadas, camas | Conteúdo na última visita, dono |
+| Mobs | Rebanhos, geradores de monstros, locais perigosos | Tipo, quantidade, horário |
+| Aldeões | Profissão, trocas oferecidas | Preço e estoque vistos |
+| Plantações | Trigo, cenoura, cana | Fase de crescimento, próxima colheita |
+| Caminhos | Rotas boas, pontes, túneis, trechos ruins | Tempo gasto, onde ele já ficou preso |
+| Jogadores | Áreas, permissões, preferências ("gosta de abeto") | Quem disse e quando |
+| Acontecimentos | Mortes, ataques, falhas, obras concluídas | Causa e lição aprendida |
+
+#### Como cada lembrança funciona
+
+Todo registro tem dimensão, posição ou área, quando foi visto pela primeira e pela última vez, **origem** e **confiança**.
+
+- **Origem:** visto por ele, visto por raio-X, contado por alguém ou deduzido. O que veio do raio-X fica marcado, para o modo justo poder ignorar.
+- **A confiança cai com o tempo, conforme o tipo.** Bioma não muda. Um veio de ferro vale até alguém minerar. Conteúdo de baú compartilhado envelhece em horas. Um monstro solto, em minutos.
+- **Voltar ao lugar corrige.** Se ele chega e o ferro sumiu, marca como esgotado e o planejador escolhe a próxima fonte na hora.
+- **Agrupa em vez de listar.** Guarda "floresta de carvalho, cerca de 200 troncos", não 200 registros. Pedra comum só aparece no resumo da região.
+
+#### Como é usada
+
+- **Pelo planejador:** a busca pesa distância, quantidade, perigo e confiança. "Ferro a 40 blocos, visto há 10 minutos" ganha de "ferro a 30 blocos, visto há 5 dias perto de um gerador de monstros".
+- **Quando não sabe onde tem:** usa o que conhece do jogo, como altura e bioma típicos do recurso, e explora primeiro as regiões ainda não vistas com maior chance.
+- **Pela IA:** ela recebe só um resumo do que importa para a tarefa e pode consultar o resto. O mapa inteiro nunca vai para o contexto.
+- **Por você:** `golem, onde tem uma vila?`, `golem, lembra daqui como mina velha`, `golem, esquece esse lugar`. No painel, tudo aparece em um mapa com filtros por categoria.
+
+#### Como é guardada
+
+- Banco SQLite próprio, com índice por posição, separado por mundo e por dimensão. Cópia de segurança automática.
+- O MCPFabric tem uma memória simples, compartilhada entre bots do mesmo mundo. A nossa é a oficial, para não depender dele se trocarmos de mod.
+- Lições de falha viram regra só depois de se repetirem. Um azar isolado não deve mudar o comportamento.
 
 ### Conversa e controle
 - **Chat do jogo:** `golem, faz uma casa aqui`. "Aqui" significa onde você está.
@@ -266,12 +306,16 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 - Interface `Corpo`, reflexos e habilidades de sobreviver, obter, produzir e guardar.
 - Planejador de tarefas com receitas do jogo e política de estoque.
 - Gerente de objetivos com as necessidades básicas.
+- Memória: recursos, biomas, baús, estruturas, mobs, perigos e caminhos, com confiança e correção ao revisitar.
 - Detector de "estou preso" com saídas em ordem: recalcular, cavar, pilar, `/kill`.
 
 **Prova:** do zero a ferramentas de ferro e abrigo, sem nenhum modelo de IA, em 8 de 10 mundos diferentes. O planejador calcula o caminho até uma picareta de ferro em menos de 50 ms, medido no PC de desenvolvimento.
 
+**Prova da memória:** depois de explorar e reiniciar o programa, ele volta a 9 de 10 lugares sorteados e acha o que lembrava. Se um baú for esvaziado ou um veio minerado por outra pessoa, ele percebe na visita, corrige e usa outra fonte sem ajuda. Buscas levam menos de 10 ms com 100 mil registros.
+
 ### Fase 2: obedecer
-- Interlocutor, Estrategista em segundo plano, revisões periódicas, memória, tetos de gasto.
+- Interlocutor, Estrategista em segundo plano, revisões periódicas, tetos de gasto.
+- Memória ligada à conversa: perguntar, ensinar e esquecer lugares; preferências e lições.
 - Painel mínimo: estado, fila, gasto e PARAR.
 
 **Prova:** 20 ordens variadas pelo chat com pelo menos 17 concluídas; `para` age em até 1 segundo; o programa é encerrado no meio de uma tarefa e a retoma. Com a API desligada por 10 minutos, ele continua trabalhando.
@@ -297,7 +341,7 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 **Prova:** uma vila com 6 construções, ruas, luz e plantação, com uma mudança de plano pedida no meio.
 
 ### Fase 7: modo justo e servidor do seu amigo
-- **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória. Uma chave alterna entre `total` e `justo`.
+- **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória, menos as lembranças marcadas como raio-X. Uma chave alterna entre `total` e `justo`.
 - **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, o Golem joga sem eles; ninguém deve dar OP a ele como atalho.
 - Combinar antes com o amigo se o raio-X é aceito.
 
@@ -333,6 +377,7 @@ A troca é gradual, uma função por vez, atrás da interface `Corpo`. Correçõ
 | Custo foge do controle | Tetos desde a fase 2, contexto enxuto e rotina em código |
 | IA lenta ou fora do ar | Roda em segundo plano, com prazo; o código segue com o último plano |
 | Código só resolve o que foi previsto | A falha vai para a IA com o motivo; casos repetidos viram código novo |
+| Memória desatualizada leva a viagens perdidas | Confiança por tipo, correção ao revisitar e segunda fonte pronta |
 | Vida própria irrita outros jogadores | Áreas protegidas e tabela de permissões |
 
 ## 11. O que cortar primeiro
@@ -340,19 +385,18 @@ A troca é gradual, uma função por vez, atrás da interface `Corpo`. Correçõ
 Do mais fácil de perder ao mais caro:
 
 1. Vários Golems e voz.
-2. Arquiteto no Fable 5.2: usar Opus 5.6 também para projetar.
+2. Esforço do Arquiteto: baixar de `xhigh` para `high` ou `medium`.
 3. Vida própria contínua: ligar só em horários definidos ou reduzir o teto.
 4. Estrategista no Opus 5.6: aumentar o intervalo das revisões ou testar o Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
 5. Painel completo: ficar com chat e a tela mínima da fase 2.
 6. Vila: ficar com casas e plantações.
 
-**Não cortar:** `golem-guard`, reflexos, planejador de tarefas, botão de parar, tetos de gasto e verificação de resultado.
+**Não cortar:** `golem-guard`, reflexos, planejador de tarefas, memória, botão de parar, tetos de gasto e verificação de resultado.
 
 ## 12. O que depende de você
 
 - **Conta para o Golem.** Ele entra ao mesmo tempo que você, então precisa de uma conta própria do Minecraft em servidores que exigem autenticação.
 - **Acesso à API da Claude**, a partir da fase 2.
-- **Login no GitHub**, para publicar este repositório.
 - **Conversa com seu amigo**, antes da fase 7, sobre o mod e o raio-X.
 
 ## Fontes
