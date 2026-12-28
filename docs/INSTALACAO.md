@@ -55,7 +55,7 @@ Não dê OP ao Golem: ele não precisa. Se ganhar por engano, o `golem-guard` ig
 
 ## 3. O jogo do Golem
 
-Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e dois mods: [Fabric API](https://modrinth.com/mod/fabric-api) e [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
+Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e três mods: [Fabric API](https://modrinth.com/mod/fabric-api), [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0 e o `golem-cliente`, que o `./gradlew build` deixa em `mods/cliente-dev/build/libs`. Sem o `golem-cliente`, o jogo do Golem puxa o mouse do computador toda vez que ele abre um baú. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
 
 ```json
 {
@@ -134,6 +134,6 @@ Os itens são chamados pelo nome do jogo, em inglês. Enquanto a fornalha trabal
 | `npm run prova:fase0` | Prova completa sem contas: um servidor descartável e dois clientes de desenvolvimento. Abre duas janelas do jogo |
 | `npm run prova:fase1` | Do zero ao ferro e à base em 10 mundos, 5 por vez. Pede uns 25 GB de memória livre; use `-- --sementes 1,2` para menos |
 | `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
-| `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, cura, fornalha, dois donos, baú, ferramenta certa e prisão. Use `-- --so cama,fome` para rodar só alguns casos |
+| `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, cura, fornalha, dois donos, baú, ferramenta certa, veio inteiro e prisão. Use `-- --so cama,fome` para rodar só alguns casos |
 
 Abra no máximo 5 jogos ao mesmo tempo, somando todas as provas: acima disso o computador engasga e o resultado não vale. O diário de cada mundo fica em `run/teste/diarios`.

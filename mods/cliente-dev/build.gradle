@@ -1,8 +1,11 @@
-// Clientes de desenvolvimento para a prova no jogo. Não gera nenhum mod.
+// O mod golem-cliente, para o jogo do Golem, e os clientes de desenvolvimento das provas, que já o usam.
 // Usam contas de teste sem login, então só entram no servidor de testes local (online-mode=false).
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
+
+version = '0.1.0'
+base.archivesName = 'golem-cliente'
 
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -18,6 +21,8 @@ loom {
 		clientes.each { nome, dados ->
 			create("cliente${nome}") {
 				client()
+				// A janela abre sem tirar o foco do que a pessoa está fazendo.
+				environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
 				runDir "../../run/teste/${nome.toLowerCase()}"
 				vmArg '-Xmx2G'
 				programArgs '--username', dados[0], '--width', '640', '--height', '360',
@@ -25,4 +30,13 @@ loom {
 			}
 		}
 	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.encoding = 'UTF-8'
+	it.options.release = 25
+}
+
+jar {
+	from(rootProject.file('../LICENSE'))
 }

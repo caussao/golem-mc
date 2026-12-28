@@ -84,10 +84,14 @@ for (let i = 0; i < sementes.length; i += VAGAS) {
 		const pontes = await Promise.all(lote.map((_, k) => prepararCliente(join(TESTE, `mundo${k + 1}`), 25620 + k + 1, 8)));
 		console.log(`mundos ${lote.join(", ")} prontos; abrindo os clientes`);
 		clientes = abrirClientes(lote.map((_, k) => `Mundo${k + 1}`));
+		// Cinco jogos carregando juntos ocupam o processador inteiro e podem derrubar a conexão: joga só depois.
+		const entradas = pontes.map((p) => esperarNoMundo(p, "Golem", clientes));
+		await Promise.allSettled(entradas);
+		await esperar(10_000);
 		resultados.push(...await Promise.all(lote.map(async (semente, k) => {
 			try {
+				await entradas[k];
 				await esperarNoMundo(pontes[k]!, "Golem", clientes);
-				await esperar(3_000);
 				return await jogar(k + 1, semente, jogo, new CorpoMcpFabric(pontes[k]!));
 			} catch (e) {
 				console.log(`semente ${semente}: ${(e as Error).message}`);

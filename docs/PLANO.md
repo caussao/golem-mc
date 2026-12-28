@@ -1,6 +1,6 @@
 # Golem: plano do projeto
 
-Versão 4, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
+Versão 5, 28/12/2026. Este plano descreve a versão completa, sem limitar por recursos. A seção 11 mostra o que cortar primeiro, se for preciso.
 
 ## 1. O que é
 
@@ -341,6 +341,7 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 - Detector de "estou preso" com saídas em ordem: recalcular, cavar, pilar, `/kill`.
 - Tempo morto aproveitado: a fornalha trabalha enquanto ele faz outra coisa, e um lembrete o traz de volta.
 - Economia: ferramenta só no bloco que precisa dela; carne assada em vez de crua; cama para passar a noite e marcar onde renasce.
+- Veio de minério começado vai até o último bloco, mesmo com o pedido já atendido (até 64 a mais).
 
 **Prova:** do zero a ferramentas de ferro e abrigo, sem nenhum modelo de IA, em 8 de 10 mundos diferentes. O planejador calcula o caminho até uma picareta de ferro em menos de 50 ms, medido no PC de desenvolvimento.
 
@@ -350,6 +351,7 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 - Chamado por `@golem` e por `/golem`, lista de donos e fila compartilhada.
 - Interlocutor, Estrategista em segundo plano, revisões periódicas, tetos de gasto.
 - Memória ligada à conversa: perguntar, ensinar e esquecer lugares; preferências e lições.
+- Conversa pelo terminal, sem abrir o jogo: pedir, perguntar, ver a fila e parar. Usa a mesma fila e as mesmas regras do chat, e só funciona no computador onde o Golem roda.
 - Painel mínimo: estado, fila, gasto e PARAR.
 
 **Prova:** 20 ordens variadas pelo chat com pelo menos 17 concluídas; `para` age em até 1 segundo; o programa é encerrado no meio de uma tarefa e a retoma. Com a API desligada por 10 minutos, ele continua trabalhando.
@@ -371,10 +373,15 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 
 **Prova:** 8 horas sozinho, sem ficar preso por mais de 5 minutos, sem tocar em área protegida e dentro do teto de gasto.
 
-### Fase 6: vila
+### Fase 6: vila e equipe
 - Plano diretor, obras em sequência, estilo comum, aldeões.
+- Orquestrador: você fala com ele pelo terminal ou pelo chat, e ele divide o trabalho entre vários Golems no mesmo mundo. O planejamento é da IA; a divisão e a entrega das tarefas são código.
+- Cada Golem reserva a obra, o veio ou o baú em que vai mexer, para dois não disputarem o mesmo bloco. Se um cair ou travar, a tarefa volta para a fila e outro assume.
+- Memória do mundo e estoque compartilhados; inventário, vida e reflexos de cada um.
 
-**Prova:** uma vila com 6 construções, ruas, luz e plantação, com uma mudança de plano pedida no meio.
+**Prova:** uma vila com 6 construções, ruas, luz e plantação, pedida pelo terminal, com uma mudança de plano no meio.
+
+**Prova da equipe:** três Golems fazem a mesma vila em até metade do tempo de um só, sem bloco disputado; um deles é desligado no meio e a obra termina.
 
 ### Fase 7: modo justo e servidor do seu amigo
 - **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória, menos as lembranças marcadas como raio-X. Uma chave alterna entre `total` e `justo`.
@@ -385,7 +392,6 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 
 ### Fase 8: acabamento
 - Voz, instalação guiada, documentação, demonstração em vídeo, primeira versão pública.
-- Opcional: vários Golems com papéis diferentes na mesma vila.
 
 **Prova:** alguém de fora instala e recebe a primeira casa sem ajuda.
 
@@ -420,18 +426,19 @@ A troca é gradual, uma função por vez, atrás da interface `Corpo`. Correçõ
 
 Do mais fácil de perder ao mais caro:
 
-1. Vários Golems e voz.
+1. Voz.
 2. Esforço do Arquiteto: baixar de `xhigh` para `high` ou `medium`.
 3. Vida própria contínua: usar o modo ajudante, ou reduzir o teto.
 4. Estrategista no Opus 5.6: aumentar o intervalo das revisões ou testar o Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
 5. Painel completo: ficar com chat e a tela mínima da fase 2.
-6. Vila: ficar com casas e plantações.
+6. Equipe: um Golem sozinho faz a vila, mais devagar.
+7. Vila: ficar com casas e plantações.
 
 **Não cortar:** `golem-guard`, reflexos, planejador de tarefas, memória, botão de parar, tetos de gasto e verificação de resultado.
 
 ## 12. O que depende de você
 
-- **Conta para o Golem.** Ele entra ao mesmo tempo que você, então precisa de uma conta própria do Minecraft em servidores que exigem autenticação.
+- **Conta para o Golem.** Ele entra ao mesmo tempo que você, então precisa de uma conta própria do Minecraft em servidores que exigem autenticação. Na equipe da fase 6, é uma conta para cada Golem, e cada um abre um jogo no computador.
 - **Acesso à API da Claude**, a partir da fase 2.
 - **Conversa com seu amigo**, antes da fase 7, sobre o mod e o raio-X.
 

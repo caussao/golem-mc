@@ -266,6 +266,21 @@ try {
 			const picareta = (await corpo.inventario()).find((p) => p.item === "stone_pickaxe");
 			conferir("cava terra sem gastar a picareta", terminou && picareta?.desgaste === 0, `desgaste ${picareta?.desgaste}`);
 		},
+		veio: async () => {
+			await comecar("stone_pickaxe 1");
+			const o = pes(await corpo.estado());
+			// Cinco grudados, um deles só pela quina, e um sozinho mais longe, que não é do veio.
+			const grudados = [[4, 0, 0], [5, 0, 0], [6, 0, 0], [6, 1, 0], [7, 2, 1]] as const;
+			console_(`fill ${o.x - 10} ${o.y} ${o.z - 10} ${o.x + 10} ${o.y + 6} ${o.z + 10} minecraft:air`,
+				...grudados.map(([x, y, z]) => `setblock ${o.x + x} ${o.y + y} ${o.z + z} minecraft:iron_ore`), `setblock ${o.x - 8} ${o.y} ${o.z} minecraft:iron_ore`);
+			await esperar(800);
+			dizer("Ana", "pega 2 raw_iron");
+			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const pegou = (await tenho(gerente.ctx)).get("raw_iron") ?? 0;
+			const ficou = (await corpo.blocos(grudados.map(([x, y, z]) => mais(o, x, y, z)))).filter((b) => b.id === "iron_ore").length;
+			const caidos = (await corpo.entidades(20, ["item"])).filter((i) => i.item?.id === "raw_iron");
+			conferir("pede 2 ferros e leva o veio inteiro, sem ir atrás de outro", terminou && pegou === 5, `${pegou} de 5; ${ficou} na parede; caídos: ${caidos.map((c) => `${(c.x - o.x).toFixed(1)},${(c.y - o.y).toFixed(1)},${(c.z - o.z).toFixed(1)}`).join(" ") || "nenhum"}`);
+		},
 		prisao: async () => {
 			await comecar();
 			const o = pes(await corpo.estado());
@@ -276,7 +291,11 @@ try {
 			conferir("preso em rocha indestrutível, usa /kill só no fim", saiu && morreu() === 1 && novos().includes("/kill"), `mortes ${morreu()}`);
 		},
 	};
-	for (const [nome, fazer] of Object.entries(situacoes)) if (!values.so || values.so.split(",").includes(nome)) await fazer();
+	// Repetir um nome em --so repete o caso: serve para achar falhas que só aparecem às vezes.
+	for (const nome of values.so?.split(",") ?? Object.keys(situacoes)) {
+		if (!situacoes[nome]) throw new Error(`situação desconhecida: ${nome}`);
+		await situacoes[nome]();
+	}
 
 	gerente.encerrar();
 	await rodando;

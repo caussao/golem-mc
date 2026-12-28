@@ -51,18 +51,57 @@ export async function apanhar(ctx: Contexto, item: string | undefined, raio = 7)
 /** Perto disto há uma casa ou base: não se arranca madeira nem pedra dali. */
 const sinalDeCasa = (id: string, recipiente: boolean) => recipiente || id.endsWith("_bed") || id === "crafting_table" || id === "bell";
 
-/** Consegue `quantidade` a mais do item minerando os blocos indicados. */
+/** Os 26 blocos em volta, com as diagonais: é assim que um veio se espalha. */
+export const emVolta = (p: Pos): Pos[] => [-1, 0, 1].flatMap((x) => [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((z) => mais(p, x, y, z))))
+	.filter((v) => chave(v) !== chave(p));
+
+/** Teto do que se pega além do pedido: há veios raros com milhares de blocos. */
+const MAXIMO_ALEM = 64;
+
+/** Anota todos os blocos ligados a `inicio`, antes de mexer: o navegador pode cavar um deles e partir o veio em dois. */
+export async function conhecerVeio(ctx: Pick<Contexto, "corpo">, inicio: Pos, blocos: readonly string[], veio: Map<string, Pos>): Promise<void> {
+	const vistos = new Set([chave(inicio)]);
+	veio.set(chave(inicio), inicio);
+	for (let borda: Pos[] = [inicio]; borda.length > 0 && veio.size < MAXIMO_ALEM * 2; ) {
+		const novos = new Map(borda.flatMap(emVolta).map((v) => [chave(v), v]));
+		for (const c of vistos) novos.delete(c);
+		for (const c of novos.keys()) vistos.add(c);
+		// Em partes: a ponte recusa listas muito grandes.
+		const lista = [...novos.values()];
+		borda = [];
+		for (let i = 0; i < lista.length; i += 200) {
+			for (const b of await ctx.corpo.blocos(lista.slice(i, i + 200))) if (blocos.includes(b.id)) borda.push(b);
+		}
+		for (const b of borda) veio.set(chave(b), b);
+	}
+}
+
+/** O minério mais perto entre os que sobraram do veio e que a ferramenta atual consegue aproveitar. */
+async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readonly string[]): Promise<Bloco | undefined> {
+	if (veio.size === 0) return undefined;
+	const e = await ctx.corpo.estado();
+	const perto = [...veio.values()].sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 64);
+	return (await ctx.corpo.blocos(perto, true)).find((b) => blocos.includes(b.id) && b.soltaItem !== false && distancia(b, e) < 16);
+}
+
+/** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
+	const veio = new Map<string, Pos>();
+	const conhecidos = new Set<string>();
 	let falhas = 0;
+	let alem = 0;
 	for (;;) {
 		await arrumarBarra(ctx);
 		const itens = await tenho(ctx);
 		const falta = alvoTotal - (itens.get(item) ?? 0);
-		if (falta <= 0) return;
+		const completo = falta <= 0;
 		await abrirEspaco(ctx);
-		const bloco = await escolherBloco(ctx, blocos, pular);
+		const bloco = !completo ? await escolherBloco(ctx, blocos, pular)
+			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;
+		// Um item que chega atrasado se passa pelo do bloco seguinte, e o último fica no chão.
+		if (completo && !bloco) return apanhar(ctx, item);
 		if (!bloco) {
 			if (await irAoLembrado(ctx, blocos, pular)) continue;
 			ctx.procura = { item, vezes: ctx.procura.item === item ? ctx.procura.vezes + 1 : 1 };
@@ -74,9 +113,15 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
 		}
+		if (bloco.id.endsWith("_ore") && !conhecidos.has(chave(bloco))) {
+			await conhecerVeio(ctx, bloco, blocos, veio);
+			for (const c of veio.keys()) conhecidos.add(c);
+		}
+		// Dando certo ou não, este já foi tentado.
+		veio.delete(chave(bloco));
 		const e = await ctx.corpo.estado();
 		if (distancia(olhos(e), centro(bloco)) > ALCANCE) {
-			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (faltam ${falta} ${item})`);
+			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? "resto do veio" : `faltam ${falta} ${item}`})`);
 			try {
 				await irPara(ctx, centro(bloco), { alcance: 2.6, prazo: 150 });
 			} catch (x) {
@@ -84,13 +129,14 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 				pular.add(chave(bloco));
 				evitarLugar(ctx, bloco.id, bloco);
 				ctx.registrar(x.message);
-				if (++falhas > 12) throw new Falha(`não consigo chegar em nenhum ${blocos.join("/")}`);
+				if (!completo && ++falhas > 12) throw new Falha(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
 		}
 		if (!(await seguroQuebrar(ctx, bloco)) || !(await quebrar(ctx, bloco))) {
+			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}`);
 			pular.add(chave(bloco));
-			if (++falhas > 12) throw new Falha(`não consigo quebrar ${blocos.join("/")}`);
+			if (!completo && ++falhas > 12) throw new Falha(`não consigo quebrar ${blocos.join("/")}`);
 			continue;
 		}
 		falhas = 0;
