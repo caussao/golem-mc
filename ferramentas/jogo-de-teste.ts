@@ -59,6 +59,11 @@ export function abrirClientes(nomes: readonly string[]): ChildProcess {
 	});
 }
 
+/** Diz ao painel de câmeras o que cada jogo está mostrando e onde está o diário. */
+export async function anotarVaga(vaga: number, titulo: string, diario: string): Promise<void> {
+	await writeFile(join(TESTE, "diarios", `vaga-${vaga}.json`), JSON.stringify({ titulo, diario }));
+}
+
 export function fechar(p: ChildProcess): void {
 	if (p.exitCode !== null || p.pid === undefined) return;
 	// Encerrar o gradlew cancela a tarefa, e o Gradle fecha o jogo que ele abriu.

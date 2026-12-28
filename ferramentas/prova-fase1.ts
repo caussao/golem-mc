@@ -18,7 +18,7 @@ import { tenho, tocaFechada } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { Gerente } from "../apps/golem/src/gerente.ts";
-import { abrirClientes, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE, uuidOffline } from "./jogo-de-teste.ts";
+import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { ligar, SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
@@ -35,6 +35,7 @@ interface Resultado { semente: string; passou: boolean; minutos: number; mortes:
 async function jogar(vaga: number, semente: string, jogo: Jogo, corpo: CorpoMcpFabric): Promise<Resultado> {
 	const inicio = Date.now();
 	const diario = createWriteStream(join(TESTE, "diarios", `semente-${semente}.log`));
+	await anotarVaga(vaga, `mundo ${semente}`, `semente-${semente}.log`);
 	const banco = join(TESTE, "diarios", `semente-${semente}.db`);
 	for (const fim of ["", "-wal", "-shm"]) await rm(banco + fim, { force: true });
 	const memoria = new Memoria(banco);

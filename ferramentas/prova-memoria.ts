@@ -21,7 +21,7 @@ import {
 import { type Lugar, Memoria } from "@golem/memoria";
 import { Jogo, Planejador } from "@golem/planejador";
 import { Gerente } from "../apps/golem/src/gerente.ts";
-import { abrirClientes, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
+import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
 import { ligar, SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: { sementes: { type: "string", default: "1,2,3" } } });
@@ -36,9 +36,10 @@ async function aindaLa(ctx: Contexto, l: Lugar): Promise<boolean> {
 	return lidos.some((b) => b.id === l.chave);
 }
 
-async function provar(semente: string, corpo: Corpo, jogo: Jogo, console_: (c: string) => void): Promise<string[]> {
+async function provar(vaga: number, semente: string, corpo: Corpo, jogo: Jogo, console_: (c: string) => void): Promise<string[]> {
 	const erros: string[] = [];
 	const diario = createWriteStream(join(TESTE, "diarios", `memoria-${semente}.log`));
+	await anotarVaga(vaga, `memória, mundo ${semente}`, `memoria-${semente}.log`);
 	const inicio = Date.now();
 	const registrar = (t: string) => void diario.write(`${((Date.now() - inicio) / 1000).toFixed(1).padStart(6)}  ${t}\n`);
 	const dizer = (t: string) => {
@@ -164,7 +165,7 @@ try {
 		try {
 			await esperarNoMundo(pontes[k]!, "Golem", clientes);
 			await esperar(3_000);
-			erros = await provar(s, new CorpoMcpFabric(pontes[k]!), jogo, (c) => meus[k]!.stdin!.write(`${c}\n`));
+			erros = await provar(k + VAGA, s, new CorpoMcpFabric(pontes[k]!), jogo, (c) => meus[k]!.stdin!.write(`${c}\n`));
 		} catch (e) {
 			erros = [(e as Error).message];
 		}

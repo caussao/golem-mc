@@ -17,6 +17,8 @@ export class Reflexos {
 	readonly #ignorar = new Map<string, number>();
 	#semComerAte = 0;
 	#semAbrigoAte = 0;
+	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
+	#limite = VIDA_CRITICA;
 
 	constructor(ctx: Contexto) {
 		this.#ctx = ctx;
@@ -26,13 +28,14 @@ export class Reflexos {
 		const { corpo } = this.#ctx;
 		const e = await corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri");
+		if (e.vida > VIDA_CRITICA) this.#limite = VIDA_CRITICA;
 		if (e.naAgua && e.ar < 120) return this.#subir();
 		const inimigos = await this.#inimigos(e);
 		const perto = inimigos.filter((x) => x.distancia <= 4.5);
 		if (perto.length > 0 || inimigos.some((x) => DE_LONGE.has(x.tipo) && x.distancia <= 9)) {
 			await corpo.parar();
 			await corpo.fechar();
-			if (e.vida <= VIDA_CRITICA) return this.#recuar(e, inimigos);
+			if (e.vida <= this.#limite) return this.#recuar(e, inimigos);
 			const creeper = perto.find((x) => x.tipo === "creeper");
 			if (creeper) return this.#afastar(e, [creeper]);
 			return this.#lutar();
@@ -74,7 +77,7 @@ export class Reflexos {
 				const e = await corpo.estado();
 				if (e.vida <= 0) throw new Morreu("morri lutando");
 				const inimigos = await this.#inimigos(e);
-				if (e.vida <= VIDA_CRITICA) {
+				if (e.vida <= this.#limite) {
 					await corpo.teclas({});
 					return inimigos.length > 0 ? this.#recuar(e, inimigos) : true;
 				}
@@ -112,7 +115,10 @@ export class Reflexos {
 		if (Date.now() > this.#semAbrigoAte) {
 			try {
 				await abrigar(this.#ctx);
-				await recuperar(this.#ctx);
+				if (!(await recuperar(this.#ctx))) {
+					this.#limite = this.#limite > 4 ? 4 : 0;
+					this.#ctx.registrar("sem comida para me curar: melhor enfrentar do que esperar");
+				}
 				return true;
 			} catch (x) {
 				if (!(x instanceof Falha)) throw x;
@@ -207,18 +213,23 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	throw new Falha("não consegui fechar o abrigo");
 }
 
-/** Dentro do abrigo: come e espera a vida voltar e os monstros irem embora. */
-export async function recuperar(ctx: Contexto, maximoMs = 120_000): Promise<void> {
-	for (const fim = Date.now() + maximoMs; Date.now() < fim; ) {
+/**
+ * Dentro do abrigo: come e espera a vida voltar e os monstros irem embora.
+ * Devolve `false` se não há como se curar, porque a vida só volta com a fome quase cheia.
+ */
+export async function recuperar(ctx: Contexto, maximoMs = 120_000): Promise<boolean> {
+	const inicio = Date.now();
+	while (Date.now() - inicio < maximoMs) {
 		const e = await ctx.corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri no abrigo");
-		if (!(await estaFechado(ctx))) return;
+		if (!(await estaFechado(ctx))) return true;
 		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - e.y) < 4);
-		if (e.vida >= e.vidaMaxima - 3 && !cercado) return;
+		if (e.vida >= e.vidaMaxima - 3 && !cercado) return true;
 		const semCura = e.fome < 18 && !(await comer(ctx));
-		if (semCura && !cercado) return;
+		if (semCura && (!cercado || Date.now() - inicio > 15_000)) return false;
 		await ctx.respirar(1000);
 	}
+	return true;
 }
 
 const DIA_MS = 20 * 60_000;

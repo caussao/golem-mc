@@ -11,6 +11,7 @@
 		"start": "node apps/golem/src/main.ts",
 		"servidor": "node ferramentas/servidor.ts",
 		"sonda": "node apps/golem/src/sonda.ts",
+		"painel": "powershell -NoProfile -ExecutionPolicy Bypass -STA -File ferramentas/painel.ps1",
 		"prova:fase0": "node ferramentas/prova-fase0.ts",
 		"prova:fase1": "node ferramentas/prova-fase1.ts",
 		"prova:memoria": "node ferramentas/prova-memoria.ts",

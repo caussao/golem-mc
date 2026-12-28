@@ -19,7 +19,7 @@ import { colocar, distancia, dormirNaCama, estaFechado, guardarNoBau, itensDoBau
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { Gerente } from "../apps/golem/src/gerente.ts";
-import { abrirClientes, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
+import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
 import { ligar, SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: { so: { type: "string" } } });
@@ -77,6 +77,7 @@ try {
 		await esperar(1_500);
 	};
 
+	await anotarVaga(VAGA, "situações", "situacoes.log");
 	const comecar = async (...itens: string[]) => {
 		dizer("Ana", "para");
 		dizer("Ana", "cancela");
@@ -145,6 +146,18 @@ try {
 			const fechou = await ate(20, () => estaFechado(gerente.ctx));
 			const curou = await ate(60, async () => (await corpo.estado()).vida >= 14);
 			conferir("com pouca vida, foge, se fecha e se recupera", fechou && curou && morreu() === 0, `fechou ${fechou ? "sim" : "não"}, ${await vida()}, mortes ${morreu()}`);
+		},
+		semcura: async () => {
+			// Ferido, sem comida e cercado: a vida não volta, então esperar no abrigo não adianta.
+			await comecar("cobblestone 32", "iron_sword 1");
+			await comFome();
+			console_("damage Golem 12");
+			await esperar(500);
+			console_("execute at Golem run summon minecraft:spider ~4 ~ ~", "execute at Golem run summon minecraft:skeleton ~-9 ~ ~");
+			await esperar(1_500);
+			dizer("Ana", "pega 6 dirt");
+			const terminou = await ate(120, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("ferido e sem comida, não fica escondido para sempre", terminou && morreu() <= 1, `${await vida()}, mortes ${morreu()}`);
 		},
 		fornalha: async () => {
 			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 6", "coal 1");
