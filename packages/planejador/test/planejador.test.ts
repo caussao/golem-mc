@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type Classe, Jogo, NIVEIS, type Passo, Planejador, type Receita, SemPlano, type Situacao } from "../src/index.ts";
+
+const tabuas = ["oak_planks", "birch_planks"];
+const mesa = (resultado: string, quantidade: number, linhas: string[], chave: Record<string, string[]>): Receita => {
+	const largura = Math.max(...linhas.map((l) => l.length));
+	return {
+		id: resultado, onde: "mesa", resultado, quantidade, largura,
+		grade: linhas.flatMap((l) => [...l.padEnd(largura)].map((c) => chave[c] ?? null)),
+		cabeNoInventario: largura <= 2 && linhas.length <= 2,
+	};
+};
+const fornalha = (resultado: string, de: string): Receita =>
+	({ id: resultado, onde: "fornalha", resultado, quantidade: 1, largura: 1, grade: [[de]], cabeNoInventario: false });
+const picareta = (material: string, itens: string[]) => mesa(`${material}_pickaxe`, 1, ["XXX", " / ", " / "], { X: itens, "/": ["stick"] });
+
+const mini = new Jogo([
+	mesa("oak_planks", 4, ["L"], { L: ["oak_log"] }),
+	mesa("birch_planks", 4, ["L"], { L: ["birch_log"] }),
+	mesa("stick", 4, ["P", "P"], { P: tabuas }),
+	mesa("crafting_table", 1, ["PP", "PP"], { P: tabuas }),
+	mesa("furnace", 1, ["CCC", "C C", "CCC"], { C: ["cobblestone"] }),
+	picareta("wooden", tabuas), picareta("stone", ["cobblestone"]), picareta("iron", ["iron_ingot"]),
+	fornalha("iron_ingot", "raw_iron"),
+	mesa("iron_block", 1, ["III", "III", "III"], { I: ["iron_ingot"] }),
+	mesa("iron_ingot", 9, ["B"], { B: ["iron_block"] }),
+], new Map<string, Classe>([["stone", "pickaxe"], ["cobblestone", "pickaxe"], ["iron_ore", "pickaxe"], ["deepslate_iron_ore", "pickaxe"]]),
+new Map(NIVEIS.map((n) => [n, new Set(n === "wooden" ? ["iron_ore", "deepslate_iron_ore"] : [])] as const)));
+
+const situacao = (inventario: Record<string, number>, resto: Partial<Situacao> = {}): Situacao =>
+	({ inventario: new Map(Object.entries(inventario)), ...resto });
+
+/** Executa o plano no papel. Falha se um passo usar algo que não existe naquele momento. */
+function simular(passos: Passo[], s: Situacao): Map<string, number> {
+	const inv = new Map(s.inventario);
+	const soma = (i: string, n: number) => {
+		const novo = (inv.get(i) ?? 0) + n;
+		assert.ok(novo >= 0, `faltou ${i}: ${novo}`);
+		inv.set(i, novo);
+	};
+	for (const p of passos) {
+		if (p.tipo === "fabricar") {
+			assert.ok(!p.mesa || s.estacoes?.mesa || inv.get("crafting_table"), `${p.receita.id} sem bancada`);
+			for (const i of p.escolha) if (i) soma(i, -p.vezes);
+			soma(p.receita.resultado, p.vezes * p.receita.quantidade);
+		} else if (p.tipo === "fundir") {
+			assert.ok(s.estacoes?.fornalha || inv.get("furnace"), "sem fornalha");
+			soma(p.entrada, -p.vezes);
+			soma(p.combustivel, -p.quantidadeCombustivel);
+			soma(p.receita.resultado, p.vezes);
+		} else {
+			if (p.tipo === "coletar" && p.ferramentas) assert.ok(p.ferramentas.some((f) => inv.get(f)), `${p.item} sem ferramenta`);
+			soma(p.item, p.quantidade);
+		}
+	}
+	return inv;
+}
+
+test("do zero até a picareta de ferro, com cada passo possível", () => {
+	const s = situacao({});
+	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "iron_pickaxe", quantidade: 1 }, s);
+	assert.equal(simular(passos, s).get("iron_pickaxe"), 1);
+	assert.equal(passos.filter((p) => p.tipo === "coletar" && p.item.endsWith("_log")).length, 1, "uma viagem só para madeira");
+});
+
+test("exemplo do plano: 10 pedregulhos e 4 gravetos", () => {
+	const s = situacao({ cobblestone: 10, stick: 4 }, { estacoes: { mesa: true } });
+	const planejador = new Planejador(mini);
+	const receita = mini.receitasDe("stone_pickaxe")[0]!;
+	assert.equal(planejador.maximoPossivel(receita, s.inventario), 2);
+
+	const comReserva = planejador.planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: 1 }, s, { reserva: new Map([["stone_pickaxe", 1]]) });
+	const depois = simular(comReserva, s);
+	assert.equal(depois.get("stone_pickaxe"), 2);
+	assert.equal(depois.get("cobblestone"), 4);
+
+	const semReserva = planejador.planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: 1 }, s);
+	assert.equal(simular(semReserva, s).get("stone_pickaxe"), 1);
+});
+
+test("`ter` não refaz o que já existe; `fazer` faz novos", () => {
+	const s = situacao({ stone_pickaxe: 1, cobblestone: 9, stick: 6 }, { estacoes: { mesa: true } });
+	const planejador = new Planejador(mini);
+	assert.deepEqual(planejador.planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: 1 }, s), []);
+	assert.equal(simular(planejador.planejar({ tipo: "fazer", item: "stone_pickaxe", quantidade: 3 }, s), s).get("stone_pickaxe"), 4);
+});
+
+test("pega do baú perto em vez de minerar, e ignora o baú longe demais", () => {
+	const bau = (custo: number) => situacao({}, { baus: [{ id: "b1", itens: new Map([["iron_pickaxe", 1]]), custo }] });
+	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "iron_pickaxe", quantidade: 1 }, bau(20));
+	assert.deepEqual(passos, [{ tipo: "bau", bau: "b1", item: "iron_pickaxe", quantidade: 1 }]);
+});
+
+test("não gasta o que está guardado", () => {
+	const s = situacao({ cobblestone: 5, stick: 2, wooden_pickaxe: 1 }, { estacoes: { mesa: true } });
+	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: 1 }, s, { guardar: new Map([["cobblestone", 5]]) });
+	assert.ok(simular(passos, s).get("cobblestone")! >= 5);
+	assert.ok(passos.some((p) => p.tipo === "coletar" && p.item === "cobblestone"));
+});
+
+test("usa a madeira que está mais perto", () => {
+	const s = situacao({}, { distancia: (f) => (f.item === "birch_log" ? 5 : 300) });
+	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "wooden_pickaxe", quantidade: 1 }, s);
+	assert.ok(passos.some((p) => p.tipo === "coletar" && p.item === "birch_log"));
+	assert.ok(!passos.some((p) => p.tipo === "coletar" && p.item === "oak_log"));
+});
+
+test("avisa quando não há como conseguir", () => {
+	assert.throws(() => new Planejador(mini).planejar({ tipo: "ter", item: "bedrock", quantidade: 1 }, situacao({})), SemPlano);
+});
+
+const JAR = join(import.meta.dirname, "../../../run/servidor/versions/26.4.1/server-26.4.1.jar");
+test("com os dados reais do jogo: todo plano é executável, e o da picareta de ferro sai em menos de 50 ms", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
+	const jogo = await Jogo.doJar(JAR);
+	const planejador = new Planejador(jogo);
+	const inicio = performance.now();
+	planejador.planejar({ tipo: "ter", item: "iron_pickaxe", quantidade: 1 }, situacao({}));
+	assert.ok(performance.now() - inicio < 50, `${performance.now() - inicio} ms`);
+
+	let possiveis = 0;
+	for (const item of new Set(jogo.receitas.map((r) => r.resultado))) {
+		for (const s of [situacao({}), situacao({ oak_log: 3, cobblestone: 7, raw_iron: 2, coal: 1, stick: 1 })]) {
+			let passos: Passo[];
+			try {
+				passos = planejador.planejar({ tipo: "ter", item, quantidade: 3 }, s);
+			} catch (e) {
+				if (e instanceof SemPlano) continue;
+				throw e;
+			}
+			possiveis++;
+			try {
+				assert.ok(simular(passos, s).get(item)! >= 3);
+			} catch (e) {
+				throw new Error(`plano inválido para ${item}: ${(e as Error).message}`);
+			}
+		}
+	}
+	assert.ok(possiveis > 700, `só ${possiveis} planos possíveis`);
+});

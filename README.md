@@ -4,10 +4,10 @@ Um jogador autônomo de Minecraft que constrói, planta e sobrevive a partir de 
 
 > "@golem faz uma casa de carvalho perto do rio"
 
-**Estado:** fase 0 (fundação). Ele entra no servidor, ouve o chat e anda até você, com os comandos limitados. Ainda não decide nada sozinho.
+**Estado:** fase 1 (corpo confiável). Do zero, ele faz ferramentas de ferro e uma base, se defende, lembra dos lugares e atende pedidos simples como `@golem pega 6 iron_ingot`, sem usar nenhum modelo de IA. A frase acima, em linguagem livre, chega na fase 2.
 
 - Joga em sobrevivência, com personagem próprio.
-- Vai obedecer a um ou mais donos, em dois modos: autônomo, com vida própria, ou ajudante, que só trabalha quando alguém pede.
+- Obedece a um ou mais donos, em dois modos: autônomo, com vida própria, ou ajudante, que só trabalha quando alguém pede.
 - Usa [MCPFabric](https://github.com/denfry/mcpfabric) como ponte com o jogo.
 
 - [Como rodar](docs/INSTALACAO.md)

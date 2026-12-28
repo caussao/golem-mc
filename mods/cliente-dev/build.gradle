@@ -12,13 +12,16 @@ dependencies {
 
 loom {
 	runs {
-		['Golem', 'Dono'].each { jogador ->
-			create("cliente${jogador}") {
+		// Prova da fase 0: dois jogadores no mesmo servidor. Fase 1: um Golem por mundo.
+		def clientes = [Golem: ['Golem', 25590], Dono: ['Dono', 25590]]
+		(1..9).each { clientes["Mundo${it}"] = ['Golem', 25600 + it] }
+		clientes.each { nome, dados ->
+			create("cliente${nome}") {
 				client()
-				runDir "../../run/teste/${jogador.toLowerCase()}"
+				runDir "../../run/teste/${nome.toLowerCase()}"
 				vmArg '-Xmx2G'
-				programArgs '--username', jogador, '--width', '640', '--height', '360',
-						'--quickPlayMultiplayer', '127.0.0.1:25590'
+				programArgs '--username', dados[0], '--width', '640', '--height', '360',
+						'--quickPlayMultiplayer', "127.0.0.1:${dados[1]}"
 			}
 		}
 	}

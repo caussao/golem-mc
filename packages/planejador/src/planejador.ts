@@ -1,0 +1,398 @@
+import type { Jogo, Receita } from "./dados.ts";
+import { FONTES, type Fonte } from "./fontes.ts";
+
+export type Pedido =
+	/** Garante que existam `quantidade`; não faz outro se já houver. */
+	| { tipo: "ter"; item: string; quantidade: number }
+	/** Fabrica ou coleta `quantidade` novos, além do que já existe. */
+	| { tipo: "fazer"; item: string; quantidade: number };
+
+export type Passo =
+	| { tipo: "bau"; bau: string; item: string; quantidade: number }
+	| { tipo: "coletar"; item: string; quantidade: number; blocos: readonly string[]; ferramentas?: string[] }
+	| { tipo: "cacar"; item: string; quantidade: number; mobs: readonly string[] }
+	| { tipo: "fabricar"; receita: Receita; vezes: number; escolha: (string | null)[]; mesa: boolean }
+	| { tipo: "fundir"; receita: Receita; vezes: number; entrada: string; combustivel: string; quantidadeCombustivel: number };
+
+export interface Situacao {
+	inventario: ReadonlyMap<string, number>;
+	/** Baús conhecidos e quanto custa, em segundos, ir até cada um. */
+	baus?: readonly { id: string; itens: ReadonlyMap<string, number>; custo: number }[];
+	/** Já há uma dessas estações por perto. */
+	estacoes?: { mesa?: boolean; fornalha?: boolean };
+	/** Segundos até a fonte conhecida mais próxima; `undefined` quando nenhuma é conhecida. */
+	distancia?: (fonte: Fonte) => number | undefined;
+}
+
+export interface Politica {
+	/** Unidades extras a fazer de cada item quando o material já está na mão. */
+	reserva?: ReadonlyMap<string, number>;
+	/** Quantidade que nunca é gasta como ingrediente: mínimo guardado ou separado para uma obra. */
+	guardar?: ReadonlyMap<string, number>;
+}
+
+export class SemPlano extends Error {
+	override name = "SemPlano";
+}
+
+/** Quanto custa procurar algo sem fonte conhecida, em segundos. */
+const CUSTO_DE_PROCURAR = 400;
+const CUSTO_MESA = 1.5;
+const CUSTO_FUNDIR = 11;
+/** Itens que cada unidade de combustível funde. Troncos ficam de fora: viram tábua antes. */
+const COMBUSTIVEIS: Readonly<Record<string, number>> = { coal: 8, charcoal: 8 };
+const FUNDE_POR_TABUA = 1.5;
+
+const ehTabua = (i: string) => i.endsWith("_planks");
+const ehFerramenta = (i: string) => /_(pickaxe|axe|shovel|hoe|sword)$/.test(i);
+
+/** Transforma "quero isso" na sequência de passos mais barata. Só código: não consulta nenhum modelo. */
+export class Planejador {
+	readonly #jogo: Jogo;
+	readonly #fontes = new Map<string, Fonte[]>();
+
+	constructor(jogo: Jogo, fontes: readonly Fonte[] = FONTES) {
+		this.#jogo = jogo;
+		for (const f of fontes) this.#fontes.set(f.item, [...(this.#fontes.get(f.item) ?? []), f]);
+	}
+
+	/** Lista vazia quer dizer que o pedido já está atendido. */
+	planejar(pedido: Pedido, situacao: Situacao, politica: Politica = {}): Passo[] {
+		return new Busca(this.#jogo, this.#fontes, situacao, politica).resolver(pedido);
+	}
+
+	/** Quantas vezes a receita pode ser feita só com o que está no inventário. */
+	maximoPossivel(receita: Receita, inventario: ReadonlyMap<string, number>, politica: Politica = {}): number {
+		let vezes = 0;
+		const livre = new Map(inventario);
+		for (const [i, n] of politica.guardar ?? []) livre.set(i, (livre.get(i) ?? 0) - n);
+		for (;;) {
+			for (const aceitos of receita.grade) {
+				if (!aceitos) continue;
+				const item = aceitos.reduce<string | undefined>((m, i) =>
+					(livre.get(i) ?? 0) > (m ? livre.get(m)! : 0) ? i : m, undefined);
+				if (!item) return vezes;
+				livre.set(item, livre.get(item)! - 1);
+			}
+			vezes++;
+			if (vezes >= 64 * 36) return vezes;
+		}
+	}
+}
+
+class Busca {
+	readonly #jogo: Jogo;
+	readonly #fontes: ReadonlyMap<string, Fonte[]>;
+	readonly #situacao: Situacao;
+	readonly #politica: Politica;
+	/** O que estará livre no inventário no ponto atual do plano. */
+	readonly #livre: Map<string, number>;
+	readonly #baus: { id: string; itens: Map<string, number>; custo: number }[];
+	readonly #custo = new Map<string, number>();
+	readonly #passos: Passo[] = [];
+	#mesa: boolean;
+	#fornalha: boolean;
+
+	constructor(jogo: Jogo, fontes: ReadonlyMap<string, Fonte[]>, situacao: Situacao, politica: Politica) {
+		this.#jogo = jogo;
+		this.#fontes = fontes;
+		this.#situacao = situacao;
+		this.#politica = politica;
+		this.#livre = new Map(situacao.inventario);
+		this.#baus = (situacao.baus ?? []).map((b) => ({ ...b, itens: new Map(b.itens) }));
+		this.#mesa = situacao.estacoes?.mesa ?? false;
+		this.#fornalha = situacao.estacoes?.fornalha ?? false;
+		this.#calcularCustos();
+	}
+
+	resolver({ tipo, item, quantidade }: Pedido): Passo[] {
+		const tem = this.#livre.get(item) ?? 0;
+		const falta = tipo === "ter" ? quantidade - tem : quantidade;
+		if (falta <= 0) return [];
+		// O que já existe do próprio item não vira ingrediente dele nem conta como novo.
+		this.#livre.set(item, 0);
+		if (tipo === "ter") this.#buscarNosBaus(item, falta);
+		const resta = tipo === "ter" ? falta - (this.#livre.get(item) ?? 0) : falta;
+		if (resta > 0) {
+			this.#produzir(item, resta, new Set());
+			this.#fazerReserva(item);
+		}
+		return juntarColetas(this.#passos);
+	}
+
+	/** Preço de cada item em segundos, partindo das fontes e aplicando as receitas até estabilizar. */
+	#calcularCustos(): void {
+		for (const [item, fontes] of this.#fontes) this.#custo.set(item, Math.min(...fontes.map((f) => this.#custoFonte(f))));
+		for (const b of this.#baus) {
+			for (const i of b.itens.keys()) this.#custo.set(i, Math.min(this.#custoDe(i), b.custo / 8));
+		}
+		for (let mudou = true, voltas = 0; mudou && voltas < 30; voltas++) {
+			mudou = false;
+			for (const r of this.#jogo.receitas) {
+				let total = r.onde === "fornalha" ? CUSTO_FUNDIR : CUSTO_MESA;
+				for (const aceitos of r.grade) {
+					if (!aceitos) continue;
+					let menor = Infinity;
+					for (const i of aceitos) menor = Math.min(menor, this.#custoDe(i));
+					total += menor;
+					if (total === Infinity) break;
+				}
+				const porUnidade = total / r.quantidade;
+				if (porUnidade < this.#custoDe(r.resultado) - 1e-6) {
+					this.#custo.set(r.resultado, porUnidade);
+					mudou = true;
+				}
+			}
+		}
+	}
+
+	#custoDe(item: string): number {
+		return this.#custo.get(item) ?? Infinity;
+	}
+
+	/** A viagem é dividida por 8: raramente se vai até um lugar por uma unidade só. */
+	#custoFonte(f: Fonte): number {
+		return f.segundos + (this.#situacao.distancia ? this.#situacao.distancia(f) ?? CUSTO_DE_PROCURAR : 30) / 8;
+	}
+
+	/** Tira `n` do que está livre, produzindo o que faltar. */
+	#usar(item: string, n: number, pilha: ReadonlySet<string>): void {
+		const disponivel = this.#disponivel(item);
+		if (disponivel < n) {
+			this.#buscarNosBaus(item, n - disponivel);
+			const resta = n - this.#disponivel(item);
+			if (resta > 0) this.#produzir(item, resta, pilha);
+		}
+		this.#livre.set(item, (this.#livre.get(item) ?? 0) - n);
+	}
+
+	#disponivel(item: string): number {
+		return Math.max(0, (this.#livre.get(item) ?? 0) - (this.#politica.guardar?.get(item) ?? 0));
+	}
+
+	#buscarNosBaus(item: string, n: number): void {
+		for (const b of [...this.#baus].sort((x, y) => x.custo - y.custo)) {
+			const tem = b.itens.get(item) ?? 0;
+			if (n <= 0) return;
+			if (tem === 0 || b.custo > this.#precoSemBau(item) * n) continue;
+			const pega = Math.min(tem, n);
+			b.itens.set(item, tem - pega);
+			this.#ganhar(item, pega);
+			this.#passos.push({ tipo: "bau", bau: b.id, item, quantidade: pega });
+			n -= pega;
+		}
+	}
+
+	#precoSemBau(item: string): number {
+		const fontes = this.#fontes.get(item);
+		return fontes ? Math.min(...fontes.map((f) => this.#custoFonte(f))) * 8 : Infinity;
+	}
+
+	#ganhar(item: string, n: number): void {
+		this.#livre.set(item, (this.#livre.get(item) ?? 0) + n);
+	}
+
+	#produzir(item: string, n: number, pilha: ReadonlySet<string>): void {
+		if (pilha.has(item)) throw new SemPlano(`${item} depende dele mesmo`);
+		const dentro = new Set(pilha).add(item);
+		const opcoes: { custo: number; fazer: () => void }[] = [];
+		for (const f of this.#fontes.get(item) ?? []) {
+			opcoes.push({ custo: this.#custoFonte(f) * n, fazer: () => this.#coletar(f, n, dentro) });
+		}
+		for (const r of this.#jogo.receitasDe(item)) {
+			const vezes = Math.ceil(n / r.quantidade);
+			const custo = this.#custoAgora(r, vezes, dentro);
+			if (custo < Infinity) opcoes.push({ custo, fazer: () => this.#executar(r, vezes, dentro) });
+		}
+		opcoes.sort((a, b) => a.custo - b.custo);
+		let motivo = new SemPlano(`não sei como conseguir ${item}`);
+		for (const o of opcoes) {
+			const volta = this.#marcar();
+			try {
+				o.fazer();
+				return;
+			} catch (e) {
+				if (!(e instanceof SemPlano)) throw e;
+				motivo = e;
+				volta();
+			}
+		}
+		throw motivo;
+	}
+
+	/** Guarda o estado para desfazer uma opção que não deu certo. */
+	#marcar(): () => void {
+		const livre = new Map(this.#livre);
+		const baus = this.#baus.map((b) => new Map(b.itens));
+		const { length } = this.#passos;
+		const mesa = this.#mesa;
+		const fornalha = this.#fornalha;
+		return () => {
+			this.#livre.clear();
+			for (const [k, v] of livre) this.#livre.set(k, v);
+			this.#baus.forEach((b, i) => { b.itens = baus[i]!; });
+			this.#passos.length = length;
+			this.#mesa = mesa;
+			this.#fornalha = fornalha;
+		};
+	}
+
+	/** Custo da receita descontando o que já está na mão. */
+	#custoAgora(r: Receita, vezes: number, pilha: ReadonlySet<string>): number {
+		const gasto = new Map<string, number>();
+		let total = (r.onde === "fornalha" ? CUSTO_FUNDIR : CUSTO_MESA) * vezes;
+		for (const aceitos of r.grade) {
+			if (!aceitos) continue;
+			const item = this.#escolher(aceitos, vezes, pilha, gasto);
+			if (!item) return Infinity;
+			const ja = gasto.get(item) ?? 0;
+			const falta = Math.max(0, vezes - Math.max(0, this.#disponivel(item) - ja));
+			total += falta * this.#custoDe(item);
+			gasto.set(item, ja + vezes);
+		}
+		return total;
+	}
+
+	/** Entre os itens aceitos em um espaço, o que sai mais barato agora. */
+	#escolher(aceitos: readonly string[], vezes: number, pilha: ReadonlySet<string>, gasto: ReadonlyMap<string, number>): string | undefined {
+		let melhor: string | undefined;
+		let menor = Infinity;
+		for (const i of aceitos) {
+			const falta = Math.max(0, vezes - Math.max(0, this.#disponivel(i) - (gasto.get(i) ?? 0)));
+			if (falta > 0 && pilha.has(i)) continue;
+			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(i, falta);
+			if (custo < menor) {
+				menor = custo;
+				melhor = i;
+			}
+		}
+		return melhor;
+	}
+
+	/** Uma receita acima: tábua de carvalho sai barata se houver tronco de carvalho na mão. */
+	#custoPelaMao(item: string, n: number): number {
+		let menor = this.#custoDe(item);
+		for (const r of this.#jogo.receitasDe(item)) {
+			if (r.onde !== "mesa" || r.grade.length !== 1) continue;
+			const vezes = Math.ceil(n / r.quantidade);
+			if (r.grade[0]!.some((i) => this.#disponivel(i) >= vezes)) menor = Math.min(menor, CUSTO_MESA / r.quantidade);
+		}
+		return menor;
+	}
+
+	#coletar(f: Fonte, n: number, pilha: ReadonlySet<string>): void {
+		if (f.tipo === "mob") {
+			this.#passos.push({ tipo: "cacar", item: f.item, quantidade: n, mobs: f.de });
+		} else {
+			const ferramentas = f.exige && this.#jogo.ferramentasPara(f.exige, f.de);
+			if (ferramentas) this.#garantirFerramenta(ferramentas, pilha);
+			this.#passos.push({ tipo: "coletar", item: f.item, quantidade: n, blocos: f.de, ...(ferramentas ? { ferramentas } : {}) });
+		}
+		this.#ganhar(f.item, n);
+	}
+
+	#garantirFerramenta(servem: readonly string[], pilha: ReadonlySet<string>): void {
+		if (servem.some((t) => (this.#livre.get(t) ?? 0) > 0 || (this.#situacao.inventario.get(t) ?? 0) > 0)) return;
+		const ordem = servem.filter((t) => !pilha.has(t)).sort((a, b) => this.#custoDe(a) - this.#custoDe(b));
+		const escolhida = ordem[0];
+		if (!escolhida || this.#custoDe(escolhida) === Infinity) throw new SemPlano(`sem ferramenta possível entre ${servem.join(", ")}`);
+		this.#buscarNosBaus(escolhida, 1);
+		if ((this.#livre.get(escolhida) ?? 0) === 0) this.#produzir(escolhida, 1, pilha);
+	}
+
+	#executar(r: Receita, vezes: number, pilha: ReadonlySet<string>): void {
+		if (r.onde === "fornalha") {
+			this.#fundir(r, vezes, pilha);
+			return;
+		}
+		// Primeiro o material, depois a bancada: assim uma viagem só traz a madeira dos dois.
+		const mesa = !r.cabeNoInventario;
+		if (mesa && !this.#mesa) this.#garantirEstacao("crafting_table", pilha);
+		const gasto = new Map<string, number>();
+		const escolha = r.grade.map((aceitos) => {
+			if (!aceitos) return null;
+			const item = this.#escolher(aceitos, vezes, pilha, gasto);
+			if (!item) throw new SemPlano(`sem ingrediente possível para ${r.id}`);
+			gasto.set(item, (gasto.get(item) ?? 0) + vezes);
+			return item;
+		});
+		for (const [item, n] of gasto) this.#usar(item, n, pilha);
+		this.#passos.push({ tipo: "fabricar", receita: r, vezes, escolha, mesa });
+		this.#ganhar(r.resultado, vezes * r.quantidade);
+	}
+
+	#garantirEstacao(estacao: "crafting_table" | "furnace", pilha: ReadonlySet<string>): void {
+		if ((this.#livre.get(estacao) ?? 0) === 0) {
+			this.#buscarNosBaus(estacao, 1);
+			if ((this.#livre.get(estacao) ?? 0) === 0) this.#produzir(estacao, 1, pilha);
+		}
+		if (estacao === "crafting_table") this.#mesa = true;
+		else this.#fornalha = true;
+	}
+
+	#fundir(r: Receita, vezes: number, pilha: ReadonlySet<string>): void {
+		const entrada = this.#escolher(r.grade[0]!, vezes, pilha, new Map());
+		if (!entrada) throw new SemPlano(`sem ingrediente possível para ${r.id}`);
+		if (!this.#fornalha) this.#garantirEstacao("furnace", pilha);
+		this.#usar(entrada, vezes, pilha);
+		const { combustivel, quantidade } = this.#combustivel(vezes, pilha);
+		this.#usar(combustivel, quantidade, pilha);
+		this.#passos.push({ tipo: "fundir", receita: r, vezes, entrada, combustivel, quantidadeCombustivel: quantidade });
+		this.#ganhar(r.resultado, vezes * r.quantidade);
+	}
+
+	#combustivel(vezes: number, pilha: ReadonlySet<string>): { combustivel: string; quantidade: number } {
+		const opcoes: { combustivel: string; quantidade: number; custo: number }[] = [];
+		const tabuas = this.#jogo.receitas.filter((r) => ehTabua(r.resultado)).map((r) => r.resultado);
+		for (const [c, porUnidade] of [...Object.entries(COMBUSTIVEIS), ...tabuas.map((t) => [t, FUNDE_POR_TABUA] as const)]) {
+			if (pilha.has(c)) continue;
+			const quantidade = Math.ceil(vezes / porUnidade);
+			const falta = Math.max(0, quantidade - this.#disponivel(c));
+			// Buscar combustível longe só para uma fornada raramente compensa: a viagem inteira conta.
+			const custo = falta * this.#custoPelaMao(c, falta) + (falta > 0 && this.#fontes.has(c) ? this.#precoSemBau(c) - this.#custoDe(c) : 0);
+			opcoes.push({ combustivel: c, quantidade, custo });
+		}
+		const melhor = opcoes.sort((a, b) => a.custo - b.custo)[0];
+		if (!melhor || melhor.custo === Infinity) throw new SemPlano("sem combustível possível");
+		return melhor;
+	}
+
+	/** Aproveita a viagem à bancada: faz a reserva só se o material já estiver na mão. */
+	#fazerReserva(item: string): void {
+		const reserva = this.#politica.reserva?.get(item) ?? 0;
+		const ultimo = this.#passos.at(-1);
+		if (reserva <= 0 || ultimo?.tipo !== "fabricar" || ultimo.receita.resultado !== item) return;
+		const custo = new Map<string, number>();
+		for (const i of ultimo.escolha) if (i) custo.set(i, (custo.get(i) ?? 0) + 1);
+		const cabem = Math.min(...[...custo].map(([i, n]) => Math.floor(this.#disponivel(i) / n)));
+		const extra = Math.min(Math.ceil(reserva / ultimo.receita.quantidade), cabem);
+		if (extra <= 0) return;
+		for (const [i, n] of custo) this.#livre.set(i, this.#livre.get(i)! - n * extra);
+		ultimo.vezes += extra;
+		this.#ganhar(item, extra * ultimo.receita.quantidade);
+	}
+}
+
+/** Junta coletas do mesmo item na primeira vez em que ele aparece, para fazer uma viagem só. */
+function juntarColetas(passos: Passo[]): Passo[] {
+	const primeira = new Map<string, Extract<Passo, { tipo: "coletar" | "cacar" | "bau" }>>();
+	const saida: Passo[] = [];
+	for (const p of passos) {
+		if (p.tipo === "fabricar" || p.tipo === "fundir") {
+			saida.push(p);
+			continue;
+		}
+		const chave = `${p.tipo}:${p.tipo === "bau" ? p.bau : ""}:${p.item}`;
+		const antes = primeira.get(chave);
+		if (antes) {
+			antes.quantidade += p.quantidade;
+			continue;
+		}
+		const novo = { ...p };
+		primeira.set(chave, novo);
+		saida.push(novo);
+	}
+	return saida;
+}
+
+export { ehFerramenta };

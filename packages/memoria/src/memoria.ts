@@ -1,0 +1,239 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+
+export type Tipo =
+	| "recurso" | "bioma" | "estrutura" | "construcao" | "bau" | "estacao" | "mob" | "perigo" | "caminho" | "acontecimento";
+/** De onde veio a lembrança. O modo justo vai poder ignorar o que veio por raio-X. */
+export type Origem = "visto" | "raio-x" | "contado" | "deduzido";
+
+export interface Lugar {
+	id: number;
+	tipo: Tipo;
+	/** O que é: `iron_ore`, `chest`, `plains`, `cow`… */
+	chave: string;
+	dimensao: string;
+	x: number;
+	y: number;
+	z: number;
+	quantidade: number;
+	origem: Origem;
+	dados: Record<string, unknown>;
+	vistoPrimeiro: number;
+	vistoUltimo: number;
+	esgotado: boolean;
+}
+
+export type NovoLugar = Pick<Lugar, "tipo" | "chave" | "dimensao" | "x" | "y" | "z"> & {
+	quantidade?: number;
+	origem?: Origem;
+	dados?: Record<string, unknown>;
+	/** Identifica o lugar quando a posição exata pode mudar, como "ferro neste pedaço do mapa". */
+	celula?: string;
+};
+
+export interface Achado extends Lugar {
+	distancia: number;
+	confianca: number;
+}
+
+const HORA = 3_600_000;
+/** Tempo para a confiança cair pela metade. Bioma, por exemplo, não muda. */
+const MEIA_VIDA: Readonly<Record<Tipo, number>> = {
+	recurso: 72 * HORA,
+	bioma: Infinity,
+	estrutura: Infinity,
+	construcao: 24 * 30 * HORA,
+	bau: 6 * HORA,
+	estacao: 48 * HORA,
+	mob: 0.5 * HORA,
+	perigo: 0.25 * HORA,
+	caminho: 48 * HORA,
+	acontecimento: Infinity,
+};
+
+/** De 1 (acabou de ver) a quase 0. */
+export function confianca(l: Pick<Lugar, "tipo" | "vistoUltimo" | "origem">, agora: number): number {
+	const base = l.origem === "contado" ? 0.7 : l.origem === "deduzido" ? 0.5 : 1;
+	const vida = MEIA_VIDA[l.tipo];
+	return vida === Infinity ? base : base * 0.5 ** (Math.max(0, agora - l.vistoUltimo) / vida);
+}
+
+/** Blocos de distância que valem a pena andar a mais para ir a um lugar com o dobro de confiança. */
+const PESO_CONFIANCA = 60;
+const PESO_PERIGO = 80;
+
+type Linha = Record<string, string | number | null>;
+
+/** O mapa do mundo na cabeça do Golem. Um arquivo por mundo. */
+export class Memoria {
+	readonly #db: DatabaseSync;
+	readonly #agora: () => number;
+	readonly #comandos = new Map<string, StatementSync>();
+
+	constructor(arquivo: string, agora: () => number = Date.now) {
+		if (arquivo !== ":memory:") mkdirSync(dirname(arquivo), { recursive: true });
+		this.#db = new DatabaseSync(arquivo);
+		this.#agora = agora;
+		this.#db.exec(`
+			PRAGMA journal_mode = WAL;
+			PRAGMA synchronous = NORMAL;
+			CREATE TABLE IF NOT EXISTS lugar (
+				id INTEGER PRIMARY KEY,
+				tipo TEXT NOT NULL, chave TEXT NOT NULL, dimensao TEXT NOT NULL, celula TEXT NOT NULL,
+				x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL,
+				faixa INTEGER GENERATED ALWAYS AS (CAST(floor(x / 128) AS INTEGER)) STORED,
+				quantidade INTEGER NOT NULL, origem TEXT NOT NULL, dados TEXT NOT NULL,
+				primeiro INTEGER NOT NULL, ultimo INTEGER NOT NULL, esgotado INTEGER NOT NULL DEFAULT 0,
+				UNIQUE (dimensao, tipo, chave, celula)
+			);
+			CREATE INDEX IF NOT EXISTS lugar_posicao ON lugar (dimensao, tipo, chave, esgotado, faixa, z);
+			CREATE INDEX IF NOT EXISTS lugar_faixa ON lugar (dimensao, tipo, faixa, z);
+			CREATE INDEX IF NOT EXISTS lugar_celula ON lugar (dimensao, tipo, celula);
+			CREATE TABLE IF NOT EXISTS estado (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+		`);
+	}
+
+	fechar(): void {
+		this.#db.close();
+	}
+
+	#sql(texto: string): StatementSync {
+		let c = this.#comandos.get(texto);
+		if (!c) this.#comandos.set(texto, (c = this.#db.prepare(texto)));
+		return c;
+	}
+
+	/** Grava tudo junto: ou entra inteiro, ou não entra. */
+	emLote<T>(fazer: () => T): T {
+		this.#db.exec("BEGIN");
+		try {
+			const r = fazer();
+			this.#db.exec("COMMIT");
+			return r;
+		} catch (e) {
+			this.#db.exec("ROLLBACK");
+			throw e;
+		}
+	}
+
+	/** Cria ou atualiza. Ver de novo renova a confiança e desfaz o "esgotado". */
+	lembrar(l: NovoLugar): void {
+		const agora = this.#agora();
+		this.#sql(`
+			INSERT INTO lugar (tipo, chave, dimensao, celula, x, y, z, quantidade, origem, dados, primeiro, ultimo)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (dimensao, tipo, chave, celula) DO UPDATE SET
+				x = excluded.x, y = excluded.y, z = excluded.z, quantidade = excluded.quantidade,
+				-- Ter visto com os próprios olhos vale mais do que o raio-X.
+				origem = CASE WHEN origem = 'visto' THEN origem ELSE excluded.origem END,
+				dados = json_patch(dados, excluded.dados), ultimo = excluded.ultimo, esgotado = 0
+		`).run(l.tipo, l.chave, l.dimensao, l.celula ?? `${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)}`,
+			l.x, l.y, l.z, l.quantidade ?? 1, l.origem ?? "visto", JSON.stringify(l.dados ?? {}), agora, agora);
+	}
+
+	/** O lugar existe, mas não tem mais nada. Continua lembrado para não voltar à toa. */
+	esgotar(id: number): void {
+		this.#sql("UPDATE lugar SET esgotado = 1, quantidade = 0, ultimo = ? WHERE id = ?").run(this.#agora(), id);
+	}
+
+	esquecer(id: number): void {
+		this.#sql("DELETE FROM lugar WHERE id = ?").run(id);
+	}
+
+	/** Tudo o que há em uma célula, inclusive o que já acabou. */
+	naCelula(dimensao: string, tipo: Tipo, celula: string): Lugar[] {
+		return this.#sql("SELECT * FROM lugar WHERE dimensao = ? AND tipo = ? AND celula = ?").all(dimensao, tipo, celula).map((l) => ler(l as Linha));
+	}
+
+	/**
+	 * Os melhores lugares para ir, pesando distância, confiança e perigo.
+	 * "Ferro a 40 blocos visto há 10 minutos" ganha de "ferro a 30 visto há 5 dias ao lado de um gerador de monstros".
+	 */
+	buscar(q: {
+		tipo: Tipo;
+		chaves: readonly string[];
+		perto: { x: number; y: number; z: number; dimensao: string };
+		limite?: number;
+		raio?: number;
+		aceitar?: (l: Lugar) => boolean;
+	}): Achado[] {
+		const { perto, limite = 5, raio = Infinity } = q;
+		const agora = this.#agora();
+		const achados = new Map<number, Achado & { nota: number }>();
+		// Abre a busca aos poucos. Para quando nada fora da faixa atual poderia ganhar do que já achou.
+		for (const faixa of [32, 128, 512, 2048, 1e8]) {
+			const f = Math.min(faixa, raio);
+			for (const chave of q.chaves) {
+				for (const linha of this.#noQuadrado(perto, f, q.tipo, chave)) {
+					if (achados.has(Number(linha.id))) continue;
+					const l = ler(linha);
+					if ( q.aceitar && !q.aceitar(l)) continue;
+					const distancia = Math.hypot(l.x - perto.x, l.y - perto.y, l.z - perto.z);
+					if (distancia > raio) continue;
+					const c = confianca(l, agora);
+					achados.set(l.id, { ...l, distancia, confianca: c, nota: distancia - PESO_CONFIANCA * Math.log2(Math.max(c, 1e-6)) });
+				}
+			}
+			if (f >= raio) break;
+			if ([...achados.values()].filter((a) => a.nota <= f).length >= limite) break;
+		}
+		const melhores = [...achados.values()].sort((a, b) => a.nota - b.nota).slice(0, limite * 4);
+		for (const a of melhores) a.nota += PESO_PERIGO * this.perigoEm(a);
+		return melhores.sort((a, b) => a.nota - b.nota).slice(0, limite).map(({ nota: _, ...a }) => a);
+	}
+
+	*#noQuadrado(p: { x: number; z: number; dimensao: string }, raio: number, tipo: Tipo, chave: string): Generator<Linha> {
+		const filtro = "SELECT * FROM lugar WHERE dimensao = ? AND tipo = ? AND chave = ? AND esgotado = 0";
+		if (raio > 4096) {
+			yield* this.#sql(filtro).all(p.dimensao, tipo, chave) as Linha[];
+			return;
+		}
+		for (let faixa = Math.floor((p.x - raio) / 128); faixa <= Math.floor((p.x + raio) / 128); faixa++) {
+			yield* this.#sql(`${filtro} AND faixa = ? AND z BETWEEN ? AND ?`)
+				.all(p.dimensao, tipo, chave, faixa, p.z - raio, p.z + raio) as Linha[];
+		}
+	}
+
+	/** Soma da confiança dos perigos lembrados a até 16 blocos. */
+	perigoEm(p: { x: number; y: number; z: number; dimensao: string }): number {
+		const agora = this.#agora();
+		return this.#sql(
+			"SELECT tipo, origem, ultimo, y FROM lugar WHERE dimensao = ? AND tipo = 'perigo' AND faixa BETWEEN ? AND ? AND x BETWEEN ? AND ? AND z BETWEEN ? AND ?",
+		).all(p.dimensao, Math.floor((p.x - 16) / 128), Math.floor((p.x + 16) / 128), p.x - 16, p.x + 16, p.z - 16, p.z + 16).reduce((s, linha) => {
+			const l = linha as Linha;
+			if (Math.abs(Number(l.y) - p.y) > 16) return s;
+			return s + confianca({ tipo: "perigo", origem: l.origem as Origem, vistoUltimo: Number(l.ultimo) }, agora);
+		}, 0);
+	}
+
+	contar(tipo?: Tipo): number {
+		const l = tipo
+			? this.#sql("SELECT count(*) n FROM lugar WHERE tipo = ?").get(tipo)
+			: this.#sql("SELECT count(*) n FROM lugar").get();
+		return Number(l!.n);
+	}
+
+	todos(tipo: Tipo, dimensao: string): Lugar[] {
+		return this.#sql("SELECT * FROM lugar WHERE tipo = ? AND dimensao = ?").all(tipo, dimensao).map((l) => ler(l as Linha));
+	}
+
+	/** Estado do programa que precisa sobreviver a uma queda: fila, modo, base. */
+	guardar(chave: string, valor: unknown): void {
+		this.#sql("INSERT OR REPLACE INTO estado VALUES (?, ?)").run(chave, JSON.stringify(valor) as SQLInputValue);
+	}
+
+	guardado<T>(chave: string): T | undefined {
+		const l = this.#sql("SELECT valor FROM estado WHERE chave = ?").get(chave);
+		return l && (JSON.parse(String(l.valor)) as T);
+	}
+}
+
+function ler(l: Linha): Lugar {
+	return {
+		id: Number(l.id), tipo: l.tipo as Tipo, chave: String(l.chave), dimensao: String(l.dimensao),
+		x: Number(l.x), y: Number(l.y), z: Number(l.z), quantidade: Number(l.quantidade), origem: l.origem as Origem,
+		dados: JSON.parse(String(l.dados)) as Record<string, unknown>,
+		vistoPrimeiro: Number(l.primeiro), vistoUltimo: Number(l.ultimo), esgotado: l.esgotado === 1,
+	};
+}

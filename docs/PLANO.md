@@ -339,6 +339,8 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 - Gerente de objetivos com as necessidades básicas, fila com autor em cada pedido e os modos autônomo e ajudante.
 - Memória: recursos, biomas, baús, estruturas, mobs, perigos e caminhos, com confiança e correção ao revisitar.
 - Detector de "estou preso" com saídas em ordem: recalcular, cavar, pilar, `/kill`.
+- Tempo morto aproveitado: a fornalha trabalha enquanto ele faz outra coisa, e um lembrete o traz de volta.
+- Economia: ferramenta só no bloco que precisa dela; carne assada em vez de crua; cama para passar a noite e marcar onde renasce.
 
 **Prova:** do zero a ferramentas de ferro e abrigo, sem nenhum modelo de IA, em 8 de 10 mundos diferentes. O planejador calcula o caminho até uma picareta de ferro em menos de 50 ms, medido no PC de desenvolvimento.
 

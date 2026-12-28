@@ -1,6 +1,6 @@
 # Como rodar
 
-Estado: fase 0. O Golem já entra no servidor, ouve o chat, anda até você e tem os comandos limitados. Ele ainda **não** decide nada sozinho: isso começa na fase 1.
+Estado: fase 1. O Golem sobrevive, faz ferramentas, cava uma base, lembra dos lugares e atende pedidos simples, tudo em código, sem nenhum modelo de IA. Ele ainda **não** entende frases livres ("faz uma casa perto do rio"): isso começa na fase 2.
 
 ## O que precisa
 
@@ -82,6 +82,48 @@ npm run sonda -- "<pasta da instância>/config/mcpfabric.config.json" NomeDoGole
 
 A sonda pede para você dizer `@golem vem` e `@golem tp` no chat. Ela confere que ele anda até você, usa o `/tp`, tem os comandos proibidos recusados e renasce com o inventário depois do `/kill`.
 
+## 5. Ligar o Golem
+
+Crie `data/golem.json`. Os caminhos são relativos à raiz do projeto, e os UUIDs estão em `run/servidor/whitelist.json`:
+
+```json
+{
+  "ponte": "<pasta da instância>/config/mcpfabric.config.json",
+  "golem": "NomeDoGolem",
+  "donos": [
+    { "nome": "SeuNome", "uuid": "00000000-0000-0000-0000-000000000000" }
+  ]
+}
+```
+
+O primeiro dono da lista é o principal. Se o servidor não for o deste projeto, acrescente `"jogo"` com o caminho do `.jar` do Minecraft 26.4.1, de onde ele lê as receitas.
+
+Com o jogo do Golem aberto e dentro do servidor, escolha um modo:
+
+```
+npm start -- --modo autonomo
+npm start -- --modo ajudante
+```
+
+- **Autônomo:** sem pedidos, ele cuida da própria vida: comida, ferramentas, estoque, base e exploração.
+- **Ajudante:** sem pedidos, fica parado. Só se mexe para se defender, comer ou sair da água.
+
+Sem `--modo`, ele usa o último. Ctrl+C encerra; a fila e a memória ficam em `data/mundos`.
+
+### O que dizer no chat
+
+| Frase | O que acontece |
+|---|---|
+| `@golem vem` | Vai até você, com `/tp` se estiver longe |
+| `@golem pega 6 iron_ingot` | Consegue 6 a mais: coleta, fabrica ou funde o que for preciso |
+| `@golem tenha 1 iron_pickaxe` | Só faz se ainda não tiver |
+| `@golem para` e `@golem continua` | Para na hora; o trabalho fica guardado |
+| `@golem fila` e `@golem status` | Pedidos com o nome de quem pediu; o que ele está fazendo |
+| `@golem cancela` ou `@golem cancela 3` | Cancela os seus pedidos, ou um deles pelo número. O dono principal cancela o de qualquer um |
+| `@golem modo ajudante` | Troca de modo com o jogo aberto |
+
+Os itens são chamados pelo nome do jogo, em inglês. Enquanto a fornalha trabalha, ele adianta o próximo pedido e volta para buscar quando fica pronta.
+
 ## Para quem desenvolve
 
 | Comando | O que faz |
@@ -89,3 +131,8 @@ A sonda pede para você dizer `@golem vem` e `@golem tp` no chat. Ela confere qu
 | `npm run tipos` e `npm test` | Tipos e testes do programa |
 | `./gradlew build` (em `mods`) | Testes do guard, inclusive dentro de um servidor real |
 | `npm run prova:fase0` | Prova completa sem contas: um servidor descartável e dois clientes de desenvolvimento. Abre duas janelas do jogo |
+| `npm run prova:fase1` | Do zero ao ferro e à base em 10 mundos, 5 por vez. Pede uns 25 GB de memória livre; use `-- --sementes 1,2` para menos |
+| `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
+| `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, fornalha, dois donos, baú, ferramenta certa e prisão. Use `-- --so cama,fome` para rodar só alguns casos |
+
+Abra no máximo 5 jogos ao mesmo tempo, somando todas as provas: acima disso o computador engasga e o resultado não vale. O diário de cada mundo fica em `run/teste/diarios`.

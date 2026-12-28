@@ -1,0 +1,97 @@
+import type { Pos } from "@golem/corpo";
+import type { Lugar } from "@golem/memoria";
+import { centro, chave, type Contexto, esperarAte, Falha } from "./contexto.ts";
+import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
+import { tenho } from "./inventario.ts";
+import { irPara } from "./mover.ts";
+
+/** Baús que ele pode usar: só os que ele mesmo colocou. Os dos outros exigem autorização. */
+export function meusBaus(ctx: Contexto, dimensao: string): Lugar[] {
+	const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
+	return ctx.memoria.todos("bau", dimensao).filter((l) => meus.has(chave(l)));
+}
+
+export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ?? {}) as Record<string, number>));
+
+/** Vai até o baú, abre, faz o que for pedido e anota o conteúdo real na memória. */
+async function noBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
+	await irPara(ctx, centro(onde), { alcance: 2.4 });
+	const [b] = await ctx.corpo.blocos([onde]);
+	const dimensao = (await ctx.corpo.estado()).dimensao;
+	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
+	if (!b || !/chest|barrel|shulker/.test(b.id)) {
+		if (lembrado) ctx.memoria.esquecer(lembrado.id);
+		marcarMeu(ctx, onde, false);
+		throw new Falha("o baú não está mais lá");
+	}
+	await ctx.corpo.fechar();
+	await ctx.corpo.abrir(onde);
+	if (!(await esperarAte(ctx, 2500, async () => (await ctx.corpo.janela()).aberta))) throw new Falha("o baú não abriu");
+	await ctx.respirar(150);
+	try {
+		return await fazer();
+	} finally {
+		await ctx.respirar(150);
+		const itens: Record<string, number> = {};
+		for (const s of (await ctx.corpo.janela()).itens) itens[s.item] = (itens[s.item] ?? 0) + s.quantidade;
+		// Apaga antes: a memória junta os dados novos com os antigos, e item retirado precisa sumir.
+		if (lembrado) ctx.memoria.esquecer(lembrado.id);
+		ctx.memoria.lembrar({ tipo: "bau", chave: b.id, dimensao, x: onde.x, y: onde.y, z: onde.z, dados: { itens } });
+		await ctx.corpo.fechar();
+	}
+}
+
+/**
+ * Passa a quantidade exata entre o baú aberto e o inventário, e devolve quanto passou.
+ * Pilha inteira vai de uma vez; de uma pilha maior, os itens saem um a um.
+ */
+async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string, quantidade: number): Promise<number> {
+	const c = ctx.corpo;
+	let falta = quantidade;
+	for (let voltas = 0; falta > 0 && voltas < 40; voltas++) {
+		const j = await c.janela();
+		if (!j.aberta) break;
+		const mochila = (await c.inventario()).map((p) => ({ espaco: espacoNaJanela(j, p.espaco), item: p.item, quantidade: p.quantidade }));
+		const todosDaMochila = Array.from({ length: 36 }, (_, i) => j.tamanho + i);
+		const todosDoBau = Array.from({ length: j.tamanho }, (_, i) => i);
+		const [de, para, lugares] = direcao === "tirar" ? [j.itens, mochila, todosDaMochila] : [mochila, j.itens, todosDoBau];
+		const origem = de.filter((s) => s.item === item).sort((a, b) => a.quantidade - b.quantidade)[0];
+		const livre = lugares.find((s) => !para.some((x) => x.espaco === s));
+		if (!origem || livre === undefined) break;
+		if (origem.quantidade <= falta) {
+			await c.clicar(origem.espaco, "mover");
+			falta -= origem.quantidade;
+		} else {
+			await c.clicar(origem.espaco, "pegar");
+			for (let i = 0; i < falta; i++) await c.clicar(livre, "pegar", 1);
+			await c.clicar(origem.espaco, "pegar");
+			falta = 0;
+		}
+		await ctx.respirar(80);
+	}
+	return quantidade - falta;
+}
+
+export async function tirarDoBau(ctx: Contexto, onde: Pos, item: string, quantidade: number): Promise<void> {
+	const veio = await noBau(ctx, onde, () => passar(ctx, "tirar", item, quantidade));
+	if (veio < quantidade) throw new Falha(`o baú só tinha ${veio} de ${quantidade} ${item}`);
+}
+
+/** Guarda tudo o que passa do que ele precisa carregar. */
+export async function guardarNoBau(ctx: Contexto, onde: Pos, ficar: ReadonlyMap<string, number>, sempre: (item: string) => boolean): Promise<void> {
+	await noBau(ctx, onde, async () => {
+		for (const [item, n] of await tenho(ctx)) {
+			const sobra = n - (ficar.get(item) ?? 0);
+			if (sobra <= 0 || sempre(item)) continue;
+			await passar(ctx, "guardar", item, sobra);
+		}
+	});
+}
+
+/** Põe um baú novo e o registra como dele. */
+export async function porBau(ctx: Contexto, onde: Pos): Promise<void> {
+	if (!(await colocar(ctx, onde, "chest"))) throw new Falha("não consegui pôr o baú");
+	const { dimensao } = await ctx.corpo.estado();
+	marcarMeu(ctx, onde, true);
+	ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...onde, dados: { itens: {} } });
+}
