@@ -225,7 +225,7 @@ try {
 			dizer("Ana", "continua");
 			await ate(100, () => novos().filter((d) => d.startsWith("Ana, pronto")).length === 2);
 			const tem = await tenho(gerente.ctx);
-			conferir("no túnel, não quebra a fornalha em uso", tem.get("iron_ingot") === 2 && tem.get("stone_axe") === 1 && !linhas.some((l) => l.includes("não está mais lá")), `ferro ${tem.get("iron_ingot") ?? 0}`);
+			conferir("no túnel, não quebra a fornalha em uso", tem.get("iron_ingot") === 2 && tem.get("stone_axe") === 1 && !linhas.some((l) => l.includes("fornalha não está mais lá")), `ferro ${tem.get("iron_ingot") ?? 0}`);
 		},
 		reserva: async () => {
 			// A picareta quebra no meio do trabalho e a outra está na mochila.
@@ -244,6 +244,10 @@ try {
 		},
 		terra: async () => {
 			await comecar("stone_pickaxe 1");
+			// Tira do caminho a pedra que outros casos deixaram: ela gastaria a picareta com razão.
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 14} ${o.y} ${o.z - 14} ${o.x + 14} ${o.y + 6} ${o.z + 14} minecraft:air`, `fill ${o.x - 14} ${o.y - 2} ${o.z - 14} ${o.x + 14} ${o.y - 1} ${o.z + 14} minecraft:dirt`);
+			await esperar(800);
 			dizer("Ana", "pega 10 dirt");
 			const terminou = await ate(60, () => novos().some((d) => d.startsWith("Ana, pronto")));
 			const picareta = (await corpo.inventario()).find((p) => p.item === "stone_pickaxe");

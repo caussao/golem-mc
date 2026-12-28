@@ -57,13 +57,15 @@ async function provar(semente: string, corpo: Corpo, jogo: Jogo, console_: (c: s
 	// Na vida real ele só explora longe depois de ter picareta. Sem ela, não alcançaria os minérios.
 	console_("give Golem minecraft:stone_pickaxe 2");
 	await observar(ctx, 6);
-	for (let i = 0; i < 5; i++) await explorar(ctx).catch((e) => { if (!(e instanceof Falha)) throw e; });
+	const { dimensao } = await corpo.estado();
+	const alcancaveis = () => memoria.todos("recurso", dimensao).filter((l) => !l.esgotado && serve(ctx, l) && ((l.dados.blocos as unknown[]) ?? []).length > 0);
+	// Região de muita água tem poucos lugares: anda mais até haver o que sortear.
+	for (let i = 0; i < 5 || (i < 15 && alcancaveis().length < 15); i++) await explorar(ctx).catch((e) => { if (!(e instanceof Falha)) throw e; });
 	memoria.fechar();
 
 	memoria = new Memoria(banco);
 	ctx = vivo();
-	const { dimensao } = await corpo.estado();
-	const candidatos = memoria.todos("recurso", dimensao).filter((l) => !l.esgotado && serve(ctx, l) && ((l.dados.blocos as unknown[]) ?? []).length > 0);
+	const candidatos = alcancaveis();
 	dizer(`reabriu a memória com ${memoria.contar()} registros; ${candidatos.length} lugares para sortear`);
 	const sorteados = candidatos.map((l) => ({ l, s: Math.random() })).sort((a, b) => a.s - b.s).slice(0, 10).map((x) => x.l);
 	let voltou = 0;
