@@ -349,6 +349,21 @@ Cada fase termina com uma prova prática. Só avançamos quando ela passar.
 
 **Prova da memória:** depois de explorar e reiniciar o programa, ele volta a 9 de 10 lugares sorteados e acha o que lembrava. Se um baú for esvaziado ou um veio minerado por outra pessoa, ele percebe na visita, corrige e usa outra fonte sem ajuda. Buscas levam menos de 10 ms com 100 mil registros.
 
+**Resultado (28/12/2026), com clientes de desenvolvimento e contas de teste:**
+
+| Prova | Resultado |
+|---|---|
+| Ferro e base, do zero | 10 de 10 mundos (311 a 320), sem mortes. As últimas mudanças foram conferidas em mais 2 mundos (324 e 325): 2 de 2, uma morte. No meio delas, os mundos 321 e 322 também chegaram lá, mas depois de anoitecer, com 10 e 2 mortes |
+| O mesmo, começando ao anoitecer | 3 de 3 mundos, com 1 a 3 mortes em cada |
+| Memória | 5 de 5 mundos (204 a 208), com 9 ou 10 lugares em 10. O 207 precisou ser repetido, porque na primeira vez só havia 2 lugares para sortear |
+| Situações | Todas passam: fome, monstros, cerco, sono, fornalha, donos, baú, ferramentas, veio, neve e prisão |
+
+Limites conhecidos:
+
+- **Noite na superfície:** ele ainda morre algumas vezes antes de ter armadura. Não perde nada, porque o inventário é mantido, mas perde tempo.
+- **PC sobrecarregado:** cinco jogos carregando juntos já derrubaram a conexão. Por isso a prova só começa depois que todos entram.
+- **Conta de verdade:** a prova da fase 0 em um servidor com autenticação depende da conta do Golem.
+
 ### Fase 2: obedecer
 - Chamado por `@golem` e por `/golem`, lista de donos e fila compartilhada.
 - Interlocutor, Estrategista em segundo plano, revisões periódicas, tetos de gasto.

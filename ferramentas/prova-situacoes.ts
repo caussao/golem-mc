@@ -309,7 +309,8 @@ try {
 		prisao: async () => {
 			await comecar();
 			const o = pes(await corpo.estado());
-			console_(`fill ${o.x - 2} ${o.y - 1} ${o.z - 2} ${o.x + 2} ${o.y + 3} ${o.z + 2} minecraft:bedrock hollow`, `setblock ${o.x + 12} ${o.y} ${o.z} minecraft:oak_log`);
+			console_(`fill ${o.x - 2} ${o.y - 1} ${o.z - 2} ${o.x + 2} ${o.y + 3} ${o.z + 2} minecraft:bedrock hollow`, `setblock ${o.x + 12} ${o.y} ${o.z} minecraft:oak_log`,
+				`spawnpoint Golem ${o.x + 8} ${o.y} ${o.z}`);
 			await esperar(1_000);
 			dizer("Ana", "pega 1 oak log");
 			const saiu = await ate(280, () => novos().some((d) => d.startsWith("Ana, pronto")));
