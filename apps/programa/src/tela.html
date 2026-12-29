@@ -7,137 +7,197 @@
 <title>Golem</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23DDD5CA' d='M2 0h5v1h-5zM1 1h5v1h-5zM0 2h4v1h-4zM0 3h3v1h-3zM0 4h2v1h-2zM0 5h1v1h-1z'/%3E%3Cpath fill='%23C3B9AD' d='M7 0h7v1h-7zM6 1h8v1h-8zM4 2h6v1h-6zM11 2h3v1h-3zM3 3h7v1h-7zM12 3h2v1h-2zM2 4h9v1h-9zM12 4h2v1h-2zM0 6h1v1h-1zM0 7h2v1h-2zM5 7h1v1h-1zM10 7h1v1h-1zM0 8h2v1h-2zM5 8h1v1h-1zM10 8h1v1h-1zM0 9h6v1h-6zM10 9h4v1h-4zM1 10h5v1h-5zM10 10h3v1h-3zM2 11h4v1h-4zM10 11h3v1h-3zM0 12h1v1h-1zM2 12h4v1h-4zM10 12h2v1h-2zM0 13h4v1h-4zM1 14h5v1h-5zM2 15h2v1h-2z'/%3E%3Cpath fill='%23A1978C' d='M14 1h1v1h-1zM14 2h2v1h-2zM14 3h2v1h-2zM14 4h2v1h-2zM15 5h1v1h-1zM15 6h1v1h-1zM14 7h2v1h-2zM14 8h2v1h-2zM14 9h2v1h-2zM13 10h3v1h-3zM13 11h2v1h-2zM12 12h3v1h-3zM12 13h3v1h-3zM6 14h8v1h-8zM4 15h8v1h-8z'/%3E%3Cpath fill='%234C7A2E' d='M10 2h1v1h-1zM10 3h1v1h-1zM11 4h1v1h-1zM0 10h1v1h-1zM1 11h1v1h-1z'/%3E%3Cpath fill='%2374A845' d='M11 3h1v1h-1zM0 11h1v1h-1zM1 12h1v1h-1z'/%3E%3Cpath fill='%236A5F56' d='M1 5h14v1h-14zM1 6h14v1h-14z'/%3E%3Cpath fill='%23F2EEE8' d='M2 7h1v1h-1zM13 7h1v1h-1zM2 8h1v1h-1zM13 8h1v1h-1z'/%3E%3Cpath fill='%23C2282D' d='M3 7h2v1h-2zM11 7h2v1h-2zM3 8h2v1h-2zM11 8h2v1h-2z'/%3E%3Cpath fill='%23C99F84' d='M6 7h4v1h-4zM6 8h3v1h-3zM6 9h3v1h-3zM6 10h3v1h-3zM6 11h4v1h-4z'/%3E%3Cpath fill='%23A57B64' d='M9 8h1v1h-1zM9 9h1v1h-1zM9 10h1v1h-1zM6 12h4v1h-4z'/%3E%3Cpath fill='%237A7168' d='M15 11h1v1h-1zM15 12h1v1h-1zM4 13h8v1h-8zM15 13h1v1h-1zM14 14h1v1h-1zM12 15h2v1h-2z'/%3E%3C/svg%3E">
 <style>
-/* As cores saem do golem de ferro: ferro claro, trepadeira e a papoula que ele oferece. */
+/* As cores saem do golem de ferro e dos materiais do jogo: cada aba tem a sua, e cada Golem também. */
 :root {
-	--fundo: light-dark(#d9d6cd, #1d1f1e);
+	--fundo: light-dark(#d9d6cd, #1b1d1c);
 	--placa: light-dark(#efede6, #2a2d2b);
-	--fresta: light-dark(#c9c5b9, #191b1a);
+	--fresta: light-dark(#cfcbc0, #191b1a);
 	--luz: light-dark(#ffffff, #414642);
 	--sombra: light-dark(#aba698, #101211);
-	--tinta: light-dark(#24261f, #e6e4db);
-	--apagada: light-dark(#4a4b42, #a5a79d);
+	--tinta: light-dark(#24261f, #e9e7de);
+	--apagada: light-dark(#4a4b42, #a9aba1);
 	--papoula: #b3372b;
-	--papoula-luz: #d8604f;
-	--papoula-sombra: #751f17;
-	--folha: light-dark(#3f6b2c, #8dba6f);
-	--ouro: light-dark(#8f6410, #dfae4a);
-	--vida: light-dark(#b3372b, #e2604f);
-	--fome: light-dark(#94602a, #cf9250);
+	--folha: light-dark(#35651f, #93cc70);
+	--ouro: light-dark(#85590a, #e9b84f);
+	--perigo: light-dark(#a82c20, #f07a68);
 	--vazio: light-dark(#b9b4a6, #474b47);
+	/* Entrada, cache e saída: conferidas para quem não distingue bem as cores. */
+	--entrada: light-dark(#2a78d6, #3987e5);
+	--cache: light-dark(#1b8f64, #199e70);
+	--saida: light-dark(#c8541f, #d95926);
+	--tom: #6fae45;
+	--dele: #6fae45;
 	color-scheme: light dark;
-	font: 16px/1.45 Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+	font: 14px/1.4 Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
 	font-variant-numeric: tabular-nums;
 }
+[data-tom="inicio"] { --tom: #6fae45; }
+[data-tom="cameras"] { --tom: #3fb3bd; }
+[data-tom="tarefas"] { --tom: #e0893a; }
+[data-tom="ia"] { --tom: #a673dc; }
+[data-tom="gastos"] { --tom: #e2b13c; }
+.g0 { --dele: #6fae45; }
+.g1 { --dele: #4f8fe6; }
+.g2 { --dele: #e0893a; }
+.g3 { --dele: #b07ae0; }
+.g-chefe { --dele: #e2b13c; }
+
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 body { background: var(--fundo); color: var(--tinta); min-height: 100dvh; display: flow-root; }
 h1, h2 { font-weight: 600; line-height: 1.2; }
-h2 { font-size: 1.05rem; margin-bottom: .6rem; }
+h2 { display: flex; align-items: center; gap: .5rem; font-size: 1.1rem; margin-bottom: .7rem; }
 button, input, select { font: inherit; color: inherit; border-radius: 0; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--ouro); outline-offset: 2px; }
 ul, ol { list-style: none; padding: 0; }
+a { color: inherit; }
 .apagada { color: var(--apagada); }
 .so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Desenhos de 12 por 12 pontos. Os tamanhos são múltiplos disso para os pontos ficarem nítidos. */
+.i { flex: none; width: 1.2857em; height: 1.2857em; display: inline-block; vertical-align: -.25em; }
+[data-i] { display: contents; }
+.i.g { width: 24px; height: 24px; }
+.i.xg { width: 36px; height: 36px; }
+.cara { flex: none; display: block; width: 24px; height: 24px; box-shadow: 0 0 0 2px var(--dele); }
+
 /* Relevo de bloco: luz em cima e à esquerda, sombra embaixo e à direita. */
-.placa, .botao { border: 3px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); }
-.placa { padding: .9rem 1rem 1rem; min-width: 0; }
-.botao { padding: .35rem .8rem; min-height: 2.75rem; }
+.placa, .botao { border: 2px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); }
+.placa { padding: .85rem .95rem .95rem; min-width: 0; }
+.botao { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .25rem .7rem; min-height: 2.3rem; }
 .botao:hover { background: var(--fresta); }
-.botao:active, .botao[aria-pressed="true"] { border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); }
-.botao[aria-pressed="true"] { font-weight: 600; }
-.campo { border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .35rem .6rem; min-height: 2.75rem; min-width: 0; }
+.botao:active, .botao[aria-pressed="true"] { border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); }
+.botao[aria-pressed="true"] { font-weight: 600; background: color-mix(in oklab, var(--tom) 30%, var(--placa)); box-shadow: inset 0 -3px var(--tom); }
+.botao:disabled { opacity: .5; cursor: default; }
+.botao[aria-pressed="true"]:disabled { opacity: .85; }
+.campo { border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .25rem .55rem; min-height: 2.3rem; min-width: 0; }
+.principal { background: #3f6b2c; border-color: #7db264 #274619 #274619 #7db264; color: #fff; font-weight: 700; }
+.principal:hover { background: #4a7d34; }
+.vermelho { background: var(--papoula); border-color: #d8604f #751f17 #751f17 #d8604f; color: #fff; font-weight: 700; }
+.vermelho:hover { background: #c53f32; }
+.ajuda { flex: none; width: 1.6rem; height: 1.6rem; padding: 0; border: 2px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); color: var(--apagada); font-weight: 700; line-height: 1; }
+.ajuda:hover { color: var(--tinta); background: var(--fresta); }
+h2 .ajuda { margin-left: auto; font-size: .9rem; }
+.dica { inset: auto; max-width: 23rem; margin: .3rem; padding: .8rem .9rem; border: 2px solid var(--tom); background: var(--placa); color: var(--tinta); position-area: bottom; position-try-fallbacks: flip-block, flip-inline; }
+.dica p + p { margin-top: .5rem; }
 
-.topo { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--placa); border-bottom: 3px solid var(--sombra); }
-.rosto { width: 3.75rem; height: 3.75rem; display: block; }
-.rosto .olho { fill: #c2282d; }
-.parado .rosto .olho { fill: #857c6c; }
-h1 { font-size: 1rem; }
-#atividade { font-size: 1.35rem; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-#parar { min-width: 13rem; padding: .7rem 1.6rem; border: 4px solid; border-color: var(--papoula-luz) var(--papoula-sombra) var(--papoula-sombra) var(--papoula-luz); background: var(--papoula); color: #fff; font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
-#parar:hover { background: #a02e23; }
-#parar:active { border-color: var(--papoula-sombra) var(--papoula-luz) var(--papoula-luz) var(--papoula-sombra); }
-#parar.continuar { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; }
-#parar.continuar:hover { background: #365d26; }
+.topo { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .9rem; padding: .5rem 1rem; background: var(--placa); border-bottom: 3px solid var(--tom); }
+.rosto { flex: none; width: 48px; height: 48px; display: block; }
+.rosto .olho, .cara .olho { fill: #c2282d; }
+.parado .rosto .olho, .cara.dorme .olho { fill: #857c6c; }
+.situacao { flex: 1 1 14rem; min-width: 0; }
+h1 { font-size: .9rem; color: var(--apagada); font-weight: 400; }
+#atividade { font-size: 1.15rem; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+nav { display: flex; gap: .3rem; }
+nav .botao { min-height: 2.9rem; padding-inline: .9rem; }
+.direita { flex: 1 1 14rem; display: flex; justify-content: flex-end; }
+#parar { min-width: 9rem; min-height: 2.9rem; font-size: 1.1rem; }
+#aviso { padding: .5rem 1rem; background: var(--ouro); color: light-dark(#fff, #1d1f1e); font-weight: 600; }
 
-a { color: inherit; }
-p + p, .linhas + p { margin-top: .5rem; }
-p + form, p + dl, .fila + p, dl + p { margin-top: .6rem; }
-.principal { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; color: #fff; font-weight: 700; }
-.principal:hover { background: #365d26; }
-.botao:disabled, #parar:disabled { opacity: .55; cursor: default; }
-#aviso { padding: .6rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--ouro); color: light-dark(#fff, #1d1f1e); font-weight: 600; }
-
-/* As abas ficam presas à barra de cima, como as do inventário do jogo. */
-nav { display: flex; flex-wrap: wrap; gap: .3rem; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)) 0; }
-nav .botao { padding-inline: 1.3rem; }
-main { padding: 1rem; max-width: 84rem; margin: 0 auto; }
-.aba { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+main { padding: 1rem; max-width: 1800px; margin: 0 auto; }
+.aba, .coluna { display: grid; gap: .9rem; min-width: 0; align-content: start; }
+.aba { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; }
 .aba.larga { grid-template-columns: minmax(0, 1fr); }
-.coluna { display: grid; gap: 1rem; min-width: 0; }
+#inicio > :first-child, #tarefas > .alta { grid-row: span 2; }
+#tarefas > .alta { grid-column: 2; grid-row: 1 / span 2; }
 .fila { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .fila:has(> .fila) { column-gap: 1.6rem; }
-.fila > .campo { flex: 1 1 12rem; }
+.fila > .campo { flex: 1 1 10rem; }
+.vao > * + * { margin-top: .7rem; }
 
-#ligar { width: 100%; font-size: 1.6rem; padding: .8rem 1rem; line-height: 1.2; }
-#luzes { margin-top: .9rem; }
-#luzes li { align-items: start; }
-.luz { flex: none; width: 1.15rem; height: 1.15rem; margin-top: .2rem; border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--vazio); }
-.luz.ligado, .luz.fora { background: light-dark(#5b9a3c, #8dcf62); }
-.luz.ligando { background: var(--ouro); animation: pisca 1s steps(2, jump-none) infinite; }
-.luz.erro { background: var(--papoula); }
-@keyframes pisca { to { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .luz.ligando { animation: none; } }
-.erro-texto { color: var(--vida); }
-.bom { color: var(--folha); font-weight: 600; }
+/* Os passos para começar: o número vira um certo quando não falta mais nada nele. */
+.numero { flex: none; display: grid; place-items: center; width: 1.7rem; height: 1.7rem; background: var(--vazio); color: var(--tinta); font-weight: 700; }
+.agora .numero { background: var(--ouro); color: light-dark(#fff, #1d1f1e); }
+.feito .numero { background: #3f6b2c; color: #fff; }
+.placa.agora { border-color: var(--ouro); }
 
-.passos { list-style: decimal; padding-left: 1.5rem; }
-.passos li { padding: .25rem 0; }
-code { padding: .1rem .4rem; background: var(--fresta); font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+.escolhas { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+.escolhas .botao { justify-content: start; text-align: left; padding: .5rem .7rem; gap: .7rem; }
+.escolhas small, .texto small { display: block; color: var(--apagada); font-size: .9rem; font-weight: 400; }
+#quantos { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+#quantos .botao { flex-direction: column; padding: .55rem .3rem .4rem; gap: .35rem; }
+#quantos .cara { filter: grayscale(1); opacity: .45; }
+#quantos .entra .cara { filter: none; opacity: 1; }
+.marcar { display: flex; gap: .6rem; align-items: center; cursor: pointer; }
+.marcar input, .opcao input { flex: none; width: 1.25rem; height: 1.25rem; accent-color: #3f6b2c; }
 
-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem 1rem; }
-dt { color: var(--apagada); }
-dd { margin: 0; overflow-wrap: anywhere; }
+#ligar { width: 100%; font-size: 1.35rem; min-height: 3.4rem; }
 .linhas li { display: flex; align-items: center; gap: .7rem; padding: .45rem 0; border-top: 2px solid var(--fresta); }
 .linhas li:first-child { border-top: 0; }
 .linhas .texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.linhas small { display: block; color: var(--apagada); font-size: .875rem; }
-.linhas .atual { color: var(--folha); font-weight: 600; }
-meter { display: block; width: 100%; height: .8rem; appearance: none; border: 0; background: none; }
-meter::-webkit-meter-inner-element { display: block; height: 100%; }
-meter::-webkit-meter-bar { height: 100%; border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); border-radius: 0; background: var(--fresta); }
-meter::-webkit-meter-optimum-value { background: var(--folha); border-radius: 0; }
-meter::-webkit-meter-suboptimum-value { background: var(--ouro); border-radius: 0; }
-.medida { display: grid; grid-template-columns: 3rem minmax(0, 12rem) auto; gap: .7rem; align-items: center; }
+.selo { flex: none; padding: .1rem .5rem; background: var(--fresta); color: var(--apagada); font-size: .9rem; font-weight: 600; white-space: nowrap; }
+.selo::before { content: ""; display: inline-block; width: .6em; height: .6em; margin-right: .4em; background: var(--vazio); }
+.selo.ligado, .selo.fora { color: var(--folha); }
+.selo.ligado::before, .selo.fora::before { background: light-dark(#5b9a3c, #8dcf62); }
+.selo.ligando { color: var(--ouro); }
+.selo.ligando::before { background: var(--ouro); animation: pisca 1s steps(2, jump-none) infinite; }
+.selo.erro { color: var(--perigo); }
+.selo.erro::before { background: var(--papoula); }
+@keyframes pisca { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .selo.ligando::before { animation: none; } }
+.erro-texto, .linhas small.erro-texto { color: var(--perigo); }
+.bom { color: var(--folha); font-weight: 600; }
+
+.passos li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: .7rem; align-items: center; padding: .45rem 0; border-top: 2px solid var(--fresta); }
+.passos li:first-child { border-top: 0; }
+code { padding: .1rem .4rem; background: var(--fresta); font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+
+/* Dez corações e dez coxas, como no jogo. */
+.pontos { position: relative; display: inline-block; height: 14px; width: 140px; line-height: 0; white-space: nowrap; }
+.pontos > span { position: absolute; inset: 0 auto 0 0; width: 100%; overflow: hidden; }
+.pontos > span:first-child { filter: grayscale(1) brightness(.55); opacity: .5; }
+.pontos .i { width: 14px; height: 14px; vertical-align: top; }
+#com-golem .pontos { height: 18px; width: 180px; }
+#com-golem .pontos .i { width: 18px; height: 18px; }
+.medida { display: flex; align-items: center; gap: .7rem; padding: .2rem 0; }
 
 .rolagem { overflow-y: auto; overscroll-behavior: contain; }
-#conversa { height: clamp(12rem, 40dvh, 26rem); display: flex; flex-direction: column; gap: .55rem; padding: .2rem .4rem .6rem 0; }
-#conversa li { align-self: start; max-width: 88%; padding: .4rem .7rem; overflow-wrap: anywhere; background: var(--fresta); border-left: 4px solid var(--folha); }
+#conversa { height: clamp(12rem, 46dvh, 32rem); display: flex; flex-direction: column; gap: .5rem; padding: .2rem .4rem .6rem 0; }
+#conversa li { align-self: start; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .6rem; align-items: center; max-width: 88%; }
 #conversa li:first-child { margin-top: auto; }
-#conversa .meu { align-self: end; background: none; border: 2px solid var(--sombra); border-right: 4px solid var(--ouro); }
-#conversa .erro { border-left-color: var(--papoula); }
-#conversa time { display: block; font-size: .8rem; color: var(--apagada); }
-#conversa .vazia, #diario .vazia { background: none; border: 0; padding: 0; color: var(--apagada); display: block; }
-#falar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; margin-top: .6rem; }
-#diario { max-height: 34rem; font-size: .925rem; }
-#diario li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: .6rem; padding: .15rem 0; overflow-wrap: anywhere; }
-#diario time { color: var(--apagada); }
+#conversa .cara { margin: 2px; }
+#conversa p { padding: .35rem .65rem; background: color-mix(in oklab, var(--dele) 18%, var(--fresta)); border-left: 3px solid var(--dele); overflow-wrap: anywhere; }
+#conversa time { grid-column: 2; font-size: .85rem; color: var(--apagada); }
+#conversa .meu { align-self: end; grid-template-columns: minmax(0, 1fr); }
+#conversa .meu p { border-left: 0; border-right: 3px solid var(--ouro); background: var(--fresta); }
+#conversa .meu time { grid-column: 1; text-align: right; }
+#conversa .erro { --dele: var(--papoula); }
+#conversa .vazia { display: grid; grid-template-columns: 1fr; justify-items: center; gap: .6rem; margin: auto; text-align: center; color: var(--apagada); }
+#sugestoes { margin-top: .6rem; }
+#sugestoes .botao { min-height: 2rem; padding-inline: .55rem; background: none; border-color: var(--vazio); }
+#sugestoes .botao:hover { background: var(--fresta); }
+#falar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; margin-top: .5rem; }
+#falar.varios { grid-template-columns: auto minmax(0, 1fr) auto; }
+#falar .campo, #falar .botao { min-height: 2.7rem; }
 
-.opcao { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .2rem .8rem; padding: .7rem 0; border-top: 2px solid var(--fresta); cursor: pointer; }
-.opcao:first-of-type { border-top: 0; }
-.opcao input { width: 1.3rem; height: 1.3rem; margin-top: .1rem; accent-color: #3f6b2c; }
-.opcao b { font-weight: 600; }
-.opcao span { grid-column: 2; }
+.fatos { display: grid; gap: .5rem; margin: .7rem 0; }
+.fatos > div { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 .7rem; align-items: center; }
+.fatos dt { font-size: .9rem; color: var(--apagada); }
+.fatos dd { margin: 0; overflow-wrap: anywhere; }
+.fatos .i { grid-row: span 2; }
+#diario { height: clamp(20rem, 100dvh - 13rem, 60rem); }
+#diario li { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); gap: .6rem; padding: .2rem 0 .2rem .5rem; border-left: 3px solid var(--vazio); overflow-wrap: anywhere; }
+#diario li + li { margin-top: .2rem; }
+#diario .conseguiu { border-left-color: light-dark(#5b9a3c, #8dcf62); }
+#diario .falhou { border-left-color: var(--papoula); }
+#diario .lembrete { border-left-color: var(--ouro); }
+#diario .vazia { display: block; border: 0; color: var(--apagada); }
+#diario time { color: var(--apagada); }
+.atual { color: var(--folha); font-weight: 600; }
+
+.opcao { display: grid; grid-template-columns: auto 24px minmax(0, 1fr) auto; gap: .8rem; align-items: center; padding: .7rem .8rem; border: 2px solid var(--fresta); cursor: pointer; }
+.opcao + .opcao { margin-top: .5rem; }
+.opcao:has(:checked) { border-color: var(--tom); background: color-mix(in oklab, var(--tom) 14%, var(--placa)); }
 fieldset { border: 0; padding: 0; min-width: 0; }
-.grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .7rem; }
+.grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; }
 .grade label, .rotulo { display: grid; gap: .2rem; align-content: end; }
-.miuda { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+.miuda { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
 .grade .inteiro { grid-column: 1 / -1; }
-.papel { padding: .8rem 0; border-top: 2px solid var(--fresta); }
-.papel:first-of-type { border-top: 0; padding-top: 0; }
-.papel p { margin: 0 0 .5rem; }
-legend { float: left; width: 100%; font-weight: 600; padding: 0; }
+.papel { padding: .9rem 0; border-top: 2px solid var(--fresta); }
+.papel:first-child { border-top: 0; padding-top: 0; }
+legend { float: left; display: flex; align-items: center; gap: .6rem; width: 100%; margin-bottom: .6rem; font-weight: 600; padding: 0; }
+legend small { color: var(--apagada); font-weight: 400; font-size: .95rem; }
 legend + * { clear: both; }
 #ia-resultado { margin-top: .7rem; padding: .6rem .8rem; background: var(--fresta); border-left: 4px solid var(--ouro); overflow-wrap: anywhere; }
 #ia-resultado.certo { border-left-color: var(--folha); }
@@ -148,65 +208,92 @@ table { border-collapse: collapse; width: 100%; }
 th, td { text-align: right; padding: .4rem .6rem; white-space: nowrap; border-top: 2px solid var(--fresta); vertical-align: top; }
 th { font-weight: 400; color: var(--apagada); border-top: 0; vertical-align: bottom; }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
-td small { display: block; color: var(--apagada); font-size: .875rem; }
-tfoot td { font-weight: 600; border-top-width: 3px; }
-td meter { width: 6rem; margin: .35rem 0 0 auto; }
-.numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem 1.4rem; margin-bottom: 1rem; }
-.numeros b { display: block; font-size: 1.5rem; line-height: 1.2; }
+td small { display: block; color: var(--apagada); font-size: .9rem; }
+.marca { display: inline-block; width: .75em; height: .75em; margin-right: .4em; background: var(--cor); }
+.de-entrada { --cor: var(--entrada); }
+.de-cache { --cor: var(--cache); }
+.de-saida { --cor: var(--saida); }
+#numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .6rem; }
+.ficha { display: grid; gap: .1rem; padding: .6rem .7rem; background: var(--fresta); border-top: 3px solid var(--cor, var(--vazio)); }
+.ficha b { font-size: 1.5rem; line-height: 1.15; }
+.ficha span { display: flex; align-items: center; gap: .4rem; color: var(--apagada); }
+#proporcao { display: flex; gap: 2px; height: 14px; margin: .9rem 0; }
+#proporcao > span { min-width: 3px; background: var(--cor); }
+#proporcao > span:first-child { border-radius: 4px 0 0 4px; }
+#proporcao > span:last-child { border-radius: 0 4px 4px 0; }
+#chamadas { max-height: max(20rem, calc(100dvh - 14.5rem)); }
 #chamadas details { border-top: 2px solid var(--fresta); padding: .45rem 0; }
 #chamadas details:first-child { border-top: 0; }
-#chamadas summary { cursor: pointer; display: grid; grid-template-columns: 7.5rem 8.5rem minmax(0, 1fr) auto; gap: .3rem .9rem; list-style: none; }
+#chamadas summary { cursor: pointer; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: .1rem .7rem; list-style: none; }
 #chamadas summary > .pergunta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #chamadas details[open] .pergunta { white-space: normal; }
-#chamadas .pergunta small { display: block; font-size: .875rem; }
-#chamadas pre { font: .875rem/1.4 Consolas, ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fresta); padding: .5rem .7rem; margin: .5rem 0; max-height: 16rem; overflow-y: auto; }
-main:has(> #cameras:not([hidden])) { max-width: none; }
-#quadros { display: grid; gap: 1rem; align-items: start; }
-.quadro { display: grid; gap: .5rem; align-content: start; min-width: 0; padding: .7rem; }
-.quadro.grande { grid-column: 1 / -1; order: -1; }
-.quadro header { display: flex; align-items: center; gap: .6rem; min-width: 0; }
-.quadro h2 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quadro .luz { margin: 0; }
-.visor { display: grid; place-items: center; width: min(100%, calc((100dvh - 26rem) * 16 / 9)); min-width: min(100%, 20rem); margin-inline: auto; aspect-ratio: 16 / 9; padding: 0; border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: #14160f; color: #d9d6cd; overflow: hidden; cursor: zoom-in; }
+#chamadas small { display: block; color: var(--apagada); font-size: .9rem; }
+#chamadas pre { font: .9rem/1.4 Consolas, ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fresta); padding: .5rem .7rem; margin: .5rem 0; max-height: 16rem; overflow-y: auto; }
+
+main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
+#cameras { gap: .6rem; }
+#quadros { display: grid; gap: .7rem; align-items: start; }
+.quadro { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; align-content: start; min-width: 0; padding: .55rem .6rem; border-top: 3px solid var(--dele); }
+.quadro header { display: flex; align-items: center; gap: .6rem; min-width: 0; min-height: 2.3rem; }
+.quadro h2 { display: block; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quadro .cara { margin: 2px; }
+.visor { display: grid; place-items: center; width: min(100%, var(--visor, 100%)); margin-inline: auto; aspect-ratio: 16 / 9; padding: 0; border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: #14160f; color: #d9d6cd; overflow: hidden; cursor: zoom-in; }
 .visor > * { grid-area: 1 / 1; }
 .visor canvas { width: 100%; height: 100%; object-fit: contain; }
-.visor span { padding: 1rem; text-align: center; }
+.visor span { display: grid; justify-items: center; gap: .5rem; padding: 1rem; text-align: center; }
 .grande .visor { cursor: zoom-out; }
-.quadro .fazendo { min-height: 2.9em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.quadro .barras { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: .5rem; align-items: center; font-size: .875rem; color: var(--apagada); }
-.legenda { margin-top: .6rem; }
-#qual-golem { margin-bottom: .8rem; }
-.marcar { display: flex; gap: .7rem; align-items: start; margin-top: .8rem; cursor: pointer; }
-.marcar input { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; accent-color: #3f6b2c; }
-.placa > h2:not(:first-child) { margin-top: 1.2rem; }
-#falar.varios { grid-template-columns: auto minmax(0, 1fr) auto; }
+.fazendo { display: flex; align-items: center; gap: .5rem; min-height: 1.5rem; }
+.fazendo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* No cartão estreito, ao lado da câmera ampliada, ficam só os desenhos. */
+@container (max-width: 340px) {
+	.quadro .selo { display: none; }
+	.quadro header .botao span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.barras { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
+
 #entrada { max-width: 34rem; margin: 12vh auto; }
 
-@media (max-width: 56rem) {
-	.aba { grid-template-columns: minmax(0, 1fr); }
-	main { padding: .7rem; padding-bottom: 6.5rem; }
-	nav { padding: .7rem .7rem 0; }
-	nav .botao { flex: 1; padding-inline: .5rem; }
-	.topo { grid-template-columns: auto minmax(0, 1fr); padding: .6rem .8rem; gap: .8rem; }
-	.rosto { width: 2.75rem; height: 2.75rem; }
-	#atividade { font-size: 1.1rem; }
-	#parar { position: fixed; inset: auto .7rem max(.7rem, env(safe-area-inset-bottom)); width: auto; z-index: 3; box-shadow: 0 0 0 .7rem var(--fundo); }
+@media (min-width: 1400px) {
+	#inicio { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr); }
+	#tarefas { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr); }
+	#gastos { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+	#gastos > :first-child { grid-column: 1 / -1; }
+	#tarefas > .alta { grid-column: 3; grid-row: 1; }
+	#inicio > :first-child { grid-row: 1; }
+	#conversa { height: clamp(16rem, 100dvh - 18.5rem, 60rem); }
+}
+@media (max-width: 1080px) {
+	.topo { flex-wrap: wrap; }
+	nav { order: 3; flex: 1 0 100%; }
+	nav .botao { flex: 1; padding-inline: .4rem; min-height: 2.5rem; }
+	.direita { flex: none; }
+}
+@media (max-width: 820px) {
+	:root { font-size: 15px; }
+	.aba, #tarefas { grid-template-columns: minmax(0, 1fr); }
+	#inicio > :first-child, #tarefas > .alta { grid-row: auto; grid-column: 1; }
+	main { padding: .7rem; }
+	.topo { padding: .5rem .7rem; }
+	.botao { min-height: 2.75rem; }
+	#parar { min-width: 0; }
 	#falar.varios { grid-template-columns: minmax(0, 1fr) auto; }
 	#falar.varios #para { grid-column: 1 / -1; }
-	#chamadas summary { grid-template-columns: 1fr auto; }
-	#chamadas summary > .pergunta { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 520px) {
+	nav .botao { flex-direction: column; gap: .1rem; font-size: .85rem; }
+	#diario { height: 24rem; }
 }
 </style>
 </head>
 <body>
-<section id="entrada" class="placa" hidden>
+<section id="entrada" class="placa vao" hidden>
 	<h1>Esta janela não vale mais</h1>
 	<p>Feche-a e abra o Golem de novo, com dois cliques no ícone dele.</p>
 </section>
 
-<div id="programa" hidden>
+<div id="programa" data-tom="inicio" hidden>
 	<header class="topo">
-		<svg class="rosto" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+		<svg id="rosto" class="rosto" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
 			<path fill="#ddd5ca" d="M2 0h5v1h-5zM1 1h5v1h-5zM0 2h4v1h-4zM0 3h3v1h-3zM0 4h2v1h-2zM0 5h1v1h-1z"/>
 			<path fill="#c3b9ad" d="M7 0h7v1h-7zM6 1h8v1h-8zM4 2h6v1h-6zM11 2h3v1h-3zM3 3h7v1h-7zM12 3h2v1h-2zM2 4h9v1h-9zM12 4h2v1h-2zM0 6h1v1h-1zM0 7h2v1h-2zM5 7h1v1h-1zM10 7h1v1h-1zM0 8h2v1h-2zM5 8h1v1h-1zM10 8h1v1h-1zM0 9h6v1h-6zM10 9h4v1h-4zM1 10h5v1h-5zM10 10h3v1h-3zM2 11h4v1h-4zM10 11h3v1h-3zM0 12h1v1h-1zM2 12h4v1h-4zM10 12h2v1h-2zM0 13h4v1h-4zM1 14h5v1h-5zM2 15h2v1h-2z"/>
 			<path fill="#a1978c" d="M14 1h1v1h-1zM14 2h2v1h-2zM14 3h2v1h-2zM14 4h2v1h-2zM15 5h1v1h-1zM15 6h1v1h-1zM14 7h2v1h-2zM14 8h2v1h-2zM14 9h2v1h-2zM13 10h3v1h-3zM13 11h2v1h-2zM12 12h3v1h-3zM12 13h3v1h-3zM6 14h8v1h-8zM4 15h8v1h-8z"/>
@@ -219,104 +306,111 @@ main:has(> #cameras:not([hidden])) { max-width: none; }
 			<path fill="#a57b64" d="M9 8h1v1h-1zM9 9h1v1h-1zM9 10h1v1h-1zM6 12h4v1h-4z"/>
 			<path fill="#7a7168" d="M15 11h1v1h-1zM15 12h1v1h-1zM4 13h8v1h-8zM15 13h1v1h-1zM14 14h1v1h-1zM12 15h2v1h-2z"/>
 		</svg>
-		<div>
+		<div class="situacao">
 			<h1>Golem</h1>
 			<p id="atividade">Um momento…</p>
 		</div>
-		<button id="parar" type="button" hidden>PARAR</button>
+		<nav aria-label="Partes do programa">
+			<button type="button" class="botao" data-aba="inicio" data-tom="inicio"><span data-i="casa g"></span>Início</button>
+			<button type="button" class="botao" data-aba="cameras" data-tom="cameras"><span data-i="camera g"></span>Câmeras</button>
+			<button type="button" class="botao" data-aba="tarefas" data-tom="tarefas"><span data-i="lista g"></span>Tarefas</button>
+			<button type="button" class="botao" data-aba="ia" data-tom="ia"><span data-i="brilho g"></span>IA</button>
+			<button type="button" class="botao" data-aba="gastos" data-tom="gastos"><span data-i="moeda g"></span>Gastos</button>
+		</nav>
+		<div class="direita"><button id="parar" type="button" class="botao vermelho" hidden></button></div>
 	</header>
 	<p id="aviso" role="alert" hidden></p>
-	<nav aria-label="Partes do programa">
-		<button type="button" class="botao" data-aba="inicio">Início</button>
-		<button type="button" class="botao" data-aba="cameras">Câmeras</button>
-		<button type="button" class="botao" data-aba="tarefas">Tarefas</button>
-		<button type="button" class="botao" data-aba="ia">IA</button>
-		<button type="button" class="botao" data-aba="gastos">Gastos</button>
-	</nav>
 	<main>
 		<div id="inicio" class="aba" hidden>
 			<div class="coluna">
-				<section id="caixa-dono" class="placa" aria-labelledby="t-dono" hidden>
-					<h2 id="t-dono">Qual é o seu nome no Minecraft?</h2>
-					<p class="apagada">Escreva igual ao do jogo, com as mesmas maiúsculas. O Golem só obedece a esse nome.</p>
+				<section id="caixa-dono" class="placa vao agora" aria-labelledby="t-dono" hidden>
+					<h2 id="t-dono"><span data-i="pessoa g"></span>Seu nome no Minecraft</h2>
 					<form id="dono" class="fila">
 						<input id="nome" class="campo" aria-labelledby="t-dono" maxlength="16" autocomplete="off" spellcheck="false" required>
-						<button class="botao principal">Guardar</button>
+						<button class="botao principal"><span data-i="certo"></span>Guardar</button>
 						<button id="dono-voltar" type="button" class="botao" hidden>Voltar</button>
 					</form>
+					<p class="apagada">Igual ao do jogo. Ele só obedece a esse nome.</p>
 				</section>
-				<section id="caixa-eula" class="placa" aria-labelledby="t-eula" hidden>
-					<h2 id="t-eula">O contrato do Minecraft</h2>
-					<p>Para abrir um mundo neste computador, a Mojang pede que você leia e aceite o <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">contrato de uso do Minecraft</a>.</p>
-					<p><button id="eula" type="button" class="botao">Li e aceito</button></p>
+				<section id="caixa-eula" class="placa vao agora" aria-labelledby="t-eula" hidden>
+					<h2 id="t-eula"><span data-i="papel g"></span>Contrato do Minecraft</h2>
+					<p>Leia o <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">contrato de uso da Mojang</a> para abrir um mundo aqui.</p>
+					<p><button id="eula" type="button" class="botao"><span data-i="certo"></span>Li e aceito</button></p>
 				</section>
-				<section id="caixa-java" class="placa" aria-labelledby="t-java" hidden>
-					<h2 id="t-java">Falta o Java 25</h2>
-					<p>O jogo do Golem precisa dele. Baixe em <a href="https://adoptium.net/temurin/releases/?version=25" target="_blank" rel="noreferrer">adoptium.net</a> (JDK 25 para Windows), instale e abra este programa de novo.</p>
+				<section id="caixa-java" class="placa vao agora" aria-labelledby="t-java" hidden>
+					<h2 id="t-java"><span data-i="alerta g"></span>Falta o Java 25</h2>
+					<p>Instale o JDK 25 para Windows de <a href="https://adoptium.net/temurin/releases/?version=25" target="_blank" rel="noreferrer">adoptium.net</a> e abra este programa de novo.</p>
 				</section>
 				<section id="caixa-lugar" class="placa" aria-labelledby="t-lugar" hidden>
-					<h2 id="t-lugar">Em que mundo</h2>
-					<div class="fila" role="group" aria-labelledby="t-lugar">
-						<button type="button" class="botao" data-lugar="casa">Neste computador</button>
-						<button type="button" class="botao" data-lugar="lan">Aberto na rede</button>
+					<h2 id="t-lugar"><span class="numero" aria-hidden="true">1</span>Escolha o mundo</h2>
+					<div class="escolhas" role="group" aria-labelledby="t-lugar">
+						<button type="button" class="botao" data-lugar="casa"><span data-i="grama g"></span><span>Neste PC<small>Só dele e seu</small></span></button>
+						<button type="button" class="botao" data-lugar="lan"><span data-i="rede g"></span><span>Na rede<small>De um amigo (LAN)</small></span></button>
 					</div>
-					<div id="na-rede" hidden>
-						<p class="apagada legenda">Quem abriu o mundo aperta Esc e escolhe <b>Abrir para LAN</b>. Ele aparece aqui sozinho em alguns segundos.</p>
+					<div id="na-rede" class="vao" hidden>
 						<ul id="mundos" class="linhas"></ul>
 						<form id="lan-mao" class="fila">
-							<input id="lan-endereco" class="campo" aria-label="Endereço do mundo, com a porta" placeholder="Não apareceu? 192.168.0.10:54321" autocomplete="off" spellcheck="false" maxlength="30">
+							<input id="lan-endereco" class="campo" aria-label="Endereço do mundo, com a porta" placeholder="192.168.0.10:54321" autocomplete="off" spellcheck="false" maxlength="30">
 							<button class="botao">Usar</button>
+							<button type="button" class="ajuda" popovertarget="d-lan" aria-label="Como abrir um mundo para a rede">?</button>
 						</form>
+						<div popover id="d-lan" class="dica">
+							<p>Quem tem o mundo aperta <b>Esc</b> e escolhe <b>Abrir para LAN</b>. Ele aparece aqui em alguns segundos.</p>
+							<p>Não apareceu? Escreva o endereço e a porta que o jogo mostrou no chat.</p>
+						</div>
 					</div>
-					<h2 id="t-quantos">Quantos Golems</h2>
-					<div class="fila" role="group" aria-labelledby="t-quantos">
-						<button type="button" class="botao" data-quantos="1">1</button>
-						<button type="button" class="botao" data-quantos="2">2</button>
-						<button type="button" class="botao" data-quantos="3">3</button>
-						<button type="button" class="botao" data-quantos="4">4</button>
-					</div>
-					<p id="quantos-texto" class="apagada legenda"></p>
-					<label class="marcar"><input id="esconder" type="checkbox"><span>Esconder as janelas dos jogos<small class="apagada"> (você vê tudo na aba Câmeras)</small></span></label>
 				</section>
-				<section class="placa" aria-label="Ligar e desligar">
-					<button id="ligar" type="button" class="botao principal">Ligar tudo</button>
-					<ul id="luzes" class="linhas"></ul>
+				<section id="caixa-quantos" class="placa vao" aria-labelledby="t-quantos" hidden>
+					<h2 id="t-quantos"><span class="numero" aria-hidden="true">2</span>Quantos Golems<button type="button" class="ajuda" popovertarget="d-quantos" aria-label="O que muda com mais Golems">?</button></h2>
+					<div popover id="d-quantos" class="dica">
+						<p>Com dois ou mais, eles dividem o trabalho e um <b>chefe</b> organiza.</p>
+						<p>Cada um abre um jogo só dele, que usa cerca de 1,3 GB de memória.</p>
+					</div>
+					<div id="quantos" role="group" aria-labelledby="t-quantos"></div>
+					<p id="quantos-texto" class="apagada"></p>
+					<label class="marcar"><input id="esconder" type="checkbox"><span>Esconder as janelas dos jogos</span></label>
+				</section>
+				<section id="caixa-ligar" class="placa vao" aria-labelledby="t-ligar">
+					<h2 id="t-ligar"><span class="numero" aria-hidden="true">3</span>Ligue</h2>
+					<button id="ligar" type="button" class="botao principal"></button>
 					<p id="ligar-nota" class="apagada"></p>
-				</section>
-				<section id="caixa-entrar" class="placa" aria-labelledby="t-entrar">
-					<h2 id="t-entrar">Como você entra no mundo</h2>
-					<ol class="passos">
-						<li>Abra o Minecraft <b>26.4.1</b> com o nome <b id="entrar-nome"></b>. <button id="trocar-nome" type="button" class="botao">Trocar o nome</button></li>
-						<li>Clique em <b>Multijogador</b> e depois em <b>Conexão direta</b>.</li>
-						<li>No endereço, escreva <code id="endereco"></code> <button id="copiar" type="button" class="botao">Copiar</button></li>
-						<li>Entre e fale no chat: <code>@golem vem aqui</code></li>
-					</ol>
-					<p id="jogadores" class="bom" hidden></p>
-					<p class="apagada">Este mundo só existe neste computador, e fica guardado quando você desliga. Para jogar com amigos, abram um mundo para a LAN e escolham <b>Aberto na rede</b> aqui em cima. Só servidores da internet que conferem contas pedem uma conta própria para o Golem.</p>
+					<ul id="luzes" class="linhas"></ul>
 				</section>
 			</div>
 			<div class="coluna">
 				<section class="placa" aria-labelledby="t-conversa">
-					<h2 id="t-conversa">Conversa</h2>
-					<ol id="conversa" class="rolagem" role="log" tabindex="0" aria-labelledby="t-conversa"><li class="vazia">Com o Golem ligado, peça algo aqui embaixo. É o mesmo que falar no chat do jogo.</li></ol>
+					<h2 id="t-conversa"><span data-i="balao g"></span>Conversa</h2>
+					<ol id="conversa" class="rolagem" role="log" tabindex="0" aria-labelledby="t-conversa"><li class="vazia"><span data-i="balao xg"></span><span>Ligue e peça algo. Vale o mesmo que o chat do jogo.</span></li></ol>
+					<div id="sugestoes" class="fila" role="group" aria-label="Ideias de pedidos"></div>
 					<form id="falar">
 						<select id="para" class="campo" aria-label="Para quem" hidden></select>
 						<label class="so-leitor" for="frase">Pedido para o Golem</label>
 						<input id="frase" class="campo" autocomplete="off" maxlength="500" enterkeyhint="send" placeholder="pega 6 ferros">
-						<button id="pedir" class="botao">Pedir</button>
+						<button id="pedir" class="botao principal"><span data-i="enviar"></span>Pedir</button>
 					</form>
 				</section>
-				<section class="placa" aria-labelledby="t-modo">
-					<h2 id="t-modo">O que ele faz sem pedidos</h2>
-					<div class="fila" role="group" aria-labelledby="t-modo">
-						<button type="button" class="botao" data-modo="ajudante">Ajudante</button>
-						<button type="button" class="botao" data-modo="autonomo">Autônomo</button>
-					</div>
-					<p id="modo-texto" class="apagada"></p>
+			</div>
+			<div class="coluna">
+				<section id="caixa-entrar" class="placa vao" aria-labelledby="t-entrar">
+					<h2 id="t-entrar"><span class="numero" aria-hidden="true">4</span>Entre no mundo dele</h2>
+					<ol class="passos">
+						<li><span data-i="grama g"></span><span>Abra o Minecraft <b>26.4.1</b> como <b id="entrar-nome"></b></span><button id="trocar-nome" type="button" class="botao">Trocar</button></li>
+						<li><span data-i="rede g"></span><span><b>Multijogador</b>, <b>Conexão direta</b></span></li>
+						<li><span data-i="pino g"></span><span>Endereço <code id="endereco"></code></span><button id="copiar" type="button" class="botao">Copiar</button></li>
+						<li><span data-i="balao g"></span><span>No chat, <code>@golem vem aqui</code></span></li>
+					</ol>
+					<p id="jogadores" class="bom" hidden></p>
 				</section>
-				<section id="caixa-sem-ia" class="placa" aria-labelledby="t-sem-ia" hidden>
-					<h2 id="t-sem-ia">A IA está desligada</h2>
-					<p>Ele só entende frases simples, como “pega 6 ferros”. Com a IA, entende do seu jeito e desenha construções.</p>
+				<section class="placa" aria-labelledby="t-modo">
+					<h2 id="t-modo"><span data-i="relogio g"></span>Quando ninguém pede nada</h2>
+					<div class="escolhas" role="group" aria-labelledby="t-modo">
+						<button type="button" class="botao" data-modo="ajudante"><span data-i="pausa g"></span><span>Ajudante<small>Fica esperando</small></span></button>
+						<button type="button" class="botao" data-modo="autonomo"><span data-i="bussola g"></span><span>Autônomo<small>Vive sozinho</small></span></button>
+					</div>
+				</section>
+				<section id="caixa-sem-ia" class="placa vao" data-tom="ia" aria-labelledby="t-sem-ia" hidden>
+					<h2 id="t-sem-ia"><span data-i="brilho g"></span>A IA está desligada</h2>
+					<p>Ele só entende frases simples e não desenha casas novas.</p>
 					<p><button type="button" class="botao" data-ir="ia">Escolher a IA</button></p>
 				</section>
 			</div>
@@ -325,8 +419,8 @@ main:has(> #cameras:not([hidden])) { max-width: none; }
 		<div id="cameras" class="aba larga" hidden>
 			<div class="fila">
 				<div class="fila" role="group" aria-label="Quais câmeras">
-					<button type="button" class="botao" data-quais="golems">Golems</button>
-					<button type="button" class="botao" data-quais="testes">Testes</button>
+					<button type="button" class="botao" data-quais="golems"><span data-i="camera"></span>Golems</button>
+					<button type="button" class="botao" data-quais="testes"><span data-i="papel"></span>Testes</button>
 				</div>
 				<p id="cameras-nota" class="apagada"></p>
 			</div>
@@ -335,62 +429,64 @@ main:has(> #cameras:not([hidden])) { max-width: none; }
 
 		<div id="tarefas" class="aba" hidden>
 			<div class="coluna">
+				<div id="qual-golem" class="fila" role="group" aria-label="Qual Golem" hidden></div>
 				<section class="placa" aria-labelledby="t-agora">
-					<h2 id="t-agora">Agora</h2>
-					<div id="qual-golem" class="fila" role="group" aria-label="Qual Golem" hidden></div>
-					<p id="sem-golem" class="apagada legenda">Está desligado. Ligue na aba Início.</p>
+					<h2 id="t-agora"><span data-i="picareta g"></span>Agora</h2>
+					<p id="sem-golem" class="apagada">Está desligado. Ligue na aba Início.</p>
 					<div id="com-golem" hidden>
-						<p class="medida"><span>Vida</span><meter id="vida" max="20" low="8" high="8" optimum="20" aria-label="Vida"></meter><span id="vida-texto"></span></p>
-						<p class="medida"><span>Fome</span><meter id="fome" max="20" low="8" high="8" optimum="20" aria-label="Fome"></meter><span id="fome-texto"></span></p>
-						<dl>
-							<dt>Fazendo</dt><dd id="fazendo"></dd>
-							<dt>Lugar</dt><dd id="lugar"></dd>
-							<dt>Mortes</dt><dd id="mortes"></dd>
+						<p id="vida" class="medida"></p>
+						<p id="fome" class="medida"></p>
+						<dl class="fatos">
+							<div><span data-i="picareta g"></span><dt>Fazendo</dt><dd id="fazendo"></dd></div>
+							<div><span data-i="pino g"></span><dt>Onde está</dt><dd id="lugar"></dd></div>
+							<div><span data-i="caveira g"></span><dt>Mortes</dt><dd id="mortes"></dd></div>
 						</dl>
-						<p><button id="painel" type="button" class="botao">Ver inventário e obras</button></p>
+						<button id="painel" type="button" class="botao"><span data-i="bau"></span>Inventário e obras</button>
 					</div>
 				</section>
-				<section class="placa" aria-labelledby="t-fila">
-					<h2 id="t-fila">Fila de pedidos</h2>
-					<ol id="fila" class="linhas"></ol>
-				</section>
-				<section class="placa" aria-labelledby="t-decisoes">
-					<h2 id="t-decisoes">Últimas decisões da IA</h2>
-					<ul id="decisoes" class="linhas"></ul>
+			</div>
+			<div class="coluna alta">
+				<section class="placa" aria-labelledby="t-diario">
+					<h2 id="t-diario"><span data-i="livro g"></span>Diário</h2>
+					<ol id="diario" class="rolagem" tabindex="0" aria-labelledby="t-diario"><li class="vazia">Ainda sem registros.</li></ol>
 				</section>
 			</div>
 			<div class="coluna">
-				<section class="placa" aria-labelledby="t-diario">
-					<h2 id="t-diario">Diário</h2>
-					<ol id="diario" class="rolagem" tabindex="0" aria-labelledby="t-diario"><li class="vazia">Ainda sem registros.</li></ol>
+				<section class="placa" aria-labelledby="t-fila">
+					<h2 id="t-fila"><span data-i="lista g"></span>Fila de pedidos</h2>
+					<ol id="fila" class="linhas"></ol>
+				</section>
+				<section class="placa" aria-labelledby="t-decisoes">
+					<h2 id="t-decisoes"><span data-i="brilho g"></span>O que a IA decidiu</h2>
+					<ul id="decisoes" class="linhas"></ul>
 				</section>
 			</div>
 		</div>
 
 		<div id="ia" class="aba" hidden>
 			<div class="coluna">
-				<section id="ia-pessoa" class="placa" aria-labelledby="t-ia-pessoa" hidden>
-					<h2 id="t-ia-pessoa">A IA foi configurada à mão</h2>
+				<section id="ia-pessoa" class="placa vao" aria-labelledby="t-ia-pessoa" hidden>
+					<h2 id="t-ia-pessoa"><span data-i="papel g"></span>A IA foi configurada à mão</h2>
 					<p id="ia-pessoa-texto"></p>
 					<p class="apagada">Ela está em <code>data/golem.json</code>, e este programa não mexe nesse arquivo.</p>
 				</section>
 				<section id="ia-escolha" class="placa" aria-labelledby="t-qual">
-					<h2 id="t-qual">Qual IA ele usa</h2>
+					<h2 id="t-qual"><span data-i="brilho g"></span>Qual IA ele usa</h2>
 					<div role="radiogroup" aria-labelledby="t-qual">
-						<label class="opcao"><input type="radio" name="escolha" value="plano"><b>Meu plano da Claude</b><span class="apagada">Usa o plano que você já paga, pelo Claude Code instalado aqui. Não cobra nada a mais, mas gasta do limite do plano.</span><span id="estado-plano">Conferindo…</span></label>
-						<label class="opcao"><input type="radio" name="escolha" value="servico"><b>Outro serviço</b><span class="apagada">DeepSeek e parecidos. Você paga ao serviço pelo que usar.</span><span id="estado-servico">Conferindo…</span></label>
-						<label class="opcao"><input type="radio" name="escolha" value="desligada"><b>Desligada</b><span class="apagada">Não gasta nada. Ele entende só frases simples.</span></label>
+						<label class="opcao"><input type="radio" name="escolha" value="plano"><span data-i="brilho g"></span><span class="texto"><b>Meu plano da Claude</b><small>Não cobra a mais; gasta do limite do plano</small></span><span id="estado-plano" class="selo">Conferindo…</span></label>
+						<label class="opcao"><input type="radio" name="escolha" value="servico"><span data-i="chave g"></span><span class="texto"><b>Outro serviço</b><small>DeepSeek e parecidos; você paga a eles</small></span><span id="estado-servico" class="selo">Conferindo…</span></label>
+						<label class="opcao"><input type="radio" name="escolha" value="desligada"><span data-i="energia g"></span><span class="texto"><b>Desligada</b><small>Grátis; só frases simples</small></span></label>
 					</div>
 				</section>
-				<section id="caixa-servico" class="placa" aria-labelledby="t-servico" hidden>
-					<h2 id="t-servico">Dados do serviço</h2>
+				<section id="caixa-servico" class="placa vao" aria-labelledby="t-servico" hidden>
+					<h2 id="t-servico"><span data-i="chave g"></span>Dados do serviço</h2>
 					<div class="grade">
 						<label class="inteiro">Endereço <input id="s-endereco" class="campo" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false"></label>
 						<label class="inteiro">Modelo <input id="s-modelo" class="campo" autocomplete="off" spellcheck="false"></label>
-						<label>Preço de 1 milhão de tokens que entram (US$) <input id="s-entrada" class="campo" type="number" min="0" step="any"></label>
-						<label>Preço de 1 milhão de tokens que saem (US$) <input id="s-saida" class="campo" type="number" min="0" step="any"></label>
+						<label>Preço da entrada (US$ por milhão) <input id="s-entrada" class="campo" type="number" min="0" step="any"></label>
+						<label>Preço da saída (US$ por milhão) <input id="s-saida" class="campo" type="number" min="0" step="any"></label>
 					</div>
-					<p class="apagada">Os preços estão na página do serviço. Sem eles, os limites de gasto não funcionam.</p>
+					<p class="apagada">Os preços estão no site do serviço. Os limites de gasto dependem deles.</p>
 					<form id="chave-form" class="rotulo">
 						<label for="chave">Chave de acesso</label>
 						<div class="fila">
@@ -402,59 +498,60 @@ main:has(> #cameras:not([hidden])) { max-width: none; }
 				</section>
 				<section class="placa" id="ia-acoes-caixa" aria-label="Salvar e testar">
 					<div class="fila">
-						<button id="ia-salvar" type="button" class="botao principal">Salvar</button>
-						<button id="ia-testar" type="button" class="botao">Testar com uma frase</button>
-						<button id="ia-religar" type="button" class="botao" hidden>Religar o Golem para valer</button>
+						<button id="ia-salvar" type="button" class="botao principal"><span data-i="certo"></span>Salvar</button>
+						<button id="ia-testar" type="button" class="botao"><span data-i="balao"></span>Testar</button>
+						<button id="ia-religar" type="button" class="botao" hidden>Religar para valer</button>
 					</div>
 					<p id="ia-resultado" role="status" hidden></p>
 				</section>
 			</div>
-			<section id="ia-ajustes" class="placa" aria-labelledby="t-ajustes">
-				<h2 id="t-ajustes">Ajustes</h2>
+			<section id="ia-ajustes" class="placa" aria-label="Ajustes">
 				<div id="papeis"></div>
 				<fieldset class="papel">
-					<legend>Limites de gasto (US$)</legend>
-					<p class="apagada">Ao chegar no limite, a IA para e ele segue com as frases simples. No plano, a conta usa o preço de lista.</p>
+					<legend><span data-i="moeda g"></span><span>Limites de gasto <small>em US$; ao chegar neles, a IA para</small></span></legend>
 					<div class="grade miuda">
 						<label>Por hora <input id="t-hora" class="campo" type="number" min="0" step="any"></label>
 						<label>Por dia <input id="t-dia" class="campo" type="number" min="0" step="any"></label>
-						<label>Por dia, por conta própria <input id="t-vida" class="campo" type="number" min="0" step="any"></label>
+						<label>Por dia, sozinho <input id="t-vida" class="campo" type="number" min="0" step="any"></label>
 					</div>
 				</fieldset>
 			</section>
 		</div>
 
 		<div id="gastos" class="aba larga" hidden>
-			<section class="placa" aria-labelledby="t-gastos">
-				<h2 id="t-gastos">Gastos da IA</h2>
-				<div class="fila">
-					<div class="fila" role="group" aria-label="De quem">
-						<button type="button" class="botao" data-de="golem">Golem</button>
-						<button type="button" class="botao" data-de="testes">Testes</button>
-					</div>
-					<div class="fila" role="group" aria-label="Período">
-						<button type="button" class="botao" data-periodo="hoje">Hoje</button>
-						<button type="button" class="botao" data-periodo="semana">7 dias</button>
-						<button type="button" class="botao" data-periodo="tudo">Tudo</button>
-					</div>
+			<div class="fila">
+				<div class="fila" role="group" aria-label="De quem">
+					<button type="button" class="botao" data-de="golem">Golem</button>
+					<button type="button" class="botao" data-de="testes">Testes</button>
 				</div>
-				<p id="gastos-nota" class="apagada"></p>
-			</section>
+				<div class="fila" role="group" aria-label="Período">
+					<button type="button" class="botao" data-periodo="hoje">Hoje</button>
+					<button type="button" class="botao" data-periodo="semana">7 dias</button>
+					<button type="button" class="botao" data-periodo="tudo">Tudo</button>
+				</div>
+				<button type="button" class="ajuda" popovertarget="d-gastos" aria-label="O que significam estes números">?</button>
+				<div popover id="d-gastos" class="dica">
+					<p><b>Entrada</b>: o que a IA leu do zero.</p>
+					<p><b>Cache</b>: o que ela já tinha lido e reaproveitou. Custa bem menos.</p>
+					<p><b>Saída</b>: o que ela escreveu, com o que pensou.</p>
+					<p>O valor é o preço de lista. No plano da Claude ele não é cobrado: conta no limite do plano.</p>
+				</div>
+			</div>
 			<section id="caixa-resumo" class="placa" aria-label="Resumo">
-				<div id="numeros" class="numeros"></div>
+				<div id="numeros"></div>
+				<div id="proporcao" aria-hidden="true"></div>
 				<div id="caixa-quem" class="tabela" tabindex="0" role="region" aria-label="Por Golem"><table>
-					<thead><tr><th scope="col">Quem</th><th scope="col">Chamadas</th><th scope="col">Entrada</th><th scope="col">Cache</th><th scope="col">Saída</th><th scope="col">Valor (US$)</th></tr></thead>
+					<thead><tr><th scope="col">Quem</th><th scope="col">Chamadas</th><th scope="col"><span class="marca de-entrada"></span>Entrada</th><th scope="col"><span class="marca de-cache"></span>Cache</th><th scope="col"><span class="marca de-saida"></span>Saída</th><th scope="col">US$</th></tr></thead>
 					<tbody id="quem"></tbody>
 				</table></div>
 				<div class="tabela" tabindex="0" role="region" aria-label="Por tipo de trabalho"><table>
-					<thead><tr><th scope="col">Trabalho</th><th scope="col">Chamadas</th><th scope="col">Tempo comum</th><th scope="col">Pior tempo</th><th scope="col">Entrada</th><th scope="col">Cache</th><th scope="col">Saída</th><th scope="col">Valor (US$)</th></tr></thead>
+					<thead><tr><th scope="col">Trabalho</th><th scope="col">Chamadas</th><th scope="col">Tempo comum</th><th scope="col">Pior tempo</th><th scope="col"><span class="marca de-entrada"></span>Entrada</th><th scope="col"><span class="marca de-cache"></span>Cache</th><th scope="col"><span class="marca de-saida"></span>Saída</th><th scope="col">US$</th></tr></thead>
 					<tbody id="linhas"></tbody>
 				</table></div>
-				<p class="apagada legenda"><b>Entrada</b> são os tokens que a IA leu do zero. <b>Cache</b> são os que ela já tinha lido antes e reaproveitou: custam bem menos. <b>Saída</b> são os que ela escreveu, com o que pensou.</p>
 			</section>
 			<section class="placa" aria-labelledby="t-chamadas">
-				<h2 id="t-chamadas">Últimas chamadas</h2>
-				<div id="chamadas"></div>
+				<h2 id="t-chamadas"><span data-i="balao g"></span>Últimas chamadas</h2>
+				<div id="chamadas" class="rolagem" tabindex="0" role="region" aria-labelledby="t-chamadas"></div>
 			</section>
 		</div>
 	</main>
@@ -472,6 +569,8 @@ const novo = (marca, texto, classe) => {
 	return e;
 };
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** O log guarda o motivo da revisão com os nomes do código. */
+const perguntou = (c) => (c.pergunta || nomeDoPapel(c.papel)).replace("(periodica)", "(de rotina)").replace("(terminou)", "(acabou um trabalho)");
 const hora = (t) => new Date(t).toLocaleTimeString("pt-BR");
 const legivel = (s) => s.replaceAll("_", " ");
 const numero = (n, casas = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -483,9 +582,9 @@ const tokens = (c) => `entrada ${numero(nova(c))}, cache ${numero(c.cache)}, sa�
 const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const LUGARES = { overworld: "superfície", the_nether: "Nether", the_end: "The End" };
 const PAPEIS = {
-	triagem: ["Entende frases", "Lê o que você diz. Precisa ser rápido."],
-	estrategista: ["Planeja", "Cuida das frases difíceis e decide a vida própria dele."],
-	arquiteto: ["Desenha obras", "Projeta casas e construções. Demora minutos."],
+	triagem: ["Entende frases", "precisa ser rápido", "balao"],
+	estrategista: ["Planeja", "pedidos difíceis e a vida própria dele", "bussola"],
+	arquiteto: ["Desenha obras", "leva minutos", "planta"],
 };
 const MODELOS = { "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-6": "Sonnet 5.6", "claude-opus-5-5": "Opus 5.5", "claude-opus-5-6": "Opus 5.6" };
 const ESFORCOS = { low: "Baixo (rápido)", medium: "Médio", high: "Alto", xhigh: "Muito alto", max: "Máximo (lento)" };
@@ -536,11 +635,98 @@ function aoClicar(botao, fazer) {
 	});
 }
 
-function lampada(estado) {
-	const luz = novo("span", undefined, `luz ${estado}`);
-	luz.setAttribute("aria-hidden", "true");
-	return luz;
+/* Desenhos próprios, ponto a ponto: cada letra é uma cor, e "x" é a cor do texto. */
+const CORES = { k: "#1b1c1a", w: "#f2eee8", g: "#7cbb50", G: "#3f7a28", b: "#a06a3e", B: "#5f3c21", s: "#b9b9b3", S: "#74756f", r: "#dc4636", R: "#8f241a", y: "#f5c851", Y: "#a8731a", c: "#5bd0d8", o: "#e0893a", u: "#4a86d8", p: "#b583e6", t: "#dca27c", q: "#e3cbfb", v: "#cfe3ee", x: "currentColor" };
+const DESENHOS = {
+	casa: "............ .....rr..... ....rRRr.... ...rRrrRr... ..rRrrrrRr.. .rRrrrrrrRr. rrbbbbbbbbrr ..byybbBBb.. ..byybbBBb.. ..bbbbbBBb.. ..bbbbbBBb.. ............",
+	camera: "............ ...sss...... .SSSSSSSSSS. .SssssssssS. .SsskkkkssS. .SskuuuuksS. .SskuwuuksS. .SskuuuuksS. .SsskkkkssS. .SSSSSSSSSS. ............ ............",
+	lista: "....ssss.... ..bbbssbbb.. ..bwwwwwwb.. ..bgwSSSwb.. ..bwwwwwwb.. ..bgwSSSwb.. ..bwwwwwwb.. ..brwSSSwb.. ..bwwwwwwb.. ..bwwwwwwb.. ..bbbbbbbb.. ............",
+	brilho: "..........p. .....pp..ppp .....pp...p. ....pqqp.... ....pqqp.... .pppqqqqppp. .pppqqqqppp. ....pqqp.... ....pqqp.... .p...pp..... ppp..pp..... .p..........",
+	moeda: "............ ....yyyy.... ..yyYYYYyy.. ..yYyyyyYy.. .yYyyYYyyYy. .yYyyYyyyYy. .yYyyYyyyYy. .yYyyYYyyYy. ..yYyyyyYy.. ..yyYYYYyy.. ....yyyy.... ............",
+	grama: "............ .gggggggggg. .gggGggggGg. .gGgggGgggg. .bgbggbgbgb. .bbbBbbbbbb. .bBbbbbBbbb. .bbbbBbbbbb. .bbbbbbbbBb. .bBbbbBbbbb. .bbbbbbbbbb. ............",
+	rede: "............ ..cccccccc.. .cc......cc. cc..cccc..cc ...cc..cc... ..cc....cc.. .....cc..... ....cccc.... ....cccc.... .....cc..... ............ ............",
+	coroa: "............ ............ .y...yy...y. .yy..yy..yy. .yyyyyyyyyy. .yyyyyyyyyy. .yyryycyryy. .yyyyyyyyyy. .YYYYYYYYYY. ............ ............ ............",
+	vida: "............ ..rrr..rrr.. .rwwrrrrrrr. .rwrrrrrrrr. .rrrrrrrrrr. .rrrrrrrrrr. ..rrrrrrrr.. ...rrrrrr... ....rrrr.... .....rr..... ............ ............",
+	fome: "............ ......bbb... .....booob.. ....booooob. ....booooob. ....boooobb. ....bbooob.. ...wbbbbb... ..www....... .www........ .ww......... ............",
+	ligar: "............ ...xx....... ...xxxx..... ...xxxxxx... ...xxxxxxxx. ...xxxxxxxx. ...xxxxxx... ...xxxx..... ...xx....... ............ ............ ............",
+	parar: "............ ............ ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ..xxxxxxxx.. ............ ............",
+	pausa: "............ ............ ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ..xxx..xxx.. ............ ............",
+	energia: ".....xx..... .....xx..... ..xx.xx.xx.. .xx..xx..xx. .x...xx...x. xx........xx xx........xx .x........x. .xx......xx. ..xxx..xxx.. ....xxxx.... ............",
+	balao: "............ .uuuuuuuuuu. .uuuuuuuuuu. .uwwuwwuwwu. .uwwuwwuwwu. .uuuuuuuuuu. .uuuuuuuuuu. ...uuu...... ...uu....... ...u........ ............ ............",
+	enviar: "............ .....xx..... .....xxxx... .....xxxxx.. .xxxxxxxxxx. .xxxxxxxxxx. .....xxxxx.. .....xxxx... .....xx..... ............ ............ ............",
+	pino: "....rrrr.... ...rrrrrr... ..rrrwwrrr.. ..rrwwwwrr.. ..rrwwwwrr.. ..rrrwwrrr.. ...rrrrrr... ...rrrrrr... ....rrrr.... .....rr..... .....rr..... ............",
+	caveira: "............ ...ssssss... ..ssssssss.. ..ssssssss.. ..skkssks... ..skksskks.. ..sssksss... ...ssssss... ...skskss... ............ ............ ............",
+	picareta: "............ ...cccccc... ....cccccc.. .......bbcc. ......bbbcc. .....bbb.cc. ....bbb..cc. ...bbb...cc. ..bbb....c.. .bbb........ .bb......... ............",
+	bau: "............ .BBBBBBBBBB. .BbbbbbbbbB. .BbbbbbbbbB. .BBBBssBBBB. .BbbbssbbbB. .BbbbbbbbbB. .BbbbbbbbbB. .BbbbbbbbbB. .BBBBBBBBBB. ............ ............",
+	relogio: "....yyyy.... ..yywwwwyy.. .ywwwkwwwwy. .ywwwkwwwwy. ywwwwkwwwwwy ywwwwkkkwwwy ywwwwwwwwwwy ywwwwwwwwwwy .ywwwwwwwwy. .ywwwwwwwwy. ..yywwwwyy.. ....yyyy....",
+	bussola: "....SSSS.... ..SSvvvvSS.. .SvvvvvvrrS. .SvvvvvrrvS. SvvvvvrrvvvS SvvvvrrvvvvS SvvvvuuvvvvS SvvvuuvvvvvS .SvuuvvvvvS. .SuuvvvvvvS. ..SSvvvvSS.. ....SSSS....",
+	pessoa: "............ ..BBBBBBBB.. ..BBBBBBBB.. ..BttttttB.. ..tttttttt.. ..twuttuwt.. ..tttttttt.. ..tttBBttt.. ..tttttttt.. ............ ............ ............",
+	planta: "............ .uuuuuuuuuu. .uwwwwwwwwu. .uwuuuuwuwu. .uwuuuuwuwu. .uwwwwwwuwu. .uwuuwuuuwu. .uwuuwuuuwu. .uwwwwwwwwu. .uuuuuuuuuu. ............ ............",
+	chave: "............ ...yyyy..... ..yy..yy.... ..y....y.... ..yy..yy.... ...yyyy..... ....yy...... ....yy...... ....yyyy.... ....yy...... ....yyyy.... ............",
+	alerta: "............ .....yy..... ....yyyy.... ....ykky.... ...yykkyy... ...yykkyy... ..yyykkyyy.. ..yyyyyyyy.. .yyyykkyyyy. .yyyyyyyyyy. ............ ............",
+	papel: "............ ..SSSSSS.... ..SwwwwSS... ..SwSSwSSS.. ..SwwwwwwS.. ..SwSSSSwS.. ..SwwwwwwS.. ..SwSSSSwS.. ..SwwwwwwS.. ..SwSSwwwS.. ..SSSSSSSS.. ............",
+	livro: "............ .rrrrrrrrrr. .rRrrrrrrrr. .rRryyyyyrr. .rRrrrrrrrr. .rRryyyrrrr. .rRrrrrrrrr. .rRrrrrrrrr. .rwwwwwwwww. .rrrrrrrrrr. ............ ............",
+	certo: "............ ............ ..........x. .........xx. ........xx.. .x.....xx... .xx...xx.... ..xx.xx..... ...xxx...... ....x....... ............ ............",
+	trigo: "............ .....y..y... ....yy.yy... ..y.yy.yy.y. ..yy.yyy.yy. ...yyyyyyy.. .....yGy.... ....yyGyy... ......G..... ......G..... ......G..... ............",
+};
+const NS = "http://www.w3.org/2000/svg";
+/** `como`: o nome do desenho e, se quiser, o tamanho ("g" ou "xg"). */
+function icone(como) {
+	const [nome, tamanho = ""] = como.split(" ");
+	const svg = document.createElementNS(NS, "svg");
+	svg.setAttribute("viewBox", "0 0 12 12");
+	svg.setAttribute("shape-rendering", "crispEdges");
+	svg.setAttribute("aria-hidden", "true");
+	svg.setAttribute("class", `i ${tamanho}`);
+	const porCor = {};
+	DESENHOS[nome].split(" ").forEach((linha, y) => {
+		for (const { 0: { length }, index } of linha.matchAll(/([a-zA-Z])\1*/g)) porCor[linha[index]] = `${porCor[linha[index]] ?? ""}M${index} ${y}h${length}v1h-${length}z`;
+	});
+	for (const [cor, d] of Object.entries(porCor)) {
+		const p = document.createElementNS(NS, "path");
+		p.setAttribute("d", d);
+		p.setAttribute("fill", CORES[cor]);
+		svg.append(p);
+	}
+	return svg;
 }
+/** Troca o que há dentro só se mudou, para não tirar o foco nem a dica do mouse. */
+function vestir(alvo, desenho, texto) {
+	const como = `${desenho}|${texto}`;
+	if (alvo.dataset.como === como) return;
+	alvo.dataset.como = como;
+	alvo.replaceChildren(icone(desenho), novo("span", texto));
+}
+for (const e of todos("[data-i]")) e.append(icone(e.dataset.i));
+
+/** O rosto de um Golem com a cor dele; o chefe não joga, e por isso é uma coroa. */
+const corDe = (nome) => nome === "Chefe" ? "g-chefe" : `g${Math.max(0, estado?.golems.findIndex((g) => g.nome === nome) ?? 0)}`;
+function rosto(nome, cor = corDe(nome)) {
+	const svg = nome === "Chefe" ? icone("coroa g") : $("rosto").cloneNode(true);
+	svg.removeAttribute("id");
+	svg.setAttribute("class", `cara ${cor}`);
+	return svg;
+}
+/** Dez corações ou dez coxas: os cheios ficam por cima dos vazios, cortados na medida. */
+function pontos(tipo, quem) {
+	const caixa = novo("span", undefined, "pontos");
+	const [vazios, cheios] = [novo("span"), novo("span")];
+	for (const camada of [vazios, cheios]) for (let i = 0; i < 10; i++) camada.append(icone(tipo));
+	caixa.append(vazios, cheios);
+	caixa.setAttribute("role", "meter");
+	caixa.setAttribute("aria-valuemax", 20);
+	return (valor) => {
+		cheios.style.width = `${(valor ?? 0) * 5}%`;
+		caixa.setAttribute("aria-valuenow", valor ?? 0);
+		caixa.setAttribute("aria-label", `${maiuscula(tipo)}${quem ? ` de ${quem}` : ""}`);
+		caixa.title = `${maiuscula(tipo)}: ${valor === undefined ? "não sei" : numero(valor, Number.isInteger(valor) ? 0 : 1)} de 20`;
+		return caixa;
+	};
+}
+const TIPOS_DE_TRABALHO = [[/parado|espera/i, "pausa"], [/dorm|noite|cama/i, "relogio"], [/planta|trigo|colhe/i, "trigo"], [/casa|cabana|obra|vila|torre|constr/i, "casa"], [/fundir|assad|comida|carne|beef|pork|chicken|mutton/i, "fome"], [/guardar|baú|entreg/i, "bau"], [/indo|vem|seguir|explor|procur/i, "bussola"]];
+const desenhoDe = (atividade) => TIPOS_DE_TRABALHO.find(([padrao]) => padrao.test(atividade))?.[1] ?? "picareta";
+
+const selo = (classe, texto) => novo("span", texto, `selo ${classe}`);
 const vistos = {};
 /** Só redesenha o que mudou: trocar a lista inteira a cada consulta tiraria o foco dos botões. */
 function seMudou(nome, valor, fazer) {
@@ -556,6 +742,7 @@ function irPara(nome) {
 	aba = nome;
 	for (const a of todos(".aba")) a.hidden = a.id !== nome;
 	for (const b of todos("[data-aba]")) b.setAttribute("aria-pressed", b.dataset.aba === nome);
+	$("programa").dataset.tom = nome;
 	scrollTo(0, 0);
 	if (nome === "ia") abrirIA();
 	if (nome === "gastos") abrirGastos();
@@ -568,13 +755,12 @@ for (const b of todos("[data-ir]")) b.addEventListener("click", () => irPara(b.d
 /* Início */
 /** Um Golem tem duas peças, o jogo e ele: na tela é uma luz só, a do que falta ou deu errado. */
 const luzDe = ({ jogo, golem }) => jogo.estado === "erro" || (jogo.estado === "ligando" && golem.estado === "desligado") ? jogo : golem;
-const QUANTOS = ["", "Um só, com a sua conversa e a sua fila.", "Dois dividem o trabalho, e um chefe organiza.", "Três dividem o trabalho, e um chefe organiza.", "Quatro dividem o trabalho, e um chefe organiza."];
 const ESTADOS = { desligado: "desligado", ligando: "abrindo", ligado: "ligado", fora: "ligado", erro: "com problema" };
 let estado;
 let trocandoNome = false;
 /** O Golem mostrado em Tarefas. */
 let alvo;
-const fazendo = (r) => r.pausado ? "Parado. O trabalho está guardado." : maiuscula(r.atividade);
+const fazendo = (r) => r.pausado ? "Parado" : maiuscula(legivel(r.atividade));
 function desenhar(e) {
 	estado = e;
 	const { golems, dono } = e;
@@ -591,20 +777,21 @@ function desenhar(e) {
 	const parados = acordados.filter((g) => g.retrato.pausado).length;
 
 	const atividade = e.mudando === "desligando" ? "Desligando e salvando o mundo…" : e.mudando === "ligando" ? "Ligando…" : !acordados.length ? (erro || ligado ? "Precisa de atenção" : "Desligado")
-		: !varios ? fazendo(r) : parados === acordados.length ? "Todos parados. O trabalho está guardado." : `${acordados.length - parados} de ${golems.length} Golems trabalhando`;
+		: !varios ? fazendo(r) : parados === acordados.length ? "Todos parados" : `${acordados.length - parados} de ${golems.length} Golems trabalhando`;
 	if ($("atividade").textContent !== atividade) $("atividade").textContent = atividade;
 	document.title = `Golem: ${atividade}`;
 	const todosParados = parados === acordados.length;
 	document.body.classList.toggle("parado", todosParados);
 	$("parar").hidden = !acordados.length;
-	$("parar").textContent = todosParados ? "Continuar" : varios ? "PARAR TODOS" : "PARAR";
-	$("parar").classList.toggle("continuar", todosParados);
+	vestir($("parar"), todosParados ? "ligar" : "parar", todosParados ? "Continuar" : varios ? "Parar todos" : "Parar");
+	$("parar").classList.toggle("vermelho", !todosParados);
+	$("parar").classList.toggle("principal", todosParados);
 
 	$("caixa-dono").hidden = !e.propria || (!!dono && !trocandoNome);
 	$("dono-voltar").hidden = !dono;
 	$("caixa-eula").hidden = !e.propria || !dono || e.eula || !!e.lan;
 	$("caixa-java").hidden = !e.propria || e.java;
-	$("caixa-lugar").hidden = !e.propria || !dono;
+	$("caixa-lugar").hidden = $("caixa-quantos").hidden = !e.propria || !dono;
 	const naRede = !!e.lan || escolhendoRede;
 	$("caixa-entrar").hidden = !e.propria || !dono || naRede;
 	for (const b of todos("[data-lugar]")) {
@@ -615,9 +802,10 @@ function desenhar(e) {
 	$("lan-mao").hidden = ligado || !!e.mudando;
 	for (const b of todos("[data-quantos]")) {
 		b.setAttribute("aria-pressed", Number(b.dataset.quantos) === golems.length);
+		b.classList.toggle("entra", Number(b.dataset.quantos) <= golems.length);
 		b.disabled = !!e.mudando;
 	}
-	$("quantos-texto").textContent = `${QUANTOS[golems.length]} Cada um abre um jogo só dele, que usa cerca de 1,3 GB de memória.`;
+	$("quantos-texto").textContent = `${varios ? `${golems.length} Golems e um chefe` : "Um Golem"}, cerca de ${numero(1.3 * golems.length, 1)} GB de memória`;
 	$("esconder").checked = e.esconder;
 	desenharMundos();
 	$("caixa-sem-ia").hidden = e.comIA;
@@ -625,23 +813,33 @@ function desenhar(e) {
 	$("trocar-nome").hidden = ligado || !!e.mudando;
 	$("endereco").textContent = e.endereco;
 	$("jogadores").hidden = !e.jogadores.length;
-	$("jogadores").textContent = e.jogadores.includes(dono) ? "Você está no mundo." : `Entrou ${e.jogadores.join(", ")}, mas o Golem só obedece a ${dono}. Confira o nome.`;
+	$("jogadores").textContent = e.jogadores.includes(dono) ? "Você está no mundo" : `Entrou ${e.jogadores.join(", ")}, mas o Golem só obedece a ${dono}. Confira o nome.`;
 
 	const podeDesligar = ligado && !erro;
 	const botao = $("ligar");
-	botao.textContent = e.mudando === "desligando" ? "Desligando…" : e.mudando === "ligando" ? "Cancelar" : podeDesligar ? "Desligar tudo" : golem === "fora" ? "Já está ligado" : "Ligar tudo";
+	vestir(botao, e.mudando === "desligando" ? "relogio" : e.mudando === "ligando" ? "parar" : podeDesligar ? "energia" : golem === "fora" ? "certo" : "ligar",
+		e.mudando === "desligando" ? "Desligando…" : e.mudando === "ligando" ? "Cancelar" : podeDesligar ? "Desligar tudo" : golem === "fora" ? "Já está ligado" : "Ligar tudo");
 	botao.classList.toggle("principal", !podeDesligar && !e.mudando);
 	botao.dataset.acao = e.mudando === "ligando" || podeDesligar ? "/desligar" : "/ligar";
 	if (!botao.dataset.clicado) botao.disabled = e.mudando === "desligando" || (golem === "fora" && !podeDesligar) || (e.propria && !(dono && (e.eula || e.lan) && e.java)) || (escolhendoRede && !e.lan);
-	$("ligar-nota").textContent = !e.propria ? "Você configurou o servidor e a conta do Golem à mão. Abra os dois antes; aqui só liga o Golem."
-		: !dono ? "Primeiro, diga o seu nome aqui em cima." : escolhendoRede && !e.lan ? "Falta escolher o mundo, aqui em cima." : !e.eula && !e.lan ? "Falta aceitar o contrato do Minecraft, aqui em cima." : ligado ? "Pode fechar esta janela: ele continua. Para voltar, abra o Golem de novo." : e.mudando ? "Leva uns 2 minutos." : "";
+	$("ligar-nota").textContent = !e.propria ? "Abra antes o servidor e o jogo do Golem, que você configurou à mão."
+		: !dono ? "Falta o seu nome, no alto." : escolhendoRede && !e.lan ? "Falta escolher o mundo da rede." : !e.eula && !e.lan ? "Falta aceitar o contrato, no alto." : e.mudando === "ligando" ? "Leva uns 2 minutos." : ligado ? "Pode fechar esta janela: ele continua." : "";
+	$("ligar-nota").hidden = !$("ligar-nota").textContent;
+	/* Um passo de cada vez fica em destaque: o primeiro que falta. */
+	const feitos = [["caixa-lugar", !escolhendoRede || !!e.lan], ["caixa-quantos", true], ["caixa-ligar", tudo], ["caixa-entrar", e.jogadores.includes(dono)]];
+	const falta = dono && (e.eula || e.lan) && e.java ? feitos.find(([, f]) => !f)?.[0] : undefined;
+	for (const [i, [id, f]] of feitos.entries()) {
+		$(id).classList.toggle("feito", f);
+		$(id).classList.toggle("agora", id === falta);
+		$(id).querySelector(".numero").textContent = f ? "✓" : i + 1;
+	}
 	seMudou("luzes", linhas, () => {
 		$("luzes").replaceChildren(...linhas.map(([nome, l]) => {
 			const li = novo("li");
 			const texto = novo("div", undefined, "texto");
-			texto.append(novo("b", nome), ` ${ESTADOS[l.estado]}`);
-			if (l.texto) texto.append(novo("small", maiuscula(l.texto), l.estado === "erro" ? "erro-texto" : ""));
-			li.append(lampada(l.estado), texto);
+			texto.append(novo("b", nome));
+			if (l.texto) texto.append(novo("small", maiuscula(legivel(l.texto)), l.estado === "erro" ? "erro-texto" : ""));
+			li.append(nome === "Mundo" ? icone(e.lan ? "rede g" : "grama g") : rosto(nome), texto, selo(l.estado, ESTADOS[l.estado]));
 			return li;
 		}));
 	});
@@ -651,18 +849,20 @@ function desenhar(e) {
 		$("para").hidden = $("qual-golem").hidden = !varios;
 		$("falar").classList.toggle("varios", varios);
 		$("qual-golem").replaceChildren(...nomes.map((n) => {
-			const b = novo("button", n, "botao");
+			const b = novo("button", undefined, "botao");
 			b.type = "button";
+			b.dataset.nome = n;
+			b.append(rosto(n), n);
 			b.addEventListener("click", () => { alvo = n; desenhar(estado); verDecisoes(); });
 			return b;
 		}));
 	});
-	for (const b of $("qual-golem").children) b.setAttribute("aria-pressed", b.textContent === alvo);
+	for (const b of $("qual-golem").children) b.setAttribute("aria-pressed", b.dataset.nome === alvo);
 	for (const li of $("diario").children) li.hidden = varios && li.dataset.de !== undefined && li.dataset.de !== alvo;
 	desenharQuadros();
 	$("frase").disabled = $("pedir").disabled = !acordados.length;
 	for (const b of todos("[data-modo]")) b.setAttribute("aria-pressed", b.dataset.modo === e.modo);
-	$("modo-texto").textContent = e.modo === "autonomo" ? "Cuida da própria vida: junta comida, faz ferramentas, melhora a base." : "Espera parado até alguém pedir algo.";
+	desenharSugestoes();
 	$("ia-religar").hidden = golem !== "ligado" || !precisaReligar;
 
 	/* Tarefas */
@@ -670,8 +870,7 @@ function desenhar(e) {
 	$("com-golem").hidden = !r;
 	if (r) {
 		for (const m of ["vida", "fome"]) {
-			$(m).value = r.corpo?.[m] ?? 0;
-			$(`${m}-texto`).textContent = r.corpo ? `${numero(r.corpo[m], Number.isInteger(r.corpo[m]) ? 0 : 1)} de 20` : "não sei";
+			medidas[m](r.corpo?.[m]);
 		}
 		$("fazendo").textContent = fazendo(r);
 		$("lugar").textContent = r.corpo ? `${[r.corpo.x, r.corpo.y, r.corpo.z].map(Math.floor).join(", ")} (${LUGARES[r.corpo.dimensao] ?? legivel(r.corpo.dimensao)})` : "não sei";
@@ -682,16 +881,15 @@ function desenhar(e) {
 			const li = novo("li");
 			const texto = novo("span", t.texto, "texto");
 			const quem = novo("small", `#${t.id}, de ${t.autor}`);
-			if (t.atual) quem.append(" · ", novo("span", "fazendo agora", "atual"));
 			texto.append(quem);
 			const cancelar = novo("button", "Cancelar", "botao");
 			cancelar.type = "button";
 			cancelar.setAttribute("aria-label", `Cancelar o pedido ${t.id}: ${t.texto}`);
 			aoClicar(cancelar, () => falar(`cancela ${t.id}`, alvo));
-			li.append(texto, cancelar);
+			li.append(icone(`${desenhoDe(t.texto)} g`), texto, ...(t.atual ? [selo("ligado", "agora")] : []), cancelar);
 			return li;
 		}));
-		if (!fila.length) $("fila").append(novo("li", "Nenhum pedido agora.", "apagada"));
+		if (!fila.length) $("fila").append(novo("li", "Nenhum pedido agora", "apagada"));
 	});
 }
 let consulta;
@@ -733,6 +931,14 @@ for (const b of todos("[data-modo]")) aoClicar(b, () => chamar("/modo", { modo: 
 /* Em que mundo, e quantos */
 let escolhendoRede = false;
 let mundos = [];
+for (let i = 1; i <= 4; i++) {
+	const b = novo("button", undefined, "botao");
+	b.type = "button";
+	b.dataset.quantos = i;
+	b.setAttribute("aria-label", i === 1 ? "1 Golem" : `${i} Golems`);
+	b.append(rosto("", `g${i - 1}`), novo("span", i));
+	$("quantos").append(b);
+}
 const parecido = (a, b) => a && b && (a.nome === b.nome || a.endereco === b.endereco);
 function desenharMundos() {
 	const { lan } = estado;
@@ -743,7 +949,7 @@ function desenharMundos() {
 		$("mundos").replaceChildren(...lista.map((m) => {
 			const li = novo("li");
 			const texto = novo("span", m.nome, "texto");
-			texto.append(novo("small", m.sumido ? `${m.endereco}. Não está anunciado na rede agora.` : `${m.endereco}${m.daqui ? ", neste computador" : ""}`));
+			texto.append(novo("small", m.sumido ? `${m.endereco}, não aparece na rede agora` : `${m.endereco}${m.daqui ? ", neste computador" : ""}`));
 			const escolhido = parecido(m, lan);
 			const b = novo("button", escolhido ? "Escolhido" : "Escolher", "botao");
 			b.type = "button";
@@ -751,10 +957,10 @@ function desenharMundos() {
 			b.setAttribute("aria-pressed", !!escolhido);
 			b.setAttribute("aria-label", `${b.textContent}: ${m.nome}`);
 			b.addEventListener("click", () => irParaMundo({ nome: m.nome, endereco: m.endereco }));
-			li.append(texto, b);
+			li.append(icone("rede g"), texto, b);
 			return li;
 		}));
-		if (!lista.length) $("mundos").append(novo("li", "Procurando mundos abertos na rede…", "apagada"));
+		if (!lista.length) $("mundos").append(novo("li", "Procurando mundos…", "apagada"));
 	});
 }
 async function irParaMundo(lan) {
@@ -799,43 +1005,57 @@ const quadros = new Map();
 function criarQuadro(nome) {
 	const caixa = novo("section", undefined, "placa quadro");
 	caixa.setAttribute("aria-label", `Câmera: ${nome}`);
-	const q = { nome, caixa, vez: 0, topo: novo("header"), titulo: novo("h2", nome), luz: lampada("desligado"), visor: novo("button", undefined, "visor"), tela: novo("canvas"), sem: novo("span", "Sem imagem"), fazendo: novo("p", "", "fazendo") };
+	const q = { nome, caixa, vez: 0, topo: novo("header"), titulo: novo("h2", nome), selo: selo("ligado", ""), visor: novo("button", undefined, "visor"), tela: novo("canvas"), sem: novo("span"), fazendo: novo("p", undefined, "fazendo") };
 	q.tela.hidden = true;
 	q.visor.type = "button";
 	q.visor.append(q.tela, q.sem);
 	q.visor.addEventListener("click", () => { grande = grande === nome ? undefined : nome; desenharQuadros(); });
-	q.topo.append(q.luz, q.titulo);
 	caixa.append(q.topo, q.visor, q.fazendo);
-	if (quais === "golems") {
-		const barras = novo("div", undefined, "barras");
-		for (const m of ["vida", "fome"]) {
-			q[m] = novo("meter");
-			Object.assign(q[m], { max: 20, low: 8, high: 8, optimum: 20 });
-			q[m].setAttribute("aria-label", `${maiuscula(m)} de ${nome}`);
-			barras.append(novo("span", maiuscula(m)), q[m]);
-		}
-		const falarCom = novo("button", "Falar", "botao");
-		falarCom.type = "button";
-		falarCom.addEventListener("click", () => { irPara("inicio"); $("para").value = nome; $("frase").focus(); });
-		q.pausa = novo("button", "Parar", "botao");
-		q.pausa.type = "button";
-		aoClicar(q.pausa, () => falar(q.pausa.textContent === "Parar" ? "para" : "continua", nome));
-		q.topo.append(falarCom, q.pausa);
-		caixa.append(barras);
+	if (quais === "testes") {
+		q.topo.append(icone("camera g"), q.titulo);
+		return q;
 	}
+	caixa.classList.add(corDe(nome));
+	const barras = novo("div", undefined, "barras");
+	for (const m of ["vida", "fome"]) {
+		q[m] = pontos(m, nome);
+		barras.append(q[m]());
+	}
+	const falarCom = novo("button", undefined, "botao");
+	falarCom.type = "button";
+	vestir(falarCom, "balao", "Falar");
+	falarCom.addEventListener("click", () => { irPara("inicio"); $("para").value = nome; desenharSugestoes(); $("frase").focus(); });
+	q.pausa = novo("button", undefined, "botao");
+	q.pausa.type = "button";
+	aoClicar(q.pausa, () => falar(q.parado ? "continua" : "para", nome));
+	q.topo.append(rosto(nome), q.titulo, q.selo, falarCom, q.pausa);
+	caixa.append(barras);
 	return q;
 }
-/** Tantas colunas quantas deixam as imagens maiores sem precisar rolar a tela. */
+/** Escolhe quantas colunas deixam as imagens maiores sem rolar a tela. Com uma ampliada, as outras vão para o lado. */
 function arrumar() {
-	const n = quadros.size;
-	const [W, H] = [$("quadros").clientWidth, innerHeight - $("quadros").getBoundingClientRect().top - scrollY - 16];
-	let colunas = Math.max(1, Math.min(n, Math.floor((W + 16) / 360)));
-	for (let c = 1; c <= colunas; c++) {
-		const altura = (W - 16 * (c - 1)) / c * 9 / 16 + (quais === "golems" ? 160 : 125);
-		const filas = Math.ceil(n / c);
-		if (filas * altura + 16 * (filas - 1) <= H) { colunas = c; break; }
+	const lista = [...quadros.values()];
+	if (!lista.length) return;
+	const ESPACO = 10;
+	const MENOR = 250;
+	const [W, H] = [$("quadros").clientWidth, innerHeight - $("quadros").getBoundingClientRect().top - scrollY - 12];
+	// O que o cartão tem além da imagem: título, atividade, vida e fome.
+	const [altura, largura] = [lista[0].caixa.offsetHeight - lista[0].visor.offsetHeight, 18];
+	const lado = grande !== undefined && lista.length > 1 && W > 900 ? 290 : 0;
+	const cabe = (coluna, filas) => Math.min(coluna - largura, ((H - ESPACO * (filas - 1)) / filas - altura) * 16 / 9);
+	let colunas = 1;
+	for (let c = 2; c <= lista.length; c++) if (cabe((W - ESPACO * (c - 1)) / c, Math.ceil(lista.length / c)) > cabe((W - ESPACO * (colunas - 1)) / colunas, Math.ceil(lista.length / colunas))) colunas = c;
+	let imagem = cabe((W - ESPACO * (colunas - 1)) / colunas, Math.ceil(lista.length / colunas));
+	// São muitas para a altura da tela: melhor rolar do que ver selos.
+	if (imagem < MENOR) [colunas, imagem] = [Math.max(1, Math.floor((W + ESPACO) / (MENOR + largura + ESPACO))), 9999];
+	$("quadros").style.gridTemplateColumns = lado ? `minmax(0, 1fr) ${lado}px` : `repeat(${grande === undefined ? colunas : 1}, minmax(0, 1fr))`;
+	for (const q of lista) {
+		const ampliada = q.nome === grande;
+		q.caixa.style.setProperty("--visor", `${Math.max(MENOR, ampliada ? cabe(W - (lado ? lado + ESPACO : 0), 1) : lado ? lado : imagem)}px`);
+		q.caixa.style.gridRow = ampliada && lado ? `1 / span ${lista.length}` : "";
+		q.caixa.style.gridColumn = lado ? (ampliada ? "1" : "2") : "";
+		q.caixa.style.order = ampliada ? "-1" : "";
 	}
-	$("quadros").style.gridTemplateColumns = `repeat(${colunas}, minmax(0, 1fr))`;
 }
 addEventListener("resize", () => { if (aba === "cameras") arrumar(); });
 function desenharQuadros() {
@@ -854,21 +1074,27 @@ function desenharQuadros() {
 		q.caixa.classList.toggle("grande", grande === nome);
 		q.visor.setAttribute("aria-label", `${grande === nome ? "Diminuir" : "Ampliar"} a câmera de ${nome}`);
 		if (!camera) { q.tela.hidden = true; q.sem.hidden = false; }
-		const luz = g ? luzDe(g) : { estado: "ligado" };
-		q.luz.className = `luz ${luz.estado}`;
 		if (g) {
-			q.sem.textContent = luz.estado === "desligado" ? "Desligado" : luz.estado === "ligando" ? "Abrindo o jogo…" : "Sem imagem";
-			q.fazendo.textContent = g.retrato ? fazendo(g.retrato) : maiuscula(luz.texto || "Ligue na aba Início.");
-			for (const m of ["vida", "fome"]) q[m].value = g.retrato?.corpo?.[m] ?? 0;
+			const luz = luzDe(g);
+			const apagado = luz.estado === "desligado";
+			q.selo.className = `selo ${luz.estado}`;
+			q.selo.textContent = ESTADOS[luz.estado];
+			vestir(q.sem, apagado ? "energia xg" : luz.estado === "ligando" ? "relogio xg" : "camera xg", apagado ? "Ligue na aba Início" : luz.estado === "ligando" ? "Abrindo o jogo…" : "Sem imagem");
+			const texto = g.retrato ? fazendo(g.retrato) : maiuscula(luz.texto || "Desligado");
+			vestir(q.fazendo, g.retrato ? desenhoDe(texto) : "pausa", texto);
+			for (const m of ["vida", "fome"]) q[m](g.retrato?.corpo?.[m]);
 			q.pausa.hidden = !g.retrato;
-			if (!q.pausa.disabled) q.pausa.textContent = g.retrato?.pausado ? "Continuar" : "Parar";
+			q.parado = !!g.retrato?.pausado;
+			if (!q.pausa.disabled) vestir(q.pausa, q.parado ? "ligar" : "pausa", q.parado ? "Continuar" : "Parar");
 		} else {
 			q.titulo.textContent = camera.titulo;
-			q.fazendo.textContent = camera.linha;
+			vestir(q.sem, "camera xg", "Sem imagem");
+			vestir(q.fazendo, desenhoDe(camera.linha), camera.linha);
 		}
+		q.fazendo.title = q.fazendo.textContent;
 	}
 	arrumar();
-	$("cameras-nota").textContent = !cameras ? "Procurando as câmeras…" : lista.length ? "Clique em uma imagem para ampliar." : "Nenhuma prova rodando agora. Aqui aparecem os mundos de teste do desenvolvimento.";
+	$("cameras-nota").textContent = !cameras ? "Procurando as câmeras…" : lista.length ? (grande === undefined ? "Clique na imagem para ampliar" : "Clique de novo para diminuir") : "Nenhum teste rodando agora";
 }
 async function verCameras() {
 	desenharQuadros();
@@ -918,8 +1144,9 @@ function juntar(lista, item) {
 	if (noFim) lista.scrollTop = lista.scrollHeight;
 }
 function dizer(texto, classe, quando = Date.now(), quem = "") {
-	const li = novo("li", undefined, classe);
-	li.append(novo("span", texto), novo("time", (estado?.golems.length > 1 && quem ? `${quem}, ` : "") + hora(quando)));
+	const minha = classe === "meu";
+	const li = novo("li", undefined, `${classe} ${minha ? "" : corDe(quem || "Golem")}`);
+	li.append(...(minha ? [] : [classe === "erro" ? icone("alerta g") : rosto(quem || "Golem")]), novo("p", texto), novo("time", (estado?.golems.length > 1 && quem ? `${quem}, ` : "") + hora(quando)));
 	juntar($("conversa"), li);
 }
 async function falar(frase, para) {
@@ -930,6 +1157,21 @@ async function falar(frase, para) {
 		dizer(explicar(e), "erro");
 	}
 }
+/** Exemplos que ele entende mesmo sem IA. O clique só escreve: quem manda é a pessoa. */
+const IDEIAS = { golem: [["picareta", "pega 6 ferros"], ["bussola", "vem aqui"], ["trigo", "faz uma plantação"], ["casa", "faz uma cabana pequena aqui"]], chefe: [["casa", "faz uma vila com 4 casas"], ["lista", "status"], ["pessoa", "equipe"]] };
+function desenharSugestoes() {
+	seMudou("sugestoes", $("para").value === "Chefe" ? "chefe" : "golem", (qual) => {
+		$("sugestoes").replaceChildren(...IDEIAS[qual].map(([desenho, frase]) => {
+			const b = novo("button", undefined, "botao");
+			b.type = "button";
+			vestir(b, desenho, frase);
+			b.addEventListener("click", () => { $("frase").value = frase; $("frase").focus(); });
+			return b;
+		}));
+		$("frase").placeholder = IDEIAS[qual][0][1];
+	});
+}
+$("para").addEventListener("change", desenharSugestoes);
 $("falar").addEventListener("submit", async (ev) => {
 	ev.preventDefault();
 	const frase = $("frase").value.trim();
@@ -939,7 +1181,7 @@ $("falar").addEventListener("submit", async (ev) => {
 	atualizar();
 });
 aoClicar($("parar"), async () => {
-	await falar($("parar").classList.contains("continuar") ? "continua" : "para", "Todos");
+	await falar($("parar").classList.contains("principal") ? "continua" : "para", "Todos");
 });
 
 /** Esta conexão também diz ao programa que há uma janela aberta: sem nenhuma, e com tudo desligado, ele se encerra. */
@@ -962,7 +1204,7 @@ async function ouvir() {
 					const a = JSON.parse(dados);
 					if (a.tipo === "fala") dizer(a.texto, "", a.quando, a.de);
 					else {
-						const li = novo("li");
+						const li = novo("li", undefined, /falhou|não deu|não consegui|morri|problema|desist/i.test(a.texto) ? "falhou" : /colhi|busquei|pronto|consegui|terminei|obra \d/i.test(a.texto) ? "conseguiu" : /lembrete|pediu/i.test(a.texto) ? "lembrete" : "");
 						li.dataset.de = a.de;
 						li.hidden = estado?.golems.length > 1 && a.de !== alvo;
 						li.append(novo("time", hora(a.quando)), novo("span", a.texto));
@@ -979,12 +1221,12 @@ async function verDecisoes() {
 	seMudou("decisoes", ultimas, (lista) => {
 		$("decisoes").replaceChildren(...lista.map((c) => {
 			const li = novo("li");
-			const texto = novo("span", c.pergunta || nomeDoPapel(c.papel), "texto");
+			const texto = novo("span", perguntou(c), "texto");
 			texto.append(novo("small", `${hora(c.quando)} · ${segundos(c.ms)} · ${c.fim === "ok" ? contar(c.resposta) : `falhou: ${c.fim}`}`));
-			li.append(texto);
+			li.append(icone(`${c.fim === "ok" ? PAPEIS[c.papel]?.[2] ?? "brilho" : "alerta"} g`), texto);
 			return li;
 		}));
-		if (!lista.length) $("decisoes").append(novo("li", "A IA ainda não foi usada.", "apagada"));
+		if (!lista.length) $("decisoes").append(novo("li", "A IA ainda não foi usada", "apagada"));
 	});
 }
 /** A resposta vem em JSON. Aqui vai só o que a pessoa quer saber; o texto inteiro fica em Gastos. */
@@ -1014,7 +1256,7 @@ function opcoes(select, lista, valor) {
 	}));
 	select.value = valor;
 }
-for (const [papel, [nome, explicacao]] of Object.entries(PAPEIS)) {
+for (const [papel, [nome, explicacao, desenho]] of Object.entries(PAPEIS)) {
 	const caixa = novo("fieldset", undefined, "papel");
 	const grade = novo("div", undefined, "grade miuda");
 	const campo = (rotulo, marca, id) => {
@@ -1026,10 +1268,14 @@ for (const [papel, [nome, explicacao]] of Object.entries(PAPEIS)) {
 		return c;
 	};
 	campo("Modelo", "select", "modelo");
-	campo("Quanto ele pensa", "select", "esforco");
-	const prazo = campo("Tempo máximo (s)", "input", "prazo");
+	campo("Quanto pensa", "select", "esforco");
+	const prazo = campo("Espera até (s)", "input", "prazo");
 	Object.assign(prazo, { type: "number", min: 1, max: 600 });
-	caixa.append(novo("legend", nome), novo("p", explicacao, "apagada"), grade);
+	const titulo = novo("span", `${nome} `);
+	titulo.append(novo("small", explicacao));
+	const legenda = novo("legend");
+	legenda.append(icone(`${desenho} g`), titulo);
+	caixa.append(legenda, grade);
 	$("papeis").append(caixa);
 }
 const escolha = () => document.querySelector("[name=escolha]:checked")?.value ?? "desligada";
@@ -1042,15 +1288,20 @@ function mostrarEscolha() {
 }
 for (const r of todos("[name=escolha]")) r.addEventListener("change", () => { $("ia-resultado").hidden = true; mostrarEscolha(); });
 const acesso = (alvo, { ok, motivo }) => {
-	alvo.textContent = ok ? "Pronto para usar." : `${maiuscula(motivo)}.`;
-	alvo.className = ok ? "bom" : motivo.startsWith("falta") ? "apagada" : "erro-texto";
+	const curto = motivo?.length <= 24;
+	alvo.textContent = ok ? "Pronto" : curto ? maiuscula(motivo) : "Com problema";
+	alvo.title = ok || curto ? "" : `${maiuscula(motivo)}.`;
+	alvo.className = `selo ${ok ? "ligado" : motivo.startsWith("falta") ? "" : "erro"}`;
+	const nota = alvo.parentElement.querySelector(".motivo") ?? alvo.parentElement.querySelector(".texto").appendChild(novo("small", "", "motivo erro-texto"));
+	nota.textContent = alvo.title;
+	nota.hidden = !alvo.title;
 };
 /** Perguntar leva alguns segundos: o resto da tela não espera. */
 function mostrarAcesso(estados) {
 	estados.then(({ plano, servico }) => {
 		acesso($("estado-plano"), plano);
 		acesso($("estado-servico"), servico);
-	}, () => { for (const alvo of ["estado-plano", "estado-servico"]) $(alvo).textContent = "Não consegui conferir agora."; });
+	}, () => { for (const alvo of ["estado-plano", "estado-servico"]) $(alvo).textContent = "Sem resposta"; });
 }
 async function abrirIA() {
 	try { daIA = await chamar("/ia"); } catch (e) { return avisar(explicar(e)); }
@@ -1084,7 +1335,7 @@ async function abrirIA() {
 	mostrarEscolha();
 }
 function mostrarChave(ha) {
-	$("chave-estado").textContent = ha ? "Há uma chave guardada neste computador. Escreva outra só se quiser trocar." : "Nenhuma chave guardada. Ela fica só neste computador e não aparece mais aqui.";
+	$("chave-estado").textContent = ha ? "Já há uma chave guardada neste PC. Escreva outra só para trocar." : "Ela fica só neste PC e não aparece mais aqui.";
 }
 $("chave-form").addEventListener("submit", async (ev) => {
 	ev.preventDefault();
@@ -1147,19 +1398,27 @@ let periodo = "hoje";
 async function abrirGastos() {
 	for (const b of todos("[data-de]")) b.setAttribute("aria-pressed", b.dataset.de === de);
 	for (const b of todos("[data-periodo]")) b.setAttribute("aria-pressed", b.dataset.periodo === periodo);
-	$("gastos-nota").textContent = `${de === "testes" ? "São as provas feitas durante o desenvolvimento. " : ""}O valor é o preço de lista da Claude ou o do seu serviço. No plano da Claude, nada disso é cobrado à parte: conta no limite do plano.`;
 	let g;
 	const pedido = `${de}/${periodo}`;
 	try { g = await chamar(`/gastos?de=${de}&periodo=${periodo}`); } catch (e) { return avisar(explicar(e)); }
 	if (pedido !== `${de}/${periodo}`) return;
 	const { total: t, linhas, ultimas, quem } = g;
-	const bloco = (valor, nome) => {
-		const d = novo("div");
-		d.append(novo("b", valor), novo("span", nome, "apagada"));
+	const ficha = (desenho, valor, nome, classe = "") => {
+		const d = novo("div", undefined, `ficha ${classe}`);
+		const rotulo = novo("span");
+		rotulo.append(desenho ? icone(desenho) : novo("span", undefined, "marca"), nome);
+		d.append(novo("b", valor), rotulo);
 		return d;
 	};
-	$("numeros").replaceChildren(bloco(`US$ ${dolar(t.valor)}`, "em preço de lista"), bloco(numero(t.chamadas), t.chamadas === 1 ? "chamada" : "chamadas"), bloco(numero(t.falhas), t.falhas === 1 ? "falha" : "falhas"), bloco(numero(nova(t)), "tokens de entrada"), bloco(numero(t.cache), "tokens do cache"), bloco(numero(t.saida), "tokens de saída"));
-	const maior = Math.max(...linhas.map((l) => l.valor), 0);
+	const partes = [["entrada", nova(t), "Entrada"], ["cache", t.cache, "Cache"], ["saida", t.saida, "Saída"]];
+	$("numeros").replaceChildren(ficha("moeda", `US$ ${dolar(t.valor)}`, "preço de lista"), ...partes.map(([classe, n, nome]) => ficha("", numero(n), nome, `de-${classe}`)), ficha("balao", numero(t.chamadas), t.chamadas === 1 ? "chamada" : "chamadas"), ficha(t.falhas ? "alerta" : "certo", numero(t.falhas), t.falhas === 1 ? "falha" : "falhas"));
+	const soma = partes.reduce((s, [, n]) => s + n, 0);
+	$("proporcao").replaceChildren(...partes.filter(([, n]) => n > 0).map(([classe, n, nome]) => {
+		const parte = novo("span", undefined, `de-${classe}`);
+		parte.style.flex = `${n / soma} 1 0`;
+		parte.title = `${nome}: ${numero(n)} tokens, ${numero(100 * n / soma, 1)}%`;
+		return parte;
+	}));
 	const cela = (valor, ...notas) => {
 		const c = novo("td", valor);
 		for (const n of notas) if (n) c.append(novo("small", n));
@@ -1167,14 +1426,9 @@ async function abrirGastos() {
 	};
 	$("linhas").replaceChildren(...linhas.map((l) => {
 		const tr = novo("tr");
-		const valor = cela(dolar(l.valor));
-		const barra = novo("meter");
-		Object.assign(barra, { max: maior || 1, value: l.valor });
-		barra.setAttribute("aria-hidden", "true");
-		valor.append(barra);
 		tr.append(
 			cela(nomeDoPapel(l.papel), nomeDoModelo(l.modelo)), cela(numero(l.chamadas), l.falhas ? `${numero(l.falhas)} com falha` : ""), cela(segundos(l.mediana)), cela(segundos(l.pior)),
-			cela(numero(nova(l))), cela(numero(l.cache), l.cache ? `${numero(100 * l.cache / l.entrada)}% do que leu` : ""), cela(numero(l.saida), l.pensou ? `${numero(l.pensou)} pensando` : ""), valor,
+			cela(numero(nova(l))), cela(numero(l.cache), l.cache ? `${numero(100 * l.cache / l.entrada)}% do que leu` : ""), cela(numero(l.saida), l.pensou ? `${numero(l.pensou)} pensando` : ""), cela(dolar(l.valor)),
 		);
 		return tr;
 	}));
@@ -1189,18 +1443,25 @@ async function abrirGastos() {
 		const d = novo("details");
 		const s = novo("summary");
 		const quando = new Date(c.quando).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-		const pergunta = novo("span", c.pergunta, "pergunta");
-		pergunta.append(novo("small", maiuscula(tokens(c)), "apagada"));
-		s.append(novo("span", quando, "apagada"), novo("span", nomeDoPapel(c.papel)), pergunta, novo("span", c.fim === "ok" ? segundos(c.ms) : "falhou", c.fim === "ok" ? "" : "erro-texto"));
-		d.append(s, novo("p", `${nomeDoModelo(c.modelo)}. ${segundos(c.ms)}. Tokens: ${tokens(c)}${c.pensou ? ` (${numero(c.pensou)} pensando)` : ""}. US$ ${dolar(c.valor)}.`, "apagada"));
+		const pergunta = novo("span", perguntou(c), "pergunta");
+		pergunta.append(novo("small", `${quando} · ${tokens(c)}`));
+		s.append(icone(`${c.fim === "ok" ? PAPEIS[c.papel]?.[2] ?? "brilho" : "alerta"} g`), pergunta, novo("span", c.fim === "ok" ? segundos(c.ms) : "falhou", c.fim === "ok" ? "" : "erro-texto"));
+		d.append(s, novo("p", `${nomeDoPapel(c.papel)}, com ${nomeDoModelo(c.modelo)}${c.pensou ? `. Pensou ${numero(c.pensou)} tokens` : ""}. US$ ${dolar(c.valor)}.`, "apagada"));
 		if (c.fim !== "ok") d.append(novo("p", `Falhou: ${c.fim}`, "erro-texto"));
 		if (c.resposta) d.append(novo("pre", c.resposta));
 		return d;
 	}));
-	if (!ultimas.length) $("chamadas").append(novo("p", "Nenhuma chamada neste período.", "apagada"));
+	if (!ultimas.length) $("chamadas").append(novo("p", "Nenhuma chamada neste período", "apagada"));
 }
 for (const b of todos("[data-de]")) b.addEventListener("click", () => { de = b.dataset.de; abrirGastos(); });
 for (const b of todos("[data-periodo]")) b.addEventListener("click", () => { periodo = b.dataset.periodo; abrirGastos(); });
+
+/** A vida e a fome da aba Tarefas. */
+const medidas = {};
+for (const m of ["vida", "fome"]) {
+	medidas[m] = pontos(m);
+	$(m).append(medidas[m]());
+}
 
 // Um endereço novo na mesma janela traz outro token.
 addEventListener("hashchange", () => location.reload());

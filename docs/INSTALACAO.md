@@ -25,7 +25,7 @@ Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claud
 
 O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, use um mundo da rede, como está logo abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
 
-**Mundo aberto na rede (LAN).** Quem abre o mundo, na versão 26.4.1, aperta Esc e escolhe Abrir para LAN. No programa, escolha *Aberto na rede* e clique no mundo; se ele não aparecer, digite o endereço com a porta que o jogo mostrou no chat. O Golem não precisa de conta, e quem abriu o mundo não instala nada. A porta muda a cada vez, mas ele reconhece o mundo pelo nome e continua com a mesma memória. Sem o `golem-guard` no jogo de quem abriu, ele não usa `/tp` nem `/kill`: vem andando, e só até onde consegue ver ou lembrar de você. O keep inventory depende de quem abriu o mundo.
+**Mundo aberto na rede (LAN).** Quem abre o mundo, na versão 26.4.1, aperta Esc e escolhe Abrir para LAN. No programa, escolha *Na rede* e clique no mundo; se ele não aparecer, digite o endereço com a porta que o jogo mostrou no chat. O Golem não precisa de conta, e quem abriu o mundo não instala nada. A porta muda a cada vez, mas ele reconhece o mundo pelo nome e continua com a mesma memória. Sem o `golem-guard` no jogo de quem abriu, ele não usa `/tp` nem `/kill`: vem andando, e só até onde consegue ver ou lembrar de você. O keep inventory depende de quem abriu o mundo.
 
 Isto foi provado com os dois jogos neste computador. Entre dois computadores ainda não: o Firewall do Windows pode perguntar se o Node.js tem acesso à rede ou esconder o mundo da lista.
 
