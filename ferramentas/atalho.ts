@@ -3,6 +3,8 @@
  *
  *   npm run atalho                     na área de trabalho
  *   npm run atalho -- --em pasta       em outra pasta
+ *   npm run atalho -- --dados pasta --casa pasta
+ *                                      abre com outra configuração e outro mundo, em vez de data/ e run/casa/
  *
  * Usa o compilador que já vem no Windows. O .exe guarda o endereço desta pasta: se ela mudar de lugar, rode de novo.
  */
@@ -80,7 +82,7 @@ export function icone(lados: readonly number[] = LADOS): Buffer {
 
 const literal = (t: string) => `@"${t.replaceAll('"', '""')}"`;
 
-const codigo = (raiz: string, node: string) => `using System;
+const codigo = (raiz: string, node: string, fixos: string[]) => `using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -94,6 +96,8 @@ static class Abridor
 {
     const string Raiz = ${literal(raiz)};
     const string NodeDaqui = ${literal(node)};
+    /// O que vai sempre junto, como outra pasta de dados.
+    const string Fixos = ${literal(fixos.map((f) => ` "${f}"`).join(""))};
 
     static string AcharNode()
     {
@@ -122,7 +126,7 @@ static class Abridor
         string node = AcharNode();
         if (node == null) return Falhar("Falta instalar o Node.js.\\n\\nBaixe em https://nodejs.org, instale e abra o Golem de novo.");
         string motivo = Path.Combine(Path.GetTempPath(), "golem-erro-" + Process.GetCurrentProcess().Id + ".txt");
-        ProcessStartInfo i = new ProcessStartInfo(node, "\\"" + porteiro + "\\" apps\\\\programa\\\\src\\\\main.ts" + (args.Length == 0 ? "" : " \\"" + string.Join("\\" \\"", args) + "\\""));
+        ProcessStartInfo i = new ProcessStartInfo(node, "\\"" + porteiro + "\\" apps\\\\programa\\\\src\\\\main.ts" + Fixos + (args.Length == 0 ? "" : " \\"" + string.Join("\\" \\"", args) + "\\""));
         i.WorkingDirectory = Raiz;
         i.UseShellExecute = false;
         i.CreateNoWindow = true;
@@ -146,14 +150,14 @@ function compilador(): string {
 	return join(base, versao, "csc.exe");
 }
 
-export function compilar(destino: string, raiz = RAIZ, node = process.execPath): void {
+export function compilar(destino: string, raiz = RAIZ, node = process.execPath, fixos: string[] = []): void {
 	// Um Golem.exe que não é deste programa não pode ser trocado.
 	if (existsSync(destino) && !readFileSync(destino).includes(Buffer.from(MARCA, "utf16le"))) throw new Error(`já existe outro programa em ${destino}`);
 	const pasta = mkdtempSync(join(tmpdir(), "golem-atalho-"));
 	try {
 		const fonte = join(pasta, "Golem.cs"), ico = join(pasta, "golem.ico"), manifesto = join(pasta, "Golem.manifest");
 		// O compilador antigo só entende UTF-8 com a marca no começo.
-		writeFileSync(fonte, `\uFEFF${codigo(raiz, node)}`);
+		writeFileSync(fonte, `\uFEFF${codigo(raiz, node, fixos)}`);
 		writeFileSync(ico, icone());
 		writeFileSync(manifesto, `<?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application></assembly>`);
@@ -169,10 +173,11 @@ export function compilar(destino: string, raiz = RAIZ, node = process.execPath):
 // Pelo porteiro, `import.meta.main` não vale: ele importa este arquivo.
 if (import.meta.main || process.argv[1] === import.meta.filename) {
 	if (process.platform !== "win32") throw new Error("o Golem.exe é só para o Windows. Use npm run programa");
-	const { values } = parseArgs({ options: { em: { type: "string" } } });
+	const { values } = parseArgs({ options: { em: { type: "string" }, dados: { type: "string" }, casa: { type: "string" } } });
+	const fixos = (["dados", "casa"] as const).flatMap((o) => (values[o] ? [`--${o}`, resolve(values[o])] : []));
 	const pasta = values.em ? resolve(values.em) : execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
 	const destino = join(pasta, "Golem.exe");
-	compilar(destino);
+	compilar(destino, RAIZ, process.execPath, fixos);
 	// O Windows guarda o ícone antigo até alguém pedir para olhar de novo. Sem isso, só demora mais a aparecer.
 	try { execFileSync(join(process.env.WINDIR ?? "C:\\Windows", "System32", "ie4uinit.exe"), ["-show"], { windowsHide: true, timeout: 10_000 }); } catch { }
 	console.log(`Pronto: ${destino}\nDois cliques abrem o Golem.`);
