@@ -19,7 +19,7 @@ Um programa com janela liga o mundo, o jogo do Golem e o Golem com um botão. N�
 
 **Desligar tudo** salva o mundo e fecha o que o programa abriu. Fechar só a janela não desliga nada: abra o Golem.exe de novo para voltar a ela.
 
-O jogo do Golem abre com o modpack de otimização [Fabulously Optimized](https://modrinth.com/modpack/fabulously-optimized), baixado do Modrinth na primeira vez. O seu Minecraft não muda. Para jogar sem ele, desmarque **Modpack de otimização** no passo 2 e ligue tudo de novo.
+O jogo do Golem abre com o modpack de otimização [Fabulously Optimized](https://modrinth.com/modpack/fabulously-optimized), baixado do Modrinth na primeira vez. O seu Minecraft não muda. Para jogar sem ele, desmarque **Modpack de otimização** no passo 2 e ligue tudo de novo. Ele roda a 30 quadros por segundo, que gastam perto da metade de 60 sem deixar o Golem mais lento.
 
 Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claude, outro serviço ou nenhuma) e acompanha o tempo, os gastos e os tokens de cada chamada, separados em entrada, cache e saída.
 

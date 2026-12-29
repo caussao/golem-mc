@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Sem ninguém no teclado, o jogo cai para 30 quadros por segundo depois de 1 minuto e para 10 depois de
- * 10 minutos. Cada pedido do Golem espera um quadro: ele ficaria seis vezes mais lento só com o tempo.
+ * 10 minutos. Com 10, dois tiques do jogo caem no mesmo quadro, e as câmeras travam.
  */
 @Mixin(FramerateLimitTracker.class)
 abstract class FramerateLimitTrackerMixin {

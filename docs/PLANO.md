@@ -434,6 +434,8 @@ As seis passaram. Cada uma foi feita em um mundo diferente, escolhido por ter pe
 | Estalagem | 908 de 908 | 9,0 min |
 | Celeiro | 940 de 940 | 10,2 min |
 
+Do zero, de mãos vazias e com monstros, uma rodada de cada: cabana 436 de 436 em 62 min e 1 morte; casa do pastor 515 de 515 em 42 min; chalé 603 de 603 em 44 min e 3 mortes.
+
 As madeiras são as da região, uma ou várias. Musgo, feno e outros enfeites só entram se ele já os tiver ou se houver por perto.
 
 O que as provas no jogo ensinaram, já corrigido:

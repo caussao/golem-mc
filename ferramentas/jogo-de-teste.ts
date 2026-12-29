@@ -28,7 +28,8 @@ export function uuidOffline(nome: string): string {
 
 /**
  * Gráficos leves: ninguém joga nesta janela, só assiste. Medido em três pares de jogos simultâneos: andando, 20% menos
- * processador e 81% menos placa de vídeo. `maxFps` fica em 60: com 30, cada pedido do Golem espera o dobro.
+ * processador e 81% menos placa de vídeo. `maxFps` em 30 poupa mais metade: o mod atende os pedidos do Golem entre um
+ * quadro e outro. Menos de 20 não serve: o jogo juntaria dois tiques num quadro só.
  */
 const GRAFICOS_LEVES = [
 	"enableVsync:false", 'renderClouds:"false"', "particles:2", "entityShadows:false", "ao:false", "mipmapLevels:0", "biomeBlendRadius:0",
@@ -54,7 +55,7 @@ export async function prepararCliente(pasta: string, porta: number, visao = 6): 
 	}));
 	await writeFile(join(pasta, "options.txt"), [
 		"onboardAccessibility:false", "skipMultiplayerWarning:true", "joinedFirstServer:true", "tutorialStep:none",
-		"pauseOnLostFocus:false", "narrator:0", `renderDistance:${visao}`, "simulationDistance:5", "maxFps:60", "soundCategory_master:0.0",
+		"pauseOnLostFocus:false", "narrator:0", `renderDistance:${visao}`, "simulationDistance:5", "maxFps:30", "soundCategory_master:0.0",
 		...GRAFICOS_LEVES,
 	].join("\n"));
 	return new Ponte(`http://127.0.0.1:${porta}`, token);
