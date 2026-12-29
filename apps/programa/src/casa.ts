@@ -9,6 +9,7 @@ import { chamarPorta } from "../../golem/src/cliente.ts";
 import type { ArquivoDaPorta } from "../../golem/src/porta.ts";
 import { Ponte } from "@golem/corpo";
 import { prepararCliente, TESTE, uuidOffline } from "../../../ferramentas/jogo-de-teste.ts";
+import { porModpack, tirarModpack } from "../../../ferramentas/modpack.ts";
 import { JAR_DO_SERVIDOR, JAVA, acharJava, lugaresDoJava } from "../../../ferramentas/instalacao/pecas.ts";
 import { preparar, SERVIDOR_REAL } from "../../../ferramentas/servidor.ts";
 import {
@@ -308,6 +309,9 @@ export class Casa {
 		// Cada um procura a partir de um lugar seu: abrindo juntos, dois achariam livre a mesma porta.
 		const porta = await portaLivre(PORTA_DA_PONTE + i * 20);
 		let ponte = await prepararCliente(pasta, porta, 8);
+		// Pela metade ele derruba o jogo: sem internet na primeira vez, abre sem nada dele.
+		const comModpack = this.escolhas.modpack && await porModpack(pasta).then(() => true, (e) => { console.error(e); return false; });
+		if (!comModpack) await tirarModpack(pasta);
 		if (antes) {
 			// O nome que o Golem dá ao mundo sai deste segredo: com outro, ele esqueceria tudo o que aprendeu aqui.
 			writeFileSync(configuracao, JSON.stringify({ ...JSON.parse(antes) as object, port: porta }));

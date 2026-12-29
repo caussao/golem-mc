@@ -365,10 +365,12 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 					<div popover id="d-quantos" class="dica">
 						<p>Com dois ou mais, eles dividem o trabalho e um <b>chefe</b> organiza.</p>
 						<p>Cada um abre um jogo só dele, que usa cerca de 1,3 GB de memória.</p>
+						<p>O <b>modpack</b> é o Fabulously Optimized, só no jogo do Golem. Mudou? Desligue e ligue tudo.</p>
 					</div>
 					<div id="quantos" role="group" aria-labelledby="t-quantos"></div>
 					<p id="quantos-texto" class="apagada"></p>
 					<label class="marcar"><input id="esconder" type="checkbox"><span>Esconder as janelas dos jogos</span></label>
+					<label class="marcar"><input id="modpack" type="checkbox"><span>Modpack de otimização</span></label>
 				</section>
 				<section id="caixa-ligar" class="placa vao" aria-labelledby="t-ligar">
 					<h2 id="t-ligar"><span class="numero" aria-hidden="true">3</span>Ligue</h2>
@@ -807,6 +809,7 @@ function desenhar(e) {
 	}
 	$("quantos-texto").textContent = `${varios ? `${golems.length} Golems e um chefe` : "Um Golem"}, cerca de ${numero(1.3 * golems.length, 1)} GB de memória`;
 	$("esconder").checked = e.esconder;
+	$("modpack").checked = e.modpack;
 	desenharMundos();
 	$("caixa-sem-ia").hidden = e.comIA;
 	$("entrar-nome").textContent = dono ?? "";
@@ -990,8 +993,8 @@ for (const b of todos("[data-quantos]")) b.addEventListener("click", async () =>
 	try { await chamar("/golems", { quantos: Number(b.dataset.quantos) }); } catch (e) { avisar(explicar(e)); }
 	atualizar();
 });
-$("esconder").addEventListener("change", async () => {
-	try { await chamar("/esconder", { sim: $("esconder").checked }); } catch (e) { avisar(explicar(e)); }
+for (const qual of ["esconder", "modpack"]) $(qual).addEventListener("change", async () => {
+	try { await chamar(`/${qual}`, { sim: $(qual).checked }); } catch (e) { avisar(explicar(e)); }
 	atualizar();
 });
 

@@ -44,8 +44,8 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 	};
 	return {
 		"GET /estado": async () => {
-			const { dono, ia, esconder } = casa.escolhas;
-			return { ...await casa.estado(), dono, esconder, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
+			const { dono, ia, esconder, modpack } = casa.escolhas;
+			return { ...await casa.estado(), dono, esconder, modpack, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
 		},
 		"POST /dono": ({ nome }) => {
 			if (!nomeValido(nome)) throw new Error("o nome do Minecraft tem de 3 a 16 letras, números ou _, e não pode ser Golem");
@@ -82,6 +82,8 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 			salvarEscolhas(dados, { ...casa.escolhas, esconder: sim === true });
 			cameras.esconder(sim === true);
 		},
+		// Vale para o próximo jogo que abrir: os mods só entram com ele fechado.
+		"POST /modpack": ({ sim }) => salvarEscolhas(dados, { ...casa.escolhas, modpack: sim === true }),
 		"GET /cameras": async () => ({ cameras: (await cameras.listar()).filter((c) => !c.casa || c.endereco === undefined || c.endereco === casa.endereco) }),
 		"GET /camera": async ({ id, largura }) => {
 			const foto = await cameras.foto(texto(id) ?? "", Number(largura));

@@ -29,6 +29,8 @@ export interface Escolhas {
 	lan?: { nome: string; endereco: string };
 	/** As janelas dos jogos ficam fora da tela: quem quiser olhar usa as câmeras. */
 	esconder: boolean;
+	/** O jogo do Golem abre com o modpack de otimização. */
+	modpack: boolean;
 	/** Resumo do `golem.json` que este programa escreveu. Se o arquivo mudou, alguém mexeu nele à mão. */
 	marca?: string;
 }
@@ -45,7 +47,7 @@ export const CHAVE = join(homedir(), ".golem", "chave-ia.txt");
 export const nomeValido = (n: unknown): n is string => typeof n === "string" && /^\w{3,16}$/.test(n) && !nomesDosGolems(MAX_GOLEMS).some((g) => g.toLowerCase() === n.toLowerCase());
 
 // Com mais esforço que isto, desenhar uma casa passou dos 5 minutos de prazo (medido em 29/12/2026).
-const PADRAO: Escolhas = { modo: "ajudante", golems: 1, esconder: true, ia: { escolha: "desligada", esforco: { arquiteto: "medium" } } };
+const PADRAO: Escolhas = { modo: "ajudante", golems: 1, esconder: true, modpack: true, ia: { escolha: "desligada", esforco: { arquiteto: "medium" } } };
 
 export function lerEscolhas(dados: string): Escolhas {
 	try {

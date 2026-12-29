@@ -1,0 +1,196 @@
+{
+	"nome": "Fabulously Optimized 16.1.0-alpha.3",
+	"minecraft": "26.4.1",
+	"mods": [
+		{
+			"arquivo": "BetterGrassify-1.8.8+fabric.26.3.jar",
+			"url": "https://cdn.modrinth.com/data/m5T5xmUy/versions/8qcmuwZa/BetterGrassify-1.8.8%2Bfabric.26.3.jar",
+			"sha512": "14cd361bb1f56d207a3e811a25d4af9bfc76d52bcd7bd9aad73ca8f334a7226ff3cb69d9890d4fc3cdd83eb4b630077b36870dcaff8149be178207ee2a9ea90d"
+		},
+		{
+			"arquivo": "ConfigManager-fabric-26.4-1.2.0.jar",
+			"url": "https://cdn.modrinth.com/data/jlNms3Jp/versions/LwfKbjZG/ConfigManager-fabric-26.4-1.2.0.jar",
+			"sha512": "e92ce2884d7a2bc1acf943a665f940915dcddb71a893952bf84d2526bb3cba69be008f10b4db5e9ebc4824270683cd1a1f819336e8411b09f4bda6b5f55ab304"
+		},
+		{
+			"arquivo": "ImmediatelyFast-Fabric-1.18.1+26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/kzVmBemv/ImmediatelyFast-Fabric-1.18.1%2B26.4.1.jar",
+			"sha512": "8de058548547338b3a6f5ca79c2c7bb342df4397d370ec54208c9a43847200ba41bef22cba91cc1fbfc0f26b66ca201c3822442da1c6535a8bb13b5f8c978b6c"
+		},
+		{
+			"arquivo": "Ixeris-4.7.1+26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/p8RJPJIC/versions/NUWq00pf/Ixeris-4.7.1%2B26.4-fabric.jar",
+			"sha512": "fea877e09941853e48a6e3f9f748b9a075e9554c7699b325173a704458829c21e23fd0203ed3f1751679d6fad01764e2fccf646a9c19eab76fb289e22be4e98f"
+		},
+		{
+			"arquivo": "PaginatedAdvancements-2.9.0+26.4.jar",
+			"url": "https://cdn.modrinth.com/data/pJogNFap/versions/QTypcxUK/PaginatedAdvancements-2.9.0%2B26.4.jar",
+			"sha512": "360332dc8f0c258fe318148ce046e05289aa9cb9ff5d244a3d6db0704ad67f3ba2609b8ae5a2c1ad4577bbf798618a47a552d7baadad222fc16595947d9f2392"
+		},
+		{
+			"arquivo": "animatica-0.8.0+beta.1+26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/xEyZuswh/versions/ghCOz606/animatica-0.8.0%2Bbeta.1%2B26.4-fabric.jar",
+			"sha512": "0c5673cfd50f50ab8e452b8b1f2d03552176684f30b5d806bacba39a5c60bbfda033049e405e0c647f74bf40578196d2b1baadd97356feb66f05ef9d03d387d0"
+		},
+		{
+			"arquivo": "bbe-fabric-1.5.1+mc26.4.jar",
+			"url": "https://cdn.modrinth.com/data/ONZm0H7Y/versions/bwLxL7oP/bbe-fabric-1.5.1%2Bmc26.4.jar",
+			"sha512": "d9187fde2b850f8f0b31d16b6059f54a1fbc7d7007790e04b97ef4b2fae91a3df7282fbb7dfbee5be3cf476214567ec7b0c004881e46f07db472ff0147b87f15"
+		},
+		{
+			"arquivo": "bettermounthud-1.3.1.jar",
+			"url": "https://cdn.modrinth.com/data/kqJFAPU9/versions/M3Fe5t0L/bettermounthud-1.3.1.jar",
+			"sha512": "c7fff6ddc463178f7154d433a9dfe21443732d1f70f450a5e03860f631adb2f6a445d72fb59ac017f014add4881edf59d9960e9163d6d497d117bd16a8ae5295"
+		},
+		{
+			"arquivo": "cloth-config-fabric-26.4.173.jar",
+			"url": "https://cdn.modrinth.com/data/9s6osm5g/versions/FFM7lJli/cloth-config-fabric-26.4.173.jar",
+			"sha512": "8531e02454f7385ed74e94045ec4e67752d229d28e6486c0b4a51b37a2acb61394427fef2613772212f0fbdb8b10d5822fc96d8c7d7ca72cffee3f9f46a6c4a1"
+		},
+		{
+			"arquivo": "continuity-3.0.1+26.3.jar",
+			"url": "https://cdn.modrinth.com/data/1IjD5062/versions/Jt2sCWTQ/continuity-3.0.1%2B26.3.jar",
+			"sha512": "1ec1e3b2f73c26b19445d664822a8936e9076f4d8855a2ed5fac19786daa8da42da8fdc9526c4a53c227a82819a87ad8e73d5b4fc003f6519c50454c33014f04"
+		},
+		{
+			"arquivo": "cwb-5.0.1+26.3.jar",
+			"url": "https://cdn.modrinth.com/data/ETlrkaYF/versions/CGyl1P7E/cwb-5.0.1%2B26.3.jar",
+			"sha512": "092912598128f93da23995d597574233cf84f594f77fbbc48d639b18bd534f11a7111053522a21f383c626e7d7a486f69430983a0dba621cc111530f9723711b"
+		},
+		{
+			"arquivo": "debugify-26.4.1.0.jar",
+			"url": "https://cdn.modrinth.com/data/QwxR6Gcd/versions/FIckfIc3/debugify-26.4.1.0.jar",
+			"sha512": "d11136a07c72165d1e70a3f24c76622ce77c102b34bc69cd04416ae43cf6d4815e3bd16146145b667a8f78f9eb44ede03cb7e9036cec71502413fd70aa365b70"
+		},
+		{
+			"arquivo": "entity_model_features-3.3.16-26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/4I1XuqiY/versions/FkjrJvB8/entity_model_features-3.3.16-26.4-fabric.jar",
+			"sha512": "72f9e4978f178087095ec70f0465f3cb7bcd113e007a53daf485de42968719c1708eee36247e6975ffe22128c3fb2362edcf9f30a4f405d31e2c30b8b7ee22a9"
+		},
+		{
+			"arquivo": "entity_texture_features-7.2.10-26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/BVzZfTc1/versions/LHoVj4ck/entity_texture_features-7.2.10-26.4-fabric.jar",
+			"sha512": "171b86ef79768d5f7dda4aeae78770ce9fb9ce8f66bb2cd29f8b683e1c3ef2a6f6eb0b12d82c4b43653978631acbcdfbf4c7c3d64a5bc838ee55b646452dd140"
+		},
+		{
+			"arquivo": "entityculling-fabric-1.12.3-mc26.4.jar",
+			"url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/kPeEL9g4/entityculling-fabric-1.12.3-mc26.4.jar",
+			"sha512": "5daf2bded02d9c6648bea87febe9d2d5a870b66c36057543126bfb16efe10201ade14fd86a0627c4216f080c2f1cee405217205595d0cba51ef593e5de39d44f"
+		},
+		{
+			"arquivo": "fabric-api-0.170.1+26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/PBs6hru1/fabric-api-0.170.1%2B26.4.1.jar",
+			"sha512": "376b56e67cd1fba6d07580b5fe905e7a8ae9b624aa19ea5014cee05e077c72153f50a03b6c23dc8f3f28069c86418260149201a787eb21a7aed4c07852d0f5f4"
+		},
+		{
+			"arquivo": "fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar",
+			"url": "https://cdn.modrinth.com/data/Ha28R6CL/versions/5gm6MHc3/fabric-language-kotlin-1.14.4%2Bkotlin.2.5.0.jar",
+			"sha512": "abba59557a24f1a8d01d5d34106bea4ab3af5e20a3329ca09ec838247105eacdcadf8c6bbf8c94a7849623df6b28efab17dd6fbe3729a57c83af982db6e9aac7"
+		},
+		{
+			"arquivo": "ferritecore-9.0.0-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+			"sha512": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584"
+		},
+		{
+			"arquivo": "forgeconfigapiport-v26.4.4-mc26.4.x+fabric.jar",
+			"url": "https://cdn.modrinth.com/data/ohNO6lps/versions/m3XFVcWH/forgeconfigapiport-v26.4.4-mc26.4.x%2Bfabric.jar",
+			"sha512": "3c64776b1caa38a82c56cc45005419c2b4583f6c3b40dc9d556719b98c68cdead0fe67797f279fccb87bb0a8fe4570ab06266e11459af705b57504559d5087fe"
+		},
+		{
+			"arquivo": "iris-fabric-1.12.5+mc26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/YL57xq9U/versions/nBF8yX1c/iris-fabric-1.12.5%2Bmc26.4.1.jar",
+			"sha512": "3b5e22f800751527dc4aec523b63cee8f227de561f191b639a82fc82439a53e3a6bfc3be9388c811511076c61744489e3c9d273c5c954f4ee3c70c81d5c0e0a2"
+		},
+		{
+			"arquivo": "lambdynamiclights-4.14.1+26.4.jar",
+			"url": "https://cdn.modrinth.com/data/yBW8D80W/versions/i3VUuG4o/lambdynamiclights-4.14.1%2B26.4.jar",
+			"sha512": "9f52e496d89869ef23d307f9a7074bab547868bede750edf926572ece71fd6877c7cc700856c9336079098a0f75c0ecdca0c01d20175ff546d473bc5f830d89c"
+		},
+		{
+			"arquivo": "lithium-fabric-0.27.1+mc26.4.jar",
+			"url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/8yeb3Imo/lithium-fabric-0.27.1%2Bmc26.4.jar",
+			"sha512": "fa48f8b2626f7186eb8764dd29e946f489e0b158696e69e1626a204b0036d1d95964f50f774ab18097ed4b71ffeafd6b9d1b1fb8ca10eaa1eec10d1ca2b2599a"
+		},
+		{
+			"arquivo": "mixintrace-1.0-26.1-universal.jar",
+			"url": "https://cdn.modrinth.com/data/Ok6FyXJ9/versions/j3SeQVjR/mixintrace-1.0-26.1-universal.jar",
+			"sha512": "d1b4762208b4d056b1a4313dbf661a5116d5614c3d8f90ff64c1977a7581a438067869688b34bca6e1f8068ca47abddc599dcbd64760e30a7b33bf6f4b5b220c"
+		},
+		{
+			"arquivo": "modernfix-fabric-5.29.1-build.2+mc26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/TjSm1wrD/versions/YwmIRr00/modernfix-fabric-5.29.1-build.2%2Bmc26.4.1.jar",
+			"sha512": "f272e892777fc3f753baef47dc39003fbd09d215e298174637e4b16d823d2f7a71b481ce6d3aaaf942c5cb021f6ea0ff6775d27040a99d0c0779063f06bfcd6e"
+		},
+		{
+			"arquivo": "modmenu-22.0.0-rc.3.jar",
+			"url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/YGfRZrvk/modmenu-22.0.0-rc.3.jar",
+			"sha512": "98e752119c77a9bc2ff455edfff0c011ca7de94f3fc3121fb9cd397addb920d5d5196b64cd2d37f9ee87df4fa59a515b80ae58b7aa1a97e63554ce49b36e9db3"
+		},
+		{
+			"arquivo": "morechathistory-2.0.0.jar",
+			"url": "https://cdn.modrinth.com/data/8qkXwOnk/versions/qpDhYv1Y/morechathistory-2.0.0.jar",
+			"sha512": "e85558f3effe8baee6394b61f48981989d22e181a3b8772c0f521022914d4c3603785e0e23a8df4a5e6ce9407c6abb8cf7d73183901908227a5623daadf30d67"
+		},
+		{
+			"arquivo": "moreculling-fabric-26.4-1.10.0-beta.1.jar",
+			"url": "https://cdn.modrinth.com/data/51shyZVL/versions/cBIRPdu5/moreculling-fabric-26.4-1.10.0-beta.1.jar",
+			"sha512": "24fb0eb25b3fba3c1115e90e03c2cb324793503854331ae5c4cdc86745191d3d7122d7585c9cbe2fc736d114b1abfc909017754b85208dd7e4416ffad3e6557c"
+		},
+		{
+			"arquivo": "optigui-2.3.0-beta.11+26.4.jar",
+			"url": "https://cdn.modrinth.com/data/JuksLGBQ/versions/niRl5TE1/optigui-2.3.0-beta.11%2B26.4.jar",
+			"sha512": "0c70091e1c1ac908a35a0e1411aa0678240b79f6231eb3222327ea44033e50c083456a8d387c5557dc52529846473a8a605eaebc54bcba950cd33095bdfd6c49"
+		},
+		{
+			"arquivo": "placeholder-api-3.3.0+26.4.jar",
+			"url": "https://cdn.modrinth.com/data/eXts2L7r/versions/JQNA7QrS/placeholder-api-3.3.0%2B26.4.jar",
+			"sha512": "092b762b504baa51fa16a570571614574a496f689a6b7843b8081a41f558218d33b2ac9b0b46a8d281caa7040643b1d1899c796e6cb058055c50db00cfb83400"
+		},
+		{
+			"arquivo": "reeses-sodium-options-fabric-2.2.9+mc26.4.jar",
+			"url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/Yswi3f0r/reeses-sodium-options-fabric-2.2.9%2Bmc26.4.jar",
+			"sha512": "498a89b4135723721b315533414d7bf2518b11466752e95a4889af06212a80ffeda4d2eca2ccd5105221d5592ae2892d300b4d13f8ea1dfdc7bc9569a58294df"
+		},
+		{
+			"arquivo": "renice-shot-1.4.1+mc26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/ZDCwiIc3/versions/DxbYga3g/renice-shot-1.4.1%2Bmc26.4.1.jar",
+			"sha512": "bbc90253415beaa7dc73c4e79dbe148a6412c45eba0e7bde40f63ad8f9f2149da14017baa49204bb781850c94645117ebc23409ddc6ee462e822e4bbd1442445"
+		},
+		{
+			"arquivo": "rrls-5.3.0+mc.26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/ZP7xHXtw/versions/GUKfzL0X/rrls-5.3.0%2Bmc.26.4.1.jar",
+			"sha512": "04f8dfc82fc546835fd1b7d7ef41cf5748268ab29c9111acbf52c131c7fdcfc5a9ab333caf59c3c9f4ba98b38702b55273651ccba7c9bf3b084634737c5af732"
+		},
+		{
+			"arquivo": "skyboxify-3.6.2+26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/DWuwk8aA/versions/CuWCmSA5/skyboxify-3.6.2%2B26.4-fabric.jar",
+			"sha512": "bbc3a3a25882d0f20dd51662cdaa32b390c7c70b7a017976a60012b80ec6afb4bf9e578fc3e53c1ca6e50b8398217d5f42d6fca6200a4baa4842da4576915c7e"
+		},
+		{
+			"arquivo": "sodium-extra-fabric-0.9.10+mc26.4.1.jar",
+			"url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/tYzJ2H4y/sodium-extra-fabric-0.9.10%2Bmc26.4.1.jar",
+			"sha512": "dadfdc81397fdf105a86660021f61a0c61fa92b3ffca4353926326a963be73ca28c4315348ccfab95653235596d16b29f42912a74035bf4c109dab4f686c93cc"
+		},
+		{
+			"arquivo": "sodium-fabric-0.9.4+mc26.4.jar",
+			"url": "https://cdn.modrinth.com/data/AANobbMI/versions/Q5eO2uNw/sodium-fabric-0.9.4%2Bmc26.4.jar",
+			"sha512": "e4dea8840af5397584f0b665b6acc551ce0170e41f47428b11f18755269203c7ab3133d89e171ea28af14dfdad279e328252246e7d1d137315e258df6cb3f391"
+		},
+		{
+			"arquivo": "sodium-shadowy-path-blocks-fabric-8.1.0.jar",
+			"url": "https://cdn.modrinth.com/data/EIa1eiMm/versions/EQRZPfUE/sodium-shadowy-path-blocks-fabric-8.1.0.jar",
+			"sha512": "7dee505670df2564f42cb14147c8b0d0ac90c7a8858ef6a4caa73a1cd5557fe452050c558e87b1e5b854b6ce0fabde67bc9853abd1bd07fcfc3048dca00cab2b"
+		},
+		{
+			"arquivo": "yet_another_config_lib_v3-3.9.12+26.4-fabric.jar",
+			"url": "https://cdn.modrinth.com/data/1eAoo2KR/versions/f3Fh91cl/yet_another_config_lib_v3-3.9.12%2B26.4-fabric.jar",
+			"sha512": "f2e93bae197fcdc392d6a1f85e72b1d99f95292931cd453c1194e177330f74423f38e19b8440c9dfcf344402517612c7ba462542ddbfe29cb3026a7e1b423675"
+		},
+		{
+			"arquivo": "zoomify-2.17.2+mc26.4-universal.jar",
+			"url": "https://cdn.modrinth.com/data/w7ThoJFB/versions/4zz5dAAC/zoomify-2.17.2%2Bmc26.4-universal.jar",
+			"sha512": "ea3ef90531cbe1acbc9e922d3d62ab77e9c80b4315c1e84cd10a237282f5437d217e5e3141a8501ed2b3e483cc7e93f22589b952a300d1658557e2c959879c4a"
+		}
+	]
+}

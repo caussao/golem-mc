@@ -7,7 +7,7 @@ import { type Escolhas, escreverConfig, escreverEquipe, iaDoGolem, lerEscolhas, 
 import { pastas, RAIZ } from "./ajuda.ts";
 
 const servico = { endereco: "https://exemplo.com/v1", modelo: "um-modelo", preco: { entrada: 1, saida: 2 } };
-const ana = (ia: Escolhas["ia"] = { escolha: "desligada" }) => ({ dono: "Ana", modo: "ajudante" as const, golems: 1, esconder: true, ia });
+const ana = (ia: Escolhas["ia"] = { escolha: "desligada" }) => ({ dono: "Ana", modo: "ajudante" as const, golems: 1, esconder: true, modpack: true, ia });
 
 test("nomes que o jogo aceita", () => {
 	for (const n of ["Ana", "caussao", "a_1", "x".repeat(16)]) assert.ok(nomeValido(n), n);
