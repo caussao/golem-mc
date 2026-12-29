@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, validar, type Vista } from "@golem/construcao";
 import { type Acertar, Caixa } from "./caixa.ts";
+import { fetchCompativel, lerChave } from "./compativel.ts";
 import { blocosProibidos, type Conhecido, conferirAjustes, conferirOrdens } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
 import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
@@ -101,6 +102,7 @@ export class CerebroClaude implements Cerebro {
 			this.#registrar(`IA (arquiteto): a planta tem ${problemas.length} ${problemas.length === 1 ? "problema" : "problemas"}: ${problemas.slice(0, 3).join("; ")}`);
 			if (i === MAX_CORRECOES) throw new SemIA("resposta-invalida", "a planta continuou com problemas");
 		}
+		if (this.#config.servico?.imagens === false) return planta;
 		try {
 			const imagens = VISTAS.flatMap(([vista, titulo]): Anthropic.ContentBlockParam[] => [
 				{ type: "text", text: titulo },
@@ -140,6 +142,7 @@ export class CerebroClaude implements Cerebro {
 		if (this.#agora() < this.#esperarAte) throw new SemIA("fora-do-ar", "esperando para tentar de novo");
 
 		const modelo = this.#config.modelos[papel];
+		const preco = this.#config.servico?.preco;
 		const corpo = {
 			model: modelo,
 			max_tokens: maximoDeSaida(papel, this.#config.esforco[papel]),
@@ -148,7 +151,7 @@ export class CerebroClaude implements Cerebro {
 			messages: [{ role: "user", content: dados }],
 			output_config: { effort: this.#config.esforco[papel], format: { type: "json_schema", schema: esquema } },
 		} satisfies Anthropic.MessageCreateParamsNonStreaming;
-		const reservar = () => this.#caixa.reservar(piorCaso(modelo, corpo, corpo.max_tokens), vidaPropria);
+		const reservar = () => this.#caixa.reservar(piorCaso(modelo, corpo, corpo.max_tokens, preco), vidaPropria);
 		let acertar = reservar();
 
 		const comeco = performance.now();
@@ -163,7 +166,7 @@ export class CerebroClaude implements Cerebro {
 		}
 		// Sem a conta de tokens, fica valendo o pior caso reservado.
 		if (Number.isFinite(resposta?.usage?.input_tokens) && Number.isFinite(resposta.usage.output_tokens)) {
-			const valor = custo(modelo, resposta.usage);
+			const valor = custo(modelo, resposta.usage, preco);
 			acertar(valor);
 			contar(`US$ ${valor.toFixed(4)}`);
 		}
@@ -183,7 +186,7 @@ export class CerebroClaude implements Cerebro {
 		let semTeto: SemIA | undefined;
 		try {
 			// Criado aqui porque uma credencial malfeita pode falhar já na criação.
-			this.#cliente ??= new Anthropic({ ...(this.#baseURL ? { baseURL: this.#baseURL } : {}), maxRetries: 1, logLevel: "off" });
+			this.#cliente ??= new Anthropic({ ...this.#ligacao(), maxRetries: 1, logLevel: "off" });
 			const opcoes: Anthropic.RequestOptions = {
 				signal: sinal ? AbortSignal.any([relogio, sinal]) : relogio,
 				// Quem corta é o relógio acima, que vale para as duas tentativas somadas.
@@ -209,7 +212,7 @@ export class CerebroClaude implements Cerebro {
 				}],
 			};
 			// Um desenho leva minutos: sem o fluxo, uma conexão tanto tempo calada cairia no caminho.
-			const resposta = await (papel === "arquiteto" ? this.#cliente.messages.stream(corpo, opcoes).finalMessage() : this.#cliente.messages.create(corpo, opcoes));
+			const resposta = await (papel === "arquiteto" && !this.#config.servico ? this.#cliente.messages.stream(corpo, opcoes).finalMessage() : this.#cliente.messages.create(corpo, opcoes));
 			this.#falhas = 0;
 			return resposta;
 		} catch (erro) {
@@ -225,6 +228,13 @@ export class CerebroClaude implements Cerebro {
 			if (papel !== "arquiteto" || s.motivo !== "prazo") this.#anotarFalha(s, ultima);
 			throw s;
 		}
+	}
+
+	#ligacao(): { baseURL?: string; apiKey?: string; fetch?: typeof fetch } {
+		const { servico } = this.#config;
+		if (!servico) return this.#baseURL ? { baseURL: this.#baseURL } : {};
+		const chave = lerChave(servico);
+		return { baseURL: servico.endereco, apiKey: chave, fetch: fetchCompativel(servico, chave) };
 	}
 
 	#anotarFalha(s: SemIA, ultima: Response | undefined): void {

@@ -1,13 +1,26 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Tetos } from "./contrato.ts";
-import { MODELOS } from "./precos.ts";
+import { MODELOS, type Preco } from "./precos.ts";
 
 /** `triagem` entende frases simples; `estrategista` cuida das difíceis e das revisões; `arquiteto` desenha as obras. */
 export type Papel = "triagem" | "estrategista" | "arquiteto";
 const ESFORCOS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Esforco = (typeof ESFORCOS)[number];
 
+/** Outro serviço no lugar da Claude, no formato `/chat/completions` (DeepSeek e outros). */
+export interface Servico {
+	/** Sem barra no fim, como `https://exemplo.com/v1`. */
+	endereco: string;
+	arquivoDaChave: string;
+	preco: Preco;
+	/** O modelo enxerga imagens: o Arquiteto pode rever o desenho. */
+	imagens: boolean;
+}
+
 export interface ConfigIA {
 	ligada: boolean;
+	servico?: Servico;
 	modelos: Record<Papel, string>;
 	esforco: Record<Papel, Esforco>;
 	/** Dólares, contados nos últimos 60 minutos e nas últimas 24 horas. */
@@ -26,20 +39,39 @@ const PADRAO: ConfigIA = {
 
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */
 export function lerConfigIA(bruto: unknown): ConfigIA {
-	const ia = objeto(bruto, "ia", PADRAO);
+	const ia = objeto(bruto, "ia", { ...PADRAO, servico: 0 });
 	const ligada = ia.ligada ?? PADRAO.ligada;
 	if (typeof ligada !== "boolean") throw new Error('"ia.ligada" precisa ser true ou false');
+	const outro = ia.servico === undefined ? undefined : lerServico(ia.servico);
 	return {
 		ligada,
-		modelos: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`),
+		...(outro ? { servico: outro.servico } : {}),
+		modelos: outro ? grupo(ia.modelos, "modelos", (v) => typeof v === "string" && v !== "", "o nome de um modelo", { triagem: outro.modelo, estrategista: outro.modelo, arquiteto: outro.modelo })
+			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`),
 		esforco: grupo(ia.esforco, "esforco", (v) => ESFORCOS.includes(v as Esforco), `um destes: ${ESFORCOS.join(", ")}`),
 		tetos: grupo(ia.tetos, "tetos", (v) => Number.isFinite(v) && (v as number) >= 0, "um valor em dólares, zero ou mais"),
 		prazos: grupo(ia.prazos, "prazos", (v) => Number.isFinite(v) && (v as number) >= 1 && (v as number) <= 600, "um número de segundos, de 1 a 600"),
 	};
 }
 
-function grupo<C extends "modelos" | "esforco" | "tetos" | "prazos">(bruto: unknown, nome: C, serve: (v: unknown) => boolean, precisa: string): ConfigIA[C] {
-	const saida = { ...PADRAO[nome], ...objeto(bruto, `ia.${nome}`, PADRAO[nome]) };
+function lerServico(bruto: unknown): { servico: Servico; modelo: string } {
+	const s = objeto(bruto, "ia.servico", { endereco: 0, modelo: 0, arquivoDaChave: 0, preco: 0, imagens: 0 });
+	const { endereco, modelo, arquivoDaChave = join(homedir(), ".golem", "chave-ia.txt"), imagens = false } = s;
+	const url = typeof endereco === "string" && URL.canParse(endereco) ? new URL(endereco) : undefined;
+	// Sem https, a chave iria aberta pela rede.
+	if (!url || (url.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(url.hostname))) throw new Error('"ia.servico.endereco" precisa ser um endereço https, como https://exemplo.com/v1');
+	if (typeof modelo !== "string" || modelo === "") throw new Error('"ia.servico.modelo" precisa ser o nome de um modelo');
+	if (typeof arquivoDaChave !== "string" || arquivoDaChave === "") throw new Error('"ia.servico.arquivoDaChave" precisa ser o caminho de um arquivo');
+	if (typeof imagens !== "boolean") throw new Error('"ia.servico.imagens" precisa ser true ou false');
+	const { entrada, saida } = objeto(s.preco, "ia.servico.preco", { entrada: 0, saida: 0 });
+	const vale = (v: unknown): v is number => Number.isFinite(v) && (v as number) >= 0;
+	// Sem preço, os tetos em dólares não valeriam nada.
+	if (!vale(entrada) || !vale(saida)) throw new Error('"ia.servico.preco" precisa de "entrada" e "saida", em dólares por 1 milhão de tokens');
+	return { modelo, servico: { endereco: (endereco as string).replace(/\/+$/, ""), arquivoDaChave, preco: { entrada, saida }, imagens } };
+}
+
+function grupo<C extends "modelos" | "esforco" | "tetos" | "prazos">(bruto: unknown, nome: C, serve: (v: unknown) => boolean, precisa: string, padrao: ConfigIA[C] = PADRAO[nome]): ConfigIA[C] {
+	const saida = { ...padrao, ...objeto(bruto, `ia.${nome}`, PADRAO[nome]) };
 	for (const [campo, valor] of Object.entries(saida)) {
 		if (!serve(valor)) throw new Error(`"ia.${nome}.${campo}" precisa ser ${precisa}. Está ${JSON.stringify(valor)}`);
 	}

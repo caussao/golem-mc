@@ -22,6 +22,7 @@
 		"prova:caminho": "node ferramentas/prova-caminho.ts",
 		"prova:memoria": "node ferramentas/prova-memoria.ts",
 		"prova:situacoes": "node ferramentas/prova-situacoes.ts",
+		"prova:ia": "node ferramentas/prova-ia.ts",
 		"prova:ordens": "node ferramentas/prova-ordens.ts",
 		"prova:donos": "node ferramentas/prova-donos.ts",
 		"prova:arvore": "node ferramentas/prova-arvore.ts",

@@ -5,7 +5,7 @@
 import { accessSync, closeSync, constants, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { lerConfigIA } from "@golem/cerebro";
+import { lerConfigIA, type Servico } from "@golem/cerebro";
 import { ErroDaPonte, Ponte } from "@golem/corpo";
 import { type Acesso, contasDoServidor, eObjeto, JAR_DO_SERVIDOR, lerJson, lerUuid, MCPFABRIC, MINECRAFT, type Objeto, servidorEm } from "./pecas.ts";
 
@@ -15,7 +15,7 @@ export interface Opcoes {
 	raiz: string;
 	/** `data/golem.json`, ou outro. */
 	config: string;
-	acessoIA(modelos: readonly string[]): Promise<Acesso>;
+	acessoIA(modelos: readonly string[], opcoes?: { servico?: Servico }): Promise<Acesso>;
 }
 
 /** Os mesmos que `Ponte.conferir` recusa; um teste confere. */
@@ -187,9 +187,9 @@ export async function diagnosticar(o: Opcoes): Promise<Item[]> {
 			return falha("IA", 'o campo "ia" de data/golem.json tem um valor errado', "veja o formato em docs/INSTALACAO.md");
 		}
 		if (!ia.ligada) return ok("IA", "desligada em data/golem.json");
-		const acesso = await o.acessoIA(Object.values(ia.modelos));
+		const acesso = await o.acessoIA(Object.values(ia.modelos), ia.servico ? { servico: ia.servico } : {});
 		if (acesso.ok) return ok("IA", `com acesso, até US$ ${ia.tetos.hora} por hora e US$ ${ia.tetos.dia} por dia (não dá para ver daqui se há crédito)`);
 		if (acesso.motivo === "sem-conexao") return aviso("IA", acesso.detalhe, "confira a internet e tente de novo; enquanto isso, as frases comuns funcionam");
-		falha("IA", `sem acesso: ${acesso.detalhe}`, "npm run instalar -- --ia explica como entrar. As frases comuns funcionam sem ela");
+		falha("IA", `sem acesso: ${acesso.detalhe}`, ia.servico ? "confira a chave e a conta no site do serviço. As frases comuns funcionam sem ela" : "npm run instalar -- --ia explica como entrar. As frases comuns funcionam sem ela");
 	}
 }

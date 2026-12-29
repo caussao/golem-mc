@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import { lerChave, type Servico } from "@golem/cerebro";
 import { lerZip } from "../../packages/planejador/src/zip.ts";
 
 export const RAIZ = join(import.meta.dirname, "..", "..");
@@ -191,7 +192,8 @@ export type Acesso = { ok: true } | { ok: false; motivo: "sem-credencial" | "rec
  * Pergunta à API só se os modelos existem para esta conta. Não gera texto, então não gasta nada; por isso também
  * não descobre se há crédito. O detalhe só traz erros da própria API: os outros podem carregar a chave.
  */
-export async function acessoIA(modelos: readonly string[], opcoes: { baseURL?: string; apiKey?: string } = {}): Promise<Acesso> {
+export async function acessoIA(modelos: readonly string[], { servico, ...opcoes }: { baseURL?: string; apiKey?: string; servico?: Servico } = {}): Promise<Acesso> {
+	if (servico) return acessoServico(modelos, servico);
 	try {
 		const cliente = new Anthropic({ ...opcoes, maxRetries: 0, timeout: 10_000, logLevel: "off" });
 		for (const modelo of new Set(modelos)) {
@@ -208,6 +210,27 @@ export async function acessoIA(modelos: readonly string[], opcoes: { baseURL?: s
 		if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return { ok: false, motivo: "recusada", detalhe: `a API recusou a credencial (${e.status})` };
 		if (e instanceof Anthropic.APIError && e.status !== undefined) return { ok: false, motivo: "sem-conexao", detalhe: `a API respondeu ${e.status}` };
 		return { ok: false, motivo: "sem-credencial", detalhe: "nenhuma credencial neste computador" };
+	}
+}
+
+/** O mesmo, em um serviço no formato da OpenAI. Só lê a lista de modelos: não gasta. */
+async function acessoServico(modelos: readonly string[], servico: Servico): Promise<Acesso> {
+	let chave: string;
+	try {
+		chave = lerChave(servico);
+	} catch {
+		return { ok: false, motivo: "sem-credencial", detalhe: `não consegui ler a chave em ${servico.arquivoDaChave}` };
+	}
+	try {
+		const r = await fetch(`${servico.endereco}/models`, { headers: { authorization: `Bearer ${chave}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+		const corpo = await r.json().catch(() => undefined) as { data?: { id: string }[]; error?: { code?: string } } | undefined;
+		const codigo = corpo?.error?.code ? ` ${corpo.error.code}` : "";
+		if ([401, 402, 403].includes(r.status)) return { ok: false, motivo: "recusada", detalhe: `o serviço recusou a conta (${r.status}${codigo})` };
+		if (!r.ok) return { ok: false, motivo: "sem-conexao", detalhe: `o serviço respondeu ${r.status}${codigo}` };
+		const falta = Array.isArray(corpo?.data) ? modelos.find((m) => !corpo.data!.some((d) => d.id === m)) : undefined;
+		return falta === undefined ? { ok: true } : { ok: false, motivo: "modelo", detalhe: `o serviço não tem o modelo ${falta}` };
+	} catch {
+		return { ok: false, motivo: "sem-conexao", detalhe: "sem conexão com o serviço" };
 	}
 }
 

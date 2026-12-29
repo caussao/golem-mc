@@ -40,6 +40,8 @@ const MINIMO = 17;
 const { values } = parseArgs({ options: {
 	grupo: { type: "string" }, vaga: { type: "string", default: "1" }, so: { type: "string" }, semente: { type: "string", default: "321" },
 	ia: { type: "string", default: "mentira" },
+	/** Arquivo com o que iria no campo "ia" do data/golem.json: outro serviço no lugar da Claude. */
+	"config-ia": { type: "string" },
 	/** Quanto a API fica fora do ar. O plano pede 10; menos serve só para testar a prova. */
 	minutos: { type: "string", default: "10" },
 } });
@@ -47,6 +49,8 @@ if (values.ia !== "mentira" && values.ia !== "real") throw new Error("--ia aceit
 if (values.grupo !== undefined && !GRUPOS.includes(values.grupo as Grupo)) throw new Error(`--grupo aceita ${GRUPOS.join(", ")}`);
 if (values.so && !values.grupo) throw new Error("--so precisa de --grupo");
 const REAL = values.ia === "real";
+/** O mesmo que vai em `ia` no `data/golem.json`, para provar com outro serviço no lugar da Claude. */
+const IA_REAL = values["config-ia"] ? JSON.parse(await readFile(values["config-ia"], "utf8")) : {};
 const AVISO = REAL ? "IA DE VERDADE" : "IA DE MENTIRA: as frases livres não provam que ele entende";
 
 interface Resultado { nome: string; tipo: "ordem" | "livre" | "outro"; passou: boolean; detalhe: string; segundos: number }
@@ -61,7 +65,7 @@ async function rodarTudo(): Promise<void> {
 		await rm(arquivoDe(g, i + 1), { force: true });
 		// Um atrás do outro: quatro mundos nascendo juntos ocupam o processador inteiro.
 		await esperar(i * 15_000);
-		const p = spawn(process.execPath, [import.meta.filename, "--grupo", g, "--vaga", String(i + 1), "--ia", values.ia, "--minutos", values.minutos, "--semente", values.semente], { stdio: ["ignore", "pipe", "inherit"] });
+		const p = spawn(process.execPath, [import.meta.filename, "--grupo", g, "--vaga", String(i + 1), "--ia", values.ia, "--minutos", values.minutos, "--semente", values.semente, ...(values["config-ia"] ? ["--config-ia", values["config-ia"]] : [])], { stdio: ["ignore", "pipe", "inherit"] });
 		createInterface({ input: p.stdout! }).on("line", (l) => console.log(`[${g}] ${l}`));
 		await new Promise((ok) => p.once("exit", ok));
 	}));
@@ -161,7 +165,7 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 			const ditos: string[] = [];
 			const registrar = (t: string) => m.anotar(t);
 			const cerebro = new CerebroClaude({
-				config: lerConfigIA(real ? { tetos: { hora: 0.5, dia: 2 } } : { tetos: { hora: 1000, dia: 1000, vidaPropriaDia: 1000 } }),
+				config: lerConfigIA(real ? { ...IA_REAL, tetos: { hora: 0.5, dia: 2 } } : { tetos: { hora: 1000, dia: 1000, vidaPropriaDia: 1000 } }),
 				jogo, registrar, arquivoDeGasto: join(TESTE, "diarios", `gasto-${values.ia}-${grupo}.json`), ...(real ? {} : { baseURL: ia.url }),
 			});
 			const gerente = new Gerente({ corpo, memoria, jogo, donos: DONOS, modo, cerebro, registrar, ...(intervaloRevisao ? { intervaloRevisao } : {}) });
