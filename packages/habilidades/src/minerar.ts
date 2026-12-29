@@ -8,7 +8,7 @@ import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { explorar, matasDe } from "./explorar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
-import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, cabeNaMochila, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
 import { emCercado } from "./passeios.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
@@ -63,10 +63,17 @@ export async function apanhar(ctx: Contexto, item: string | ((id: string) => boo
 	const quero = (id = "") => (typeof item === "function" ? item(id) : !item || id === item);
 	const desistir = new Set<string>();
 	const interrompidos = new Set<string>();
+	let abriu = false;
 	for (let i = 0; i < 8; i++) {
 		const alvo = (await ctx.corpo.entidades(raio, ["item"])).find((e) => !desistir.has(e.uuid) && quero(e.item?.id));
 		if (!alvo) return;
 		desistir.add(alvo.uuid);
+		// Com a mochila cheia ele só pisaria no item. O que veio buscar vale abrir lugar; o resto fica.
+		if (alvo.item && !cabeNaMochila(await ctx.corpo.inventario(), alvo.item.id)) {
+			if (item !== undefined && !abriu) await abrirEspaco(ctx, 2, [alvo.item.id]);
+			abriu = true;
+			if (item === undefined || !cabeNaMochila(await ctx.corpo.inventario(), alvo.item.id)) continue;
+		}
 		// Dá tempo de abrir uma parede de pedra com a mão, uns 10 s por bloco; menos que isso recomeçaria sem fim.
 		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false })) {
 			const motivo = await aguardarTrajeto(ctx, 40);

@@ -179,7 +179,8 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	for (const item of BLOCOS_COMUNS) {
 		if (ctx.separado?.has(item) || poupar.includes(item)) continue;
 		let excesso = (total.get(item) ?? 0) - 128;
-		for (const p of pilhas.filter((x) => x.item === item && x.espaco !== BARRA.blocos)) {
+		// Da menor para a maior: 178 em três pilhas passam de 128 só pela última.
+		for (const p of pilhas.filter((x) => x.item === item && x.espaco !== BARRA.blocos).sort((a, b) => a.quantidade - b.quantidade)) {
 			if (excesso < p.quantidade) break;
 			if (!sobra.includes(p)) sobra.push(p);
 			excesso -= p.quantidade;
@@ -209,5 +210,11 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	}
 	return pilhas.length < tinha;
 }
+
+const SO_UM = /_(?:pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots|bed|boat|minecart)$|^(?:bow|crossbow|shield|shears|fishing_rod|flint_and_steel|trident|mace|spyglass|elytra|\w+_bucket)$/;
+const DE_16 = /^(?:egg|\w+_egg|snowball|ender_pearl|bucket|honey_bottle|\w+_sign|\w+_banner)$/;
+/** Se um destes, caído no chão, ainda entra na mochila: num espaço vazio ou numa pilha que não encheu. */
+export const cabeNaMochila = (pilhas: readonly Pilha[], item: string): boolean =>
+	pilhas.filter((p) => p.espaco < 36).length < 36 || (!SO_UM.test(item) && pilhas.some((p) => p.item === item && p.quantidade < (DE_16.test(item) ? 16 : 64)));
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

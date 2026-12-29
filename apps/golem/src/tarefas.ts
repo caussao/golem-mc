@@ -112,7 +112,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return t.feito >= 4 ? "pronto" : "andou";
 		}
 		case "guardar": await guardarTudo(ctx, (i) => (tarefa.menos?.includes(i) ? Infinity : ficaComigo(i))); return "pronto";
-		case "dormir": await dormirAgora(ctx); return "pronto";
+		case "dormir": await dormirAgora(ctx, { ficar: true }); return "pronto";
 		case "vir":
 			if (!autor) throw new Falha("não há até quem voltar");
 			await chegarPerto(ctx, autor);

@@ -6,7 +6,7 @@ import { type Contexto, Falha } from "../src/contexto.ts";
 import { planosPerto } from "../src/fabricar.ts";
 import { encostadosNaAgua } from "../src/minerar.ts";
 import { PuloInutil } from "../src/mover.ts";
-import { emCercado, irAoLugar, podeCacar, sobras, temNome } from "../src/passeios.ts";
+import { dormirAgora, emCercado, irAoLugar, podeCacar, sobras, temNome } from "../src/passeios.ts";
 
 const ALTURA: Readonly<Record<string, number>> = { oak_fence: 1.5, stone: 1, dirt: 1, oak_planks: 1, oak_fence_gate: 1.5 };
 
@@ -101,4 +101,30 @@ test("sabe quais blocos têm água encostada", async () => {
 	const lista = [{ x: 0, y: 60, z: 0 }, { x: 5, y: 60, z: 0 }, { x: 4, y: 60, z: 0 }];
 	assert.deepEqual([...await encostadosNaAgua({ corpo }, lista)], ["5,60,0"]);
 	assert.equal((await encostadosNaAgua({ corpo }, [])).size, 0);
+});
+
+test("de dia, a ordem de dormir arma a cama e já marca onde ele renasce; sem cama, diz que é dia", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const cena = async (cama: boolean, opcoes?: { ficar: boolean }) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) m.mundo.set(`${x},63,${z}`, "stone");
+		if (cama) m.dar([["brown_bed", 1]]);
+		const memoria = new Memoria(":memory:");
+		memoria.guardar("amanheceu", Date.now() - 60_000);
+		const ctx = { ...m.contexto(), memoria } as unknown as Contexto;
+		const clicou: string[] = [];
+		const usarEm = ctx.corpo.usarEm.bind(ctx.corpo);
+		Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), usarEm: async (p: Pos) => { clicou.push(m.estado(p).split("[")[0]!); return usarEm(p); } });
+		const erro = await dormirAgora(ctx, opcoes).then(() => undefined, (e: Error) => e.message);
+		const dele = memoria.guardado<Pos>("cama");
+		const la = dele && m.estado(dele).split("[")[0];
+		memoria.fechar();
+		return { erro, clicou, la };
+	};
+	const posta = await cena(true, { ficar: true });
+	assert.equal(posta.erro, undefined);
+	assert.ok(posta.clicou.includes("brown_bed"), posta.clicou.join());
+	assert.equal(posta.la, "brown_bed", "a cama fica posta e lembrada");
+	assert.match((await cena(false, { ficar: true })).erro!, /ainda é de dia/);
+	assert.match((await cena(true)).erro!, /ainda é de dia/, "por conta própria, só à noite");
 });

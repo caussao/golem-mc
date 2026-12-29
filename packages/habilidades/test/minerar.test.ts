@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave } from "../src/contexto.ts";
 import { Memoria } from "@golem/memoria";
-import { abater, cacar, coletar, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
+import { abater, apanhar, cacar, coletar, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
 import { protegerArea } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -208,4 +208,27 @@ test("ovelhas só marrons: com lã de outra cor que já baste, para em vez de ma
 	await cacar(ctx, "white_wool", 3, ["sheep"]);
 	assert.equal(vivas.size, 6);
 	ctx.memoria.fechar();
+});
+
+test("mochila cheia: não corre atrás do que não cabe, e para o que veio buscar abre lugar", async () => {
+	const cena = async (item?: string) => {
+		let pilhas = Array.from({ length: 36 }, (_, espaco) => ({ espaco, item: espaco < 6 ? "gravel" : "oak_log", quantidade: 64 }));
+		let chao = [{ uuid: "a", tipo: "item", x: 5, y: 64, z: 0.5, distancia: 5, item: { id: "white_wool", quantidade: 1 } }];
+		let andou = 0;
+		const ctx = {
+			separado: new Set(["oak_log"]), respirar: async () => false, registrar: () => {},
+			corpo: {
+				inventario: async () => [...pilhas], estado: async () => ({ x: 0.5, y: 64, z: 0.5 }), blocos: async () => [], olhar: async () => {},
+				largar: async (s: number) => { pilhas = pilhas.filter((p) => p.espaco !== s); },
+				entidades: async () => chao, navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }),
+				ir: async (p: { x: number }) => { if (p.x === 5) { andou++; if (pilhas.length < 36) chao = []; } return true; }, parar: async () => {}, teclas: async () => {},
+			},
+		} as unknown as Parameters<typeof apanhar>[0];
+		await apanhar(ctx, item);
+		return { andou, sobrou: chao.length, vagos: 36 - pilhas.length };
+	};
+	assert.deepEqual(await cena(), { andou: 0, sobrou: 1, vagos: 0 });
+	const la = await cena("white_wool");
+	assert.deepEqual([la.andou, la.sobrou], [1, 0]);
+	assert.ok(la.vagos >= 2);
 });

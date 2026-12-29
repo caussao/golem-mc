@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Pilha } from "@golem/corpo";
 import { Jogo } from "@golem/planejador";
 import type { Contexto } from "../src/contexto.ts";
-import { abrirEspaco, espacoParaQuebrar, melhorComida } from "../src/inventario.ts";
+import { abrirEspaco, cabeNaMochila, espacoParaQuebrar, melhorComida } from "../src/inventario.ts";
 
 const jogo = new Jogo([], new Map([["dirt", "shovel"], ["snow", "shovel"], ["stone", "pickaxe"]]), new Map());
 const picareta: Pilha = { espaco: 1, item: "stone_pickaxe", quantidade: 1, desgaste: 3, resistencia: 131 };
@@ -43,6 +43,12 @@ test("o que está no chão volta para a mochila: ele sai de perto e joga fora de
 	await abrirEspaco(ctx, 2);
 	assert.ok(x > 4 || x < -4);
 	assert.ok(pilhas.length <= 34, String(pilhas.length));
+});
+
+test("sabe o que ainda entra na mochila cheia", () => {
+	const cheia = Array.from({ length: 36 }, (_, espaco) => ({ espaco, item: ["egg", "bread", "stone_axe", "dirt"][espaco] ?? "oak_log", quantidade: espaco === 1 ? 5 : espaco === 0 ? 16 : espaco === 2 ? 1 : 64 }));
+	assert.deepEqual(["bread", "egg", "stone_axe", "dirt", "white_wool"].map((i) => cabeNaMochila(cheia, i)), [true, false, false, false, false]);
+	assert.equal(cabeNaMochila(cheia.slice(1), "white_wool"), true);
 });
 
 test("com a mochila cheia joga fora o lixo, e nunca o que a obra ou o passo usa", async () => {

@@ -335,17 +335,31 @@ async function porCamaAqui(ctx: Contexto, cama: string): Promise<Pos> {
 	throw new Falha("não achei lugar plano aqui para pôr a cama");
 }
 
-/** Dorme na cama dele, em uma da mochila ou em outra que conheça por perto, nessa ordem. */
-export async function dormirAgora(ctx: Contexto): Promise<void> {
+/** Clicar na cama já marca onde ele renasce, mesmo de dia, quando o jogo não deixa dormir. */
+async function renascerAqui(ctx: Contexto, cama: Pos): Promise<void> {
+	if (distancia(await ctx.corpo.estado(), centro(cama)) > 3) await irPara(ctx, centro(cama), { alcance: 2, prazo: 60 + distancia(cama, await ctx.corpo.estado()) });
+	await ctx.corpo.olhar(centro(cama));
+	await ctx.corpo.usarEm(cama);
+	await ctx.respirar(300);
+	ctx.memoria.guardar("cama", cama);
+	ctx.registrar(`marquei a cama em ${texto(cama)}: é aqui que eu renasço`);
+}
+
+/**
+ * Dorme na cama dele, em uma da mochila ou em outra que conheça por perto, nessa ordem.
+ * `ficar`: a cama da mochila fica posta, e de dia ele ao menos marca nela onde renasce.
+ */
+export async function dormirAgora(ctx: Contexto, { ficar = false } = {}): Promise<void> {
 	const { memoria } = ctx;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== "overworld") throw new Falha(`cama explode no ${nomeDaDimensao(e.dimensao)}: só durmo no mundo normal`);
 	await acertarRelogio(ctx, true);
 	const camas = estacoes(ctx, e.dimensao).filter((l) => l.chave === "bed").sort((a, b) => distancia(a, e) - distancia(b, e));
 	// A conta da hora erra se outra pessoa dormiu ou se mexeram no relógio: com cama ao lado, vale tentar.
-	if (eNoite(ctx) === false && !(camas[0] && distancia(camas[0], e) < 24)) throw new Falha("ainda é de dia: só dá para dormir à noite");
-	const minha = memoria.guardado<Pos | null>("cama");
 	const naMao = camaNaMao(await tenho(ctx));
+	const minha = memoria.guardado<Pos | null>("cama");
+	const temCama = naMao !== undefined || (minha && distancia(minha, e) < 300);
+	if (eNoite(ctx) === false && !(camas[0] && distancia(camas[0], e) < 24) && !(ficar && temCama)) throw new Falha("ainda é de dia: só dá para dormir à noite");
 	const conhecida = minha && distancia(minha, e) < 300 ? minha : naMao ? undefined : camas.find((c) => distancia(c, e) < 100);
 	let posta: Pos | undefined;
 	if (conhecida) {
@@ -355,8 +369,12 @@ export async function dormirAgora(ctx: Contexto): Promise<void> {
 	} else if (naMao) posta = await porCamaAqui(ctx, naMao);
 	else throw new Falha("não tenho cama nem sei de uma por perto");
 
-	const dormiu = await dormirNaCama(ctx);
+	const cama = posta ?? conhecida!;
+	if (ficar && (posta || conhecida === minha)) await renascerAqui(ctx, cama);
+	const dormiu = !(ficar && eNoite(ctx) === false) && await dormirNaCama(ctx);
 	// Também o tira de cima dela se a noite não passou.
-	if (posta && naMao) await recolher(ctx, posta, naMao);
+	if (posta && naMao && !ficar) await recolher(ctx, posta, naMao);
+	// De dia não há como dormir, e o que dava para fazer está feito.
+	if (!dormiu && ficar && (posta || conhecida === minha) && eNoite(ctx) === false) return;
 	if (!dormiu) throw new Falha(eNoite(ctx) === false ? "ainda é de dia: só dá para dormir à noite" : "não consegui dormir: precisa ser noite, sem monstros por perto e com todos os jogadores na cama");
 }
