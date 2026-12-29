@@ -13,6 +13,7 @@ export function bruto(item: string, madeira: string): readonly [string, number] 
 	if (item === `${madeira}_planks`) return [`${madeira}_log`, 0.25];
 	if (item === `${madeira}_stairs`) return [`${madeira}_log`, 0.375];
 	if (item === `${madeira}_slab`) return [`${madeira}_log`, 0.125];
+	if (item === `${madeira}_fence_gate`) return [`${madeira}_log`, 1];
 	if (item === `${madeira}_fence`) return [`${madeira}_log`, 0.42];
 	if (item === "cobblestone" || item === "cobblestone_wall") return ["cobblestone", 1];
 	if (item === "cobblestone_stairs") return ["cobblestone", 1.5];

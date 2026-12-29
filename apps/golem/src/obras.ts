@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, validar, type Vista } from "@golem/construcao";
+import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Contexto, distancia, escolherTerreno, Falha, type MeiosDaObra, reservaDaObra } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano, reservaDaObra } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { ObraDaEquipe } from "./equipe.ts";
@@ -17,16 +17,22 @@ export interface Ferramentas extends Oficina {
 	plantaDoEstilo: typeof plantaDoEstilo;
 	escolherTerreno: typeof escolherTerreno;
 	avancarObra: typeof avancarObra;
+	cuidarDaLavoura: typeof cuidarDaLavoura;
+	cuidarDoRebanho: typeof cuidarDoRebanho;
 }
-const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra };
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDaLavoura, cuidarDoRebanho };
 
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
+ * `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos.
  * `equipe`: é de uma vila, e só um Golem mexe nela por vez.
  */
-export type ObraGuardada = Obra & { frase: string; avisada?: boolean; equipe?: string };
+export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean; equipe?: string };
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
 type Onde = Pos & { dimensao: string };
+
+/** Dono das obras que ele faz por conta própria. */
+export const ELE_MESMO: Dono = { nome: "Golem", uuid: "golem" };
 
 /** Tentar de novo daria no mesmo. */
 export class ObraInviavel extends Falha {}
@@ -125,11 +131,11 @@ export class Obras {
 	}
 
 	/** Uma obra da equipe, já com projeto e lugar. A que ele largou no meio é a mesma, e continua de onde parou. */
-	receber(autor: Dono, { chave, ...dados }: ObraDaEquipe): ObraGuardada {
+	receber(autor: Dono, { chave, campo, ...dados }: ObraDaEquipe): ObraGuardada {
 		const antes = this.lista.find((o) => o.equipe === chave);
 		const { limpo } = { limpo: antes?.limpo, ...dados };
 		const o: ObraGuardada = {
-			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: {}, frase: dados.nome, fase: "erguendo", desenho: "estilo",
+			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: campo ? { campo } : {}, frase: dados.nome, fase: "erguendo", desenho: "estilo",
 			perto: dados.origem, ...(limpo ? { limpo } : {}),
 		};
 		this.#itens.set(o.id, o);
@@ -194,7 +200,7 @@ export class Obras {
 	}
 
 	/** O próximo pedaço da obra. */
-	async avancar(t: Trabalho, meios: Omit<MeiosDaObra, "salvar">): Promise<"pronto" | "andou" | "esperando"> {
+	async avancar(t: Pick<Trabalho, "obra">, meios: Omit<MeiosDaObra, "salvar">): Promise<"pronto" | "andou" | "esperando"> {
 		const o = this.achar(t.obra);
 		if (!o) throw new ObraInviavel("não lembro mais dessa obra");
 		const semProjeto = this.#semProjeto.get(o.id);
@@ -222,7 +228,13 @@ export class Obras {
 			this.salvar(o);
 		}
 		const comeco = Date.now();
-		const r = await this.#ferramentas.avancarObra(this.#ctx, o, { ...meios, salvar: () => this.salvar(o) });
+		const tudo = { ...meios, salvar: () => this.salvar(o) };
+		if (o.pedido.campo && o.projeto) lembrarCerca(this.#ctx, cercaDe(o));
+		let r = o.erguida ? "pronto" : await this.#ferramentas.avancarObra(this.#ctx, o, tudo);
+		if (r === "pronto" && o.pedido.campo) {
+			o.erguida = true;
+			r = await this.#servir(o, tudo, true);
+		}
 		const antes = this.#semAvanco.get(o.id);
 		const certos = o.certos ?? 0;
 		const ms = antes && certos <= antes.certos ? antes.ms + Date.now() - comeco : 0;
@@ -231,7 +243,37 @@ export class Obras {
 		return r;
 	}
 
+	async #servir(o: ObraGuardada, meios: MeiosDaObra, comecar: boolean): Promise<"pronto" | "andou" | "esperando"> {
+		if (o.pedido.campo === "plantacao") return this.#ferramentas.cuidarDaLavoura(this.#ctx, o, meios, comecar);
+		return o.pedido.bicho ? this.#ferramentas.cuidarDoRebanho(this.#ctx, o, meios) : "pronto";
+	}
+
+	/** Um pouco do serviço numa plantação ou num cercado já feito. */
+	cuidar(o: ObraGuardada, meios: Omit<MeiosDaObra, "salvar">): Promise<"pronto" | "andou" | "esperando"> {
+		return this.#servir(o, { ...meios, salvar: () => this.salvar(o) }, false);
+	}
+
+	/** O campo pronto mais perto. */
+	campo(de: "plantacao" | "cercado", perto: Onde): ObraGuardada | undefined {
+		return this.lista.filter((o) => o.pedido.campo === de && o.origem && o.terminou !== undefined && o.dimensao === perto.dimensao)
+			.sort((a, b) => distancia(a.origem!, perto) - distancia(b.origem!, perto))[0];
+	}
+
+	/** Os campos que já pedem cuidado, sem ir longe nem andar por aí à noite. */
+	paraCuidar(perto: Onde): ObraGuardada[] {
+		if (eNoite(this.#ctx) === true) return [];
+		return this.lista.filter((o) => o.pedido.campo && o.origem && o.terminou !== undefined && o.fase === "pronta" && o.dimensao === perto.dimensao
+			&& (o.proxima ?? 0) < Date.now() && noPlano(o.origem, perto) < 300);
+	}
+
+	/** A obra que ele mesmo resolveu fazer. Começa uma se ainda não houver. */
+	propria(pedido: PedidoDeObra, onde: Onde): ObraGuardada {
+		const minha = this.lista.find((o) => o.dono === ELE_MESMO.uuid && JSON.stringify(o.pedido) === JSON.stringify(pedido));
+		return minha ?? this.criar(ELE_MESMO, pedido, "ideia dele", onde);
+	}
+
 	#comecar(o: ObraGuardada): void {
+		if (o.fase === "pronta") delete o.erguida;
 		o.fase = "erguendo";
 		o.comecou ??= Date.now();
 		this.#lembrar(o);
@@ -365,7 +407,8 @@ export class Obras {
 	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
 		const { memoria, registrar } = this.#ctx;
 		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
-		const madeira = await madeiraDaRegiao(this.#ctx, o.perto, o.dimensao);
+		const madeira = o.pedido.campo && o.pedido.madeira ? o.pedido.madeira : await madeiraDaRegiao(this.#ctx, o.perto, o.dimensao);
+		if (o.pedido.campo) return { projeto: projetoDoCampo({ ...o.pedido, madeira }), desenho: "estilo" };
 		// Cancelada enquanto ele olhava em volta: não vale gastar com a IA.
 		sinal.throwIfAborted();
 		if (this.#cerebro) {

@@ -42,7 +42,7 @@ export function lerCasa(texto: string): PedidoDeObra | undefined {
 	if (!t) return {};
 	for (const f of [t, `casa ${t}`, `casa de ${t}`]) {
 		const [o] = lerObra(`faz uma ${f}`, {}, (n) => n, () => false) ?? [];
-		if (o?.tipo === "trabalho" && o.tarefa.tipo === "construir") return o.tarefa.pedido;
+		if (o?.tipo === "trabalho" && o.tarefa.tipo === "construir" && !o.tarefa.pedido.campo && !o.tarefa.pedido.arquivo) return o.tarefa.pedido;
 	}
 	return undefined;
 }

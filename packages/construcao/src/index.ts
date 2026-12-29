@@ -1,3 +1,4 @@
+export * from "./campo.ts";
 export * from "./contrato.ts";
 export * from "./desenho.ts";
 export * from "./estados.ts";

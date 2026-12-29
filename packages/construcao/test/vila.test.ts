@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, campoDaPlantacao, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, validar, type Vila, VilaInviavel,
 } from "../src/index.ts";
 
@@ -73,9 +73,14 @@ test("vila de seis casas no plano: praça, ruas, luz, plantação, e tudo com a 
 	assert.equal(estoque.length, 8);
 	for (const p of estoque) assert.ok(v.lotes.every((l) => p.x < l.area.x || p.z < l.area.z || p.x >= l.area.x + l.area.largura || p.z >= l.area.z + l.area.fundo));
 	const horta = v.lotes.find((l) => l.tipo === "plantacao")!;
-	const { min, max } = campoDaPlantacao(v, horta);
-	assert.deepEqual([max.x - min.x + 1, max.z - min.z + 1, min.y], [9, 9, 64]);
-	assert.ok(min.x >= horta.area.x && min.z >= horta.area.z && max.x < horta.area.x + horta.area.largura && max.z < horta.area.z + horta.area.fundo);
+	const { origem, projeto } = horta;
+	assert.deepEqual([projeto!.tamanho.x, projeto!.tamanho.z, horta.pedido!.campo], [11, 11, "plantacao"]);
+	assert.ok(origem!.x >= horta.area.x && origem!.z >= horta.area.z && origem!.x + 11 <= horta.area.x + horta.area.largura && origem!.z + 11 <= horta.area.z + horta.area.fundo);
+	// Da porteira até a rua o chão é calçado, sem poste no meio.
+	const porta = { x: origem!.x + projeto!.entrada.x, z: origem!.z + projeto!.entrada.z };
+	const calcada = v.lotes.filter((l) => l.tipo === "rua" || l.tipo === "praca");
+	assert.ok(calcada.some((l) => l.pisos![`${porta.x},${porta.z}`] !== undefined), "a porteira dá para a rua");
+	assert.ok(!calcada.some((l) => l.projeto!.blocos.some((b) => /fence/.test(b.estado) && l.origem!.x + b.x === porta.x && l.origem!.z + b.z === porta.z)));
 });
 
 test("toda casa tem cama, porta e uma estação de trabalho, e continua boa de morar", () => {

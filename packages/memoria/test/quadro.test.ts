@@ -88,6 +88,12 @@ test("milhares de lembranças passam aos poucos, sem faltar nenhuma", () => comD
 }));
 
 test("caixas das construções valem para todos", () => comDois((a, b) => {
-	a.caixas([{ dimensao: "overworld", min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } }]);
-	assert.equal(b.caixas([]).length, 1);
+	const casa = { dimensao: "overworld", min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } };
+	a.caixas([casa]);
+	assert.deepEqual(b.caixas([]), { valem: [casa], retiradas: [] });
+	// Um dono liberou: quem ainda a tinha não a traz de volta, até alguém pedir de novo.
+	a.decidir([casa], false);
+	assert.deepEqual(b.caixas([casa]), { valem: [], retiradas: [JSON.stringify(casa)] });
+	b.decidir([casa], true);
+	assert.deepEqual(a.caixas([]), { valem: [casa], retiradas: [] });
 }));

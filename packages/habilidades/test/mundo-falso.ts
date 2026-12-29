@@ -4,7 +4,7 @@ import type { Contexto } from "../src/contexto.ts";
 import { BLOCOS_COMUNS } from "../src/inventario.ts";
 
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
-const PLANTA = /^(short_grass|snow|water)$|torch$|carpet$/;
+const PLANTA = /^(short_grass|snow|water|wheat)$|torch$|carpet$/;
 const altura = (e: string) => {
 	const { id, props } = lerEstado(e);
 	if (id === "air" || PLANTA.test(id) || id === "ladder") return id === "ladder" ? 1 : 0;
@@ -24,6 +24,8 @@ export class MundoFalso {
 	postos = 0;
 	passos = 0;
 	recusas: string[] = [];
+	/** Para onde ele olha. */
+	mira: Pos = { x: 0, y: 0, z: 0 };
 	readonly #chao: (x: number, z: number) => number;
 	readonly #guardado = new Map<string, unknown>();
 
@@ -120,7 +122,7 @@ export class MundoFalso {
 		const { id, props } = lerEstado(estado);
 		const { item } = itemDe(estado);
 		if (this.barra[this.mao] !== item || !this.itens.get(item)) return nao(`na mão há ${this.barra[this.mao]}`);
-		if (!/^(air|short_grass|snow|water)$/.test(this.estado(p))) return nao("ocupado");
+		if (!/^(air|short_grass|snow|water)(\[|$)/.test(this.estado(p))) return nao("ocupado");
 		const corpo = { x: this.eu.x, y: this.eu.y, z: this.eu.z };
 		if (altura(estado) > 0 && Math.abs(p.x + 0.5 - corpo.x) < 0.8 && Math.abs(p.z + 0.5 - corpo.z) < 0.8 && p.y + 1 > corpo.y && p.y < corpo.y + 1.8) return nao("o corpo está no lugar");
 		const faces = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].filter(([x, y, z]) => {
@@ -137,7 +139,8 @@ export class MundoFalso {
 		});
 		if (faces.length === 0) return nao("sem apoio");
 		this.itens.set(item, this.itens.get(item)! - 1);
-		this.mundo.set(k(p), estado);
+		const alagado = id.endsWith("_slab") && this.estado(p).startsWith("water");
+		this.mundo.set(k(p), alagado ? estado.replace("]", ",waterlogged=true]") : estado);
 		if (id.endsWith("_door")) this.mundo.set(k({ ...p, y: p.y + 1 }), estado.replace("half=lower", "half=upper"));
 		if (id.endsWith("_bed")) {
 			const d = PASSO[props.facing as Rumo];
@@ -146,9 +149,22 @@ export class MundoFalso {
 		return { aceito: true, motivo: "" };
 	}
 
+	#usarEm(p: Pos): void {
+		const item = this.barra[this.mao] ?? "";
+		const chao = this.estado(p).split("[")[0]!;
+		const cima = { ...p, y: p.y + 1 };
+		if (this.estado(cima) !== "air" || !this.itens.get(item)) return;
+		if (item.endsWith("_hoe") && /^(dirt|grass_block)$/.test(chao)) this.mundo.set(k(p), "farmland[moisture=0]");
+		if (item === "wheat_seeds" && chao === "farmland") {
+			this.dar([[item, -1]]);
+			this.mundo.set(k(cima), "wheat[age=0]");
+		}
+	}
+
 	#quebrar(p: Pos): void {
 		const e = this.estado(p);
 		this.mundo.set(k(p), "air");
+		if (e.startsWith("wheat[")) return this.dar(e.includes("age=7") ? [["wheat", 1], ["wheat_seeds", 2]] : [["wheat_seeds", 1]]);
 		const { item } = itemDe(e);
 		if (!/^(air|short_grass|snow)$/.test(item)) this.dar([[item === "grass_block" ? "dirt" : item, 1]]);
 		while (this.#passa({ ...this.eu, y: this.eu.y - 1 })) this.eu = { ...this.eu, y: this.eu.y - 1 };
@@ -180,10 +196,20 @@ export class MundoFalso {
 			entidades: async () => [],
 			ir: async (p, o) => this.#ir(p, o),
 			navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }),
-			parar: async () => {}, olhar: async () => {}, teclas: async () => {}, pararDeQuebrar: async () => {}, fechar: async () => {},
+			parar: async () => {}, olhar: async (p) => { this.mira = p; }, teclas: async () => {}, pararDeQuebrar: async () => {}, fechar: async () => {},
 			quebrar: async (p) => this.#quebrar(p),
 			colocar: async (p, e) => this.#por(p, e),
 			selecionar: async (s) => { this.mao = s; },
+			usarEm: async (p) => this.#usarEm(p),
+			usar: async () => {
+				const item = this.barra[this.mao];
+				const id = this.estado(this.mira).split("[")[0];
+				if (item === "bucket" && id === "water") this.dar([["bucket", -1], ["water_bucket", 1]]);
+				if (item === "water_bucket" && id === "air") {
+					this.dar([["water_bucket", -1], ["bucket", 1]]);
+					this.mundo.set(k(this.mira), "water[level=0]");
+				}
+			},
 			trocar: async (a, b) => {
 				const pilhas = this.#inventario();
 				const [vem, sai] = [b, a].map((s) => pilhas.find((p) => p.espaco === s)?.item);

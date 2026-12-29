@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
-import { lerEstado, type Lote, type Projeto } from "@golem/construcao";
+import { confere, type Lote, type Projeto } from "@golem/construcao";
 import type { Corpo } from "@golem/corpo";
-import { avancarObra, type Contexto, Elos } from "@golem/habilidades";
+import { avancarObra, type Contexto, cuidarDaLavoura, Elos, type MeiosDaObra } from "@golem/habilidades";
 import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
@@ -56,22 +56,22 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 		const corpo = new Proxy(base, { get: (alvo, n: string) => alvo[n as keyof Corpo] ?? (async () => vazio[n]) });
 		const memoria = new Memoria(join(pasta, `${nome}.db`));
 		const quadro = new Quadro(join(pasta, "equipe.db"), nome, Date.now, VIDA);
+		// O relógio do jogo não interessa aqui; as interrupções, sim.
+		const semEspera = (ctx: Contexto) => new Proxy(ctx, { get: (alvo, n) => (n === "respirar" ? () => alvo.respirar(0) : Reflect.get(alvo, n, alvo) as unknown) });
+		// Material nunca falta, nem água no balde: aqui se prova a divisão do trabalho.
+		const comTudo = (meios: MeiosDaObra): MeiosDaObra => ({
+			...meios,
+			avancar: async (pedidos) => {
+				const falta = pedidos.map((p) => [p.item === "bucket" ? "water_bucket" : p.item, p.quantidade] as const).map(([i, n]) => [i, n - (m.itens.get(i) ?? 0)] as const).filter(([, n]) => n > 0);
+				m.dar(falta);
+				return falta.length > 0 ? "andou" : "pronto";
+			},
+		});
 		const g = new Gerente({
 			corpo, memoria, nome, donos, modo: "ajudante", jogo: new Jogo([], new Map(), new Map()), elos: new Elos(quadro),
 			obras: {
-				avancarObra: (ctx, o, meios) => {
-					// O relógio do jogo não interessa aqui; as interrupções, sim.
-					const semEspera = new Proxy(ctx, { get: (alvo, n) => (n === "respirar" ? () => alvo.respirar(0) : Reflect.get(alvo, n, alvo) as unknown) }) as Contexto;
-					return avancarObra(semEspera, o, {
-						...meios,
-						// Material nunca falta: aqui se prova a divisão do trabalho.
-						avancar: async (pedidos) => {
-							const falta = pedidos.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
-							m.dar(falta);
-							return falta.length > 0 ? "andou" : "pronto";
-						},
-					});
-				},
+				avancarObra: (ctx, o, meios) => avancarObra(semEspera(ctx), o, comTudo(meios)),
+				cuidarDaLavoura: (ctx, o, meios, comecar) => cuidarDaLavoura(semEspera(ctx), o, comTudo(meios), comecar),
 			},
 		});
 		const arquivo = join(pasta, `${nome}.json`);
@@ -112,9 +112,7 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 	await chefe.pedir(donos[0]!, "faz uma vila com 4 casas pequenas");
 	await ate("o plano", () => chefe.fase === "erguendo", 60_000);
 	const certo = (l: Lote, b: Projeto["blocos"][number]) => {
-		const e = lerEstado(golems[1]!.m.estado({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z }));
-		const q = lerEstado(b.estado);
-		return e.id === q.id && Object.entries(q.props).every(([p, v]) => e.props[p] === v);
+		return confere(b.estado, golems[1]!.m.estado({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z }));
 	};
 
 	// Desliga o primeiro com a casa dele pela metade.
@@ -134,8 +132,12 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 	assert.equal(lotes.filter((l) => l.tipo === "casa").length, 5);
 	for (const l of lotes) assert.deepEqual(l.projeto!.blocos.filter((b) => !certo(l, b)), [], `${l.nome} está inteira`);
 
-	// Dois só mexem no mesmo bloco na casa que passou de mãos.
 	const dentro = (l: Lote, x: number, z: number) => x >= l.area.x && z >= l.area.z && x < l.area.x + l.area.largura && z < l.area.z + l.area.fundo;
+	const horta = lotes.find((l) => l.tipo === "plantacao")!;
+	const trigo = [...comum].filter(([k, v]) => { const [x, , z] = k.split(",").map(Number) as [number, number, number]; return v.startsWith("wheat") && dentro(horta, x, z); });
+	assert.ok(trigo.length >= 8, `${trigo.length} pés de trigo`);
+
+	// Dois só mexem no mesmo bloco na casa que passou de mãos.
 	const disputados = [...mexidas].filter(([k, quem]) => {
 		const [x, , z] = k.split(",").map(Number) as [number, number, number];
 		return new Set(quem.map((q) => q.quem)).size > 1 && !dentro(largada, x, z);

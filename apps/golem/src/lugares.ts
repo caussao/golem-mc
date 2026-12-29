@@ -8,7 +8,10 @@ import { acharLugarComum, nomeEmPortugues } from "./nomes.ts";
 export function combinaComObra(termo: string, nome: string, dono: string): boolean {
 	const pedido = radical(termo).split(" ").filter((p) => !/^(?:a|o|minha|nossa|sua|meu)$/.test(p));
 	if (!NOME_DE_OBRA.test(pedido.join(" "))) return false;
-	const dela = new Set([...radical(nome).split(" "), ...radical(dono).split(" "), "obra", "construcao", ...(nome.startsWith("torre") ? [] : ["casa", "casinha"])]);
+	// Cada um chama do seu jeito, mas ele só faz uma coisa de cada.
+	if (/^plantacao/.test(radical(nome))) return /^(?:plantacao|horta|fazenda|fazendinha|roca|lavoura|obra)/.test(pedido.join(" "));
+	if (/^cercado/.test(radical(nome))) pedido[0] = pedido[0]!.replace(/^(?:cercadinho|curral|galinheiro|chiqueiro|criacao)$/, "cercado");
+	const dela = new Set([...radical(nome).split(" "), ...radical(dono).split(" "), "obra", "construcao", ...(/^(?:torre|cercado)/.test(nome) ? [] : ["casa", "casinha"])]);
 	return pedido.every((p) => dela.has(p));
 }
 

@@ -8,12 +8,14 @@ import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } fr
 import { arrumarBarra, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
+import { intocavel } from "./protegidas.ts";
 
 type Estacao = "crafting_table" | "furnace";
 const JANELA: Readonly<Record<Estacao, string>> = { crafting_table: "crafting", furnace: "furnace" };
 
 /** Coloca um bloco e confirma lendo o mundo. */
 export async function colocar(ctx: Contexto, onde: Pos, item: string, estado = item): Promise<boolean> {
+	if (intocavel(ctx, (await ctx.corpo.estado()).dimensao, onde)) return false;
 	await segurar(ctx, item);
 	const r = await ctx.corpo.colocar(onde, estado);
 	if (!r.aceito) {

@@ -4,6 +4,7 @@ import { centro, chave, type Contexto, distancia, Falha, texto } from "./context
 import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { tenho } from "./inventario.ts";
 import { irPara } from "./mover.ts";
+import { dentroDe, protegidas } from "./protegidas.ts";
 import { lerRelevo } from "./terreno.ts";
 
 const CHEIO = 26;
@@ -43,6 +44,13 @@ export async function abastecer(ctx: Contexto, item: string, quantidade: number,
 export async function olharTerreno(ctx: Contexto, onde: Pos, raio: number): Promise<Relevo> {
 	const e = await ctx.corpo.estado();
 	if (distancia(e, onde) > 16) await irPara(ctx, onde, { alcance: 8, prazo: 120 + distancia(e, onde) });
-	const { y } = await ctx.corpo.estado();
-	return lerRelevo(ctx, { x: Math.floor(onde.x), y: Math.floor(y), z: Math.floor(onde.z) }, raio);
+	const { y, dimensao } = await ctx.corpo.estado();
+	const relevo = await lerRelevo(ctx, { x: Math.floor(onde.x), y: Math.floor(y), z: Math.floor(onde.z) }, raio);
+	// Onde um dono pediu para não mexer, não se planeja nada.
+	const donas = protegidas(ctx, dimensao).filter((c) => c.dono);
+	relevo.colunas.forEach((c, i) => {
+		const p = { x: relevo.x + i % relevo.largura, y: c.y, z: relevo.z + Math.floor(i / relevo.largura) };
+		if (donas.some((d) => dentroDe(d, p))) c.ruim = true;
+	});
+	return relevo;
 }

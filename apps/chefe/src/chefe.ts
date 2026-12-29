@@ -1,6 +1,6 @@
 import { type Cerebro, type Ordem, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, campoDaPlantacao, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista,
 } from "@golem/construcao";
 import type { Caixa } from "@golem/habilidades";
@@ -289,7 +289,7 @@ export class Chefe implements Central {
 		this.#falar(`a vila está pronta: ${this.#contagem()[1]} obras em ${minutos(this.#estado.terminou - (this.#estado.comecou ?? this.#estado.terminou))}.`);
 	}
 
-	/** O que se ergue. O lote da plantação espera a tarefa de plantar. */
+	/** O que se ergue. */
 	#lotes(): Lote[] {
 		return this.#vila?.lotes.filter((l) => l.projeto) ?? [];
 	}
@@ -331,8 +331,8 @@ export class Chefe implements Central {
 		if (this.#estado.fase !== "erguendo" || !vila || !r.sabe.includes("erguer")) return undefined;
 		const comAlguem = this.#estado.entregas.flatMap((e) => (e.lote === undefined ? [] : loteDe(vila, e.lote) ?? []));
 		const longe = (l: Lote) => (r.onde ? Math.hypot(l.area.x + l.area.largura / 2 - r.onde.x, l.area.z + l.area.fundo / 2 - r.onde.z) : 0);
-		// Primeiro o que alguém largou no meio; depois as casas; por fim a praça e as ruas, já sem andaime por perto.
-		const vez = (l: Lote) => (l.estado === "fazendo" ? 0 : l.tipo === "casa" ? 1 : 2);
+		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
+		const vez = (l: Lote) => (l.estado === "fazendo" ? 0 : l.tipo === "casa" || l.tipo === "plantacao" ? 1 : 2);
 		return this.#lotes().filter((l) => l.estado !== "pronto" && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || longe(a) - longe(b) || a.id - b.id)[0];
 	}
@@ -365,7 +365,7 @@ export class Chefe implements Central {
 			tipo: "erguer", texto: l.nome,
 			obra: {
 				chave: `${this.#estado.vila}/${l.id}`, nome: l.nome, dimensao: this.#vila!.dimensao, projeto: l.projeto!, origem: l.origem!, alicerce: l.alicerce ?? [], chao: chaoDoLote(this.#vila!, this.#relevo!, l),
-				...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
+				...(l.tipo === "plantacao" ? { campo: "plantacao" as const } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
 			},
 		};
 	}
@@ -377,8 +377,7 @@ export class Chefe implements Central {
 			const { tamanho: t } = l.projeto!;
 			return { dimensao, min: l.origem!, max: { x: l.origem!.x + t.x - 1, y: l.origem!.y + t.y - 1, z: l.origem!.z + t.z - 1 } };
 		});
-		const terras = lotes.map((l): Caixa => (l.tipo === "plantacao" ? campoDaPlantacao(this.#vila!, l) : { dimensao, min: { x: l.area.x, y: 0, z: l.area.z }, max: { x: l.area.x + l.area.largura - 1, y: 0, z: l.area.z + l.area.fundo - 1 } }))
-			.map((c) => ({ ...c, min: { ...c.min, y: -64 }, max: { ...c.max, y: 320 } }));
+		const terras = lotes.map((l): Caixa => ({ dimensao, min: { x: l.area.x, y: -64, z: l.area.z }, max: { x: l.area.x + l.area.largura - 1, y: 320, z: l.area.z + l.area.fundo - 1 } }));
 		return { obras, terras };
 	}
 
@@ -421,7 +420,7 @@ export class Chefe implements Central {
 		}
 		for (const o of ordens) {
 			if (o.tipo === "para" || o.tipo === "continua" || o.tipo === "status") return { tipo: o.tipo };
-			if (o.tipo === "trabalho" && o.tarefa.tipo === "construir") return { tipo: "acrescentar", pedido: o.tarefa.pedido, vezes: 1 };
+			if (o.tipo === "trabalho" && o.tarefa.tipo === "construir" && !o.tarefa.pedido.campo && !o.tarefa.pedido.arquivo) return { tipo: "acrescentar", pedido: o.tarefa.pedido, vezes: 1 };
 			if (o.tipo === "responder") return o.texto;
 		}
 		return `isso eu não faço; um Golem faz. Diga "@${this.#vistos.values().next().value?.retrato.nome ?? "Golem"} ${frase}".`;

@@ -42,6 +42,10 @@ export interface PedidoDeObra {
 	/** Material das paredes: `planks`, `log`, `cobblestone`, `stone_bricks`, `sandstone`, `bricks`... */
 	parede?: string;
 	andares?: number;
+	/** Terra cercada em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
+	campo?: "plantacao" | "cercado";
+	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */
+	bicho?: string;
 	/** Nome de um arquivo `.schem` que a pessoa guardou. Com ele, o resto não vale. */
 	arquivo?: string;
 }

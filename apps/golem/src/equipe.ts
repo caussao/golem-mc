@@ -8,6 +8,8 @@ import type { Obras } from "./obras.ts";
 export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "limpo" | "comecou"> & {
 	/** A mesma para todos os Golems, de uma entrega para outra: é por ela que se reserva a obra. */
 	chave: string;
+	/** Depois da cerca, ainda há o que arar, molhar e semear. */
+	campo?: "plantacao";
 };
 
 /** O que o chefe entrega a um Golem. `chave` identifica esta entrega: a mesma, de novo, não vira outro pedido. */
@@ -224,6 +226,7 @@ function lerObra(x: unknown): ObraDaEquipe {
 	return {
 		chave: palavra(o.chave, "chave da obra", 64), nome: palavra(o.nome, "nome da obra"), dimensao: id(o.dimensao, "dimensão"), projeto: lerProjeto(o.projeto), origem: lugar(o.origem, "origem"),
 		alicerce: lista(o.alicerce, "alicerce", BLOCOS).map((a) => lugar(a, "alicerce", 256)), chao: { x: inteiro(chao.x, "chão.x", -BORDA, BORDA), z: inteiro(chao.z, "chão.z", -BORDA, BORDA), largura, alturas },
+		...(o.campo === undefined ? {} : { campo: o.campo === "plantacao" ? o.campo : recusar("esse campo não existe") }),
 		...(o.limpo === true ? { limpo: true } : {}), ...(typeof o.comecou === "number" && Number.isFinite(o.comecou) ? { comecou: o.comecou } : {}),
 	};
 }

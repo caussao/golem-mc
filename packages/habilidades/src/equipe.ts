@@ -1,7 +1,7 @@
 import type { Pos } from "@golem/corpo";
 import type { Quadro } from "@golem/memoria";
 import { chave as chaveDe, type Contexto, Falha } from "./contexto.ts";
-import { type Caixa, proteger } from "./protegidas.ts";
+import { type Caixa, esquecerProtegidas, proteger, todasAsProtegidas } from "./protegidas.ts";
 
 /** O que liga um Golem aos outros. Sem equipe, nada disto existe e ele age sozinho. */
 export interface ElosDaEquipe {
@@ -64,6 +64,20 @@ export class Elos implements ElosDaEquipe {
 		const novos = this.#quadro.trocar(memoria, new Set(meus)).filter((b) => !meus.includes(b));
 		// Baú da equipe é de todos.
 		if (novos.length > 0) memoria.guardar("meus", [...meus, ...novos].slice(-500));
-		for (const c of this.#quadro.caixas(memoria.guardado<Caixa[]>("protegidas") ?? []) as Caixa[]) proteger(ctx, c);
+		const { valem, retiradas } = this.#quadro.caixas(todasAsProtegidas(ctx));
+		esquecerProtegidas(ctx, new Set(retiradas));
+		for (const c of valem as Caixa[]) proteger(ctx, c);
+	}
+
+	/** Muda as construções e áreas protegidas, e conta aos outros o que entrou e o que saiu. */
+	decidir<T>(ctx: Pick<Contexto, "memoria">, mudar: () => T): T {
+		const antes = todasAsProtegidas(ctx);
+		const r = mudar();
+		const depois = todasAsProtegidas(ctx);
+		const falta = (de: readonly Caixa[], em: readonly Caixa[]) => { const ha = new Set(em.map((c) => JSON.stringify(c))); return de.filter((c) => !ha.has(JSON.stringify(c))); };
+		// Uma área pedida de novo entra mesmo que já estivesse na lista dele.
+		this.#quadro.decidir(falta(depois, antes), true);
+		this.#quadro.decidir(falta(antes, depois), false);
+		return r;
 	}
 }

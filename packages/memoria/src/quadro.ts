@@ -82,10 +82,19 @@ export class Quadro {
 		return new Map(this.#sql("SELECT chave, de FROM reserva WHERE de <> ? AND ate >= ?").all(this.nome, this.#agora()).map((l) => [String(l.chave), String(l.de)]));
 	}
 
-	/** Uma construção que ninguém da equipe pode atravessar cavando. */
-	caixas(novas: readonly unknown[]): unknown[] {
+	/**
+	 * As construções que ninguém da equipe pode atravessar cavando, e as áreas em que um dono pediu para não mexer.
+	 * `retiradas`: as que um dono liberou. Quem ainda as tinha não as traz de volta.
+	 */
+	caixas(novas: readonly unknown[]): { valem: unknown[]; retiradas: string[] } {
 		for (const c of novas) this.#sql("INSERT OR IGNORE INTO caixa VALUES (?, ?)").run(JSON.stringify(c), this.#agora());
-		return this.#sql("SELECT texto FROM caixa").all().map((l) => JSON.parse(String(l.texto)) as unknown);
+		const todas = this.#sql("SELECT texto, seq FROM caixa").all().map((l) => ({ texto: String(l.texto), vale: Number(l.seq) >= 0 }));
+		return { valem: todas.filter((c) => c.vale).map((c) => JSON.parse(c.texto) as unknown), retiradas: todas.filter((c) => !c.vale).map((c) => c.texto) };
+	}
+
+	/** A palavra de um dono sobre estas caixas: valem ou não valem mais, não importa o que havia antes. */
+	decidir(caixas: readonly unknown[], valem: boolean): void {
+		for (const c of caixas) this.#sql("INSERT OR REPLACE INTO caixa VALUES (?, ?)").run(JSON.stringify(c), valem ? this.#agora() : -1);
 	}
 
 	/**
