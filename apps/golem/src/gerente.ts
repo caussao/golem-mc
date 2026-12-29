@@ -549,9 +549,11 @@ export class Gerente implements Central {
 			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now());
 			if (pronta) return await this.#buscar(pronta);
 			// Pedido parado na fornalha dá a vez ao próximo.
-			for (const t of [...this.fila.itens]) {
-				// Pode ter sido cancelado enquanto ele olhava o anterior.
-				if (this.fila.itens.includes(t) && !this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
+			const vistos = new Set<number>();
+			// Relê a fila a cada volta: um pedido pode sair, ou chegar, enquanto ele olha o anterior.
+			for (let t; (t = this.fila.itens.find((x) => !vistos.has(x.id)));) {
+				vistos.add(t.id);
+				if (!this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
 			}
 			if (await this.#manter()) return;
 			if (this.#modo === "ajudante") {
