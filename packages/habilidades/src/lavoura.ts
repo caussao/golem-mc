@@ -180,11 +180,14 @@ async function encherPoco(ctx: Contexto, l: Lavoura, poco: Pos): Promise<boolean
 		if (!(await pisar(ctx, lado))) continue;
 		const [b] = await ctx.corpo.blocos([poco]);
 		if (b && !b.ar && b.id !== "water" && !(await quebrar(ctx, poco))) continue;
+		// O que ele derramou fora do lugar não volta sozinho para o balde.
+		if (((await tenho(ctx)).get("water_bucket") ?? 0) === 0) return false;
 		await segurar(ctx, "water_bucket");
-		await ctx.corpo.olhar(mais(poco, 0.5, 0.02, 0.5));
+		// Mira na parede do outro lado: para o fundo, a vista raspa na beirada e a água cairia em cima dela.
+		await ctx.corpo.olhar(mais(poco, 0.5 + (poco.x - lado.x) * 0.45, 0.5, 0.5 + (poco.z - lado.z) * 0.45));
 		await ctx.respirar(100);
 		await ctx.corpo.usar();
-		if (await esperarAte(ctx, 1000, async () => aguaParada((await ctx.corpo.blocos([poco]))[0]))) return true;
+		if (await esperarAte(ctx, 2000, async () => aguaParada((await ctx.corpo.blocos([poco]))[0]))) return true;
 	}
 	return false;
 }
