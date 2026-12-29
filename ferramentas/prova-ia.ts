@@ -99,6 +99,7 @@ const MUITAS: typeof FRASES = [
 	["qual a melhor camada pra achar diamante?", (_, todas) => todas.every((x) => x.tipo === "responder")],
 	["pega 10 carvão, faz tocha e me encontra na base", (_, todas) => todas.length >= 2 && todas.some((x) => { const t = trabalho(x); return t?.tipo === "obter" && t.item === "torch"; })],
 	["para tudo e vem cá agora", (_, todas) => todas.some((x) => x.tipo === "vem")],
+	["guarda tudo menos o ferro", (o) => { const t = trabalho(o); return t?.tipo === "guardar" && t.menos?.some((i) => /iron/.test(i)) === true; }],
 	["guarda tudo menos a picareta e depois dorme", (_, todas) => todas.some((x) => trabalho(x)?.tipo === "guardar") && todas.some((x) => trabalho(x)?.tipo === "dormir")],
 	["deixa os ferros pra depois, primeiro me arruma uma cama", (_, todas) => todas.some((x) => { const t = trabalho(x); return t?.tipo === "obter" && t.item.endsWith("_bed") && t.entregar; })],
 ];

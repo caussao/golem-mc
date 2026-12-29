@@ -237,10 +237,56 @@ async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string 
 	if (!pronto) throw new Falha(`a receita ${r.id} não foi aceita`);
 }
 
+const PERTO_DO_FOGO = 24;
+
+/** Até aqui, uma fornalha só. Com mais, a segunda se paga: o tempo cai pela metade e ela custa oito pedras. */
+export const CABE_EM_UMA = 16;
+
+/** Quantos ainda valem a pena pôr nesta fornada, em vez de abrir outra. */
+export const vagasNoFogo = (f: Fornada, e: Pos & { dimensao: string }) =>
+	(f.falhas > 0 || f.dimensao !== e.dimensao || distancia(f.onde, e) >= PERTO_DO_FOGO ? 0 : Math.max(0, CABE_EM_UMA - f.quantidade));
+
+/** Vai até a fornalha e abre a janela dela. */
+async function abrirFornalha(ctx: Contexto, onde: Pos): Promise<void> {
+	const c = ctx.corpo;
+	const e = await c.estado();
+	if (distancia(olhos(e), centro(onde)) > ALCANCE - 0.3) await irPara(ctx, centro(onde), { alcance: 2.4, prazo: 60 + distancia(e, onde) });
+	if ((await c.blocos([onde]))[0]?.id !== "furnace") throw new FornalhaSumiu("a fornalha não está mais lá");
+	await c.fechar();
+	await c.olhar(centro(onde));
+	await c.abrir(onde);
+	if (!(await esperarAte(ctx, 2000, async () => (await c.janela()).tipo === "furnace"))) throw new Falha("a fornalha não abriu");
+	await ctx.respirar(150);
+}
+class FornalhaSumiu extends Falha {}
+
+/** Abre a fornalha que já está no fogo com o mesmo item. `undefined` se não há, ou se não deu para usar. */
+async function abrirMesmoFogo(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }>): Promise<Fornada | undefined> {
+	const e = await ctx.corpo.estado();
+	const f = fornadas(ctx).find((x) => x.item === p.receita.resultado && vagasNoFogo(x, e) >= p.vezes);
+	if (!f) return undefined;
+	try {
+		await abrirFornalha(ctx, f.onde);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		return undefined;
+	}
+	const { itens } = await ctx.corpo.janela();
+	const no = (espaco: number) => itens.find((s) => s.espaco === espaco)?.item;
+	if ((no(0) ?? p.entrada) !== p.entrada || (no(2) ?? p.receita.resultado) !== p.receita.resultado) {
+		await ctx.corpo.fechar();
+		return undefined;
+	}
+	// Lenha diferente não se mistura: a de antes volta para a mochila.
+	if ((no(1) ?? p.combustivel) !== p.combustivel) await ctx.corpo.clicar(1, "mover");
+	return f;
+}
+
 /** Carrega a fornalha, anota quando fica pronta e deixa o corpo livre. */
 export async function fundir(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }>): Promise<void> {
 	const c = ctx.corpo;
-	const { onde, pus } = await abrirEstacao(ctx, "furnace");
+	const junto = await abrirMesmoFogo(ctx, p);
+	const { onde, pus } = junto ?? await abrirEstacao(ctx, "furnace");
 	const por = async (espaco: number, item: string, quantidade: number) => {
 		const j = await c.janela();
 		for (let falta = quantidade; falta > 0; ) {
@@ -257,21 +303,24 @@ export async function fundir(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }
 			falta -= n;
 		}
 	};
-	await por(0, p.entrada, p.vezes);
-	await por(1, p.combustivel, p.quantidadeCombustivel);
+	// Muita coisa: metade aqui. O planejador vê que falta o resto e abre a outra.
+	const dividir = p.vezes > CABE_EM_UMA && !fornadas(ctx).some((x) => x.item === p.receita.resultado);
+	const vezes = dividir ? Math.ceil(p.vezes / 2) : p.vezes;
+	await por(0, p.entrada, vezes);
+	await por(1, p.combustivel, Math.ceil(p.quantidadeCombustivel * vezes / p.vezes));
 	await ctx.respirar(150);
 	const j = await c.janela();
 	const no = (espaco: number) => j.itens.find((s) => s.espaco === espaco)?.quantidade ?? 0;
 	const quantidade = no(0) + no(2);
 	await c.fechar();
 	if (quantidade === 0) {
-		if (pus) await recolher(ctx, onde, "furnace");
+		if (pus && !junto) await recolher(ctx, onde, "furnace");
 		throw new Falha(`a fornalha não aceitou ${p.entrada}`);
 	}
 	const { dimensao } = await c.estado();
-	const f: Fornada = { onde: { x: onde.x, y: onde.y, z: onde.z }, dimensao, item: p.receita.resultado, quantidade, faltaMs: quantidade * MS_POR_ITEM + 500, pus, falhas: 0 };
-	salvarFornadas(ctx, [...fornadas(ctx), f]);
-	ctx.registrar(`deixei ${quantidade} ${p.entrada} no fogo em ${texto(onde)}; pronto em ${Math.round(f.faltaMs / 1000)} s`);
+	const f: Fornada = { onde: { x: onde.x, y: onde.y, z: onde.z }, dimensao, item: p.receita.resultado, quantidade, faltaMs: no(0) * MS_POR_ITEM + 500, pus, falhas: 0 };
+	salvarFornadas(ctx, [...fornadas(ctx).filter((x) => !mesmaFornalha(x.onde, f.onde)), f]);
+	ctx.registrar(`${junto ? "juntei" : "deixei"} ${vezes} ${p.entrada} no fogo em ${texto(onde)}; pronto em ${Math.round(f.faltaMs / 1000)} s`);
 }
 
 /** Volta à fornalha, espera o que faltar e traz tudo. */
@@ -282,17 +331,12 @@ export async function buscarFornada(ctx: Contexto, f: Fornada): Promise<void> {
 		ctx.equipe?.soltar(reservaDaEstacao(f.dimensao, f.onde));
 	};
 	const abrir = async () => {
-		const e = await c.estado();
-		if (distancia(olhos(e), centro(f.onde)) > ALCANCE - 0.3) await irPara(ctx, centro(f.onde), { alcance: 2.4, prazo: 60 + distancia(e, f.onde) });
-		if ((await c.blocos([f.onde]))[0]?.id !== "furnace") {
-			largar();
-			throw new Falha("a fornalha não está mais lá");
+		try {
+			await abrirFornalha(ctx, f.onde);
+		} catch (x) {
+			if (x instanceof FornalhaSumiu) largar();
+			throw x;
 		}
-		await c.fechar();
-		await c.olhar(centro(f.onde));
-		await c.abrir(f.onde);
-		if (!(await esperarAte(ctx, 2000, async () => (await c.janela()).tipo === "furnace"))) throw new Falha("a fornalha não abriu");
-		await ctx.respirar(150);
 	};
 	try {
 		await abrir();

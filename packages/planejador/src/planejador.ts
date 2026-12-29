@@ -20,6 +20,8 @@ export interface Situacao {
 	baus?: readonly { id: string; itens: ReadonlyMap<string, number>; custo: number }[];
 	/** Já há uma dessas estações por perto. */
 	estacoes?: { mesa?: boolean; fornalha?: boolean };
+	/** Quanto mais do mesmo ainda cabe na fornalha dele que já está acesa ali perto, sem precisar de outra. */
+	noFogo?: ReadonlyMap<string, number>;
 	/** Segundos até a fonte conhecida mais próxima; `undefined` quando nenhuma é conhecida. */
 	distancia?: (fonte: Fonte) => number | undefined;
 }
@@ -372,8 +374,10 @@ class Busca {
 	#fundir(r: Receita, vezes: number, pilha: ReadonlySet<string>): void {
 		const entrada = this.#escolher(r.grade[0]!, vezes, pilha, new Map());
 		if (!entrada) throw new SemPlano(`sem ingrediente possível para ${r.id}`);
-		if (!this.#fornalha) this.#garantirEstacao("furnace", pilha);
-		this.#usar(entrada, vezes, pilha);
+		const caca = this.#fontes.get(entrada)?.every((f) => f.tipo === "mob") ?? false;
+		if (caca) this.#usar(entrada, vezes, pilha);
+		if (!this.#fornalha && (this.#situacao.noFogo?.get(r.resultado) ?? 0) < vezes) this.#garantirEstacao("furnace", pilha);
+		if (!caca) this.#usar(entrada, vezes, pilha);
 		const { combustivel, quantidade } = this.#combustivel(vezes, pilha);
 		this.#usar(combustivel, quantidade, pilha);
 		this.#passos.push({ tipo: "fundir", receita: r, vezes, entrada, combustivel, quantidadeCombustivel: quantidade });

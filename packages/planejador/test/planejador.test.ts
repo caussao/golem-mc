@@ -173,6 +173,14 @@ test("vários itens num plano só: uma viagem de madeira, e o separado para um n
 	assert.deepEqual(new Planejador(mini).planejarVarios(pedidos, { inventario: inv }), []);
 });
 
+test("fornalha acesa com o mesmo item: pouca coisa entra nela; muita pede outra", () => {
+	const p = new Planejador(mini);
+	const tem = { raw_iron: 12, coal: 4, cobblestone: 16, crafting_table: 1 };
+	const quantas = (quantidade: number, vagas: number) => p.planejar({ tipo: "ter", item: "iron_ingot", quantidade }, situacao(tem, { noFogo: new Map([["iron_ingot", vagas]]) })).map((x) => x.tipo);
+	assert.deepEqual(quantas(1, 14), ["fundir"]);
+	assert.deepEqual(quantas(12, 4), ["fabricar", "fundir"]);
+});
+
 test("com trigo na mão ou no baú faz pão, mesmo sem saber onde achar trigo", () => {
 	const p = new Planejador(mini);
 	const pao = { tipo: "ter", item: "bread", quantidade: 3 } as const;

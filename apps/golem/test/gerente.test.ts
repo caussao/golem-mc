@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import { type Ajustes, type Ordem, SemIA } from "@golem/cerebro";
+import { AUTOR, CAUSA } from "../src/gerente.ts";
 import { metas, projeto } from "../src/revisor.ts";
 import { cerebroFalso, comGerente, donos } from "./mundo.ts";
 
@@ -204,4 +205,14 @@ test("resposta longa: a continuação nunca começa com uma barra", async () => 
 	const m = await comGerente("ajudante", 0, async (mundo) => { mundo.dizer("Ana", LIVRE); await dormir(800); }, { cerebro });
 	assert.ok(m.ditos.length > 1);
 	assert.ok(m.ditos.every((d) => !d.startsWith("/") && d.length <= 256));
+});
+
+test("lê a causa da morte na mensagem do jogo", () => {
+	const autor = (t: string) => AUTOR.exec(CAUSA.exec(t)?.[1] ?? "")?.[1];
+	assert.equal(autor("Golem was blown up by Creeper"), "Creeper");
+	assert.equal(autor("Golem was shot by Cave Spider using [Arco]"), "Cave Spider");
+	assert.equal(CAUSA.exec("Golem fell from a high place")?.[1], "fell from a high place");
+	assert.equal(autor("Golem fell from a high place"), undefined);
+	assert.equal(CAUSA.exec("Golem has made the advancement [Stone Age]"), null);
+	assert.equal(CAUSA.exec("Golem left the game"), null);
 });

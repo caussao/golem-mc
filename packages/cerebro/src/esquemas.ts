@@ -57,7 +57,7 @@ const tarefa = (propria: boolean): Esquema => ({
 		caso("ir", { lugar: texto("Nome dado por um dono, ou o tipo em inglês: village, iron_ore, base") }),
 		caso("cacar", { bicho: { type: "string", enum: BICHOS }, quantidade: inteiro("1 ou mais") }),
 		caso("explorar", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês") }, ["procurar"]),
-		caso("guardar"),
+		caso("guardar", { menos: lista(item, "O que o dono disse para não guardar") }, ["menos"]),
 		caso("dormir"),
 	],
 });

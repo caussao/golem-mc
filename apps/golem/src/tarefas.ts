@@ -1,6 +1,6 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo } from "@golem/construcao";
-import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import type { Andamento, Dono } from "./fila.ts";
@@ -18,7 +18,7 @@ export function descreverTarefa(t: Tarefa): string {
 		case "ir": return `ir até ${n(t.lugar)}`;
 		case "cacar": return `caçar ${t.quantidade} ${n(t.bicho, t.quantidade)}`;
 		case "explorar": return t.procurar ? `procurar ${n(t.procurar)}` : "explorar";
-		case "guardar": return "guardar as coisas no baú";
+		case "guardar": return `guardar as coisas no baú${t.menos ? `, menos ${t.menos.map((i) => nomeEmPortugues(i)).join(", ")}` : ""}`;
 		case "dormir": return "dormir";
 		case "vir": return "voltar até você";
 		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
@@ -59,7 +59,9 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				const tem = (await tenho(ctx)).get(tarefa.item) ?? 0;
 				// "Me traz 5 pães" vale com os que já estão na mochila; "pega 5" é a mais.
 				const doEstoque = tarefa.modo === "ter" || (tarefa.entregar && !DE_USO.test(tarefa.item));
-				t.meta = tarefa.quantidade + (doEstoque ? 0 : tem);
+				// O que já está no fogo tem dono: não conta como feito para este pedido.
+				const noFogo = fornadas(ctx).reduce((s, f) => s + (f.item === tarefa.item ? f.quantidade : 0), 0);
+				t.meta = tarefa.quantidade + (doEstoque ? 0 : tem + noFogo);
 				meios.salvar();
 			}
 			if (!t.entregando) {
@@ -100,7 +102,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			meios.salvar();
 			return t.feito >= 4 ? "pronto" : "andou";
 		}
-		case "guardar": await guardarTudo(ctx); return "pronto";
+		case "guardar": await guardarTudo(ctx, (i) => (tarefa.menos?.includes(i) ? Infinity : ficaComigo(i))); return "pronto";
 		case "dormir": await dormirAgora(ctx); return "pronto";
 		case "vir":
 			if (!autor) throw new Falha("não há até quem voltar");

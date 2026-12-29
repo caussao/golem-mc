@@ -154,6 +154,12 @@ async function lerNomes(ctx: Contexto, presa: Entidade): Promise<{ uuid: string;
 	return undefined;
 }
 
+/** Na dúvida, conta como de alguém. */
+export async function estaComNome(ctx: Contexto, bicho: Entidade): Promise<boolean> {
+	const vistos = await lerNomes(ctx, bicho);
+	return !vistos || temNome(vistos, bicho.uuid);
+}
+
 /** Mata a quantidade pedida do bicho e apanha o que cair. Poupa os que têm nome ou estão em cercado de alguém. */
 export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: number): Promise<number> {
 	podeCacar(bicho);
@@ -214,7 +220,7 @@ export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: numb
 /** O que fica com ele: ferramentas, armadura, um pouco de comida, luz e blocos para se virar no caminho. */
 const COMIGO: Readonly<Record<string, number>> = { cobblestone: 32, torch: 16 };
 const EQUIPAMENTO = /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bow|crossbow|shears|bucket|water_bucket|flint_and_steel)$/;
-const ficaComigo = (item: string) => (EQUIPAMENTO.test(item) ? Infinity : item in COMIDAS && !eCrua(item) ? 16 : COMIGO[item] ?? 0);
+export const ficaComigo = (item: string) => (EQUIPAMENTO.test(item) ? Infinity : item in COMIDAS && !eCrua(item) ? 16 : COMIGO[item] ?? 0);
 export const sobras = (itens: ReadonlyMap<string, number>, fica: (item: string) => number = ficaComigo) => [...itens].filter(([i, n]) => n > fica(i)).map(([i]) => i);
 
 /** Guarda no baú dele mais perto o que não precisa carregar. Cheio, passa ao próximo; sem nenhum, põe um novo. */

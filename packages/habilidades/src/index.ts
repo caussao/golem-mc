@@ -23,3 +23,4 @@ export * from "./sobreviver.ts";
 export * from "./terreno.ts";
 export * from "./toca.ts";
 export * from "./obra.ts";
+export * from "./oportunidade.ts";

@@ -14,7 +14,7 @@ const TAREFAS = `- obter: consegue um item. O código descobre receitas, minéri
 - ir: vai a um lugar pelo nome que um dono deu ("mina velha") ou pelo tipo (village, iron_ore, base).
 - cacar: mata uma quantidade de um bicho. Para conseguir comida ou couro, prefira obter.
 - explorar: anda por terreno novo. Com procurar, para quando achar.
-- guardar: põe nos baús dele o que está sobrando.
+- guardar: põe nos baús dele o que está sobrando. As ferramentas, a armadura e um pouco de comida ficam com ele sem ninguém pedir. Em menos vai cada item que o dono disse para não guardar ("menos o ferro").
 - dormir: dorme na cama.`;
 
 export const SISTEMA_ORDENS = `Você entende o que os donos dizem ao Golem, um personagem de Minecraft que joga em sobrevivência. Transforme a frase de um dono em uma lista de ordens. Você não joga: o código do Golem executa as ordens e resolve os detalhes.

@@ -1,4 +1,5 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
+import { ALCANCA_DO_CHAO, colherDoAlto, peDaArvore } from "./arvore.ts";
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
@@ -99,7 +100,7 @@ export async function conhecerArvore(ctx: Contexto, tronco: Pos, blocos: readonl
 }
 
 /** Vai até onde a mão alcança. Do pé da árvore se alcança o sexto tronco: não precisa subir nela. */
-async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, prazo: number): Promise<void> {
+async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, prazo: number, outros: readonly Pos[]): Promise<void> {
 	const acima = bloco.y - Math.floor(e.y);
 	if (TRONCO.test(bloco.id) && acima >= 2 && acima <= 5) {
 		try {
@@ -109,18 +110,12 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, p
 		}
 		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
 	}
-	if (TRONCO.test(bloco.id) && acima > 5 && acima <= 14) {
-		// O navegador não acha caminho pela copa: põe-se embaixo do galho e sobe reto.
-		try {
-			await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.6, prazo: 20 });
-			if (!(await terDegraus(ctx, acima - 3))) throw new Falha(`sem blocos para subir até ${texto(bloco)}`);
-			const p = pes(await ctx.corpo.estado());
-			if (await ctx.corpo.ir({ x: p.x + 0.5, y: bloco.y - 3, z: p.z + 0.5 }, { alcance: 0.8, segundos: 10 + acima * 2 })) await aguardarTrajeto(ctx, 10 + acima * 2);
-		} catch (x) {
-			if (!(x instanceof Falha)) throw x;
-			if (x.message.startsWith("sem blocos")) throw x;
-		}
-		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
+	if (TRONCO.test(bloco.id) && acima > ALCANCA_DO_CHAO && acima <= 14) {
+		// O navegador não acha caminho pela copa: põe-se embaixo do galho, sobe reto e volta ao chão com os troncos.
+		await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.6, prazo: 20 });
+		if (!(await terDegraus(ctx, acima - 3))) throw new Falha(`sem blocos para subir até ${texto(bloco)}`);
+		await colherDoAlto(ctx, [bloco, ...outros], [bloco.id]);
+		return;
 	}
 	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo });
 }
@@ -162,6 +157,23 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 	} finally {
 		ctx.equipe?.soltarTodas("area:");
 	}
+}
+
+/** Árvore alta: colhe tudo de uma vez, com o tronco do pé servindo de base. `false` se do chão já se alcança, ou se não deu. */
+async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: string }, troncos: ReadonlyMap<string, Pos>, blocos: readonly string[]): Promise<boolean> {
+	const base = await peDaArvore(ctx, [...troncos.values()]);
+	if (!base || Math.max(...[...troncos.values()].map((t) => t.y)) - base.y <= ALCANCA_DO_CHAO) return false;
+	const antes = (await tenho(ctx)).get(item) ?? 0;
+	ctx.registrar(`árvore alta em ${texto(base)}, ${troncos.size} troncos: o pé fica por último, para eu subir nele`);
+	try {
+		await colherDoAlto(ctx, [...troncos.values()], blocos, base);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		ctx.registrar(x.message);
+	}
+	const colheu = ((await tenho(ctx)).get(item) ?? 0) - antes;
+	if (colheu > 0) ctx.registrar(`colhi ${colheu} ${bloco.id}`);
+	return colheu > 0;
 }
 
 async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
@@ -220,8 +232,18 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			continue;
 		}
 		if ((arvore || bloco.id.endsWith("_ore")) && !conhecidos.has(chave(bloco))) {
-			await (arvore ? conhecerArvore : conhecerVeio)(ctx, bloco, blocos, veio);
-			for (const c of veio.keys()) conhecidos.add(c);
+			const novos = new Map<string, Pos>();
+			await (arvore ? conhecerArvore : conhecerVeio)(ctx, bloco, blocos, novos);
+			for (const [c, b] of novos) {
+				veio.set(c, b);
+				conhecidos.add(c);
+			}
+			if (arvore && await colherInteira(ctx, item, bloco, novos, blocos)) {
+				for (const c of novos.keys()) veio.delete(c);
+				falhas = 0;
+				ctx.procura.vezes = 0;
+				continue;
+			}
 		}
 		// Dando certo ou não, este já foi tentado.
 		veio.delete(chave(bloco));
@@ -230,7 +252,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? (arvore ? "resto da árvore" : "resto do veio") : `faltam ${falta} ${item}`})`);
 			try {
 				// O que passa do pedido só vale a pena se for rápido.
-				await chegarPerto(ctx, bloco, e, completo ? 30 : 150);
+				await chegarPerto(ctx, bloco, e, completo ? 30 : 150, [...veio.values()]);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
@@ -249,6 +271,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				continue;
 			}
 		}
+		if (arvore && !blocos.includes((await ctx.corpo.blocos([bloco]))[0]!.id)) continue;
 		if ((await ctx.corpo.blocos([bloco], true))[0]?.soltaItem === false) {
 			// A picareta quebrou no meio do serviço: com a mão, a pedra não rende nada. O planejador faz outra.
 			ctx.registrar(`sem ferramenta que sirva para ${bloco.id}`);
@@ -275,7 +298,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 }
 
 /** Lava ao lado escorreria para dentro do buraco. */
-async function seguroQuebrar(ctx: Contexto, b: Pos): Promise<boolean> {
+export async function seguroQuebrar(ctx: Contexto, b: Pos): Promise<boolean> {
 	return !(await ctx.corpo.blocos(vizinhos(b))).some((v) => v.id === "lava");
 }
 

@@ -19,6 +19,8 @@ export class Reflexos {
 	readonly #ctx: Contexto;
 	/** Alvos que ele não alcança, como um zumbi atrás da parede. */
 	readonly #ignorar = new Map<string, number>();
+	/** Creepers de que já se afastou ainda longe: atrás de uma parede, eles o fariam fugir sem parar. */
+	readonly #evitados = new Map<string, number>();
 	#semComerAte = 0;
 	#semAbrigoAte = 0;
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
@@ -36,11 +38,14 @@ export class Reflexos {
 		if (e.naAgua && e.ar < 120) return this.#subir();
 		const inimigos = await this.#inimigos(e);
 		const perto = inimigos.filter((x) => x.distancia <= 4.5);
-		if (perto.length > 0 || inimigos.some((x) => DE_LONGE.has(x.tipo) && x.distancia <= 9)) {
+		// O creeper acende a três blocos e mata de uma vez quem está sem armadura: a hora de sair é antes.
+		const vindo = inimigos.find((x) => x.tipo === "creeper" && x.distancia > 4.5 && x.distancia <= 7 && Math.abs(x.y - e.y) < 3 && (this.#evitados.get(x.uuid) ?? 0) < Date.now());
+		if (vindo) this.#evitados.set(vindo.uuid, Date.now() + 20_000);
+		if (vindo || perto.length > 0 || inimigos.some((x) => DE_LONGE.has(x.tipo) && x.distancia <= 9)) {
 			await corpo.parar();
 			await corpo.fechar();
 			if (e.vida <= this.#limite) return this.#recuar(e, inimigos);
-			const creeper = perto.find((x) => x.tipo === "creeper");
+			const creeper = perto.find((x) => x.tipo === "creeper") ?? vindo;
 			if (creeper) return this.#afastar(e, [creeper]);
 			return this.#lutar();
 		}

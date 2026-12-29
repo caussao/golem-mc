@@ -1,8 +1,8 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
+	acertarRelogio, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
@@ -95,6 +95,10 @@ export interface OpcoesGerente {
  * Decide o que fazer agora: ordem dos donos primeiro, depois a vida própria. A IA só traduz frases
  * livres e dá opinião nas revisões; as duas coisas correm ao lado, e ele nunca para para esperar.
  */
+/** "Golem was blown up by Creeper": a causa, e nela quem foi. */
+export const CAUSA = /^\S+ ((?:was|fell|drowned|burned|went up|tried|hit|died|starved|suffocated|froze|walked|withered|discovered|blew|left the confines) ?.*)$/;
+export const AUTOR = / by (?:an? )?([A-Z][\w ]*?)(?: (?:using|whil[es]t|while) .*)?$/;
+
 export class Gerente implements Central {
 	readonly ctx: ContextoVivo;
 	readonly #visao: CorpoJusto;
@@ -139,6 +143,7 @@ export class Gerente implements Central {
 	#preso = { x: 0, y: 0, z: 0, falhas: 0 };
 	#ultimoKill = 0;
 	#mortes = 0;
+	#ultimoAviso: { texto: string; quando: number } | undefined;
 	#visto: Estado | undefined;
 	#vistoEm = 0;
 	#relogio = Date.now();
@@ -158,6 +163,14 @@ export class Gerente implements Central {
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
 		this.ctx.usarReflexo(new Reflexos(this.ctx).agir);
+		this.ctx.oportunidades = new Oportunidades(this.ctx, {
+			pode: () => this.#podeDesviar(),
+			// Quem tem criação ou plantação não precisa caçar o que passa.
+			carneQueChega: async () => {
+				const e = await this.ctx.corpo.estado();
+				return this.#obras.campo("cercado", e) || this.#obras.campo("plantacao", e) ? 4 : 16;
+			},
+		});
 		this.fila = new Fila(o.memoria);
 		this.donos = o.donos;
 		this.#plantas = new Plantas(o.plantas);
@@ -229,6 +242,7 @@ export class Gerente implements Central {
 		while (!this.#encerrar) {
 			try {
 				for (const f of await this.ctx.corpo.ouvir()) {
+					if (f.sistema && f.texto.startsWith(`${this.#nome} `) && CAUSA.test(f.texto)) this.#ultimoAviso = { texto: f.texto, quando: Date.now() };
 					const dono = this.#quem(f);
 					if (dono) this.#atenderNoChat(dono, f.texto);
 				}
@@ -706,6 +720,13 @@ export class Gerente implements Central {
 		if (sim) this.ctx.interromper("parado");
 	}
 
+	/** Quem chamou, ou mandou ir a um lugar, não espera por um desvio. */
+	#podeDesviar(): boolean {
+		if (this.#chamados.length > 0 || this.#seguindo || this.#pausado || this.#morto) return false;
+		if (this.#fazendo === undefined) return this.#modo === "autonomo";
+		return /^(?:obter|cacar|explorar|abastecer)$/.test(this.fila.itens.find((t) => t.id === this.#fazendo)?.tarefa.tipo ?? "");
+	}
+
 	async #ciclo(): Promise<void> {
 		const { ctx } = this;
 		ctx.liberar();
@@ -758,15 +779,25 @@ export class Gerente implements Central {
 		await new Promise((ok) => setTimeout(ok, 1000));
 	}
 
+	/** O jogo diz de que ele morreu: o creeper que explodiu já não está por perto para ser visto. */
+	async #causaDaMorte(): Promise<string | undefined> {
+		await new Promise((ok) => setTimeout(ok, 500));
+		const a = this.#ultimoAviso;
+		return a && Date.now() - a.quando < 5_000 ? CAUSA.exec(a.texto)?.[1] : undefined;
+	}
+
 	async #renascer(): Promise<void> {
 		const { corpo, memoria, registrar } = this.ctx;
 		this.#mortes++;
 		this.#morto = true;
 		const e = (await corpo.estado().catch(() => undefined)) ?? this.#visto;
 		if (!e) return;
-		const culpados = await corpo.entidades(12, ["hostile"]).catch(() => []);
+		const vistos = await corpo.entidades(12, ["hostile"]).catch(() => []);
+		const causa = await this.#causaDaMorte();
+		const autor = causa && AUTOR.exec(causa)?.[1]?.toLowerCase().replaceAll(" ", "_");
+		const culpados = autor ? [{ tipo: autor }] : vistos;
 		anotar(memoria, "morte", culpados[0] ? `perto de ${nomeEmPortugues(culpados[0].tipo, 1)}` : "sozinho");
-		registrar(`morri em ${texto(e)}, perto de: ${culpados.map((c) => c.tipo).join(", ") || "ninguém"}`);
+		registrar(`morri em ${texto(e)}, perto de: ${culpados.map((c) => c.tipo).join(", ") || "ninguém"}${causa ? ` (${causa})` : ""}`);
 		const onde = { dimensao: e.dimensao, x: e.x, y: e.y, z: e.z, dados: { perto: culpados.map((c) => c.tipo) } };
 		memoria.lembrar({ ...onde, tipo: "acontecimento", chave: "morte", celula: `${Date.now()}` });
 		memoria.lembrar({ ...onde, tipo: "perigo", chave: "morte" });
@@ -1080,6 +1111,7 @@ export class Gerente implements Central {
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
 		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.max(passo.quantidade, minimo(passo.item)) } : passo;
+		if (await this.ctx.oportunidades?.ver()) await this.ctx.oportunidades?.pegar();
 		await executarPasso(this.ctx, viagem);
 		return "andou";
 	}
@@ -1091,6 +1123,7 @@ export class Gerente implements Central {
 		return {
 			inventario: await tenho(ctx),
 			estacoes: { mesa: perto("crafting_table"), fornalha: perto("furnace") },
+			noFogo: new Map(fornadas(ctx).map((f) => [f.item, vagasNoFogo(f, e)])),
 			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + distancia(l, e) / 3 })),
 			distancia: (f: Fonte) => {
 				if (COMUM.has(f.item)) return 5;

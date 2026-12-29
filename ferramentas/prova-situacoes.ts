@@ -139,6 +139,20 @@ try {
 			await esperar(9_000);
 			conferir("sobrevive a um creeper", morreu() === 0, await vida());
 		},
+		creepervindo: async () => {
+			// Sem armadura e trabalhando: ele precisa sair antes que o creeper acenda.
+			await comecar("iron_shovel 1");
+			dizer("Ana", "pega 40 dirt");
+			await esperar(3_000);
+			let menor = 20;
+			for (let i = 0; i < 3; i++) {
+				console_("execute at Golem run summon minecraft:creeper ~9 ~ ~2");
+				for (const fim = Date.now() + 9_000; Date.now() < fim; await esperar(200)) menor = Math.min(menor, (await corpo.estado()).vida);
+				console_("kill @e[type=creeper]");
+			}
+			const terminou = await ate(60, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("três creepers chegam no meio do trabalho e ele termina vivo", terminou && morreu() === 0, `menor vida ${menor.toFixed(0)}, mortes ${morreu()}`);
+		},
 		zumbis: async () => {
 			await comecar("iron_sword 1");
 			console_("execute at Golem run summon minecraft:zombie ~5 ~ ~", "execute at Golem run summon minecraft:zombie ~-5 ~ ~");
@@ -176,6 +190,47 @@ try {
 			const prontos = () => novos().filter((d) => d.includes("pronto")).map((d) => d.split(",")[0]);
 			await ate(120, () => prontos().length === 2);
 			conferir("adianta outro pedido enquanto a fornalha funde", prontos().join() === "Beto,Ana", prontos().join(" → "));
+		},
+		mesmofogo: async () => {
+			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 2", "coal 4", "cobblestone 16", "crafting_table 1");
+			linhas.length = 0;
+			dizer("Ana", "pega 2 iron ingot");
+			await ate(15, () => linhas.some((l) => l.startsWith("deixei 2")));
+			console_("give Golem minecraft:raw_iron 1");
+			await esperar(800);
+			dizer("Beto", "pega 1 iron ingot");
+			const juntou = await ate(15, () => linhas.some((l) => l.startsWith("juntei 1")));
+			const terminou = await ate(90, () => novos().filter((d) => d.includes("pronto")).length === 2);
+			conferir("poucos itens: tudo na mesma fornalha", juntou && terminou && !linhas.some((l) => l === "fiz 1 furnace"), linhas.filter((l) => /no fogo/.test(l)).join("; "));
+		},
+		duasfornalhas: async () => {
+			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 32", "coal 8", "cobblestone 16", "crafting_table 1");
+			linhas.length = 0;
+			const comeco = Date.now();
+			dizer("Ana", "pega 32 iron ingot");
+			const terminou = await ate(280, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const fogos = linhas.filter((l) => /^deixei 16 raw_iron no fogo/.test(l));
+			conferir("muitos itens: divide em duas fornalhas", terminou && fogos.length === 2, `${fogos.length} fornalhas, ${((Date.now() - comeco) / 1000).toFixed(0)} s; uma só levaria 320`);
+		},
+		caminho: async () => {
+			await comecar("iron_pickaxe 1", "iron_axe 1", "raw_iron 40");
+			const o = pes(await corpo.estado());
+			// Uma esmeralda, um ferro de que ele não precisa e uma vaca, ao lado do caminho até a madeira.
+			console_(`setblock ${o.x + 14} ${o.y} ${o.z + 4} minecraft:emerald_ore`, `setblock ${o.x + 14} ${o.y} ${o.z - 4} minecraft:iron_ore`, `setblock ${o.x + 40} ${o.y} ${o.z} minecraft:oak_log`,
+				`summon minecraft:cow ${o.x + 26} ${o.y} ${o.z + 4} {NoAI:1b}`, `summon minecraft:cow ${o.x + 26} ${o.y} ${o.z - 4} {NoAI:1b,CustomName:"Mimosa"}`);
+			await esperar(1_500);
+			linhas.length = 0;
+			const comeco = Date.now();
+			dizer("Ana", "pega 1 oak log");
+			const terminou = await ate(120, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const tem = await tenho(gerente.ctx);
+			const [ferro] = await corpo.blocos([{ x: o.x + 14, y: o.y, z: o.z - 4 }]);
+			const olhou = Date.now();
+			for (let i = 0; i < 20; i++) await corpo.varrer(1, ["iron_ore", "deepslate_iron_ore", "emerald_ore", "diamond_ore", "coal_ore"], 200);
+			registrar(`olhar os minérios em volta custa ${((Date.now() - olhou) / 20).toFixed(0)} ms`);
+			const vacas = (await corpo.entidades(48, ["passive"])).filter((x) => x.tipo === "cow").length;
+			conferir("pega a esmeralda e a vaca no caminho; deixa o ferro que sobra e a vaca com nome", terminou && tem.get("emerald") === 1 && (tem.get("beef") ?? 0) > 0 && ferro!.id === "iron_ore" && vacas === 1,
+				`esmeralda ${tem.get("emerald") ?? 0}, carne ${tem.get("beef") ?? 0}, ferro no lugar ${ferro!.id === "iron_ore" ? "sim" : "não"}, vacas de pé ${vacas}, ${((Date.now() - comeco) / 1000).toFixed(0)} s`);
 		},
 		para: async () => {
 			await comecar();

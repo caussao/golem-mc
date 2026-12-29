@@ -36,6 +36,8 @@ export interface Contexto {
 	procura: { item: string; vezes: number };
 	/** Itens de uma obra em andamento: não são sobra para jogar fora. */
 	separado?: ReadonlySet<string> | undefined;
+	/** O que está de graça no caminho. Ausente, ele segue reto. */
+	oportunidades?: { ver(): Promise<boolean>; pegar(): Promise<void> } | undefined;
 	/** Os comandos que valem neste servidor. Ausente, os dois. */
 	readonly comandos?: Comandos | undefined;
 	/** Reservas e terras combinadas com os outros Golems. Ausente em quem joga sozinho. */
@@ -70,6 +72,7 @@ export class ContextoVivo implements Contexto {
 	readonly evitar = new Map<string, number>();
 	procura = { item: "", vezes: 0 };
 	separado: ReadonlySet<string> | undefined;
+	oportunidades: Contexto["oportunidades"];
 	readonly comandos: Comandos | undefined;
 	readonly equipe: ElosDaEquipe | undefined;
 	#reflexo: Reflexo = async () => false;

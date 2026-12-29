@@ -76,6 +76,10 @@ class Filtro {
 				if (!item) return undefined;
 				return t.quantidade === undefined ? { ...t, item } : { ...t, item, quantidade: limitar(t.quantidade, 1, MAXIMO) } as Tarefa;
 			}
+			case "guardar": {
+				const menos = (t.menos ?? []).slice(0, 20).map((i) => this.item(i, true)).filter((i) => i !== undefined);
+				return menos.length > 0 ? { tipo: "guardar", menos } : { tipo: "guardar" };
+			}
 			case "ir": {
 				const lugar = limpo(t.lugar, 60);
 				return lugar ? { ...t, lugar } : undefined;

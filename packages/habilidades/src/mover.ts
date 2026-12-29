@@ -49,7 +49,7 @@ export class PuloInutil {
 }
 
 /** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível. */
-export async function aguardarTrajeto(ctx: Contexto, segundos: number, trocarDeMao = true): Promise<string> {
+export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarDeMao = true, espiar = false } = {}): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
 	let restante = Infinity;
@@ -69,6 +69,10 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, trocarDeM
 			restante = Math.min(restante, n.restante);
 			melhor = Math.min(melhor, n.distancia);
 			progresso = Date.now();
+		}
+		if (espiar && !cavando && await ctx.oportunidades?.ver()) {
+			await ctx.corpo.parar();
+			return "oportunidade";
 		}
 		const parado = Date.now() - progresso;
 		// Se até aqui não subiu, não vai subir: é neve alta, que o navegador conta como bloco inteiro, ou uma parede de 2.
@@ -133,7 +137,7 @@ const SEM_AVANCO_MS = 70_000;
 /** Vai até perto do destino, em trechos, refazendo o caminho quando algo muda. */
 export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
 	const alcance = o.alcance ?? 2;
-	const fim = Date.now() + (o.prazo ?? 300) * 1000;
+	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
 	let melhor = Infinity;
 	let avancou = Date.now();
@@ -174,8 +178,16 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 			await desencalhar(ctx, destino, falhas);
 			continue;
 		}
-		const motivo = await aguardarTrajeto(ctx, 60);
+		const motivo = await aguardarTrajeto(ctx, 60, { espiar: true });
 		if (motivo === "reflexo") await ctx.corpo.parar();
+		else if (motivo === "oportunidade") {
+			const antes = Date.now();
+			await ctx.oportunidades?.pegar();
+			// O desvio não conta no prazo de quem estava andando.
+			fim += Date.now() - antes;
+			avancou += Date.now() - antes;
+			melhor = Infinity;
+		}
 		else if (motivo === "degrau") {
 			// Do chão o caminho costuma sair certo. No mesmo lugar outra vez, só cavando a subida.
 			const aqui = await assentar(ctx);

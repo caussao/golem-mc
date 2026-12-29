@@ -1,0 +1,159 @@
+import type { Bloco, Entidade, Pos } from "@golem/corpo";
+import { centro, chave, type Contexto, distancia, Falha, olhos, texto } from "./contexto.ts";
+import { reservaDaArea } from "./equipe.ts";
+import { itensDoBau, meusBaus } from "./guardar.ts";
+import { COMIDAS } from "@golem/planejador";
+import { tenho } from "./inventario.ts";
+import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar } from "./minerar.ts";
+import { irPara } from "./mover.ts";
+import { emCercado, estaComNome } from "./passeios.ts";
+import { intocavel } from "./protegidas.ts";
+import { noMeuCercado } from "./cercas.ts";
+
+interface Regra {
+	/** O que se ganha, em todas as formas: é a soma delas que se compara com `chega`. */
+	itens: readonly string[];
+	/** Com esta quantidade, na mochila e nos baús, ele passa reto. */
+	chega: number;
+	/** Até que distância vale o desvio: à mostra e enterrado. */
+	aMostra: number;
+	enterrado: number;
+}
+const MINERIOS: Readonly<Record<string, Regra>> = {
+	diamond: { itens: ["diamond"], chega: 64, aMostra: 14, enterrado: 6 },
+	emerald: { itens: ["emerald"], chega: 64, aMostra: 14, enterrado: 6 },
+	gold: { itens: ["raw_gold", "gold_ingot"], chega: 16, aMostra: 7, enterrado: 3 },
+	iron: { itens: ["raw_iron", "iron_ingot"], chega: 40, aMostra: 7, enterrado: 3 },
+	coal: { itens: ["coal"], chega: 32, aMostra: 6, enterrado: 2.5 },
+};
+const BLOCOS = Object.keys(MINERIOS).flatMap((m) => [`${m}_ore`, `deepslate_${m}_ore`]);
+const regraDo = (id: string) => MINERIOS[id.replace(/^deepslate_/, "").replace(/_ore$/, "")]!;
+const BICHOS: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
+/** Bicho mais longe que isto já é caçada. */
+const PERTO_DO_BICHO = 9;
+const OLHA_A_CADA_MS = 2_500;
+/** Depois de um desvio que não deu em nada, ele segue o caminho um pouco antes de olhar de novo. */
+const DESCANSO_MS = 6_000;
+/** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
+const ESQUECE_MS = 10 * 60_000;
+
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade };
+
+/**
+ * Pega o que está de graça no caminho: a esmeralda na parede da caverna, o ferro a três passos, a vaca ali na frente.
+ * Só o que é perto, seguro e ainda faz falta; quem já tem bastante passa reto.
+ */
+export class Oportunidades {
+	readonly #ctx: Contexto;
+	readonly #pode: () => boolean;
+	readonly #carneQueChega: () => Promise<number> | number;
+	readonly #ignorar = new Map<string, number>();
+	#proxima = 0;
+	#ocupado = false;
+	#achado: Achado | undefined;
+
+	/** `pode`: se agora é hora de se desviar. `carneQueChega`: com quantas peças de comida ele para de caçar no caminho. */
+	constructor(ctx: Contexto, { pode, carneQueChega = () => 16 }: { pode: () => boolean; carneQueChega?: () => Promise<number> | number }) {
+		this.#ctx = ctx;
+		this.#pode = pode;
+		this.#carneQueChega = carneQueChega;
+	}
+
+	/** Uma olhada rápida em volta. `true`: há algo que vale o desvio, e `pegar` vai buscar. */
+	async ver(): Promise<boolean> {
+		if (this.#ocupado || Date.now() < this.#proxima || !this.#pode()) return false;
+		this.#proxima = Date.now() + OLHA_A_CADA_MS;
+		const { corpo } = this.#ctx;
+		const e = await corpo.estado();
+		if (e.vida < 12 || e.naAgua) return false;
+		const [v, vivos, pilhas] = await Promise.all([corpo.varrer(1, BLOCOS, 200), corpo.entidades(14, ["passive", "hostile"]), corpo.inventario()]);
+		if (pilhas.length >= 34 || vivos.some((x) => x.especie === "hostile")) return false;
+		const tem = await this.#tudoQueTenho(e.dimensao, e);
+		const falta = (itens: readonly string[], chega: number) => itens.reduce((s, i) => s + (tem.get(i) ?? 0), 0) < chega;
+		const perto = v.achados.filter((b) => {
+			const r = regraDo(b.id);
+			return distancia(centro(b), olhos(e)) <= (b.exposto ? r.aMostra : r.enterrado) && this.#novo(chave(b)) && falta(r.itens, r.chega);
+		}).sort((a, b) => regraDo(b.id).aMostra - regraDo(a.id).aMostra || distancia(a, e) - distancia(b, e)).slice(0, 8);
+		const blocos: Bloco[] = perto.length > 0 ? await corpo.blocos(perto, true) : [];
+		for (const b of blocos) {
+			if (b.soltaItem === false || intocavel(this.#ctx, e.dimensao, b) || !(await seguroQuebrar(this.#ctx, b))) continue;
+			this.#achado = { bloco: b };
+			return true;
+		}
+		const bichos = vivos.filter((x) => x.tipo in BICHOS && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
+		if (bichos.length === 0) return false;
+		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
+		const la = [...tem].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : i.endsWith("_bed") ? 3 : 0), 0);
+		const chega = await this.#carneQueChega();
+		for (const b of bichos) {
+			if (comida >= chega && !(b.tipo === "sheep" && la < 3 && !this.#ctx.memoria.guardado("cama"))) continue;
+			if (intocavel(this.#ctx, e.dimensao, b) || noMeuCercado(this.#ctx, e.dimensao, b) || await emCercado(this.#ctx, b)) continue;
+			this.#achado = { bicho: b };
+			return true;
+		}
+		return false;
+	}
+
+	/** Busca o que `ver` achou. Não dar certo não atrapalha o que ele estava fazendo. */
+	async pegar(): Promise<void> {
+		const a = this.#achado;
+		this.#achado = undefined;
+		if (!a || this.#ocupado) return;
+		this.#ocupado = true;
+		let descanso = 0;
+		this.#ignorar.set("bloco" in a ? chave(a.bloco) : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		try {
+			if ("bloco" in a) await this.#veio(a.bloco);
+			else await this.#bicho(a.bicho);
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			descanso = DESCANSO_MS;
+			this.#ctx.registrar(`deixei para lá: ${x.message}`);
+		} finally {
+			this.#ocupado = false;
+			this.#proxima = Date.now() + descanso;
+		}
+	}
+
+	#novo(c: string): boolean {
+		return (this.#ignorar.get(c) ?? 0) < Date.now();
+	}
+
+	async #tudoQueTenho(dimensao: string, e: Pos): Promise<Map<string, number>> {
+		const tudo = new Map(await tenho(this.#ctx));
+		for (const b of meusBaus(this.#ctx, dimensao)) {
+			if (distancia(b, e) < 150) for (const [i, n] of itensDoBau(b)) tudo.set(i, (tudo.get(i) ?? 0) + n);
+		}
+		return tudo;
+	}
+
+	async #veio(alvo: Pos & { id: string }): Promise<void> {
+		const ctx = this.#ctx;
+		const { dimensao } = await ctx.corpo.estado();
+		if (ctx.equipe && !ctx.equipe.pegar(reservaDaArea(dimensao, alvo))) return;
+		const nome = alvo.id.replace(/^deepslate_/, "");
+		const blocos = [nome, `deepslate_${nome}`];
+		ctx.registrar(`no caminho: ${alvo.id} em ${texto(alvo)}`);
+		const veio = new Map<string, Pos>();
+		await conhecerVeio(ctx, alvo, blocos, veio);
+		const { itens } = regraDo(alvo.id);
+		for (const fim = Date.now() + 60_000; veio.size > 0 && Date.now() < fim; ) {
+			const e = await ctx.corpo.estado();
+			const b = [...veio.values()].sort((p, q) => distancia(centro(p), olhos(e)) - distancia(centro(q), olhos(e)))[0]!;
+			veio.delete(chave(b));
+			this.#ignorar.set(chave(b), Date.now() + ESQUECE_MS);
+			if (distancia(centro(b), olhos(e)) > ALCANCE) await irPara(ctx, centro(b), { alcance: 2.6, prazo: 20 });
+			if (await seguroQuebrar(ctx, b)) await quebrar(ctx, b);
+		}
+		await ctx.respirar(300);
+		for (const i of itens) await apanhar(ctx, i, 7);
+	}
+
+	async #bicho(b: Entidade): Promise<void> {
+		// Bicho com nome é de alguém.
+		if (await estaComNome(this.#ctx, b)) return;
+		if (!(await abater(this.#ctx, b))) return;
+		await this.#ctx.respirar(400);
+		await apanhar(this.#ctx, undefined, 6);
+	}
+}
