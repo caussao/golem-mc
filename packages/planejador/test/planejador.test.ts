@@ -25,6 +25,7 @@ const mini = new Jogo([
 	mesa("furnace", 1, ["CCC", "C C", "CCC"], { C: ["cobblestone"] }),
 	picareta("wooden", tabuas), picareta("stone", ["cobblestone"]), picareta("iron", ["iron_ingot"]),
 	fornalha("iron_ingot", "raw_iron"),
+	mesa("bread", 1, ["WWW"], { W: ["wheat"] }),
 	mesa("iron_block", 1, ["III", "III", "III"], { I: ["iron_ingot"] }),
 	mesa("iron_ingot", 9, ["B"], { B: ["iron_block"] }),
 ], new Map<string, Classe>([["stone", "pickaxe"], ["cobblestone", "pickaxe"], ["iron_ore", "pickaxe"], ["deepslate_iron_ore", "pickaxe"]]),
@@ -170,4 +171,14 @@ test("vários itens num plano só: uma viagem de madeira, e o separado para um n
 	const inv = simular(passos, s);
 	assert.ok(inv.get("oak_planks")! >= 20 && inv.get("stick")! >= 8, JSON.stringify([...inv]));
 	assert.deepEqual(new Planejador(mini).planejarVarios(pedidos, { inventario: inv }), []);
+});
+
+test("com trigo na mão ou no baú faz pão, mesmo sem saber onde achar trigo", () => {
+	const p = new Planejador(mini);
+	const pao = { tipo: "ter", item: "bread", quantidade: 3 } as const;
+	const mesaPronta = { estacoes: { mesa: true, fornalha: false } };
+	assert.deepEqual(p.planejar(pao, situacao({ wheat: 9 }, mesaPronta)).map((x) => x.tipo), ["fabricar"]);
+	const baus = [{ id: "1,2,3", itens: new Map([["wheat", 9]]), custo: 5 }];
+	assert.deepEqual(p.planejar(pao, situacao({}, { ...mesaPronta, baus })).map((x) => x.tipo), ["bau", "fabricar"]);
+	assert.throws(() => p.planejar(pao, situacao({ wheat: 8 }, mesaPronta)), SemPlano);
 });

@@ -269,7 +269,8 @@ class Busca {
 			if (!item) return Infinity;
 			const ja = gasto.get(item) ?? 0;
 			const falta = Math.max(0, vezes - Math.max(0, this.#disponivel(item) - ja));
-			total += falta * this.#custoDe(item);
+			// Trigo só se consegue plantando, e custa infinito para o planejador. Já na mão, não custa nada.
+			if (falta > 0) total += falta * this.#custoDe(item);
 			gasto.set(item, ja + vezes);
 		}
 		return total;
@@ -387,7 +388,7 @@ class Busca {
 			const quantidade = Math.ceil(vezes / porUnidade);
 			const falta = Math.max(0, quantidade - this.#disponivel(c));
 			// Buscar combustível longe só para uma fornada raramente compensa: a viagem inteira conta.
-			const custo = falta * this.#custoPelaMao(c, falta) + (falta > 0 && this.#fontes.has(c) ? this.#precoSemBau(c) - this.#custoDe(c) : 0);
+			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(c, falta) + (this.#fontes.has(c) ? this.#precoSemBau(c) - this.#custoDe(c) : 0);
 			opcoes.push({ combustivel: c, quantidade, custo });
 		}
 		const melhor = opcoes.sort((a, b) => a.custo - b.custo)[0];
