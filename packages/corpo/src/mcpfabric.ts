@@ -151,6 +151,19 @@ export class CorpoMcpFabric implements Corpo {
 		await this.#c("interact.placeBlock", { ...xyz(bloco), face: "up" });
 	}
 
+	async usar(): Promise<void> {
+		await this.#c("interact.useItem");
+	}
+
+	async usarNaEntidade(uuid: string): Promise<boolean> {
+		try {
+			return (await this.#c("interact.useEntity", { uuid })).ok !== false;
+		} catch (e) {
+			if (e instanceof ErroDaPonte && e.codigo === "not_found") return false;
+			throw e;
+		}
+	}
+
 	async segurarUso(ligado: boolean): Promise<void> {
 		await this.#c(ligado ? "control.startUsing" : "control.stopUsing");
 	}

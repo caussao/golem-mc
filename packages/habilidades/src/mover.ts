@@ -2,6 +2,7 @@ import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
 import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
+import { atravessarCercas } from "./cercas.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
@@ -141,6 +142,7 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
+		if (await atravessarCercas(ctx, e, destino)) continue;
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);
 		let partiu = false;

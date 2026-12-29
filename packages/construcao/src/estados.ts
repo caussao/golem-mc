@@ -28,10 +28,16 @@ export function escreverEstado(id: string, props: Readonly<Record<string, string
 
 export const idDe = (estado: Estado) => lerEstado(estado).id;
 
+/** Terra vira grama sozinha e chão arado na mão dele. A água é a do poço da plantação. */
+const TERRA = /^(dirt|grass_block|farmland|coarse_dirt|rooted_dirt|podzol|mycelium|dirt_path)$/;
+
 /** O bloco do mundo serve para o que o projeto pede? Só contam as propriedades que o projeto diz. */
 export function confere(quer: Estado, tem: Estado): boolean {
 	const q = lerEstado(quer);
 	const t = lerEstado(tem);
+	if (q.id === "dirt" && (TERRA.test(t.id) || (t.id === "water" && (t.props.level ?? "0") === "0") || (t.id.endsWith("_slab") && t.props.waterlogged === "true"))) return true;
+	// Quem abre a porteira por dentro vira a frente dela.
+	if (q.id.endsWith("_fence_gate") && q.id === t.id && q.props.facing && t.props.facing) return q.props.facing === t.props.facing || oposto(q.props.facing as Rumo) === t.props.facing;
 	return q.id === t.id && Object.entries(q.props).every(([n, v]) => t.props[n] === v);
 }
 

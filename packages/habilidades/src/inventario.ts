@@ -8,7 +8,7 @@ export const BARRA = { espada: 0, picareta: 1, machado: 2, pa: 3, blocos: 4, com
 /** Blocos baratos, que o navegador sabe empilhar sob os pés. */
 export const BLOCOS_COMUNS = ["cobblestone", "dirt", "cobbled_deepslate", "andesite", "diorite", "granite", "tuff", "netherrack"];
 const LIXO = [
-	"rotten_flesh", "poisonous_potato", "spider_eye", "andesite", "diorite", "granite", "tuff", "gravel", "flint", "sand", "wheat_seeds",
+	"rotten_flesh", "poisonous_potato", "spider_eye", "andesite", "diorite", "granite", "tuff", "gravel", "flint", "sand", "snowball",
 	"kelp", "seagrass", "dandelion", "poppy", "egg", "ink_sac", "pointed_dripstone", "short_grass", "moss_block", "clay_ball", "feather",
 ];
 
@@ -116,6 +116,8 @@ export async function abrirEspaco(ctx: Contexto, livres = 4): Promise<void> {
 	if (36 - pilhas.length >= livres) return;
 	const total = contar(pilhas);
 	const sobra = pilhas.filter((p) => !ctx.separado?.has(p.item) && (LIXO.includes(p.item) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves")));
+	// Uma pilha de sementes basta para qualquer plantação.
+	sobra.push(...pilhas.filter((p) => p.item === "wheat_seeds").slice(1));
 	for (const item of BLOCOS_COMUNS) {
 		if (ctx.separado?.has(item)) continue;
 		let excesso = (total.get(item) ?? 0) - 128;

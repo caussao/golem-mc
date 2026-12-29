@@ -2,6 +2,7 @@ import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, SemSaida, serve, texto,
 } from "./contexto.ts";
+import { noMeuCercado } from "./cercas.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
@@ -284,7 +285,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	for (;;) {
 		if (((await tenho(ctx)).get(item) ?? 0) >= alvoTotal) return;
 		const e = await ctx.corpo.estado();
-		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20);
+		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
 		if (presa) {
 			if (await abater(ctx, presa)) ctx.procura.vezes = 0;
 			else pular.add(presa.uuid);

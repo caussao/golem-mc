@@ -1,17 +1,17 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, ErroDaPonte, type Estado, type Fala } from "@golem/corpo";
 import {
-	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, eNoite, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
 	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, tenho, texto,
 } from "@golem/habilidades";
-import type { Vista } from "@golem/construcao";
+import type { PedidoDeObra, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { comidaParaObra, faltaParaMeta, necessidades } from "./necessidades.ts";
+import { comidaParaObra, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
@@ -30,7 +30,7 @@ const lote = (item: string) => (item.endsWith("_log") ? 6 : item === "coal" ? 8 
 
 /** O chat do jogo corta em 256 caracteres. */
 const LINHA = 240;
-const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base, faz uma cabana aqui.";
+const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base, faz uma cabana aqui, faz uma plantação, cria vacas.";
 const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 	desligada: "minha IA está desligada", "sem-acesso": "minha IA está sem acesso", teto: "minha IA chegou ao limite de gasto",
 	prazo: "a IA demorou demais", "fora-do-ar": "a IA está fora do ar", recusada: "a IA não quis responder isso", "resposta-invalida": "não entendi a resposta da IA",
@@ -690,6 +690,11 @@ export class Gerente implements Central {
 			const r = await fazerTarefa(ctx, t, t.autor, {
 				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(),
 				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome) }),
+				cuidar: async (de) => {
+					const campo = this.#obras.campo(de, await ctx.corpo.estado());
+					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
+					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome) });
+				},
 			});
 			if (r === "esperando") return r;
 			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
@@ -791,6 +796,8 @@ export class Gerente implements Central {
 		const lista = await necessidades(ctx, await ctx.corpo.estado());
 		const meu = projeto(ctx.memoria);
 		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { acao: () => this.#tocarProjeto() } });
+		lista.push(...await this.#vontadesDeCampo());
+		lista.sort((a, b) => b.nota - a.nota);
 		const livres = lista.filter((x) => (this.#adiar.get(x.nome) ?? 0) < agora);
 		for (const n of livres.length > 0 ? livres : lista.slice(0, 1)) {
 			const [fogo] = fornadas(ctx);
@@ -800,6 +807,8 @@ export class Gerente implements Central {
 			try {
 				if ("pedido" in n.fazer) {
 					if (await this.#avancar(n.fazer.pedido, n.nome) === "esperando") continue;
+				} else if ("obra" in n.fazer) {
+					if (await n.fazer.obra() === "esperando") continue;
 				} else {
 					ctx.registrar(`vontade: ${n.nome}`);
 					await n.fazer.acao(ctx);
@@ -816,6 +825,38 @@ export class Gerente implements Central {
 		}
 		const [fogo] = fornadas(ctx);
 		if (fogo) await this.#buscar(fogo);
+	}
+
+	/** Cuidar do que já plantou e, quando a vida está em ordem, plantar e criar bichos perto da base. */
+	async #vontadesDeCampo(): Promise<Necessidade[]> {
+		const { ctx } = this;
+		const e = await ctx.corpo.estado();
+		const meios = (nome: string) => ({ avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome) });
+		const lista: Necessidade[] = this.#obras.paraCuidar(e).map((o) => {
+			const nome = `cuidar: ${o.nome}`;
+			return { nome, nota: o.pedido.campo === "plantacao" ? 49 : 34, fazer: { obra: () => this.#obras.cuidar(o, meios(nome)) } };
+		});
+		const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
+		if (!base || base.dimensao !== e.dimensao || eNoite(ctx) === true || noPlano(base, e) > 300) return lista;
+		const itens = await tenho(ctx);
+		const fazer = (pedido: PedidoDeObra, nome: string, nota: number) => {
+			lista.push({ nome, nota, fazer: { obra: async () => {
+				const o = this.#obras.propria(pedido, base);
+				const r = await this.#obras.avancar({ obra: o.id }, meios(nome));
+				if (r === "pronto") this.#obras.concluir(o);
+				return r;
+			} } });
+		};
+		const [lavoura] = this.#obras.lista.filter((o) => o.pedido.campo === "plantacao" && o.dimensao === e.dimensao);
+		const comFerro = [...itens.keys()].some((i) => /^(iron|diamond)_pickaxe$/.test(i));
+		if (comFerro && (!lavoura || (lavoura.dono === "golem" && lavoura.terminou === undefined))) fazer({ campo: "plantacao", tamanho: "media" }, "plantação", 44);
+		const curral = this.#obras.lista.find((o) => o.pedido.campo === "cercado" && o.dimensao === e.dimensao);
+		if (lavoura?.terminou !== undefined && (!curral || (curral.dono === "golem" && curral.terminou === undefined)) && ((itens.get("wheat") ?? 0) >= 6 || curral)) {
+			const [visto] = ctx.memoria.buscar({ tipo: "mob", chaves: ["cow", "sheep"], perto: { ...base }, limite: 1 });
+			const bicho = curral?.pedido.bicho ?? visto?.chave;
+			if (bicho) fazer({ campo: "cercado", bicho, tamanho: "pequena" }, "cercado", 33);
+		}
+		return lista;
 	}
 
 	/** Traz um pouco a mais do que sempre volta a faltar; o item pedido vem na quantidade exata. */

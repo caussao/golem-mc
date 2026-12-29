@@ -9,7 +9,7 @@ import { metas, pesos } from "./revisor.ts";
 export interface Necessidade {
 	nome: string;
 	nota: number;
-	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> };
+	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> } | { obra: () => Promise<"pronto" | "andou" | "esperando"> };
 }
 
 const CARNES: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
@@ -40,6 +40,10 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
+
+	// Guarda um pouco de trigo para os bichos do cercado.
+	const trigo = n("wheat") - 6;
+	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? 74 : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
 
 	if (nivel("pickaxe") < 1) lista.push({ nome: "picareta de pedra", nota: 80, fazer: ter("stone_pickaxe") });
 	else if (nivel("sword") < 1) lista.push({ nome: "espada de pedra", nota: 79, fazer: ter("stone_sword") });
@@ -104,7 +108,7 @@ const FOME_NA_OBRA = 14;
 const FOME_QUE_CURA = 18;
 
 /** Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora. */
-export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Necessidade["fazer"] | undefined {
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
 	const ferido = e.vida <= e.vidaMaxima / 2 && e.fome < FOME_QUE_CURA;
 	if ((e.fome > FOME_NA_OBRA && !ferido) || pontosDeComida(itens) >= 8) return undefined;
 	const crua = Object.keys(COZIDA).find((c) => (itens.get(c) ?? 0) >= 2);

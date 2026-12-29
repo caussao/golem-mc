@@ -81,6 +81,10 @@ export interface Corpo {
 	colocar(onde: Pos, estado: string): Promise<{ aceito: boolean; motivo: string }>;
 	atacar(uuid: string): Promise<boolean>;
 	usarEm(bloco: Pos): Promise<void>;
+	/** Usa o que está na mão em quem ou no que ele olha, ou no ar: é assim que se enche e se despeja um balde. */
+	usar(): Promise<void>;
+	/** Usa o que está na mão num bicho: dar comida, por exemplo. `false`: longe demais ou sumiu. */
+	usarNaEntidade(uuid: string): Promise<boolean>;
 	segurarUso(ligado: boolean): Promise<void>;
 
 	selecionar(espaco: number): Promise<void>;

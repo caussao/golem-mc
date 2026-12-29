@@ -22,6 +22,8 @@ export type Tarefa =
 	| { tipo: "construir"; pedido: PedidoDeObra; onde?: string }
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
 	| { tipo: "reparar"; nome?: string }
+	/** Colher e replantar o que está maduro, ou alimentar os bichos do cercado. */
+	| { tipo: "cuidar"; de: "plantacao" | "cercado" }
 	| { tipo: "dormir" };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */

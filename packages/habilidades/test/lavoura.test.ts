@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { girar, itemDe, projetoDoCampo } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { type Campo, celulasDe, cercado, cercaDe, chave, cuidarDaLavoura, lavouraDe, mais, pocos, temFileira } from "../src/index.ts";
+import { erguer } from "./erguer.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+const contar = (m: MundoFalso, regra: RegExp) => [...m.mundo.values()].filter((e) => regra.test(e)).length;
+
+async function plantar(giro = 0) {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { r, obra, ctx } = await erguer(m, girar(projetoDoCampo({ campo: "plantacao", tamanho: "media" }), giro));
+	assert.equal(r, "pronto", ctx.diario.join("\n"));
+	m.dar([["stone_hoe", 1], ["water_bucket", 1], ["wheat_seeds", 20], ["oak_slab", 1]]);
+	const campo = obra as Campo;
+	const cuidar = async (comecar: boolean) => {
+		for (let i = 0; i < 6; i++) if (await cuidarDaLavoura(ctx, campo, { avancar: async () => "pronto", salvar: () => {} }, comecar) === "pronto") return;
+		assert.fail(ctx.diario.join("\n"));
+	};
+	return { m, campo, ctx, cuidar };
+}
+
+test("a cerca fecha a volta toda, com uma porteira só, e o chão de grama já serve", async () => {
+	const p = projetoDoCampo({ campo: "plantacao", tamanho: "pequena", madeira: "birch" });
+	assert.deepEqual(p.tamanho, { x: 7, y: 5, z: 7 });
+	const cerca = p.blocos.filter((b) => b.y === 1).map((b) => itemDe(b.estado).item);
+	assert.equal(cerca.length, 24);
+	assert.equal(cerca.filter((i) => i === "birch_fence_gate").length, 1);
+	const { m } = await plantar();
+	assert.equal(m.recusas.length, 0, m.recusas.join("\n"));
+});
+
+test("cada poço molha a terra toda em volta", () => {
+	for (const [largura, fundo] of [[5, 5], [9, 9], [9, 18], [18, 9]] as const) {
+		const l = { dimensao: "overworld", min: { x: 10, y: 63, z: -4 }, largura, fundo };
+		const agua = pocos(l);
+		const longe = (p: Pos) => Math.min(...agua.map((a) => Math.max(Math.abs(a.x - p.x), Math.abs(a.z - p.z))));
+		assert.ok(celulasDe(l).every((p) => longe(p) <= 4), `${largura}×${fundo}`);
+	}
+});
+
+for (const giro of [0, 1]) test(`ara, põe água, semeia fileiras alternadas e sai fechando a porteira (giro ${giro})`, async () => {
+	const { m, campo, cuidar } = await plantar(giro);
+	await cuidar(true);
+	const l = lavouraDe(campo);
+	assert.equal(contar(m, /^farmland/), 80);
+	assert.equal(m.estado(pocos(l)[0]!), "oak_slab[type=top,waterlogged=true]");
+	assert.equal(contar(m, /^wheat/), 20, "todas as sementes que tinha");
+	assert.ok(celulasDe(l).every((p) => m.estado(mais(p, 0, 1, 0)) === "air" || temFileira(l, p)));
+	assert.equal(cercado(cercaDe(campo), m.eu), false);
+	assert.ok(campo.proxima! > Date.now());
+});
+
+test("colhe só o que está maduro e replanta com as sementes que vieram", async () => {
+	const { m, campo, cuidar } = await plantar();
+	await cuidar(true);
+	const pes = celulasDe(lavouraDe(campo)).map((p) => chave(mais(p, 0, 1, 0))).filter((c) => m.mundo.get(c)?.startsWith("wheat"));
+	for (const c of pes.slice(0, 12)) m.mundo.set(c, "wheat[age=7]");
+	await cuidar(false);
+	assert.equal(m.itens.get("wheat"), 12);
+	assert.equal(contar(m, /^wheat/), 8 + 24);
+	assert.equal(contar(m, /age=7/), 0);
+});
+
+test("consertar a cerca não arranca o trigo nem tapa o poço", async () => {
+	const { m, campo, ctx, cuidar } = await plantar();
+	await cuidar(true);
+	const antes = contar(m, /^wheat/);
+	const { avancarObra } = await import("../src/index.ts");
+	assert.equal(await avancarObra(ctx, campo, { avancar: async () => "pronto", salvar: () => {} }), "pronto");
+	assert.equal(contar(m, /^wheat/), antes);
+	assert.equal(m.estado(pocos(lavouraDe(campo))[0]!), "oak_slab[type=top,waterlogged=true]");
+});
