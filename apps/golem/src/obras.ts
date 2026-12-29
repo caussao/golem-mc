@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { acabar, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, type MeiosDaObra, meusBaus, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, marcarMeu, type MeiosDaObra, meusBaus, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { LuzDaEquipe, ObraDaEquipe } from "./equipe.ts";
@@ -18,11 +18,12 @@ export interface Ferramentas extends Oficina {
 	escolherTerreno: typeof escolherTerreno;
 	avancarObra: typeof avancarObra;
 	cuidarDaLavoura: typeof cuidarDaLavoura;
+	cuidarDoBosque: typeof cuidarDoBosque;
 	cuidarDoRebanho: typeof cuidarDoRebanho;
 	prepararLuz: typeof prepararLuz;
 	prepararPlano: typeof prepararPlano;
 }
-const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDaLavoura, cuidarDoRebanho, prepararLuz, prepararPlano };
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDoBosque, cuidarDaLavoura, cuidarDoRebanho, prepararLuz, prepararPlano };
 
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
@@ -148,7 +149,7 @@ export class Obras {
 	/** Quem pede duas casas rústicas sem dizer quais recebe duas diferentes. */
 	#variar(p: PedidoDeObra): PedidoDeObra {
 		if (p.estilo !== "rustico" || p.modelo || p.parede || p.andares) return p;
-		const servem = MODELOS.filter((modelo) => modelo !== "celeiro" && completar({ modelo }).tamanho === completar(p).tamanho);
+		const servem = MODELOS.filter((modelo) => modelo !== "celeiro" && modelo !== "armazem" && completar({ modelo }).tamanho === completar(p).tamanho);
 		const feitas = (modelo: string) => this.lista.filter((o) => o.pedido.modelo === modelo).length;
 		return { ...p, modelo: servem.reduce((a, b) => (feitas(b) < feitas(a) ? b : a)) };
 	}
@@ -352,6 +353,7 @@ export class Obras {
 
 	async #servir(o: ObraGuardada, meios: MeiosDaObra, comecar: boolean): Promise<"pronto" | "andou" | "esperando"> {
 		if (o.pedido.campo === "plantacao") return this.#ferramentas.cuidarDaLavoura(this.#ctx, o, meios, comecar);
+		if (o.pedido.campo === "bosque") return this.#ferramentas.cuidarDoBosque(this.#ctx, o, meios, comecar);
 		return o.pedido.bicho ? this.#ferramentas.cuidarDoRebanho(this.#ctx, o, meios) : "pronto";
 	}
 
@@ -361,7 +363,7 @@ export class Obras {
 	}
 
 	/** O campo pronto mais perto. */
-	campo(de: "plantacao" | "cercado", perto: Onde): ObraGuardada | undefined {
+	campo(de: TipoDeCampo, perto: Onde): ObraGuardada | undefined {
 		return this.lista.filter((o) => o.pedido.campo === de && o.origem && o.terminou !== undefined && o.dimensao === perto.dimensao)
 			.sort((a, b) => distancia(a.origem!, perto) - distancia(b.origem!, perto))[0];
 	}
@@ -399,6 +401,12 @@ export class Obras {
 		o.terminou = Date.now();
 		this.salvar(o);
 		this.#lembrar(o);
+		// Os baús da sala de baús são dele: é onde passa a guardar.
+		if (o.projeto?.nome === "armazém") for (const b of bausDoProjeto(o.projeto)) {
+			const onde = { x: o.origem!.x + b.x, y: o.origem!.y + b.y, z: o.origem!.z + b.z };
+			marcarMeu(this.#ctx, onde, true);
+			this.#ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {} } });
+		}
 		this.#soltar(o);
 		if (o.pedido.terreno) {
 			if (o.luz) return contarLuz(o.luz);

@@ -19,7 +19,7 @@ O projeto deu certo quando:
 |---|---|
 | Modo sobrevivência | O Golem nunca recebe OP. |
 | `/kill` só nele mesmo | O mod de servidor `golem-guard` aceita apenas `/kill` sem alvo ou com ele próprio como alvo. |
-| `/tp` só até outro jogador | O `golem-guard` aceita apenas `/tp <jogador online>`. Coordenadas, seletores (`@a`, `@e`) e mover outras pessoas são recusados. |
+| `/tp` só até jogadores e outros Golems | O `golem-guard` aceita apenas `/tp <jogador online>`; um Golem também é um. Coordenadas, seletores (`@a`, `@e`) e mover outras pessoas são recusados. |
 | Manter inventário | Regra de jogo ligada no servidor. |
 | Visão de raio-X | Ligada no início. O modo justo entra na fase 7. |
 | Ordens têm prioridade | A ordem de um dono sempre passa na frente da vida própria. |
@@ -480,7 +480,9 @@ O que as provas no jogo ensinaram, já corrigido:
 Limites conhecidos:
 
 - No modo ajudante, a plantação só é cuidada quando alguém pede. No autônomo, ele cuida sozinho.
-- Só trigo é replantado e transformado em comida. As outras plantas não foram provadas no jogo.
+- Só o trigo vira comida pronta (pão). Cenoura, batata e beterraba são plantadas entre as fileiras dele, para tudo crescer mais rápido, e comidas como estão.
+
+**Fileiras alternadas (29/12/2026):** fileiras da mesma planta separadas por outra crescem no dobro da velocidade. As do meio recebem cenoura, batata ou beterraba, uma de cada; sem muda, ficam vazias, que já vale o mesmo para o trigo. As primeiras mudas ele colhe em hortas de aldeões, sem levar tudo. Provado no jogo com 4 cenouras e 4 batatas dadas: em duas colheitas, 18 de cada na terra. Tirar mudas de uma horta de aldeão só foi provado no mundo simulado.
 
 ### Fase 5: vida própria
 - Todas as necessidades, projetos propostos pela IA, diário, regras do que exige permissão.
@@ -546,19 +548,47 @@ Como ficou:
 - **Reservas** ficam em um arquivo comum da pasta `equipe` e vencem em 45 s sem sinal de vida. O chefe só passa a tarefa de quem caiu depois de 60 s, quando a reserva já venceu. Quem responde mas não avança por 15 min também perde a tarefa.
 - **O que já se sabe** (veios, baús, perigos, construções e áreas protegidas por donos) passa de um Golem para os outros pelo mesmo arquivo.
 
+#### Luz e terreno
+
+- **Luz:** `ilumina aqui`, `ilumina 40 por 60 aqui`, `ilumina a vila`. Ele mede a luz como o jogo faz, acha cada bloco em que um monstro nasceria e espalha tochas em xadrez, o mais longe possível umas das outras. Depois mede de novo e completa. Na vila, o chefe manda fazer isso no fim, em postes da madeira dela.
+- **Prova (29/12/2026):** numa área de 33 por 33 com material dado, de 895 pontos escuros para 0 em 86 segundos, contados pela luz que o próprio servidor gravou. À noite, em 60 segundos, nasceram 4 monstros ali antes e nenhum depois, com 48 em volta. A luz da vila inteira pelo chefe só foi provada no mundo simulado.
+- **Terreno:** `aplaina 20 por 30 aqui`, `aplaina aqui e faz um chalé`. Escolhe a altura em que o que sai do morro enche os buracos, e termina em degraus de um bloco. Vai até 48 por 48. Não serve para a vila inteira: nela, cada lote já nivela o seu pedaço.
+- **Prova (29/12/2026):** 16 por 16 numa encosta, com ferramentas dadas: 256 de 256 colunas na mesma altura e a cabana em cima. É lento: 20 minutos para aplainar e 3 para a cabana.
+
+#### Lugares úteis
+
+Cada um é um lote com porta para a rua, da madeira e no jeito da vila, e se pede sozinho também. A vila de 4 casas ou mais já nasce com bosque e armazém; dá para pedir outros depois (`mais um armazém`).
+
+| Lugar | Para quê | Situação |
+|---|---|---|
+| Plantação | Trigo, cenoura, batata, beterraba | feita |
+| Cercado | Carne, couro, lã, ovos | feito, ainda não como lote da vila |
+| Bosque | Madeira sem sair procurando: planta em malha, corta a que cresceu e replanta | feito |
+| Armazém | Sala de baús. Pronto, vira o estoque comum da equipe | feito |
+| Mineradora | Pedra e minério, com entrada no estilo da vila | em construção |
+| Ferraria | Fornalhas em fila | depois |
+| Farm de pedra | Só onde faltar pedra: a mina já dá de sobra | depois |
+| Farm de ferro | Precisa trazer e prender aldeões, que ele ainda não faz | mais tarde |
+| Sala de poções | Precisa ir ao Nether e voltar | mais tarde |
+
 Limites conhecidos:
 
 - Todos os Golems e o chefe rodam no mesmo computador.
+- O bosque foi provado no jogo com material dado: 4 mudas, dois cortes (23 e 25 toras) e 4 de 4 replantadas nas duas vezes.
+- O bosque só planta árvores que crescem de uma muda: carvalho, bétula, pinheiro, selva, acácia e cerejeira.
+- O armazém só existe em estilo rústico, com a madeira da vila.
 - A vila tem uma rua só, reta, com a praça no meio.
 - Aldeões não são trazidos: as casas têm porta, cama e estação de trabalho, e é só isso.
 - A IA não planeja a vila; no chefe, ela só lê frases que o código não entendeu.
 
 ### Fase 7: modo justo e servidor do seu amigo
 - **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória, menos as lembranças marcadas como raio-X. Uma chave alterna entre `total` e `justo`.
-- **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, o Golem joga sem eles; ninguém deve dar OP a ele como atalho.
+- **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, ele não usa `/kill`, e só tenta `/tp` quando um dono pede com todas as letras: se o mundo recusar, vai andando. Ninguém deve dar OP a ele como atalho.
 - Combinar antes com o amigo se o raio-X é aceito.
 
-**Resultado (29/12/2026): passou.** Ferramentas de ferro do zero em 36 minutos, sem raio-X, sem `/kill` nem `/tp`, com 2 mortes. O fiscal conferiu 74 vistas de minério e não reprovou nenhuma. Falta repetir as provas das fases 2 e 3 no modo justo e jogar no mundo do amigo.
+**Resultado (29/12/2026): passou.** Ferramentas de ferro do zero em 36 minutos, sem raio-X, sem `/kill` nem `/tp`, com 2 mortes. O fiscal conferiu 74 vistas de minério e não reprovou nenhuma. Falta repetir as provas das fases 2 e 3 no modo justo.
+
+**No mundo do amigo (29/12/2026):** dois Golems entraram por uma rede LAN virtual num mundo aberto em outro computador, sem `golem-guard`, e jogaram uns 20 minutos no modo autônomo com a IA. Aquele mundo aceitou o `/tp` até um jogador. Não foi medido mais nada ali.
 
 **Como ficou:**
 
@@ -566,7 +596,7 @@ Limites conhecidos:
 - **Fronteira.** `blocos` responde sobre qualquer posição, porque andar, cavar e construir dependem disso. O que ele esconde é o tesouro: minério nunca visto vem disfarçado da rocha em volta, até durante a escavação.
 - **Memória.** Com o raio-X ligado, minério, baú alheio e bicho são gravados como `raio-x`. No modo justo eles não aparecem em busca nenhuma, e nada novo entra com essa origem. Minério gravado como visto por versões antigas passa a raio-X, porque ninguém conferia.
 - **Sem raio-X para achar minério.** Galeria: escada até a altura do minério, corredor de dois blocos de altura e ramais de 6 blocos a cada 4. Olha atrás de cada parede antes de abri-la, recusa água e lava, nunca cava sob os pés e guarda o trajeto para continuar depois.
-- **Servidor.** Perfis em `data/perfis.json`. Sem `golem-guard` não há `/kill` nem `/tp`, e uma última camada barra qualquer comando que o servidor não aceite.
+- **Servidor.** Perfis em `data/perfis.json`. Sem `golem-guard` não há `/kill`, o `/tp` só é tentado a pedido, e uma última camada barra qualquer comando que o servidor não aceite.
 - **O que o filtro não alcança.** O navegador do MCPFabric calcula rotas com o terreno todo.
 
 **Prova:** `npm run prova:justo` (ferro completo do zero, conferido por um fiscal independente) e as provas das fases 2 e 3 repetidas no modo justo e no mundo do amigo.

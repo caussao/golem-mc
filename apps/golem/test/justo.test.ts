@@ -78,12 +78,28 @@ test("sem /kill nem /tp: diz que só chega andando, e nenhum comando chega ao se
 	assert.ok(diario.some((l) => l.includes("/op não vale")));
 });
 
+test("sem saber se o servidor aceita /tp: tenta quando o dono pede, até em outro Golem, e desiste se ele recusar", async () => {
+	const mundo = await comGerente("ajudante", 0, async (m, g) => {
+		await g.pedir(ana, "vem");
+		await new Promise((ok) => setTimeout(ok, 400));
+		assert.ok(!m.ditos.some((d) => d.startsWith("/")), "sem pedir tp, vai andando");
+		assert.equal(await g.pedir(ana, "dá um tp no Golem2"), "indo.");
+		for (let i = 0; i < 60 && !m.ditos.includes("/tp Golem2"); i++) await new Promise((ok) => setTimeout(ok, 100));
+		assert.ok(m.ditos.includes("/tp Golem2"), m.ditos.join("|"));
+		m.avisar("Unknown or incomplete command. See below for error");
+		await new Promise((ok) => setTimeout(ok, 1_500));
+		assert.equal(g.ctx.comandos?.tp, false);
+		assert.match(await g.pedir(ana, "tp 0 200 0"), /ainda não entendo/);
+	}, { comandos: { kill: false, tp: false, tentarTp: true } });
+	assert.deepEqual(mundo.ditos.filter((d) => d.startsWith("/")), ["/tp Golem2"]);
+});
+
 test("nem com os comandos liberados sai outro além de /kill e /tp", async () => {
 	const m = mundoVazio();
 	const memoria = new Memoria(":memory:");
 	const c = new CorpoLimitado(m.corpo, { memoria, comandos: { kill: true, tp: true }, recusei: () => {} });
-	for (const t of ["/kill", "/tp Ana", "/kill @e", "/op Golem", "/gamemode creative", "/tp Ana 0 0 0", "oi"]) await c.falar(t);
-	assert.deepEqual(m.ditos, ["/kill", "/tp Ana", "oi"]);
+	for (const t of ["/kill", "/tp Ana", "/kill @e", "/op Golem", "/gamemode creative", "/tp Ana 0 0 0", "/tp @p", "/tp 100", "/tp Golem2", "oi"]) await c.falar(t);
+	assert.deepEqual(m.ditos, ["/kill", "/tp Ana", "/tp Golem2", "oi"]);
 	memoria.fechar();
 });
 
@@ -148,7 +164,7 @@ test("erro no arquivo de perfis diz onde está", () => {
 
 test("sem guard não há comandos, a não ser que o perfil diga", () => {
 	assert.deepEqual(comandosDe(true), { kill: true, tp: true });
-	assert.deepEqual(comandosDe(false), SEM);
+	assert.deepEqual(comandosDe(false), { ...SEM, tentarTp: true });
 	assert.deepEqual(comandosDe(false, { comandos: { tp: true } }), { kill: false, tp: true });
 	assert.deepEqual(comandosDe(true, { comandos: { kill: false } }), { kill: false, tp: true });
 });

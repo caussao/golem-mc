@@ -131,7 +131,7 @@ test("as câmeras chegam como imagem, e quem não existe não derruba nada", asy
 	assert.equal((await chamar("/camera?id=8&largura=300")).codigo, 400);
 	assert.match((await chamar("/cameras")).texto, /"casa":true/);
 	await chamar("/esconder", { sim: false });
-	assert.deepEqual([escondidas, casa.escolhas.esconder], [[false], false]);
+	assert.deepEqual([escondidas, casa.escolhas.esconder], [[true, false], false]);
 	assert.equal(casa.escolhas.modpack, true);
 	await chamar("/modpack", { sim: false });
 	assert.deepEqual([casa.escolhas.modpack, casa.escolhas.esconder], [false, false]);

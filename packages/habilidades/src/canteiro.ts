@@ -19,7 +19,7 @@ const REAGE = /_door$|trapdoor$|_gate$|_bed$|button$|chest$|barrel$|furnace$|smo
 const SUBSTITUI = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|water|lava|vine|glow_lichen|snow|fire|seagrass|tall_seagrass|leaf_litter|bush|short_dry_grass|tall_dry_grass|hanging_roots)$/;
 const PERIGO = /^(lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder_snow|cobweb|wither_rose|pointed_dripstone|campfire|soul_campfire)$/;
 /** O que ele mesmo semeou não é mato. */
-const PLANTADO = /^(wheat|carrots|potatoes|beetroots)$/;
+const PLANTADO = /^(wheat|carrots|potatoes|beetroots)$|_sapling$/;
 const ABRE = /_door$|_gate$/;
 const SOBE = /^ladder$|vine/;
 /** Entram depois das paredes e do telhado, já sem andaime no caminho. A fogueira não: ela fica no alto da chaminé. */
@@ -123,6 +123,19 @@ export class Canteiro {
 		}
 	}
 
+	/** No aterro serve qualquer bloco firme: primeiro o que saiu do próprio morro, guardando a terra que vai por cima. O resto sai da terra. */
+	aterrarCom(itens: ReadonlyMap<string, number>): void {
+		const tem = new Map(BLOCOS_COMUNS.map((i) => [i, itens.get(i) ?? 0]));
+		const deCima = this.#blocos.filter((b) => b.estado === "dirt" && !this.#certo(this.indice({ x: this.#obra.origem.x + b.x, y: this.#obra.origem.y + b.y, z: this.#obra.origem.z + b.z }), b.estado)).length;
+		tem.set("dirt", Math.max(0, (tem.get("dirt") ?? 0) - deCima));
+		for (const i of this.#alicerce) {
+			if (this.#certo(i, "")) continue;
+			const [item, n] = [...tem].reduce((a, b) => (b[1] > a[1] ? b : a));
+			this.#quer.set(i, n > 0 ? item : "dirt");
+			if (n > 0) tem.set(item, n - 1);
+		}
+	}
+
 	dentro(p: Pos): boolean {
 		return p.x >= this.min.x && p.y >= this.min.y && p.z >= this.min.z && p.x < this.min.x + this.tam.x && p.y < this.min.y + this.tam.y && p.z < this.min.z + this.tam.z;
 	}
@@ -155,7 +168,8 @@ export class Canteiro {
 	#certo(i: number, quer: Estado | null): boolean {
 		const b = this.#mundo[i];
 		if (!b) return false;
-		if (quer === null) return b.ar || PLANTADO.test(b.id);
+		// Num bosque de pé, a árvore é a colheita.
+		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
 		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9;
 		return !b.ar && confere(quer, b.estado);
 	}

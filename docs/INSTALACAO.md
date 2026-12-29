@@ -136,6 +136,8 @@ No chat, comece com `@golem`. Com o `golem-guard`, `/golem` faz o mesmo sem apar
 | Frase | O que acontece |
 |---|---|
 | `@golem vem`, `@golem me segue` | Vai até você, com `/tp` se estiver longe; ou acompanha até você dizer `para` |
+| `@golem dá tp no Beto`, `@golem vai até o Beto`, `@golem segue o Beto` | O mesmo, com outro jogador ou outro Golem |
+| `@golem manda no chat "oi"` | Escreve no chat do jogo, para todos. Comandos com `/` ele recusa |
 | `@golem pega 6 ferros` | Consegue 6 a mais: coleta, fabrica ou funde o que for preciso |
 | `@golem me traz 6 ferros` | O mesmo, e leva até você |
 | `@golem tenha 1 picareta de ferro` | Só faz se ainda não tiver |
@@ -190,7 +192,7 @@ Ao ligar, o Golem mostra `Mundo: ...`. Esse nome é a chave do perfil. Ele não 
 
 Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma proteção não falha em silêncio.
 
-**Sem o `golem-guard` no servidor**, ele joga sem `/kill` e sem `/tp`: vai até você andando, avisa se não souber onde você está e, se ficar preso, abre uma escada para cima. Não dê OP a ele para contornar isso. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
+**Sem o `golem-guard` no servidor**, ele joga sem `/kill` e só tenta `/tp` se você pedir com todas as letras, porque alguns mundos aceitam. No mais, vai até você andando, avisa se não souber onde você está e, se ficar preso, abre uma escada para cima. Não dê OP a ele para contornar isso. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
 
 ### Construir
 
@@ -358,7 +360,7 @@ Só quem está em `owners` pode usar o comando `/golem`. Sem a lista, ninguém u
 | O Golem pode | Todo o resto é negado, por exemplo |
 |---|---|
 | `/kill` em si mesmo | `/kill` em outros, `/kill @e` |
-| `/tp <jogador online>` | `/tp` com coordenadas, com seletores ou movendo outra pessoa |
+| `/tp <jogador online>`, que pode ser outro Golem | `/tp` com coordenadas, com seletores ou movendo outra pessoa |
 | | `/gamemode`, `/give`, `/execute` |
 
 ### 3. O jogo do Golem

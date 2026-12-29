@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import { confere, type Lote, type Projeto } from "@golem/construcao";
 import type { Corpo } from "@golem/corpo";
-import { avancarObra, type Contexto, cuidarDaLavoura, Elos, type MeiosDaObra } from "@golem/habilidades";
+import { avancarObra, type Contexto, cuidarDaLavoura, cuidarDoBosque, Elos, type MeiosDaObra } from "@golem/habilidades";
 import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
@@ -71,6 +71,7 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 			corpo, memoria, nome, donos, modo: "ajudante", jogo: new Jogo([], new Map(), new Map()), elos: new Elos(quadro),
 			obras: {
 				avancarObra: (ctx, o, meios) => avancarObra(semEspera(ctx), o, comTudo(meios)),
+				cuidarDoBosque: (ctx, o, meios, comecar) => cuidarDoBosque(semEspera(ctx), o, comTudo(meios), comecar),
 				cuidarDaLavoura: (ctx, o, meios, comecar) => cuidarDaLavoura(semEspera(ctx), o, comTudo(meios), comecar),
 			},
 		});
@@ -129,7 +130,9 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 
 	await ate("a vila", () => chefe.fase === "pronta", 240_000);
 	const lotes = chefe.vila!.lotes.filter((l) => l.projeto);
-	assert.equal(lotes.filter((l) => l.tipo === "casa").length, 5);
+	assert.equal(lotes.filter((l) => l.tipo === "casa").length, 6, "as 4, a pedida e o armazém");
+	const mudas = [...comum.values()].filter((v) => v.endsWith("_sapling")).length;
+	assert.equal(mudas, 4, "o bosque plantado");
 	for (const l of lotes) assert.deepEqual(l.projeto!.blocos.filter((b) => !certo(l, b)), [], `${l.nome} está inteira`);
 
 	const dentro = (l: Lote, x: number, z: number) => x >= l.area.x && z >= l.area.z && x < l.area.x + l.area.largura && z < l.area.z + l.area.fundo;

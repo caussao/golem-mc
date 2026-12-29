@@ -1,3 +1,4 @@
+import { bausDoProjeto } from "./armazem.ts";
 import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Obra, PedidoDeObra, Projeto, Rumo, Tamanho } from "./contrato.ts";
 import { girar, idDe, RUMOS, virar } from "./estados.ts";
@@ -28,7 +29,10 @@ const FOLGA_DO_CENTRO = 12;
 /** Tamanho aproximado de um lote no sentido da rua, com o espaço até o próximo. Só para saber quanto terreno olhar. */
 const PASSO_DO_LOTE: Readonly<Record<Tamanho, number>> = { pequena: 18, media: 21, grande: 24 };
 
-export type TipoDeLote = "casa" | "rua" | "praca" | "plantacao";
+export type TipoDeLote = "casa" | "rua" | "praca" | "plantacao" | "bosque";
+/** Os que ficam ao longo da rua, com porta ou porteira para ela. */
+export const deFrente = (l: Pick<Lote, "tipo">) => l.tipo !== "rua" && l.tipo !== "praca";
+const ehCampo = (l: Pick<Lote, "tipo">) => l.tipo === "plantacao" || l.tipo === "bosque";
 export type EstadoDoLote = "livre" | "fazendo" | "pronto";
 
 export interface Caixa2 { x: number; z: number; largura: number; fundo: number }
@@ -82,6 +86,8 @@ export interface PedidoDeVila {
 	madeira?: string;
 	calcamento?: string;
 	plantacao?: boolean;
+	/** Os lugares de trabalho, depois das casas: `{ campo: "bosque" }`, `{ modelo: "armazem" }`. */
+	uteis?: readonly PedidoDeObra[];
 }
 
 /** O plano pedido não cabe no terreno, ou a mudança não pode ser feita. O motivo é legível. */
@@ -215,7 +221,7 @@ function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0): Encaixe 
 		const recuo = lado > 0 ? planta.recuo ?? 0 : 0;
 		const [rx, rz] = v.eixo === "x" ? [0, recuo] : [recuo, 0];
 		// Quem está do outro lado da rua já está longe.
-		const outros = v.lotes.filter((l) => (l.tipo === "casa" || l.tipo === "plantacao") && (v.eixo === "x" ? l.area.z > v.centro.z : l.area.x > v.centro.x) === lado > 0);
+		const outros = v.lotes.filter((l) => deFrente(l) && (v.eixo === "x" ? l.area.z > v.centro.z : l.area.x > v.centro.x) === lado > 0);
 		const pisos = [...new Set(projeto.blocos.filter((b) => b.y <= 1).map((b) => b.x * 1024 + b.z))].map((n) => ({ x: Math.floor(n / 1024) + rx, z: n % 1024 + rz }));
 		const [X, Z] = v.eixo === "x" ? [planta.largura, planta.fundo] : [planta.fundo, planta.largura];
 		const dentro = MEIA_RUA + 1;
@@ -257,17 +263,20 @@ function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0): Encaixe 
 }
 
 const plantaDaCasa = (projeto: Projeto): Planta2 => ({ projeto, largura: projeto.tamanho.x, fundo: projeto.tamanho.z });
-/** A mesma plantação cercada que se faz quando um dono pede uma, com a porteira para a rua. */
-const pedidoDaPlantacao = (madeira: string): PedidoDeObra => ({ campo: "plantacao", tamanho: "media", madeira });
-function plantaDoCampo(madeira: string): Planta2 {
-	const projeto = projetoDoCampo(pedidoDaPlantacao(madeira));
-	return { projeto, largura: projeto.tamanho.x, fundo: projeto.tamanho.z + RECUO, recuo: RECUO };
+type CampoDaVila = "plantacao" | "bosque";
+const NOME_DO_CAMPO: Readonly<Record<CampoDaVila, string>> = { plantacao: "plantação", bosque: "bosque" };
+/** O mesmo campo cercado que se faz quando um dono pede um, com a porteira para a rua. */
+const pedidoDoCampo = (campo: CampoDaVila, madeira: string, tamanho: Tamanho = campo === "bosque" ? "pequena" : "media"): PedidoDeObra => ({ campo, tamanho, madeira });
+function assentarCampo(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra & { campo: CampoDaVila }): { lote: Lote; custo: number } | undefined {
+	const projeto = projetoDoCampo(pedido);
+	const e = encaixar(v, relevo, { projeto, largura: projeto.tamanho.x, fundo: projeto.tamanho.z + RECUO, recuo: RECUO });
+	return e && { custo: e.custo, lote: { id, tipo: pedido.campo, nome: NOME_DO_CAMPO[pedido.campo], estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
 function assentarCasa(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra, perto = 0, casa = desenharCasa(v, pedido, id)): { lote: Lote; custo: number } | undefined {
 	const e = encaixar(v, relevo, plantaDaCasa(casa), perto);
 	if (!e) return undefined;
-	return { custo: e.custo, lote: { id, tipo: "casa", nome: `casa ${id}: ${casa.nome}`, estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
+	return { custo: e.custo, lote: { id, tipo: "casa", nome: pedido.modelo === "armazem" ? "armazém" : `casa ${id}: ${casa.nome}`, estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
 // --- ruas e praça -------------------------------------------------------------
@@ -303,10 +312,10 @@ function fazerPraca(v: Vila, relevo: Relevo, id: number): Lote {
 function refazerRuas(v: Vila, relevo: Relevo): void {
 	v.lotes = v.lotes.filter((l) => l.tipo !== "rua" || l.estado !== "livre");
 	const noEixo = (a: Caixa2): [number, number] => v.eixo === "x" ? [a.x - v.centro.x, a.x + a.largura - 1 - v.centro.x] : [a.z - v.centro.z, a.z + a.fundo - 1 - v.centro.z];
-	const vizinhos = v.lotes.filter((l) => l.tipo === "casa" || l.tipo === "plantacao").map((l) => noEixo(l.area));
+	const vizinhos = v.lotes.filter(deFrente).map((l) => noEixo(l.area));
 	const ruas = v.lotes.filter((l) => l.tipo === "rua").map((l) => l.trecho!);
 	const noTrecho = (l: Lote) => (v.eixo === "x" ? l.origem!.x + l.projeto!.entrada.x - v.centro.x : l.origem!.z + l.projeto!.entrada.z - v.centro.z);
-	const portas = new Set(v.lotes.filter((l) => l.tipo === "casa" || l.tipo === "plantacao").map(noTrecho));
+	const portas = new Set(v.lotes.filter(deFrente).map(noTrecho));
 	for (const sentido of [1, -1] as const) {
 		const fim = Math.max(0, ...vizinhos.map(([a, b]) => (sentido > 0 ? b : -a)));
 		let de = Math.max(MEIA_PRACA, ...ruas.map(([a, b]) => (sentido > 0 ? b : -a))) + 1;
@@ -325,7 +334,7 @@ function refazerRuas(v: Vila, relevo: Relevo): void {
 				enfeites.push(...POSTE(v.madeira, p.x, y, p.z));
 			}
 			// A casa traz o próprio caminho; até a porteira, quem calça é a rua.
-			for (const l of v.lotes.filter((x) => x.tipo === "plantacao")) {
+			for (const l of v.lotes.filter(ehCampo)) {
 				const u = noTrecho(l);
 				if (u * sentido < de || u * sentido > ate) continue;
 				const lado = Math.sign(v.eixo === "x" ? l.area.z - v.centro.z : l.area.x - v.centro.x);
@@ -366,11 +375,11 @@ function tentar(p: PedidoDeVila, relevo: Relevo, centro: { x: number; z: number 
 		custo += casa.custo;
 	}
 	if (p.plantacao !== false) {
-		const e = encaixar(vila, relevo, plantaDoCampo(vila.madeira));
-		if (!e) return undefined;
-		const id = vila.proximo++;
-		vila.lotes.push({ id, tipo: "plantacao", nome: "plantação", estado: "livre", pedido: pedidoDaPlantacao(vila.madeira), area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce });
-		custo += e.custo;
+		const horta = assentarCampo(vila, relevo, vila.proximo, pedidoDoCampo("plantacao", vila.madeira) as PedidoDeObra & { campo: CampoDaVila });
+		if (!horta) return undefined;
+		vila.proximo++;
+		vila.lotes.push(horta.lote);
+		custo += horta.custo;
 	}
 	return { vila, custo };
 }
@@ -393,6 +402,11 @@ export function planejarVila(p: PedidoDeVila, relevo: Relevo): Vila {
 	}
 	if (!melhor) throw new VilaInviavel(`não achei terreno seco e plano para ${p.casas.length} casas, uma praça e uma rua perto de (${c.x} ${c.z})`);
 	const { vila } = melhor;
+	// Sem lugar para eles, a vila sai do mesmo jeito; dá para pedir depois.
+	for (const pedido of p.uteis ?? []) {
+		const util = assentar(vila, relevo, pedido);
+		if (util) vila.lotes.push(util);
+	}
 	vila.lotes[0] = fazerPraca(vila, relevo, 0);
 	refazerRuas(vila, relevo);
 	return vila;
@@ -408,14 +422,21 @@ function mexivel(v: Vila, id: number): Lote {
 	return l;
 }
 
-/** Mais uma casa, no melhor lugar que sobrou. A rua cresce se for preciso. */
+/** O lote pronto para entrar na vila, no melhor lugar que sobrou. */
+function assentar(v: Vila, relevo: Relevo, { campo, ...pedido }: PedidoDeObra): Lote | undefined {
+	if (campo === "cercado") throw new VilaInviavel("cercado na vila eu ainda não planejo; peça a um dos Golems");
+	const novo = campo ? assentarCampo(v, relevo, v.proximo, { ...pedidoDoCampo(campo, pedido.madeira ?? v.madeira, pedido.tamanho), campo }) : assentarCasa(v, relevo, v.proximo, pedido);
+	if (novo) v.proximo++;
+	return novo?.lote;
+}
+
+/** Mais uma casa, ou outro lugar de trabalho. A rua cresce se for preciso. */
 export function acrescentar(v: Vila, relevo: Relevo, pedido: PedidoDeObra): Lote {
-	const casa = assentarCasa(v, relevo, v.proximo, pedido);
-	if (!casa) throw new VilaInviavel("não cabe mais nenhuma casa nesta rua");
-	v.proximo++;
-	v.lotes.push(casa.lote);
+	const lote = assentar(v, relevo, pedido);
+	if (!lote) throw new VilaInviavel(`não cabe mais ${pedido.campo ? `um lote de ${NOME_DO_CAMPO[pedido.campo as CampoDaVila]}` : pedido.modelo === "armazem" ? "um armazém" : "nenhuma casa"} nesta rua`);
+	v.lotes.push(lote);
 	refazerRuas(v, relevo);
-	return casa.lote;
+	return lote;
 }
 
 /** Tira do plano uma casa que ninguém começou. */
@@ -449,7 +470,16 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 	if (novo.madeira) v.madeira = novo.madeira;
 	if (novo.estilo) v.estilo = novo.estilo;
 	const mudadas: Lote[] = [];
-	for (const l of v.lotes.filter((x) => x.tipo === "casa" && x.estado === "livre")) {
+	for (const l of v.lotes.filter((x) => x.tipo === "casa" && x.estado === "livre" && (x.pedido?.modelo !== "armazem" || novo.madeira))) {
+		// O armazém só troca de madeira.
+		if (l.pedido?.modelo === "armazem") {
+			try {
+				mudadas.push(trocar(v, relevo, l.id, { ...l.pedido, madeira: novo.madeira! }));
+			} catch (e) {
+				if (!(e instanceof VilaInviavel)) throw e;
+			}
+			continue;
+		}
 		// Parede e andares combinam com um estilo; num outro, valem os dele.
 		const { parede, andares, modelo, ...resto } = l.pedido ?? {};
 		const base = novo.estilo && novo.estilo !== l.pedido?.estilo ? resto : { ...resto, ...(parede ? { parede } : {}), ...(andares ? { andares } : {}), ...(modelo ? { modelo } : {}) };
@@ -459,8 +489,8 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 			if (!(e instanceof VilaInviavel)) throw e;
 		}
 	}
-	for (const l of v.lotes.filter((x) => x.tipo === "plantacao" && x.estado === "livre")) {
-		l.pedido = pedidoDaPlantacao(v.madeira);
+	for (const l of v.lotes.filter((x) => ehCampo(x) && x.estado === "livre")) {
+		l.pedido = { ...l.pedido, madeira: v.madeira };
 		l.projeto = { ...l.projeto!, blocos: l.projeto!.blocos.map((b) => ({ ...b, estado: b.estado.startsWith(`${madeira}_`) ? v.madeira + b.estado.slice(madeira.length) : b.estado })) };
 	}
 	// A praça e as ruas livres levam a madeira nova nos postes.
@@ -469,13 +499,15 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 	return mudadas;
 }
 
-/** Onde ficam os baús do estoque comum: dos dois lados da praça, fora de qualquer lote. */
+/** Onde ficam os baús do estoque comum: no armazém, se já houver um, e dos dois lados da praça, fora de qualquer lote. */
 export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
-	return [-1, 1].flatMap((lado) => [-3, -1, 1, 3].flatMap((u) => {
+	const armazens = v.lotes.filter((l) => l.pedido?.modelo === "armazem" && l.estado === "pronto" && l.projeto && l.origem);
+	const guardados = armazens.flatMap((l) => bausDoProjeto(l.projeto!).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
+	return [...guardados, ...[-1, 1].flatMap((lado) => [-3, -1, 1, 3].flatMap((u) => {
 		const p = noMundo(v, u, lado * (MEIA_PRACA + 3));
 		const c = colunaEm(relevo, p.x, p.z);
 		return !c || c.ruim || c.arvore > 0 || v.lotes.some((l) => cruzam({ ...p, largura: 1, fundo: 1 }, l.area)) ? [] : [{ ...p, y: c.y + 1 }];
-	}));
+	}))];
 }
 
 /** A vila toda, com um pouco em volta: é o que precisa ficar claro à noite. */
@@ -509,7 +541,7 @@ export function chaoDoLote(v: Vila, relevo: Relevo, l: Lote): NonNullable<Obra["
 		for (const o of outros) {
 			const piso = o.pisos?.[`${p.x},${p.z}`];
 			if (piso !== undefined) y = Math.max(y, piso);
-			else if ((o.tipo === "casa" || o.tipo === "plantacao") && cruzam({ ...p, largura: 1, fundo: 1 }, o.area)) y = l.y + 64;
+			else if (deFrente(o) && cruzam({ ...p, largura: 1, fundo: 1 }, o.area)) y = l.y + 64;
 		}
 		chao.alturas.push(y);
 	}

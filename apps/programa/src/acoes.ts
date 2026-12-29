@@ -30,6 +30,8 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 	const { dados } = casa.pastas;
 	const texto = (v: unknown) => (typeof v === "string" ? v : undefined);
 	const olhar = () => { if (casa.propria) cameras.esconder(casa.escolhas.esconder); };
+	// Desde já: pode haver jogos de teste abertos antes de ligar o primeiro Golem.
+	if (casa.escolhas.esconder) olhar();
 	const salvarIA = (ia: IA) => {
 		if (!casa.propria) throw new Error("o seu data/golem.json foi escrito à mão, e eu não mexo nele: mude o campo \"ia\" lá");
 		const e = { ...casa.escolhas, ia };

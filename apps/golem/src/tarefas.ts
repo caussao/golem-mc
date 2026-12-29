@@ -1,11 +1,11 @@
 import type { Tarefa } from "@golem/cerebro";
-import type { Relevo } from "@golem/construcao";
+import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import type { Andamento, Dono } from "./fila.ts";
 import { acharDestino } from "./lugares.ts";
-import { acharLugarComum, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
+import { acharLugarComum, comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
 
 /** `esperando`: só falta o que ainda está na fornalha. */
 export type Avanco = "pronto" | "andou" | "esperando";
@@ -21,10 +21,10 @@ export function descreverTarefa(t: Tarefa): string {
 		case "guardar": return `guardar as coisas no baú${t.menos ? `, menos ${t.menos.map((i) => nomeEmPortugues(i)).join(", ")}` : ""}`;
 		case "dormir": return "dormir";
 		case "vir": return t.seguir ? "seguir você" : "voltar até você";
-		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
+		case "cuidar": return { plantacao: "cuidar da plantação", bosque: "cuidar do bosque", cercado: "cuidar dos bichos" }[t.de];
 		case "construir":
 			if (t.pedido.terreno) return `${t.pedido.terreno === "luz" ? "iluminar" : "aplainar o terreno"}${t.pedido.largura ? ` ${t.pedido.largura} por ${t.pedido.fundo ?? t.pedido.largura}` : ""}${t.onde ? ` em volta de ${t.onde}` : ""}`;
-			return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
+			return `construir ${comArtigo(nomeDaObra(t.pedido)).replace(/^o /, "um ").replace(/^a /, "uma ")}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 		case "abastecer": return `juntar ${t.quantidade} ${n(t.item, t.quantidade)} para a equipe`;
 		case "olhar": return "olhar o terreno";
@@ -49,7 +49,7 @@ export interface Meios {
 	/** Recebe o terreno que o chefe pediu para olhar. */
 	guardarRelevo?(r: Relevo): Promise<void>;
 	/** Um pouco do serviço numa plantação ou num cercado que já existe. */
-	cuidar?(de: "plantacao" | "cercado"): Promise<Avanco>;
+	cuidar?(de: TipoDeCampo): Promise<Avanco>;
 }
 
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */

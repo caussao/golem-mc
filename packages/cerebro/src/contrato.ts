@@ -1,4 +1,4 @@
-import type { PedidoDeObra, Planta } from "@golem/construcao";
+import type { PedidoDeObra, Planta, TipoDeCampo } from "@golem/construcao";
 
 /** O que liga a IA ao resto do programa. Quem está fora deste pacote só conhece estes tipos. */
 
@@ -24,7 +24,7 @@ export type Tarefa =
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
 	| { tipo: "reparar"; nome?: string }
 	/** Colher e replantar o que está maduro, ou alimentar os bichos do cercado. */
-	| { tipo: "cuidar"; de: "plantacao" | "cercado" }
+	| { tipo: "cuidar"; de: TipoDeCampo }
 	| { tipo: "dormir" }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
 	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
@@ -33,7 +33,7 @@ export type Tarefa =
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
 export type Ordem =
-	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem" } | { tipo: "segue" } | { tipo: "status" } | { tipo: "fila" } | { tipo: "diario" }
+	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem"; quem?: string } | { tipo: "segue"; quem?: string } | { tipo: "status" } | { tipo: "fila" } | { tipo: "diario" }
 	| { tipo: "cancela"; id?: number }
 	/** O dono viu o projeto e deixou começar. `id` é o do pedido. Só vem do código: a IA nunca aprova. Para recusar, `cancela`. */
 	| { tipo: "aprovar"; id?: number }
@@ -51,6 +51,8 @@ export type Ordem =
 	| { tipo: "desproteger" }
 	/** Com raio-X (`total`) ou só o que ele vê (`justo`). Só vem do código e do dono principal: a IA nunca muda isto. */
 	| { tipo: "percepcao"; percepcao: "total" | "justo" }
+	/** Escreve no chat do jogo, para todos, as palavras do dono. */
+	| { tipo: "falar"; texto: string }
 	/** Conversa, resposta a pergunta ou aviso de que ainda não sabe fazer aquilo. */
 	| { tipo: "responder"; texto: string };
 

@@ -44,7 +44,12 @@ export interface Contexto {
 	readonly equipe?: ElosDaEquipe | undefined;
 }
 
-export interface Comandos { kill: boolean; tp: boolean }
+export interface Comandos {
+	kill: boolean;
+	tp: boolean;
+	/** Ninguém sabe se este servidor aceita `/tp`: vale tentar quando um dono pedir, e o servidor diz. */
+	tentarTp?: boolean;
+}
 export const noModoJusto = (ctx: Pick<Contexto, "corpo">) => ctx.corpo.percepcao === "justo";
 
 const EVITAR_MS = 20 * 60_000;

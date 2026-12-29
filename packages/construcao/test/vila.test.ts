@@ -50,6 +50,26 @@ function conferirPlano(v: Vila, r: Relevo): void {
 	for (const l of v.lotes) if (l.projeto) assert.equal(chaoDoLote(v, r, l).alturas.length, (l.area.largura + 8) * (l.area.fundo + 8));
 }
 
+test("bosque e armazém entram no plano com porta para a rua, e o estoque passa para o armazém quando ele fica pronto", () => {
+	const r = relevo(raioDaVila(10), () => 64);
+	const v = planejarVila({ ...pedido(), uteis: [{ campo: "bosque" }, { modelo: "armazem" }] }, r);
+	conferirPlano(v, r);
+	const bosque = v.lotes.find((l) => l.tipo === "bosque")!;
+	assert.deepEqual([bosque.nome, bosque.projeto!.tamanho.x], ["bosque", 11]);
+	const armazem = v.lotes.find((l) => l.nome === "armazém")!;
+	assert.ok(armazem.projeto!.blocos.some((b) => idDe(b.estado) === "spruce_planks"), "da madeira da vila");
+	assert.equal(lugaresDoEstoque(v, r).length, 8, "na praça, enquanto ele não está pronto");
+	armazem.estado = "pronto";
+	const baus = lugaresDoEstoque(v, r);
+	assert.equal(baus.length, 8 + 23);
+	for (const p of baus.slice(0, 23)) assert.match(armazem.projeto!.blocos.find((b) => b.x === p.x - armazem.origem!.x && b.y === p.y - armazem.origem!.y && b.z === p.z - armazem.origem!.z)!.estado, /^(chest|barrel)/);
+	mudarEstilo(v, r, { estilo: "pedra" });
+	assert.equal(v.lotes.find((l) => l.nome === "armazém"), armazem, "mudar o estilo das casas não o troca");
+	const outro = acrescentar(v, r, { campo: "bosque", tamanho: "media" });
+	assert.equal(outro.tipo, "bosque");
+	conferirPlano(v, r);
+});
+
 test("suavizar nunca deixa degrau maior que um bloco", () => {
 	const s = suavizar([64, 64, 70, 64, 60, 60, 61, 75, 75, 64]);
 	for (let i = 1; i < s.length; i++) assert.ok(Math.abs(s[i]! - s[i - 1]!) <= 1, s.join(" "));

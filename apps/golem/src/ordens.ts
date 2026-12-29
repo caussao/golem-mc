@@ -215,6 +215,35 @@ function limpar(parte: string): string {
 const ME_TRAZ = new RegExp(`^(?:me (?:${TRAZER}|${ENTREGAR}|${DAR})|(?:${TRAZER}|entrega|entregar)(?: aqui| ${PRA_MIM}))(?: tudo)?$`);
 const VERBO = new RegExp(`^(?:me |eu )?(?:quero|preciso de|${PEGAR}|${TRAZER}|${DAR}|${ENTREGAR}|mata|mate|matar|caca|cace|cacar|mantem|mantenha|manter|tenha)(?: me| ${PRA_MIM})?(?= )`);
 /** Valem na hora em que chegam. Depois de um trabalho, sairiam na ordem errada. `vem` o gerente põe na fila. */
+const FALA = "(?:manda|mande|mandar|envia|envie|escreve|escreva|escrever|fala|fale|falar|diz|diga|posta|poste|avisa|avise)";
+const NO_CHAT = "(?:no|pelo) chat(?: do jogo)?(?! do jogo)";
+const RECADO = "(?:(?:uma? )?(?:mensagem|msg|recado) )?";
+/** "Manda no chat: bom dia", 'fala "oi" no chat': o texto, como a pessoa escreveu. */
+export function lerFala(frase: string): string | undefined {
+	const f = frase.normalize("NFC").trim();
+	const m = new RegExp(`^${FALA} (?:${RECADO}${NO_CHAT}|${NO_CHAT}(?: (?:uma? )?(?:mensagem|msg|recado))?)(?: ?[:,]| (?:que|um|uma|assim|dizendo(?: que)?|escrito))*(?: ?:)? ?(\\S.*)$`, "isu").exec(f)
+		?? new RegExp(`^${FALA} ${RECADO}(["“'].+["”'])(?: ${NO_CHAT})$`, "isu").exec(f);
+	const texto = m?.[1]!.replace(/^["“'](.*)["”'][.!]?$/s, "$1").trim();
+	return texto || undefined;
+}
+
+/** "Vai até o Beto", "segue o Beto", "dá tp no Beto". Só o código não sabe se o nome é de um jogador ou de um lugar: isso se vê no mundo. */
+export function pedeJogador(frase: string): { tipo: "vem" | "segue"; quem: string } | undefined {
+	const f = semAcento(frase.trim()).toLowerCase().replace(/[.!?]+$/, "");
+	const m = /^(?:(?:da|de|dar|faz|faca|usa|use) )?(?:so )?(?:um |o )?\/?(?:tp|teleporte?|teleporta) (?:n[oa]|em|pr[oa]|para(?: [oa])?|ate(?: [oa])?) (\w{3,16})$|^(?:vai|va|ir|corre|anda) (?:ate|pr[oa]|para|n[oa]|(?:pra |para )?(?:perto|junto) d[eoa])(?: [oa])? (\w{3,16})$/.exec(f);
+	// O nome como a pessoa escreveu.
+	const nome = (n: string) => { const i = frase.toLowerCase().lastIndexOf(n); return i < 0 ? n : frase.slice(i, i + n.length); };
+	if (m) return { tipo: "vem", quem: nome((m[1] ?? m[2])!) };
+	const s = /^(?:segue|siga|seguir|acompanha|acompanhe)(?: [oa])? (\w{3,16})$|^vai (?:com|atras d[eoa])(?: [oa])? (\w{3,16})$/.exec(f);
+	return s ? { tipo: "segue", quem: nome((s[1] ?? s[2])!) } : undefined;
+}
+
+/** "Dá tp em mim", "da um /tp no Beto", dito por ele mesmo: é um "vem". */
+export function pedeTp(frase: string, quemPede: string): boolean {
+	const m = /^(?:(?:me )?(?:da|de|dar|faz|faca|usa|use) )?(?:so )?(?:um |o )?\/?(?:tp|teleporte?|teleporta)(?: (?:aqui|ca|(?:em|pra|para|ate) mim|(?:n[oa]|em|pr[oa]|para(?: [oa])?|ate(?: [oa])?) (\w{4,16})))$/.exec(semAcento(frase.trim()).toLowerCase().replace(/[.!?]+$/, ""));
+	return m !== null && (m[1] === undefined || quemPede.toLowerCase().startsWith(m[1]));
+}
+
 const NA_HORA = new Set<Ordem["tipo"]>(["para", "continua", "segue", "marcar", "cancela"]);
 
 /**
@@ -222,6 +251,8 @@ const NA_HORA = new Set<Ordem["tipo"]>(["para", "continua", "segue", "marcar", "
  * Frase com várias ordens só vale se todas forem entendidas.
  */
 export function lerOrdem(frase: string, jogo: Jogo, ctx: Contexto = {}): Ordem[] | undefined {
+	const fala = lerFala(frase);
+	if (fala) return [{ tipo: "falar", texto: fala }];
 	const original = frase.normalize("NFC").trim();
 	// Conta, porcentagem, número quebrado ou negativo e comando com barra não são frase comum.
 	if (original.length > 200 || /[%+*=<>$\\/]|\d[.,]\d|(?:^|\s)-\d/.test(original)) return undefined;

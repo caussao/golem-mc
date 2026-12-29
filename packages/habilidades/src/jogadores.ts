@@ -108,7 +108,7 @@ async function andarAte(ctx: Contexto, j: Jogador, alcance: number): Promise<boo
 }
 
 /** Vai até o jogador. Longe, fora de vista ou sem caminho, usa `/tp`. */
-export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3): Promise<void> {
+export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3, tpJa = false): Promise<void> {
 	// Quem pede para vir pode estar andando: a chegada vale com um passo de folga.
 	const perto = async () => ((await acharJogador(ctx, jogador))?.distancia ?? Infinity) <= alcance + 1;
 	if (!podeTp(ctx)) {
@@ -122,7 +122,9 @@ export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3):
 		throw new SemSaida(`não achei caminho até ${jogador.nome}; estou em ${texto(e)}`);
 	}
 	for (let i = 0; i < 4; i++) {
-		if (await perto() || await andarAte(ctx, jogador, alcance)) return;
+		if (!(tpJa && i === 0) && (await perto() || await andarAte(ctx, jogador, alcance))) return;
+		// O servidor acabou de dizer que não aceita o comando.
+		if (!podeTp(ctx)) return chegarPerto(ctx, jogador, alcance);
 		const pediu = Date.now();
 		if (await teleportar(ctx, jogador)) {
 			if (await perto()) return;

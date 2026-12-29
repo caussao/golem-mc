@@ -5,14 +5,15 @@
  *   node ferramentas/prova-fazenda.ts --vaga 1 --dias 10       a de verdade: sem nada, com monstros, por 10 dias do jogo
  *
  * A de verdade pede a plantação e depois o deixa no modo autônomo: ele precisa mantê-la sozinho e ter
- * comida sobrando no fim. Com `--continuar`, segue de onde a última parou. `--so plantacao` ou `--so cercado` faz só uma parte da rápida.
+ * comida sobrando no fim. Com `--continuar`, segue de onde a última parou. `--so` faz só uma parte da rápida:
+ * `plantacao`, `cercado`, `bosque` ou `armazem`.
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import type { Obra } from "@golem/construcao";
-import { type Campo, lavouraDe, pontosDeComida, tenho } from "@golem/habilidades";
+import { bausDoProjeto, type Obra } from "@golem/construcao";
+import { type Campo, lavouraDe, pesDoBosque, pontosDeComida, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import type { Dono } from "../apps/golem/src/fila.ts";
@@ -70,6 +71,12 @@ try {
 		await esperar(1_500);
 		return Number((await m.perguntar("scoreboard players get conta prova", /conta has (\d+) \[/))[1]);
 	};
+	/** Em quantos destes lugares há o bloco. */
+	const quantosSao = async (lugares: readonly { x: number; y: number; z: number }[], bloco: string): Promise<number> => {
+		m.comando("scoreboard objectives add prova dummy", "scoreboard players set conta prova 0", ...lugares.map((p) => `execute if block ${p.x} ${p.y} ${p.z} ${bloco} run scoreboard players add conta prova 1`));
+		await esperar(1_000);
+		return Number((await m.perguntar("scoreboard players get conta prova", /conta has (\d+) \[/))[1]);
+	};
 	const bichosNo = async (o: Obra, tipo: string): Promise<number> => {
 		const l = lavouraDe(o);
 		m.comando("scoreboard objectives add prova dummy", "scoreboard players set bichos prova 0",
@@ -90,6 +97,8 @@ try {
 
 	if (values.dado) {
 		for (const i of ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 32", "oak_log 64", "cobblestone 32", "coal 8", "iron_ingot 6", "dirt 64", "carrot 4", "potato 4"]) m.comando(`give Golem ${i}`);
+		// O bastante para qualquer madeira da região: aqui se prova a construção.
+		if (partes.includes("armazem")) for (const i of ["oak_planks 256", "birch_planks 448", "oak_log 128", "birch_log 128", "cobblestone 192", "glass 32", "torch 32"]) m.comando(`give Golem ${i}`);
 		if (partes.includes("plantacao")) {
 			const r = await pedir(`faz uma plantação ${values.tamanho} aqui`, 900);
 			linha(/pronto/.test(r), r);
@@ -123,6 +132,46 @@ try {
 				linha(await bichosNo(o, tipo) >= 2, `${await bichosNo(o, tipo)} bichos dentro do cercado`);
 				linha(await ate(60, async () => await bichosNo(o, tipo) >= 3, 2_000), `nasceu filhote: ${await bichosNo(o, tipo)} no cercado`);
 				await foto(o, "cercado").catch((e) => m.anotar(`sem foto: ${(e as Error).message}`));
+			}
+		}
+		if (partes.includes("bosque")) {
+			const r = await pedir(`faz um bosque ${values.tamanho || "pequeno"} aqui`, 1200);
+			linha(/pronto/.test(r), r);
+			const o = obra("bosque");
+			if (o?.origem) {
+				const pes = pesDoBosque(o);
+				linha(await quantosSao(pes, "#saplings") === pes.length, `mudas plantadas, tiradas das folhas: ${await quantosSao(pes, "#saplings")} de ${pes.length}`);
+				for (let i = 1; i <= 2; i++) {
+					m.comando("gamerule random_tick_speed 1200");
+					await ate(60, async () => await quantosSao(pes, "#logs") >= pes.length, 1_000).catch(() => false);
+					m.comando("gamerule random_tick_speed 3");
+					const cresceram = await quantosSao(pes, "#logs");
+					if (i === 1) await foto(o, "bosque").catch((e) => m.anotar(`sem foto: ${(e as Error).message}`));
+					const toras = async () => { let n = 0; for (const x of ["oak", "birch", "spruce", "jungle", "acacia", "cherry"]) n += await m.quantos("Golem", `${x}_log`); return n; };
+					const antes = await toras();
+					const c = await pedir("corta o bosque", 600);
+					linha(/pronto/.test(c) && cresceram > 0 && await quantosSao(pes, "#logs") === 0, `corte ${i}: ${cresceram} árvores, toras ${antes} → ${await toras()}, em pé ${await quantosSao(pes, "#logs")}`);
+					linha(await quantosSao(pes, "#saplings") >= pes.length - 1, `replantou ${await quantosSao(pes, "#saplings")} de ${pes.length}`);
+				}
+			}
+		}
+		if (partes.includes("armazem")) {
+			const r = await pedir("faz um armazém aqui", 1800);
+			linha(/pronto/.test(r), r);
+			const o = (memoria.guardado<{ ids: number[] }>("obras")?.ids ?? []).map((id) => ({ ...memoria.guardado<Obra>(`obra:${id}`)!, ...(memoria.guardado<Partial<Obra>>(`obra:${id}:desenho`) ?? {}) })).find((x) => x.pedido.modelo === "armazem");
+			if (o?.origem && o.projeto) {
+				const { origem } = o;
+				const baus = bausDoProjeto(o.projeto).map((b) => ({ x: origem.x + b.x, y: origem.y + b.y, z: origem.z + b.z }));
+				linha(await quantosSao(baus, "chest") + await quantosSao(baus, "barrel") === baus.length, `baús e barris de pé: ${baus.length}`);
+				m.comando("give Golem redstone 200", "give Golem lapis_lazuli 100", "give Golem flint 70");
+				await esperar(1_000);
+				const g = await pedir("guarda as coisas no baú", 240);
+				let dentro = 0;
+				m.comando("scoreboard players set conta prova 0");
+				for (const b of baus) m.comando(`execute if items block ${b.x} ${b.y} ${b.z} container.* redstone run scoreboard players add conta prova 1`);
+				await esperar(1_000);
+				dentro = Number((await m.perguntar("scoreboard players get conta prova", /conta has (\d+) \[/))[1]);
+				linha(/pronto/.test(g) && dentro > 0 && await m.quantos("Golem", "redstone") === 0, `guardou no armazém: ${dentro} baús com redstone`);
 			}
 		}
 	} else {

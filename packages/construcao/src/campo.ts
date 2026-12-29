@@ -1,14 +1,26 @@
-import type { BlocoDoProjeto, PedidoDeObra, Projeto } from "./contrato.ts";
+import type { BlocoDoProjeto, PedidoDeObra, Projeto, TipoDeCampo } from "./contrato.ts";
 
 /** Lado de dentro da cerca, em blocos. Um balde de água no meio molha até 4 blocos para cada lado. */
 const PLANTACAO = { pequena: [5, 5], media: [9, 9], grande: [9, 18] } as const;
+const BOSQUE = { pequena: [9, 9], media: [13, 13], grande: [13, 25] } as const;
+/** Entre dois pés sobram três blocos: as copas se encostam, mas cada tronco cresce livre. */
+const ENTRE_ARVORES = 4;
 const CERCADO = { pequena: [6, 6], media: [9, 9], grande: [13, 13] } as const;
 /** Até onde o ar fica livre: a plantação precisa de céu, e galho baixo atrapalha andar. */
 const LIVRE = 4;
 
+/** Onde vai cada muda, a partir do canto de dentro da cerca. */
+export const lugaresDasArvores = (largura: number, fundo: number): { x: number; z: number }[] => {
+	const fila = (n: number) => Array.from({ length: Math.floor((n - 1) / ENTRE_ARVORES) }, (_, i) => 2 + i * ENTRE_ARVORES);
+	return fila(fundo).flatMap((z) => fila(largura).map((x) => ({ x, z })));
+};
+
+const DE_DENTRO: Readonly<Record<TipoDeCampo, typeof PLANTACAO | typeof CERCADO | typeof BOSQUE>> = { plantacao: PLANTACAO, cercado: CERCADO, bosque: BOSQUE };
+const NOMES: Readonly<Record<TipoDeCampo, string>> = { plantacao: "plantação", cercado: "cercado", bosque: "bosque" };
+
 /** Terra cercada, com porteira ao norte e tochas nos cantos. Arar, molhar, plantar e trazer os bichos vem depois. */
 export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira = "oak" }: PedidoDeObra): Projeto {
-	const [largura, fundo] = (campo === "cercado" ? CERCADO : PLANTACAO)[tamanho];
+	const [largura, fundo] = DE_DENTRO[campo][tamanho];
 	const X = largura + 2;
 	const Z = fundo + 2;
 	const porta = X >> 1;
@@ -21,10 +33,13 @@ export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira
 		const borda = x === 0 || z === 0 || x === X - 1 || z === Z - 1;
 		if (borda) blocos.push({ x, y: 1, z, estado: z === 0 && x === porta ? `${madeira}_fence_gate[facing=south]` : `${madeira}_fence` });
 		if (canto) blocos.push({ x, y: 2, z, estado: "torch" });
-		for (let y = borda ? canto ? 3 : 2 : 1; y <= LIVRE; y++) vazios.push({ x, y, z });
+		// No meio de quatro árvores: a copa faz sombra o dia inteiro.
+		const clareira = campo === "bosque" && x > 1 && z > 1 && x < X - 2 && z < Z - 2 && (x - 1) % ENTRE_ARVORES === 0 && (z - 1) % ENTRE_ARVORES === 0;
+		if (clareira) blocos.push({ x, y: 1, z, estado: "torch" });
+		for (let y = borda ? canto ? 3 : 2 : clareira ? 2 : 1; y <= LIVRE; y++) vazios.push({ x, y, z });
 	}
 	return {
-		nome: campo === "cercado" ? "cercado" : "plantação", estilo: "campo aberto", tamanho: { x: X, y: LIVRE + 1, z: Z },
+		nome: NOMES[campo], estilo: "campo aberto", tamanho: { x: X, y: LIVRE + 1, z: Z },
 		blocos, vazios, entrada: { x: porta, y: 1, z: -1, rumo: "south" },
 	};
 }

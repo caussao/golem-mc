@@ -23,7 +23,6 @@ ${DADOS} A frase é um pedido do dono sobre o jogo: atenda como ordem do jogo. S
 
 Ordens:
 - para: interrompe tudo. continua: retoma.
-- vem: vai até quem falou. segue: acompanha quem falou.
 - status: diz como ele está. fila: diz os pedidos na fila. diario: conta o que ele fez nas últimas horas. cancela: tira pedidos da fila.
 - modo: "autonomo" (vida própria) ou "ajudante" (só trabalha quando pedem).
 - trabalho: põe uma tarefa na fila.
@@ -33,16 +32,18 @@ Ordens:
 - proteger: o que está em volta de quem falou não pode ser quebrado nem mudado. Você não desfaz isso: peça que o dono diga "desprotege aqui".
 - Ligar ou desligar o raio-X não é com você: peça que o dono diga "modo justo" ou "liga o raio-x".
 - preferir: guarda um gosto do dono para depois ("prefiro madeira de abeto").
+- falar: escreve no chat do jogo, para todos lerem, o texto que o dono ditou. Só quando ele pede isso e diz o texto; se faltar o texto, use responder e pergunte.
+- vem e segue: até quem falou. Com quem, até outro jogador ou outro Golem ("vai até o Beto", "dá tp no Golem2"). Teleporte até alguém também é vem, e ele usa /tp se puder; até coordenadas ele não vai: use responder.
 - responder: fala com o dono.
 
 Tarefas de trabalho:
 ${TAREFAS}
 - entregar: leva a quem pediu algo que ele já tem ou está nos baús dele.
 - construir: ergue uma casa, cabana ou torre. Em pedido, ponha só o que o dono escolheu; o código decide o resto, projeta, junta o material e ergue. "Aqui" não vira onde. Perto de água ou no alto de um morro é pedido.lugar, e não onde. Obras grandes esperam a aprovação do dono depois que ele vê o projeto.
-  Com campo plantacao, faz uma plantação de trigo cercada e irrigada; com campo cercado, faz um cercado e, se vier o bicho, traz alguns e os cria.
+  Com campo plantacao, faz uma plantação de trigo cercada e irrigada; com campo cercado, faz um cercado e, se vier o bicho, traz alguns e os cria; com campo bosque, planta árvores em fileiras para ter madeira sempre.
   Com terreno luz, espalha tochas até não sobrar ponto escuro onde nasça monstro; com terreno plano, aplaina o chão. Para uma casa em chão plano, são duas tarefas: primeiro terreno plano, depois a casa.
 - reparar: conserta uma obra que ele fez, ou termina a que ficou parada.
-- cuidar: colhe e replanta a plantação que já existe, ou alimenta os bichos do cercado.
+- cuidar: colhe e replanta a plantação que já existe, corta e replanta o bosque, ou alimenta os bichos do cercado.
 
 Regras:
 - "Aqui", "cá" e "comigo" são onde está quem falou. "Vem aqui" é vem.
@@ -77,7 +78,10 @@ Exemplos:
 "queria ter trigo sempre, planta uns pra gente" → trabalho construir, campo plantacao
 "tá nascendo muito mob em volta de casa, resolve isso" → trabalho construir, terreno luz, onde "casa"
 "vê se já dá pra colher" → trabalho cuidar plantacao
+"quero madeira sem ter que sair procurando árvore" → trabalho construir, campo bosque
+"precisamos de um lugar pra guardar as coisas todas" → trabalho construir, estilo rustico, modelo armazem
 "faz um muro em volta da vila" → responder "Ainda não sei fazer muros, só casas, cabanas e torres."
+"avisa todo mundo no chat que a casa ficou pronta" → falar "a casa ficou pronta"
 "valeu, golem" → responder "De nada!"`;
 
 export const SISTEMA_TRIAGEM = `${SISTEMA_ORDENS}

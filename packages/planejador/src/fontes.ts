@@ -22,6 +22,8 @@ const mob = (item: string, de: string[], segundos: number): Fonte => ({ item, ti
 
 export const FONTES: readonly Fonte[] = [
 	...MADEIRAS.map((m) => bloco(`${m}_log`, [`${m}_log`], 4)),
+	// As que crescem de uma muda só: é o que se planta num bosque.
+	...["oak", "birch", "spruce", "jungle", "acacia", "cherry"].map((m) => bloco(`${m}_sapling`, [`${m}_leaves`], 9)),
 	bloco("cobblestone", ["stone", "cobblestone"], 2, "pickaxe"),
 	bloco("cobbled_deepslate", ["deepslate"], 4, "pickaxe"),
 	bloco("andesite", ["andesite"], 2, "pickaxe"),

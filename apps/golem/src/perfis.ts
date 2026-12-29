@@ -92,4 +92,6 @@ export function acharPerfil(perfis: ReadonlyMap<string, Perfil>, mundo: string, 
 }
 
 /** Sem o golem-guard o servidor não dá `/kill` nem `/tp` a ele, a não ser que o perfil diga outra coisa. */
-export const comandosDe = (guard: boolean, p?: Perfil): Comandos => ({ kill: p?.comandos?.kill ?? guard, tp: p?.comandos?.tp ?? guard });
+export const comandosDe = (guard: boolean, p?: Perfil): Comandos => ({
+	kill: p?.comandos?.kill ?? guard, tp: p?.comandos?.tp ?? guard, ...(!guard && p?.comandos?.tp === undefined ? { tentarTp: true } : {}),
+});

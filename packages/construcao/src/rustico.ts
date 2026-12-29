@@ -282,8 +282,33 @@ function chale(w: Madeiras): Planta {
 		.planta("chalé em A");
 }
 
-const DESENHOS: Readonly<Record<Modelo, (w: Madeiras) => Planta>> = { lenhador, pastor, fazenda, chale, celeiro, estalagem };
-export const TAMANHO_DO_MODELO: Readonly<Record<Modelo, Tamanho>> = { lenhador: "pequena", pastor: "pequena", fazenda: "media", chale: "media", celeiro: "grande", estalagem: "grande" };
+/** Baixo e comprido, de pedra embaixo e tábua em cima: baús e barris nas três paredes, com um corredor largo no meio. */
+function armazem(w: Madeiras): Planta {
+	const [L, P] = [9, 11];
+	const d = new Desenho().por(
+		{ tipo: "piso", x: 0, y: 0, z: 0, largura: L, profundidade: P, bloco: `${w.media}_planks`, borda: "cobblestone" },
+		{ tipo: "paredes", x: 0, y: 1, z: 0, largura: L, profundidade: P, altura: 4, bloco: `${w.media}_planks`, cantos: `stripped_${tora(w.clara)}`, pilares: 5, base: "cobblestone", topo: `stripped_${tora(w.clara)}` },
+		{ tipo: "telhado", forma: "duas-aguas", x: 0, y: 5, z: 0, largura: L, profundidade: P, eixo: "z", beiral: 1, avanco: 1, bloco: `${w.media}_planks`, empena: `${w.media}_planks`, borda: tabua(w.escura) },
+	);
+	const moveis: (readonly [number, number, number, string, Rumo])[] = [];
+	// O barril embaixo abre com um bloco em cima; o baú, não: por isso ele fica por cima, de dois em dois, que viram um grande.
+	for (const z of [2, 3, 4, 6, 7, 8]) {
+		const emCima = z === 4 || z === 6 ? "barrel" : "chest";
+		moveis.push([1, 1, z, "barrel", "east"], [1, 2, z, emCima, "east"], [7, 1, z, "barrel", "west"], [7, 2, z, emCima, "west"]);
+	}
+	for (const x of [3, 4, 5]) moveis.push([x, 1, 9, "barrel", "north"]);
+	return d
+		.por({ tipo: "porta", x: 4, y: 1, z: 0, bloco: `${w.media}_door` })
+		.janela(2, 2, 0, "north", { altura: 2, veneziana: w.media }).janela(6, 2, 0, "north", { altura: 2, veneziana: w.media })
+		.janela(4, 6, 0, "north", { altura: 1 }).janela(4, 3, 10, "south", { altura: 1 })
+		.b(2, 1, -1, "barrel[facing=up]").b(6, 1, -1, "hay_block")
+		.moveis(...moveis, [7, 1, 1, "crafting_table", "west"])
+		.tochas([1, 3, 5], [7, 3, 5], [3, 3, 1], [2, 3, 9])
+		.planta("armazém");
+}
+
+const DESENHOS: Readonly<Record<Modelo, (w: Madeiras) => Planta>> = { lenhador, pastor, fazenda, chale, celeiro, estalagem, armazem };
+export const TAMANHO_DO_MODELO: Readonly<Record<Modelo, Tamanho>> = { lenhador: "pequena", pastor: "pequena", fazenda: "media", chale: "media", celeiro: "grande", estalagem: "grande", armazem: "media" };
 
 /** `madeiras`: até três espécies, a principal primeiro. */
 export const plantaRustica = (modelo: Modelo, madeiras: readonly string[]): Planta => DESENHOS[modelo](papeis(madeiras));

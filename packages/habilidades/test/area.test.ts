@@ -50,8 +50,9 @@ test("aplaina uma ladeira, sem deixar andaime, e a casa cabe ali", async () => {
 	const area = { x: -8, z: -8, largura: 17, fundo: 17 };
 	const { recado, ...t } = await prepararPlano(ctx, area, 64);
 	assert.match(recado, /tirar \d+ blocos e pôr \d+/);
-	const { r, obra } = await fazer(m, ctx, { terreno: "plano" }, t);
+	const { r, obra, pedidos } = await fazer(m, ctx, { terreno: "plano" }, t);
 	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
+	assert.ok(!pedidos.includes("cobblestone"), `no aterro vai o que saiu do morro: ${pedidos}`);
 	assert.equal(obra.certos, obra.total);
 	const topo = (x: number, z: number) => { for (let y = 80; ; y--) if (m.estado({ x, y, z }) !== "air") return y; };
 	const y = topo(0, 0);

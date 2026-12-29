@@ -158,16 +158,16 @@ public static class Cameras {
 				if (agora) {
 					Procurar();
 					lock (trava) foreach (var j in jogos.Values) {
-						if (!Regex.IsMatch(j.Comando, @"argFiles[\\/]runClienteCasa\b")) continue;
 						if (barra == null) { barra = (ITaskbarList)new TaskbarList(); barra.HrInit(); }
 						// 4: volta de minimizada sem ganhar o foco. Minimizada, ela não teria imagem.
 						if (IsIconic(j.Janela)) ShowWindow(j.Janela, 4);
-						if (!escondidas.ContainsKey(j.Janela)) {
-							Area a;
-							GetWindowRect(j.Janela, out a);
-							int limite = System.Windows.Forms.SystemInformation.VirtualScreen.Right;
-							// Já estava fora: um ajudante anterior foi encerrado à força.
-							escondidas[j.Janela] = a.E >= limite ? new Point(100, 100) : new Point(a.E, a.T);
+						Area a;
+						GetWindowRect(j.Janela, out a);
+						int limite = System.Windows.Forms.SystemInformation.VirtualScreen.Right;
+						// Já estava fora: um ajudante anterior foi encerrado à força, ou há outro programa aberto.
+						if (!escondidas.ContainsKey(j.Janela)) escondidas[j.Janela] = a.E >= limite ? new Point(100, 100) : new Point(a.E, a.T);
+						// O jogo pode voltar sozinho, e outro programa que fecha devolve as janelas que escondeu.
+						if (a.E < limite) {
 							SetWindowPos(j.Janela, new IntPtr(1), limite + 100, a.T, 0, 0, SEM_TAMANHO | SEM_FOCO | SEM_ESPERAR);
 						}
 						// O Windows devolve o botão à barra quando a janela ganha foco.

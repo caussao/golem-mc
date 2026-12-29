@@ -81,7 +81,7 @@ test("sem IA: projeta pelo estilo, ergue, avisa e lembra onde ficou", async () =
 		await ate(async () => await fase(g) === "pronta", "terminar");
 		const [o] = (await g.retrato()).obras;
 		assert.deepEqual([o!.nome, o!.dono, o!.porcento, o!.pedido], ["cabana de carvalho", "Ana", 100, undefined]);
-		assert.ok(avisos.some((a) => a.startsWith("Ana, pronto: faz uma cabana de carvalho.") && a.includes("100%")), avisos.join("\n"));
+		assert.ok(avisos.some((a) => a.startsWith("pronto: faz uma cabana de carvalho.") && a.includes("100%")), avisos.join("\n"));
 		assert.match(await g.pedir(beto, "onde fica a cabana?"), /cabana de carvalho: em \(6 64 0\)/);
 		assert.match(await g.pedir(beto, "onde fica a casa?"), /cabana de carvalho/);
 		assert.equal(memoria.todos("construcao").length, 1);

@@ -1000,6 +1000,7 @@ for (const qual of ["esconder", "modpack"]) $(qual).addEventListener("change", a
 
 /* Câmeras */
 let quais = "golems";
+let escolheuQuais = false;
 /** Ausente até a primeira resposta, que demora alguns segundos. */
 let cameras;
 let grande;
@@ -1102,17 +1103,26 @@ function desenharQuadros() {
 async function verCameras() {
 	desenharQuadros();
 	try { cameras = (await chamar("/cameras")).cameras; } catch { return; }
+	// Sem Golem ligado, o que há para ver são os testes.
+	if (!escolheuQuais && estado) quais = estado.golems.every((g) => g.jogo.estado === "desligado") && cameras.some((c) => !c.casa) ? "testes" : "golems";
 	desenharQuadros();
 }
-for (const b of todos("[data-quais]")) b.addEventListener("click", () => { quais = b.dataset.quais; desenharQuadros(); });
-/** Três destes se revezam: a câmera que espera há mais tempo vai primeiro, e a ampliada passa na frente. */
+for (const b of todos("[data-quais]")) b.addEventListener("click", () => { quais = b.dataset.quais; escolheuQuais = true; desenharQuadros(); });
+/** Quanto uma câmera espera entre duas fotos: 30 quadros por segundo com uma ou duas, e menos com muitas, para não pesar. */
+const RITMO = 33;
+const ritmoDe = (q, quantas) => (q.nome === grande ? RITMO : grande !== undefined ? 200 : Math.max(RITMO, quantas * 16));
+/** Alguns destes se revezam: a câmera mais atrasada vai primeiro, e a ampliada passa na frente. */
 async function filmar() {
 	for (;;) {
-		const agora = Date.now();
-		const espera = (q) => agora - q.vez - (q.nome === grande ? 80 : 300);
-		const q = aba === "cameras" && token && !document.hidden ? [...quadros.values()].filter((x) => x.id && !x.filmando && espera(x) > 0).sort((a, b) => espera(b) - espera(a))[0] : undefined;
-		if (!q) { await esperar(60); continue; }
+		if (aba !== "cameras" || !token || document.hidden) { await esperar(200); continue; }
+		const agora = performance.now();
+		const vivas = [...quadros.values()].filter((x) => x.id);
+		const espera = (q) => agora - q.vez - ritmoDe(q, vivas.length);
+		const q = vivas.filter((x) => !x.filmando && espera(x) >= -4).sort((a, b) => Number(b.nome === grande) - Number(a.nome === grande) || espera(b) - espera(a))[0];
+		if (!q) { await esperar(5); continue; }
 		q.filmando = true;
+		// Conta do começo de uma foto ao da outra: o tempo de buscá-la não atrasa a seguinte.
+		q.vez = agora;
 		const { id } = q;
 		try {
 			const largura = Math.round(q.visor.clientWidth * Math.min(devicePixelRatio, 2)) || 480;
@@ -1133,7 +1143,6 @@ async function filmar() {
 			if (q.falhas > 3) { q.tela.hidden = true; q.sem.hidden = false; }
 			await esperar(400);
 		}
-		q.vez = Date.now();
 		q.filmando = false;
 	}
 }
@@ -1479,7 +1488,7 @@ else {
 	setInterval(() => { if (token && !document.hidden && aba === "tarefas") verDecisoes(); }, 10000);
 	setInterval(() => { if (token && !document.hidden && aba === "cameras") verCameras(); }, 3000);
 	setInterval(verMundos, 2000);
-	for (let i = 0; i < 3; i++) filmar();
+	for (let i = 0; i < 4; i++) filmar();
 }
 </script>
 </body>

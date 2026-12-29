@@ -18,7 +18,7 @@ import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
 import { ABRIGAR_SE, comidaGuardada, comidaParaObra, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
-import { lerOrdem, type Modo } from "./ordens.ts";
+import { lerOrdem, pedeJogador, pedeTp, type Modo } from "./ordens.ts";
 import { Plantas } from "./plantas.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
@@ -52,6 +52,7 @@ const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 };
 
 /** Ordens que mandam no corpo ou no modo. Só a última dita vale, mesmo que a IA termine de ler outra depois. */
+const PEDE_TP = /\/?\btp\b|\bteleport/i;
 const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo" | "percepcao">> = { percepcao: "percepcao", para: "corpo", vem: "corpo", segue: "corpo", continua: "corpo", modo: "modo" };
 /** Quantas vezes ele pode morrer, ou esbarrar no mesmo erro, antes de desistir de um pedido. */
 const MAX_TROPECOS = 4;
@@ -141,6 +142,12 @@ export class Gerente implements Central {
 	#encerrar = false;
 	#chamados: Dono[] = [];
 	#seguindo: Dono | undefined;
+	/** Quem mandou ir até outro jogador, pelo UUID deste: é a ele que se responde. */
+	readonly #aPedidoDe = new Map<string, { dono: Dono; via: Via }>();
+	/** Quem pediu `/tp` com todas as letras: nada de ir andando se der. */
+	readonly #comTp = new Set<string>();
+	#testandoTp = false;
+
 	#atividade = "começando";
 	#adiar = new Map<string, number>();
 	readonly #teimosia = new Map<string, number>();
@@ -265,6 +272,7 @@ export class Gerente implements Central {
 		while (!this.#encerrar) {
 			try {
 				for (const f of await this.ctx.corpo.ouvir()) {
+					if (this.#testandoTp && f.sistema) this.#lerRespostaDoTp(f.texto);
 					if (f.sistema && f.texto.startsWith(`${this.#nome} `) && CAUSA.test(f.texto)) this.#ultimoAviso = { texto: f.texto, quando: Date.now() };
 					const dono = this.#quem(f);
 					if (dono) this.#atenderNoChat(dono, f.texto);
@@ -392,7 +400,8 @@ export class Gerente implements Central {
 
 	/** O terminal vê tudo; no chat só sai o que foi pedido no chat. */
 	async #dizer(dono: Dono, texto: string, via: Via): Promise<void> {
-		const frase = `${dono.nome}, ${texto}`;
+		// Na janela só há uma pessoa, que pode nem ser o dono deste mundo: sem nome.
+		const frase = via === "terminal" ? texto : `${dono.nome}, ${texto}`;
 		this.#avisar("fala", frase);
 		if (via === "terminal") return;
 		for (let resto = frase, i = 0; resto && i < 4; i++) {
@@ -494,8 +503,10 @@ export class Gerente implements Central {
 			this.ctx.registrar(`${dono.nome} pediu ao chefe: ${recado}`);
 			return this.#chefe!(dono, recado).catch((e) => `o chefe da equipe não respondeu: ${(e as Error).message}.`);
 		}
-		let ordens = lerOrdem(frase, this.ctx.jogo, this.#contextoDaFrase(dono));
-		this.ctx.registrar(`${dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
+		const tp = pedeTp(frase, dono.nome);
+		const outro = tp ? undefined : pedeJogador(frase);
+		let ordens: Ordem[] | undefined = tp ? [{ tipo: "vem" }] : outro && (PEDE_TP.test(frase) || await this.#jogadorPorNome(outro.quem)) ? [outro] : lerOrdem(frase, this.ctx.jogo, this.#contextoDaFrase(dono));
+		this.ctx.registrar(`${via === "terminal" && dono === this.donos[0] ? "você" : dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
 		let daIA = false;
 		if (!ordens) {
 			if (!this.#cerebro) return `ainda não entendo isso. ${AJUDA}`;
@@ -522,8 +533,8 @@ export class Gerente implements Central {
 		for (const lida of ordens) {
 			let o = lida;
 			// O que vale na hora sairia antes do trabalho pedido na mesma frase.
-			if (trabalhou && (o.tipo === "vem" || o.tipo === "segue")) o = { tipo: "trabalho", tarefa: { tipo: "vir", ...(o.tipo === "segue" ? { seguir: true } : {}) } };
-			else if (trabalhou && ["para", "continua", "marcar", "cancela"].includes(o.tipo)) {
+			if (trabalhou && (o.tipo === "vem" || o.tipo === "segue") && !o.quem) o = { tipo: "trabalho", tarefa: { tipo: "vir", ...(o.tipo === "segue" ? { seguir: true } : {}) } };
+			else if (trabalhou && ["para", "continua", "marcar", "cancela", "vem", "segue"].includes(o.tipo)) {
 				respostas.push(`"${o.tipo}" você me pede quando eu terminar.`);
 				continue;
 			}
@@ -569,16 +580,27 @@ export class Gerente implements Central {
 			case "continua":
 				this.#pausar(false);
 				return "continuando.";
-			case "vem":
-				if (!this.#chamados.some((d) => d.uuid === dono.uuid)) this.#chamados.push(dono);
+			case "vem": {
+				const comTp = PEDE_TP.test(frase);
+				const comandos = this.ctx.comandos;
+				if (comTp && comandos && !comandos.tp && comandos.tentarTp) comandos.tp = this.#testandoTp = true;
+				const tp = comTp && comandos?.tp !== false;
+				const alvo = await this.#alvoDe(ordem.quem, dono, via, tp);
+				if (!alvo) return `não vejo ninguém chamado ${ordem.quem} por perto.`;
+				if (tp) this.#comTp.add(alvo.uuid);
+				if (!this.#chamados.some((d) => d.uuid === alvo.uuid)) this.#chamados.push(alvo);
 				this.#seguindo = undefined;
 				if (this.#chamados.length > 1) return `já vou, depois de atender ${this.#chamados[0]!.nome}.`;
 				this.ctx.interromper("chamado");
-				return "indo.";
-			case "segue":
-				this.#seguindo = dono;
+				return comTp && !tp ? "neste mundo eu não posso usar /tp: vou andando." : "indo.";
+			}
+			case "segue": {
+				const alvo = await this.#alvoDe(ordem.quem, dono, via);
+				if (!alvo) return `não vejo ninguém chamado ${ordem.quem} por perto.`;
+				this.#seguindo = alvo;
 				this.ctx.interromper("seguir");
-				return "vou com você. Diga \"para\" quando quiser que eu fique.";
+				return alvo !== dono ? `vou com ${alvo.nome}. Diga "para" quando quiser que eu fique.` : "vou com você. Diga \"para\" quando quiser que eu fique.";
+			}
 			case "status": {
 				const e = await corpo.estado();
 				const obras = this.#obras.lista.map((o) => [o, this.fila.itens.some((t) => t.obra === o.id)] as const).filter(([o, naFila]) => naFila || this.#obras.fase(o, naFila) === "parada");
@@ -683,6 +705,11 @@ export class Gerente implements Central {
 				if (doArquivo) return `aqui é "${doArquivo.dono}", do arquivo de perfis: só muda por lá.`;
 				return liberou ? "área liberada." : "não há área protegida aqui.";
 			}
+			case "falar":
+				// Com "/" na frente seria um comando do jogo; com "@", uma ordem para outro Golem.
+				if (/^\s*[/@]/.test(ordem.texto)) return "no chat eu só escrevo mensagens: comandos, não.";
+				await corpo.falar(ordem.texto.replace(/[\p{C}§]+/gu, " ").trim().slice(0, LINHA));
+				return "falei no chat.";
 			case "responder":
 				return ordem.texto;
 		}
@@ -851,17 +878,56 @@ export class Gerente implements Central {
 		if (e && e.vida > 0) this.#morto = false;
 	}
 
+	/** O servidor respondeu ao primeiro `/tp` deste mundo: aceita, ou nem conhece o comando para quem não é operador. */
+	#lerRespostaDoTp(texto: string): void {
+		if (/^Unknown or incomplete command/.test(texto)) {
+			this.#testandoTp = false;
+			if (this.ctx.comandos) this.ctx.comandos.tp = false;
+			const [quem] = this.#chamados;
+			const pedido = quem && this.#aPedidoDe.get(quem.uuid);
+			if (quem) void this.#dizer(pedido?.dono ?? quem, "este mundo não me deixa usar /tp, então vou andando. Quem abriu o mundo é que pode liberar os comandos.", pedido?.via ?? "terminal").catch(() => undefined);
+		} else if (/^Teleported /.test(texto)) this.#testandoTp = false;
+	}
+
+	/** Quem está à vista com este nome, ou com um que comece assim. */
+	async #jogadorPorNome(nome: string): Promise<Dono | undefined> {
+		const n = nome.toLowerCase();
+		const eu = this.#nome.toLowerCase();
+		const vistos = (await this.ctx.corpo.nomesAVista(128).catch(() => [])).filter((p) => p.tipo === "player" && p.nome.toLowerCase() !== eu);
+		const achados = vistos.filter((p) => p.nome.toLowerCase() === n);
+		const comeco = achados.length > 0 ? achados : vistos.filter((p) => p.nome.toLowerCase().startsWith(n));
+		return comeco.length === 1 ? { nome: comeco[0]!.nome, uuid: comeco[0]!.uuid } : undefined;
+	}
+
+	/** Com `/tp` basta o nome: a pessoa, ou o outro Golem, pode estar do outro lado do mundo. */
+	async #alvoDe(quem: string | undefined, dono: Dono, via: Via, tp = false): Promise<Dono | undefined> {
+		if (!quem || dono.nome.toLowerCase().startsWith(quem.toLowerCase())) return dono;
+		const n = quem.toLowerCase();
+		const longe = () => this.donos.find((d) => d.nome.toLowerCase().startsWith(n)) ?? (tp && /^\w{3,16}$/.test(quem) ? { nome: quem, uuid: `nome:${n}` } : undefined);
+		const alvo = await this.#jogadorPorNome(quem) ?? longe();
+		if (alvo) this.#aPedidoDe.set(alvo.uuid, { dono, via });
+		return alvo;
+	}
+
+	/** Não deu para chegar: diz a quem pediu, que pode não ser a pessoa procurada. */
+	async #naoCheguei(alvo: Dono, dizer: (quem: string) => string): Promise<void> {
+		const pedido = this.#aPedidoDe.get(alvo.uuid);
+		this.#aPedidoDe.delete(alvo.uuid);
+		await this.#dizer(pedido?.dono ?? alvo, dizer(pedido ? alvo.nome : "você"), pedido?.via ?? "chat");
+	}
+
 	async #irAteDono(dono: Dono): Promise<void> {
 		this.#atividade = `indo até ${dono.nome}`;
 		try {
-			await chegarPerto(this.ctx, dono, 3);
+			await chegarPerto(this.ctx, dono, 3, this.#comTp.has(dono.uuid));
 		} catch (e) {
 			if (passageiro(e)) throw e;
 			// Morrer de novo no mesmo caminho não ajuda ninguém: quem chamou decide se insiste.
 			this.#chamados = this.#chamados.filter((d) => d.uuid !== dono.uuid);
-			await this.#dizer(dono, `não consegui chegar até você: ${motivoDe(e)}.`, "chat");
+			await this.#naoCheguei(dono, (quem) => `não consegui chegar até ${quem}: ${motivoDe(e)}.`);
 			if (!(e instanceof Falha)) throw e;
 		}
+		this.#comTp.delete(dono.uuid);
 		this.#chamados = this.#chamados.filter((d) => d.uuid !== dono.uuid);
 		// Quem chama quer o Golem ali; os trabalhos continuam depois de um instante.
 		await this.ctx.respirar(3000);
@@ -874,7 +940,7 @@ export class Gerente implements Central {
 		} catch (e) {
 			if (passageiro(e)) throw e;
 			this.#seguindo = undefined;
-			await this.#dizer(dono, `parei de seguir: ${motivoDe(e)}.`, "chat");
+			await this.#naoCheguei(dono, () => `parei de seguir: ${motivoDe(e)}.`);
 			if (!(e instanceof Falha)) throw e;
 		}
 		this.#seguindo = undefined;
@@ -949,7 +1015,7 @@ export class Gerente implements Central {
 				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome, loteDaObra) }),
 				cuidar: async (de) => {
 					const campo = this.#obras.campo(de, await ctx.corpo.estado());
-					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
+					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : de === "bosque" ? "ainda não tenho bosque. Peça \"faz um bosque\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
 					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome, loteDaObra) });
 				},
 				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, await ctx.corpo.estado(), (await ctx.corpo.estado()).dimensao)) }),

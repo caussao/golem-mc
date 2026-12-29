@@ -118,13 +118,25 @@ export async function segurar(ctx: Contexto, item: string): Promise<number> {
 	return destino;
 }
 
+/** Vira para o lado mais aberto: o que bate numa parede cai aos pés dele, e volta sozinho para a mochila. */
+async function mirarNoAberto(ctx: Contexto): Promise<void> {
+	const e = await ctx.corpo.estado();
+	const [x, y, z] = [Math.floor(e.x), Math.floor(e.y + 0.01), Math.floor(e.z)];
+	const lados = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([dx, dz]) => [1, 2, 3, 4].map((n) => ({ x: x + dx * n, y: y + 1, z: z + dz * n })));
+	const fechado = new Set((await ctx.corpo.blocos(lados.flat())).filter((b) => b.altura > 0).map((b) => `${b.x},${b.z}`));
+	const livre = (l: typeof lados[number]) => { const n = l.findIndex((p) => fechado.has(`${p.x},${p.z}`)); return n < 0 ? l.length : n; };
+	const [melhor] = [...lados].sort((a, b) => livre(b) - livre(a));
+	const longe = melhor![3]!;
+	await ctx.corpo.olhar({ x: longe.x + 0.5, y: e.y + 1.6, z: longe.z + 0.5 });
+}
+
 /** Joga fora o que não serve quando o inventário está enchendo. */
 export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly string[] = []): Promise<void> {
 	let pilhas = await ctx.corpo.inventario();
 	if (36 - pilhas.length >= livres) return;
 	const total = contar(pilhas);
 	const serve = (p: Pilha) => ctx.separado?.has(p.item) === true || poupar.includes(p.item);
-	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves")));
+	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_leaves") || (p.item.endsWith("_sapling") && (!ctx.memoria.guardado("bosque") || pilhas.find((q) => q.item === p.item) !== p))));
 	// Uma pilha de sementes basta para qualquer plantação.
 	sobra.push(...pilhas.filter((p) => p.item === "wheat_seeds").slice(1));
 	for (const item of BLOCOS_COMUNS) {
@@ -136,9 +148,12 @@ export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly st
 			excesso -= p.quantidade;
 		}
 	}
+	let mirou = false;
 	const largar = async (lista: readonly Pilha[], ate: number) => {
 		for (const p of lista) {
 			if (36 - pilhas.length >= ate) return;
+			if (!mirou) await mirarNoAberto(ctx);
+			mirou = true;
 			await ctx.corpo.largar(p.espaco);
 			await ctx.respirar(60);
 			pilhas = pilhas.filter((x) => x !== p);
@@ -146,6 +161,14 @@ export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly st
 	};
 	await largar(sobra, livres + 2);
 	await largar(pilhas.filter((p) => QUASE_LIXO.includes(p.item) && !serve(p)), livres);
+	// Cheia só de material de construção, nem uma bancada cabe: solta um monte repetido, de preferência do que a obra não usa.
+	if (36 - pilhas.length >= Math.min(livres, 2)) return;
+	const repetido = (p: Pilha) => pilhas.some((q) => q !== p && q.item === p.item);
+	const [monte] = pilhas.filter((p) => (BLOCOS_COMUNS.includes(p.item) || /_(?:planks|log|stem|stairs|slab|fence)$/.test(p.item)) && (repetido(p) || !serve(p)) && p.espaco !== BARRA.blocos)
+		.sort((a, b) => Number(serve(a)) - Number(serve(b)) || a.quantidade - b.quantidade);
+	if (!monte) return;
+	ctx.registrar(`mochila cheia de material: deixo ${monte.quantidade} ${monte.item}`);
+	await largar([monte], 36);
 }
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

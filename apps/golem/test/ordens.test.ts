@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ordem, Tarefa } from "@golem/cerebro";
 import type { Jogo } from "@golem/planejador";
-import { lerOrdem } from "../src/ordens.ts";
+import { lerFala, lerOrdem, pedeJogador, pedeTp } from "../src/ordens.ts";
 
 const itens = new Set([
 	"torch", "iron_ingot", "raw_iron", "gold_ingot", "coal", "cobblestone", "stone", "dirt", "egg", "arrow", "bread", "cooked_beef", "oak_log", "spruce_log", "spruce_planks", "birch_log",
@@ -136,4 +136,23 @@ test("quem recebe a ordem pode mudá-la sem estragar a próxima", () => {
 	const [a] = lerOrdem("vai dormir", jogo)!;
 	(a as { tipo: string }).tipo = "para";
 	assert.deepEqual(lerOrdem("vai dormir", jogo), [t({ tipo: "dormir" })]);
+});
+
+test("pedir tp para si é um vem; para outra pessoa, não", () => {
+	for (const f of ["da tp no beto", "dá um /tp em mim", "tp aqui", "Dá tp pra mim!", "tp no Beto_Construtor"]) assert.ok(pedeTp(f, "Beto_Construtor"), f);
+	for (const f of ["da tp na Ana", "tp 0 200 0", "tp", "da tp no meu amigo", "tp no eden e pega ferro"]) assert.ok(!pedeTp(f, "Beto_Construtor"), f);
+});
+
+test("fala no chat as palavras de quem pediu", () => {
+	for (const [f, texto] of [
+		['manda no chat um "vai para casa beto"', "vai para casa beto"], ["fala no chat: Bom dia, gente!", "Bom dia, gente!"], ['diz "oi" no chat do jogo', "oi"],
+		["manda uma mensagem no chat do jogo: cheguei", "cheguei"], ["escreve no chat que a casa ficou pronta", "a casa ficou pronta"],
+	] as const) assert.equal(lerFala(f), texto, f);
+	for (const f of ["manda uma mensagem no chat do jogo", "no chat do jogo", "me fala onde tem ferro", "manda ferro pra mim"]) assert.equal(lerFala(f), undefined, f);
+});
+
+test("ir até outro jogador, ou segui-lo, pelo nome", () => {
+	for (const f of ["vai até o Beto", "dá um tp no Beto", "vai pra perto do beto"]) assert.deepEqual(pedeJogador(f), { tipo: "vem", quem: f.endsWith("beto") ? "beto" : "Beto" }, f);
+	assert.deepEqual(pedeJogador("segue o Beto"), { tipo: "segue", quem: "Beto" });
+	for (const f of ["vai dormir", "segue", "vai pegar ferro", "vai até a casa velha"]) assert.equal(pedeJogador(f), undefined, f);
 });

@@ -12,6 +12,8 @@ export interface PedidoDaVila {
 	/** "Perto do Golem2". */
 	perto?: string;
 	plantacao: boolean;
+	/** `false`: sem bosque nem armazém. */
+	uteis?: false;
 }
 
 /** O que se pode pedir ao chefe. */
@@ -29,7 +31,7 @@ export type OrdemDoChefe =
 	/** Uma ordem para um Golem só: "@Golem2 vem". */
 	| { tipo: "recado"; golem: string; frase: string };
 
-export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "muda o estilo para pedra", "ilumina a vila", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
+export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "faz um bosque", "mais um armazém", "muda o estilo para pedra", "ilumina a vila", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
 
 const NUMEROS: Readonly<Record<string, number>> = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12 };
 const NUMERO = `\\d{1,3}|${Object.keys(NUMEROS).join("|")}`;
@@ -75,7 +77,10 @@ function lerVila(frase: string): PedidoDaVila | undefined {
 		if (/^(cabana|chale|torre|casinha|sobrado)/.test(a[2]!)) modelo = a[2]!.replace(/s$/, "");
 	});
 	tirar(/ sem (?:plantacao|horta|fazenda)(?= )/, () => { p.plantacao = false; });
+	tirar(/ sem (?:o )?(?:bosque|armazem|lugares uteis|predios uteis)(?: (?:e|nem) (?:o )?(?:bosque|armazem))?(?= )/, () => { p.uteis = false; });
 	tirar(/ (?:e |com )?(?:com )?(?:plantacao|horta)(?= )/);
+	tirar(/ (?:e |com )?(?:com )?(?:um )?bosque(?= )/);
+	tirar(/ (?:e |com )?(?:com )?(?:um )?armazem(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:uma )?praca(?= )/);
 	tirar(/ (?:e |com )?(?:com )?ruas?(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:luz|luzes|iluminacao)(?= )/);
@@ -114,6 +119,12 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	if (mais && /^(?:acrescent|adicion|coloc|poe|bota|mais)/.test(f)) {
 		const pedido = lerCasa(mais[2]!.replace(/^(?:construcao|construcoes|predios?)/, "casa").replace(/^(\w+?)s\b/, "$1"));
 		return pedido && { tipo: "acrescentar", pedido, vezes: numero(mais[1]!) };
+	}
+	const util = new RegExp(`^(?:(?:acrescenta|acrescente|adiciona|adicione|coloca|coloque|poe|bota|faz|faca|facam|constroi|construam|quero|precisamos de) )?(?:mais )?(${NUMERO}|outr[ao]) (.+?)(?: na vila| pr?a vila)?$`).exec(f);
+	if (util) {
+		const [t] = lerObra(`faz uma ${util[2]!.replace(/^plantacoes\b/, "plantacao").replace(/^(armazen|bosque|deposito)s\b/, (_, p: string) => (p === "armazen" ? "armazem" : p))}`, {}, (n) => n, () => false) ?? [];
+		const pedido = t?.tipo === "trabalho" && t.tarefa.tipo === "construir" ? t.tarefa.pedido : undefined;
+		if (pedido && (pedido.campo === "bosque" || pedido.campo === "plantacao" || pedido.modelo === "armazem")) return { tipo: "acrescentar", pedido, vezes: /^outr/.test(util[1]!) ? 1 : numero(util[1]!) };
 	}
 	const estilo = /^(?:muda|mude|mudar|troca|troque) (?:o |a )?(?:estilo|resto|madeira|material)(?: d[aeo]s? (?:vila|casas|resto))?(?: (?:que falta|todo))? (?:para|pra|por) (.+)$/.exec(f);
 	if (estilo) {

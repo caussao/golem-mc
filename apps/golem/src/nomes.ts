@@ -156,15 +156,15 @@ export const acharMadeira = (texto: string): string | undefined => MADEIRA_POR_N
 export const nomeDaMadeira = (id: string): string => MADEIRAS[id as keyof typeof MADEIRAS]?.split("|")[0] ?? id.replaceAll("_", " ");
 
 const ESTILOS: Readonly<Record<Estilo, string>> = { cabana: "cabana", campo: "casa de campo", pedra: "casa de pedra", moderna: "casa moderna", torre: "torre", deserto: "casa do deserto", rustico: "casa rústica" };
-const MODELOS: Readonly<Record<Modelo, string>> = { lenhador: "cabana do lenhador", pastor: "casa do pastor", fazenda: "casa de fazenda", chale: "chalé", celeiro: "celeiro", estalagem: "estalagem" };
+const MODELOS: Readonly<Record<Modelo, string>> = { lenhador: "cabana do lenhador", pastor: "casa do pastor", fazenda: "casa de fazenda", chale: "chalé", celeiro: "celeiro", estalagem: "estalagem", armazem: "armazém" };
 const PAREDES: Readonly<Record<string, string>> = { log: "troncos", cobblestone: "pedra", stone_bricks: "tijolos de pedra", bricks: "tijolos", sandstone: "arenito" };
 /** "a cabana", "o celeiro". */
-export const comArtigo = (obra: string): string => `${/^(?:chalé|celeiro|cercado|terreno)/.test(obra) ? "o" : "a"} ${obra}`;
+export const comArtigo = (obra: string): string => `${/^(?:chalé|celeiro|cercado|bosque|armazém|terreno)/.test(obra) ? "o" : "a"} ${obra}`;
 /** Como a obra é chamada depois: "cabana de carvalho". */
 export function nomeDaObra({ estilo, modelo, madeira, parede, arquivo, campo, bicho, terreno }: PedidoDeObra): string {
 	if (arquivo) return arquivo;
 	if (terreno) return terreno === "luz" ? "iluminação" : "terreno plano";
-	if (campo) return campo === "plantacao" ? "plantação" : `cercado${bicho ? ` de ${nomeEmPortugues(bicho, 2)}` : ""}`;
+	if (campo) return campo === "plantacao" ? "plantação" : campo === "bosque" ? `bosque${madeira ? ` de ${nomeDaMadeira(madeira)}` : ""}` : `cercado${bicho ? ` de ${nomeEmPortugues(bicho, 2)}` : ""}`;
 	const material = madeira ? nomeDaMadeira(madeira) : parede && PAREDES[parede];
 	return `${modelo ? MODELOS[modelo] : estilo ? ESTILOS[estilo] : "casa"}${material ? ` de ${material}` : ""}`;
 }

@@ -1,4 +1,4 @@
-import { ESTILOS, LUGARES, MODELOS, TAMANHOS } from "@golem/construcao";
+import { ESTILOS, LUGARES, MODELOS, TAMANHOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 
 /** Formatos que a IA é obrigada a seguir. Cada nome aqui é um campo de `contrato.ts`. */
 
@@ -27,20 +27,20 @@ const entregar = caso("entregar", { item, quantidade: inteiro("Sem quantidade, e
 export const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"] as const;
 /** `planks` e `log` usam a madeira da obra. */
 export const PAREDES = ["planks", "log", "cobblestone", "stone_bricks", "sandstone", "bricks"] as const;
-export const CAMPOS = ["plantacao", "cercado"] as const;
+export const CAMPOS = TIPOS_DE_CAMPO;
 export const TERRENOS = ["luz", "plano"] as const;
 export const CRIAVEIS = ["cow", "sheep", "chicken", "pig"] as const;
 const opcao = (valores: readonly string[], description: string): Esquema => ({ type: "string", enum: valores, description });
 const construir = caso("construir", {
 	pedido: objeto({
 		estilo: opcao(ESTILOS, "campo serve também para medieval; deserto, para arenito"),
-		modelo: opcao(MODELOS, "Casa rústica pronta, com estilo rustico. lenhador: cabana de toras, pequena. pastor: de pedra, pequena. fazenda: em L, média. chale: em A, média. celeiro. estalagem: dois andares, serve de taverna. Sem modelo se o dono pediu parede, andares ou detalhes que ela não tem"),
+		modelo: opcao(MODELOS, "Casa rústica pronta, com estilo rustico. lenhador: cabana de toras, pequena. pastor: de pedra, pequena. fazenda: em L, média. chale: em A, média. celeiro. estalagem: dois andares, serve de taverna. armazem: sala de baús, para guardar tudo. Sem modelo se o dono pediu parede, andares ou detalhes que ela não tem"),
 		tamanho: opcao(TAMANHOS, "Só se o dono disse"),
 		madeira: opcao(MADEIRAS, "Só se o dono disse"),
 		parede: opcao(PAREDES, "Só se o dono disse"),
 		andares: inteiro("De 1 a 3, só se o dono disse"),
 		lugar: opcao(LUGARES, "Só se o dono disse. agua: na beira de lago, rio ou mar. alto: no topo de um morro"),
-		campo: opcao(CAMPOS, "Só para plantar trigo ou criar bichos. Casa não tem campo"),
+		campo: opcao(CAMPOS, "plantacao: trigo. cercado: criar bichos. bosque: plantar árvores para ter madeira. Casa não tem campo"),
 		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
 		terreno: opcao(TERRENOS, "Serviço no terreno, sem casa. luz: tochas até não sobrar ponto escuro onde nasça monstro. plano: aplaina o chão. Só aceita largura e fundo"),
 		largura: inteiro("Só com terreno, se o dono disse o tamanho em blocos"),
@@ -70,7 +70,8 @@ const tarefa = (propria: boolean): Esquema => ({
 
 const ordens = lista({
 	anyOf: [
-		...["para", "continua", "vem", "segue", "status", "fila", "diario"].map((t) => caso(t)),
+		...["para", "continua", "status", "fila", "diario"].map((t) => caso(t)),
+		...["vem", "segue"].map((t) => caso(t, { quem: texto("Nome de outro jogador, só se não for quem falou") }, ["quem"])),
 		caso("cancela", { id: inteiro("Número do pedido na fila. Sem número, cancela todos os de quem falou") }, ["id"]),
 		caso("modo", { modo: { type: "string", enum: ["autonomo", "ajudante"] } }),
 		caso("trabalho", { tarefa: tarefa(false) }),
@@ -80,6 +81,7 @@ const ordens = lista({
 		caso("esquecer", { nome: texto("Nome do lugar, como o dono disse") }),
 		caso("proteger", { raio: inteiro("Em blocos, de 1 a 128. Sem ele, 16") }, ["raio"]),
 		caso("preferir", { texto: texto("A preferência, em uma frase curta") }),
+		caso("falar", { texto: texto("As palavras do dono, sem mudar nada, até 200 caracteres") }),
 		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
 	],
 }, "Na sequência em que devem valer");

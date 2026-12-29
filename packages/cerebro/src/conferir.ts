@@ -124,12 +124,18 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 				const procurar = limpo(o.procurar, 60);
 				return procurar ? [{ ...o, procurar }] : [];
 			}
+			case "vem":
+			case "segue": {
+				const quem = limpo(o.quem ?? "", 16);
+				return [{ tipo: o.tipo, ...(quem ? { quem } : {}) }];
+			}
 			case "marcar":
 			case "esquecer": {
 				const nome = limpo(o.nome, 60);
 				return nome ? [{ ...o, nome }] : [];
 			}
 			case "preferir":
+			case "falar":
 			case "responder": {
 				const texto = limpo(o.texto, 200);
 				return texto ? [{ ...o, texto }] : [];

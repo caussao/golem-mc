@@ -34,8 +34,12 @@ export const TAMANHOS = ["pequena", "media", "grande"] as const;
 export type Tamanho = (typeof TAMANHOS)[number];
 
 /** As casas prontas do estilo rústico. */
-export const MODELOS = ["lenhador", "pastor", "fazenda", "chale", "celeiro", "estalagem"] as const;
+export const MODELOS = ["lenhador", "pastor", "fazenda", "chale", "celeiro", "estalagem", "armazem"] as const;
 export type Modelo = (typeof MODELOS)[number];
+
+/** Terra cercada: `plantacao` dá comida, `cercado` cria bichos e `bosque` dá madeira. */
+export const TIPOS_DE_CAMPO = ["plantacao", "cercado", "bosque"] as const;
+export type TipoDeCampo = (typeof TIPOS_DE_CAMPO)[number];
 
 /** Onde a obra fica: `agua`, na beira de lago, rio ou mar; `alto`, no topo de um morro. */
 export const LUGARES = ["agua", "alto"] as const;
@@ -54,7 +58,7 @@ export interface PedidoDeObra {
 	/** Qual das casas rústicas. Cada uma tem o seu tamanho, os seus andares e as suas paredes. */
 	modelo?: Modelo;
 	/** Terra cercada em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
-	campo?: "plantacao" | "cercado";
+	campo?: TipoDeCampo;
 	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */
 	bicho?: string;
 	/** Serviço no terreno em vez de casa: tochas até não sobrar ponto escuro, ou deixar o chão plano. */

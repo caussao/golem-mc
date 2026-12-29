@@ -10,10 +10,12 @@ export interface Contexto {
 	lugar?: (nome: string) => boolean;
 }
 
-const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha|celeiro|estalagem|taverna|pousada";
+const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha|celeiro|estalagem|taverna|pousada|armazem|deposito|galpao|(?:sala|casa) d[eo]s? baus?";
 const LAVOURA = "plantacao|plantacaozinha|horta|fazenda|fazendinha|roca|lavoura";
 const CURRAL = "cercado|cercadinho|curral|galinheiro|chiqueiro|criacao";
-const CAMPO = `${LAVOURA}|${CURRAL}`;
+const ARVORES = "arvores?|madeiras?|troncos?";
+const BOSQUE = `bosque|bosquezinho|florestinha|pomar|(?:plantacao|fazenda|farm) de (?:${ARVORES})`;
+const CAMPO = `${BOSQUE}|${LAVOURA}|${CURRAL}`;
 /** Palavras com que uma obra pronta é chamada. */
 export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|${CAMPO}|obra|construcao)\\b`);
 const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
@@ -21,7 +23,9 @@ const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
 	cabana: { estilo: "cabana" }, cabaninha: { estilo: "cabana", tamanho: "pequena" }, chale: { modelo: "chale" },
 	torre: { estilo: "torre" }, torrezinha: { estilo: "torre", tamanho: "pequena" },
 	celeiro: { modelo: "celeiro" }, estalagem: { modelo: "estalagem" }, taverna: { modelo: "estalagem" }, pousada: { modelo: "estalagem" },
+	armazem: { modelo: "armazem" }, deposito: { modelo: "armazem" }, galpao: { modelo: "armazem" },
 };
+const DE_BAUS = /^(?:sala|casa) d[eo]s? baus?$/;
 const TAMANHO: readonly (readonly [RegExp, Tamanho])[] = [
 	[/^(?:bem |muito )?(?:pequen(?:a|o|inha|inho)|simplesinha)(?= |$)/, "pequena"],
 	[/^(?:de tamanho )?medi[ao](?= |$)/, "media"],
@@ -50,13 +54,15 @@ const ANDARES: Readonly<Record<string, number>> = { "1": 1, um: 1, "2": 2, dois:
 const FAZER = "faz|faca|fazer|constroi|construa|construir|constroe|ergue|erga|erguer|levanta|levante|levantar|monta|monte|montar";
 const PRA_MIM = "(?:pra|para) (?:mim|a gente|nos)";
 /** "Faz a casa" pode ser qualquer uma; "faz a casa do pastor", só uma. */
-const COM_NOME = "cabana do lenhador|casa do pastor|casa d[ea] fazenda|chale|celeiro|estalagem";
+const COM_NOME = "cabana do lenhador|casa do pastor|casa d[ea] fazenda|chale|celeiro|estalagem|armazem|sala d[eo]s? baus";
 const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]|[ao](?= (?:${COM_NOME}))) ((?:pequen[ao]|grande|enorme) )?(${OBRA})(?: (.+))?$`);
 const PLANTA = new RegExp(`^(?:me )?(?:${FAZER}|quero)(?: ${PRA_MIM})? (?:[ao] )?(?:planta|arquivo|schem|schematic) (?:d[aeo] )?(.+?)(?: schem)?(?: aqui(?: perto)?)?$`);
 const REPARA = /^(?:conserta|conserte|consertar|repara|repare|reparar|arruma|arrume|arrumar|restaura|restaure|restaurar|termina|termine|terminar|acaba|acabe|continua|continue) (?:[ao]|(?:a )?minha|ess[ae]|est[ae]|aquel[ae]) (.+)$/;
 
 const FAZ_CAMPO = new RegExp(`^(?:me )?(?:(?:${FAZER}|cria|crie|criar|planta|plante)|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]) ((?:pequen[ao]|grande) )?(${CAMPO})(?: (.+))?$`);
 const PLANTA_TRIGO = /^(?:planta|plante|plantar|cultiva|cultive|cultivar)(?: (?:um pouco de|uns|umas|o|mais))? trigos?(?: (.+))?$/;
+const PLANTA_ARVORE = new RegExp(`^(?:planta|plante|plantar)(?: (?:umas?|uns|algumas|alguns|mais|as))? (?:${ARVORES}|mudas?)(?: (.+))?$`);
+const CORTA_BOSQUE = new RegExp(`^(?:corta|corte|cortar|colhe|colha|colher|replanta|replante|cuida|cuide|cuidar)(?: (?:as arvores|a madeira))? ?(?:o|a|d[oa]) (?:${BOSQUE})$`);
 const CRIA = /^(?:cria|crie|criar|quero criar|comeca a criar)(?: (?:uma?s|algumas?|alguns|as|os))? ([a-z]+)(?: (.+))?$/;
 const COLHE = new RegExp(`^(?:(?:colhe|colha|colher|replanta|replante|rega|regue)(?: (?:o|a|os|as|todo o))? (?:trigos?|${LAVOURA})|(?:cuida|cuide|cuidar) d[ao] (?:trigo|${LAVOURA}))(?: (?:pra|para) (?:mim|gente))?$`);
 const ALIMENTA = new RegExp(`^(?:alimenta|alimente|alimentar|cuida d|cuide d|cuidar d|da comida pr?a|da comida para) ?[oa]s? (bichos|animais|bichinhos|${CURRAL}|[a-z]+)$`);
@@ -112,6 +118,7 @@ function lerTerreno(f: string, ctx: Contexto, comoEscrito: (nome: string) => str
 function lerCampo(f: string): Ordem[] | null | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
 	if (COLHE.test(f)) return tarefa({ tipo: "cuidar", de: "plantacao" });
+	if (CORTA_BOSQUE.test(f)) return tarefa({ tipo: "cuidar", de: "bosque" });
 	const quem = ALIMENTA.exec(f)?.[1];
 	if (quem && (/^(?:bichos|animais|bichinhos)$/.test(quem) || new RegExp(`^(?:${CURRAL})$`).test(quem) || criavel(quem))) return tarefa({ tipo: "cuidar", de: "cercado" });
 	const pedido: PedidoDeObra = {};
@@ -119,12 +126,17 @@ function lerCampo(f: string): Ordem[] | null | undefined {
 	let m = FAZ_CAMPO.exec(f);
 	if (m) {
 		const palavra = m[2]!;
-		pedido.campo = new RegExp(`^(?:${LAVOURA})$`).test(palavra) ? "plantacao" : "cercado";
+		// "Plantação de carvalho" é de árvore; "de trigo", não.
+		const especie = /^(?:plantacao|fazenda) de (?:carvalho (?:escuro|palido)|[a-z]+)/.exec(`${palavra} ${m[3] ?? ""}`)?.[0].replace(/^\w+ de /, "");
+		pedido.campo = new RegExp(`^(?:${BOSQUE})$`).test(palavra) || (especie && acharMadeira(especie)) ? "bosque" : new RegExp(`^(?:${LAVOURA})$`).test(palavra) ? "plantacao" : "cercado";
 		if (DE_CASA[palavra]) pedido.bicho = DE_CASA[palavra];
 		if (/inh[ao]$/.test(palavra)) pedido.tamanho = "pequena";
 		resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();
 	} else if ((m = PLANTA_TRIGO.exec(f))) {
 		pedido.campo = "plantacao";
+		resto = m[1] ?? "";
+	} else if ((m = PLANTA_ARVORE.exec(f))) {
+		pedido.campo = "bosque";
 		resto = m[1] ?? "";
 	} else if ((m = CRIA.exec(f)) && criavel(m[1]!)) {
 		pedido.campo = "cercado";
@@ -139,7 +151,15 @@ function lerCampo(f: string): Ordem[] | null | undefined {
 			resto = resto.replace(r, "").trim();
 		}
 		if (pedido.campo === "plantacao") resto = resto.replace(/^(?:de|com|pra|para) trigo(?= |$)/, "").trim();
-		else {
+		else if (pedido.campo === "bosque") {
+			resto = resto.replace(new RegExp(`^(?:de|com|pra|para)(?: (?:ter|dar|pegar))? (?:${ARVORES})(?= |$)`), "").trim();
+			const e = /^de (carvalho (?:escuro|palido)|[a-z]+)(?= |$)/.exec(resto);
+			const especie = e && acharMadeira(e[1]!);
+			if (especie && pedido.madeira === undefined) {
+				pedido.madeira = especie;
+				resto = resto.slice(e[0].length).trim();
+			}
+		} else {
 			const b = /^(?:de|com|pra|para|pras|pros)(?: (?:as|os|umas|uns|criar))? ([a-z]+)(?= |$)/.exec(resto);
 			const id = b && criavel(b[1]!);
 			if (id && (pedido.bicho === undefined || pedido.bicho === id)) {
@@ -195,7 +215,7 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 		const casa = lerObra(plano, ctx, comoEscrito, nomeLivre);
 		return casa && [...tarefa({ tipo: "construir", pedido: { terreno: "plano" } }), ...casa];
 	}
-	const pedido: PedidoDeObra = { ...TIPOS[m[2]!] };
+	const pedido: PedidoDeObra = { ...TIPOS[DE_BAUS.test(m[2]!) ? "armazem" : m[2]!] };
 	let onde: string | undefined;
 	let rustico = false;
 	let resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();

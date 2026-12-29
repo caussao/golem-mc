@@ -19,8 +19,8 @@ export class CorpoLimitado extends CorpoEnvolto {
 
 	override async falar(texto: string): Promise<void> {
 		if (!texto.startsWith("/")) return this.dentro.falar(texto);
-		const comando = /^\/(\w+)(?: \S+)?$/.exec(texto)?.[1];
-		if ((comando === "kill" && this.#comandos.kill && texto === "/kill") || (comando === "tp" && this.#comandos.tp)) return this.dentro.falar(texto);
+		// O `/tp` é só até alguém, jogador ou outro Golem: coordenadas e `@a` não passam.
+		if ((texto === "/kill" && this.#comandos.kill) || (/^\/tp (?!\d+$)\w{1,16}$/.test(texto) && this.#comandos.tp)) return this.dentro.falar(texto);
 		this.#recusei(`o comando ${texto.split(" ")[0]} não vale neste servidor`);
 	}
 

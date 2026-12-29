@@ -21,6 +21,8 @@ export interface IA {
 /** `programa.json`: o que a pessoa escolheu na tela. */
 export interface Escolhas {
 	dono?: string;
+	/** Quem mais pode dar ordens, além do dono. */
+	amigos?: string[];
 	modo: Modo;
 	ia: IA;
 	/** Quantos Golems jogam juntos, de 1 a 4. */
@@ -101,7 +103,9 @@ export interface Pastas { raiz: string; dados: string; casa: string }
 /** O que muda quando o mundo é de outra pessoa. */
 export interface Lugar { guard: boolean; uuidDoDono?: string; jar?: string }
 type ComDono = Escolhas & { dono: string };
-const dono = (e: ComDono, lugar?: Lugar) => ({ nome: e.dono, uuid: lugar?.uuidDoDono ?? uuidOffline(e.dono) });
+/** O primeiro é o principal, por quem a janela fala. */
+const donos = (e: ComDono, lugar?: Lugar) => [{ nome: e.dono, uuid: lugar?.uuidDoDono ?? uuidOffline(e.dono) },
+	...(e.amigos ?? []).filter((n) => nomeValido(n) && n.toLowerCase() !== e.dono.toLowerCase()).map((nome) => ({ nome, uuid: uuidOffline(nome) }))];
 const daRaiz = (raiz: string, ...p: string[]) => relative(raiz, join(...p)).replaceAll("\\", "/") || ".";
 /** A pasta em que os Golems do mesmo mundo se combinam. Cada mundo tem a sua. */
 const pastaDaEquipe = (dados: string, e: Escolhas) => join(dados, e.lan ? `equipe-lan-${createHash("sha256").update(e.lan.nome).digest("hex").slice(0, 12)}` : "equipe");
@@ -111,7 +115,7 @@ export const pastaDoChefe = (dados: string): string => join(dados, "chefe");
 export function montarConfig({ raiz, dados, casa }: Pastas, e: ComDono, arquivoDaChave = CHAVE, i = 0, lugar?: Lugar): object {
 	const minha = pastaDoGolem(dados, i);
 	return {
-		ponte: daRaiz(raiz, pastaDoJogo(casa, i), "config", "mcpfabric.config.json"), golem: nomesDosGolems(MAX_GOLEMS)[i], donos: [dono(e, lugar)],
+		ponte: daRaiz(raiz, pastaDoJogo(casa, i), "config", "mcpfabric.config.json"), golem: nomesDosGolems(MAX_GOLEMS)[i], donos: donos(e, lugar),
 		jogo: daRaiz(raiz, lugar?.jar ?? join(casa, "servidor", "versions", "26.4.1", "server-26.4.1.jar")), guard: lugar?.guard ?? true, pasta: daRaiz(raiz, minha), ia: iaDoGolem(e.ia, arquivoDaChave).bruto,
 		...(e.golems > 1 ? { equipe: daRaiz(raiz, pastaDaEquipe(dados, e)), chefe: daRaiz(raiz, pastaDoChefe(dados), "porta.json"), porta: 0 } : {}),
 		...(i > 0 ? { soPeloNome: true } : {}),
@@ -125,7 +129,7 @@ export function escreverEquipe(pastas: Pastas, e: ComDono, arquivoDaChave = CHAV
 	const texto = (o: object) => `${JSON.stringify(o, null, "\t")}\n`;
 	for (let i = 1; i < nomes.length; i++) gravar(join(pastaDoGolem(dados, i), "golem.json"), texto(montarConfig(pastas, e, arquivoDaChave, i, lugar)));
 	if (nomes.length > 1) gravar(join(pastaDoChefe(dados), "chefe.json"), texto({
-		donos: [dono(e, lugar)], golems: nomes.map((_, i) => daRaiz(raiz, pastaDoGolem(dados, i), "porta.json")), pasta: daRaiz(raiz, pastaDoChefe(dados)), porta: 0,
+		donos: donos(e, lugar), golems: nomes.map((_, i) => daRaiz(raiz, pastaDoGolem(dados, i), "porta.json")), pasta: daRaiz(raiz, pastaDoChefe(dados)), porta: 0,
 		jogo: daRaiz(raiz, lugar?.jar ?? join(casa, "servidor", "versions", "26.4.1", "server-26.4.1.jar")), ia: iaDoGolem(e.ia, arquivoDaChave).bruto,
 	}));
 }

@@ -110,7 +110,7 @@ export async function conferirObra(ctx: Contexto, obra: Obra): Promise<Conferenc
 export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra): Promise<"pronto" | "andou" | "esperando"> {
 	if (!obra.projeto || !obra.origem) throw new Falha("a obra ainda não tem projeto ou terreno");
 	const { tamanho, blocos } = obra.projeto;
-	ctx.separado = new Set([...blocos.map((b) => itemDe(b.estado).item), "sand", "red_sand", "clay_ball", "cobblestone"]);
+	ctx.separado = new Set([...blocos.map((b) => itemDe(b.estado).item), "sand", "red_sand", "clay_ball", "cobblestone", ...(obra.pedido.terreno === "plano" ? BLOCOS_COMUNS : [])]);
 	// Entre as tochas passa gente e nascem casas: a área iluminada não é uma construção.
 	if (obra.pedido.terreno !== "luz") proteger(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
 	obra.comecou ??= Date.now();
@@ -199,6 +199,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			meios.salvar();
 		}
 		if (Date.now() - comeco > TURNO_MS && (certos > antes || limpou > 0)) return "andou";
+		const itens = await tenho(ctx);
+		if (obra.pedido.terreno === "plano") c.aterrarCom(itens);
 		const p = c.pendencias();
 		if (!ficha.limpo && p.limpar.length === 0) {
 			ficha.limpo = true;
@@ -207,7 +209,6 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			continue;
 		}
 		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS && !(cama?.desistiu && eCama(t.item));
-		const itens = await tenho(ctx);
 		// Andaime se faz com o que sobra da obra.
 		const precisa = new Map<string, number>();
 		for (const t of [...p.estrutura, ...p.mobilia]) if (t.fazer === "por") precisa.set(t.item, (precisa.get(t.item) ?? 0) + 1);
@@ -272,8 +273,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		}
 		if (!posto) {
 			if (await apoiar(ctx, c, pes(e), etapa)) continue;
-			// O bloco que serviria de apoio é da obra, e o material dele acabou.
-			if (falta.some((t) => t.fazer === "por" && !itens.get(t.item) || t.item === "axe" && !temMachado)) return buscar();
+			// O bloco que serviria de apoio é da obra, e o material dele acabou. A cama não: sem ela, sairia para buscar o que já tem.
+			if (falta.some((t) => t.fazer === "por" && !eCama(t.item) && !itens.get(t.item) || t.item === "axe" && !temMachado)) return buscar();
 			if (p.limpar.length === 0 && andaime < 12) {
 				lotes.set(obra, [{ tipo: "ter", item: "dirt", quantidade: (itens.get("dirt") ?? 0) + ANDAIME }]);
 				return "andou";

@@ -100,7 +100,7 @@ export class Cameras {
 		return foto;
 	}
 
-	/** Tira da tela e da barra de tarefas os jogos que o programa abriu, ou os devolve ao lugar. */
+	/** Tira da tela e da barra de tarefas os jogos deste projeto, os de teste também, ou os devolve ao lugar. */
 	esconder(sim: boolean): void {
 		this.#esconder = sim;
 		// Sem ajudante aberto, não há nada escondido para devolver.

@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type Ordem, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, areaDaVila, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, areaDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista,
 } from "@golem/construcao";
 import type { Caixa } from "@golem/habilidades";
@@ -64,6 +64,9 @@ const VAZIO: Estado = { fase: "sem-vila", vila: "", parado: false, entregas: [],
 /** Os jeitos de casa quando ninguém escolhe um, para a vila não ficar toda igual. */
 const VARIEDADE = ["campo", "cabana", "pedra"] as const;
 const RUSTICAS = ["lenhador", "pastor", "fazenda", "chale"] as const;
+/** Numa vila deste tamanho para cima, o plano já traz madeira e onde guardar. As menores os têm a pedido. */
+const CASAS_PARA_UTEIS = 4;
+const UTEIS: readonly PedidoDeObra[] = [{ campo: "bosque" }, { modelo: "armazem" }];
 const MADEIRA = "oak";
 
 export interface OpcoesDoChefe {
@@ -275,6 +278,7 @@ export class Chefe implements Central {
 		try {
 			this.#vila = planejarVila({
 				centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: modelo.madeira ?? d.madeira ?? MADEIRA, ...(modelo.estilo ? { estilo: modelo.estilo } : {}), plantacao: pedido.plantacao,
+				...(pedido.uteis === false || pedido.casas < CASAS_PARA_UTEIS ? {} : { uteis: UTEIS }),
 				casas: Array.from({ length: pedido.casas }, (_, i): PedidoDeObra => ({ ...modelo, estilo: modelo.estilo ?? VARIEDADE[i % VARIEDADE.length]!, ...(modelo.estilo === "rustico" && !modelo.modelo ? { modelo: RUSTICAS[i % RUSTICAS.length]! } : {}) })),
 			}, relevo);
 		} catch (x) {
@@ -350,7 +354,7 @@ export class Chefe implements Central {
 		const comAlguem = this.#estado.entregas.flatMap((e) => (e.lote === undefined ? [] : loteDe(vila, e.lote) ?? []));
 		const longe = (l: Lote) => (r.onde ? Math.hypot(l.area.x + l.area.largura / 2 - r.onde.x, l.area.z + l.area.fundo / 2 - r.onde.z) : 0);
 		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
-		const vez = (l: Lote) => (l.estado === "fazendo" ? 0 : l.tipo === "casa" || l.tipo === "plantacao" ? 1 : 2);
+		const vez = (l: Lote) => (l.estado === "fazendo" ? 0 : deFrente(l) ? 1 : 2);
 		return this.#lotes().filter((l) => l.estado !== "pronto" && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || longe(a) - longe(b) || a.id - b.id)[0];
 	}
@@ -361,7 +365,7 @@ export class Chefe implements Central {
 			if (entregas.some((e) => e.tipo === "olhar") || !r.onde || !r.sabe.includes("olhar") || this.#castigado(c.id, "olhar ")) return undefined;
 			if (pedido.perto && r.nome.toLowerCase() !== pedido.perto && this.#contatos.some((o) => this.#respondeu(o.id)?.nome.toLowerCase() === pedido.perto)) return undefined;
 			const centro = pedido.onde ? { x: pedido.onde.x, y: pedido.onde.y ?? r.onde.y, z: pedido.onde.z } : { x: r.onde.x, y: r.onde.y, z: r.onde.z };
-			return { tarefa: { tipo: "olhar", texto: "olhar o terreno da vila", centro, raio: raioDaVila(pedido.casas + 2, pedido.modelo.tamanho) } };
+			return { tarefa: { tipo: "olhar", texto: "olhar o terreno da vila", centro, raio: raioDaVila(pedido.casas + (pedido.uteis === false || pedido.casas < CASAS_PARA_UTEIS ? 2 : 4), pedido.modelo.tamanho) } };
 		}
 		if (fase !== "erguendo" || !this.#vila || !this.#relevo) return undefined;
 		const vila = this.#vila;
@@ -388,7 +392,7 @@ export class Chefe implements Central {
 			tipo: "erguer", texto: l.nome,
 			obra: {
 				chave: `${this.#estado.vila}/${l.id}`, nome: l.nome, dimensao: this.#vila!.dimensao, projeto: l.projeto!, origem: l.origem!, alicerce: l.alicerce ?? [], chao: chaoDoLote(this.#vila!, this.#relevo!, l),
-				...(l.tipo === "plantacao" ? { campo: "plantacao" as const } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
+				...(l.tipo === "plantacao" || l.tipo === "bosque" ? { campo: l.tipo } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
 			},
 		};
 	}
@@ -493,7 +497,7 @@ export class Chefe implements Central {
 			}
 			case "acrescentar": {
 				const { vila, relevo } = this.#aberta();
-				if (vila.lotes.filter((l) => l.tipo === "casa").length + o.vezes > MAX_CASAS) return `uma vila vai até ${MAX_CASAS} casas.`;
+				if (!o.pedido.campo && vila.lotes.filter((l) => l.tipo === "casa").length + o.vezes > MAX_CASAS) return `uma vila vai até ${MAX_CASAS} casas.`;
 				const novas: Lote[] = [];
 				try {
 					for (let i = 0; i < o.vezes; i++) novas.push(acrescentar(vila, relevo, o.pedido));
