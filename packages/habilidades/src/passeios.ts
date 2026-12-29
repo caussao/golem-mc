@@ -215,18 +215,18 @@ export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: numb
 const COMIGO: Readonly<Record<string, number>> = { cobblestone: 32, torch: 16 };
 const EQUIPAMENTO = /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bow|crossbow|shears|bucket|water_bucket|flint_and_steel)$/;
 const ficaComigo = (item: string) => (EQUIPAMENTO.test(item) ? Infinity : item in COMIDAS && !eCrua(item) ? 16 : COMIGO[item] ?? 0);
-export const sobras = (itens: ReadonlyMap<string, number>) => [...itens].filter(([i, n]) => n > ficaComigo(i)).map(([i]) => i);
+export const sobras = (itens: ReadonlyMap<string, number>, fica: (item: string) => number = ficaComigo) => [...itens].filter(([i, n]) => n > fica(i)).map(([i]) => i);
 
 /** Guarda no baú dele mais perto o que não precisa carregar. Cheio, passa ao próximo; sem nenhum, põe um novo. */
-export async function guardarTudo(ctx: Contexto): Promise<void> {
+export async function guardarTudo(ctx: Contexto, fica: (item: string) => number = ficaComigo): Promise<void> {
 	const cheios = new Set<string>();
 	const guardar = async (onde: Pos) => {
 		const itens = await tenho(ctx);
-		await guardarNoBau(ctx, onde, new Map([...itens.keys()].map((i) => [i, ficaComigo(i)])), () => false);
+		await guardarNoBau(ctx, onde, new Map([...itens.keys()].map((i) => [i, fica(i)])), () => false);
 		cheios.add(chave(onde));
-		return sobras(await tenho(ctx)).length === 0;
+		return sobras(await tenho(ctx), fica).length === 0;
 	};
-	if (sobras(await tenho(ctx)).length === 0) throw new Falha("não tenho nada para guardar: só o que uso no dia a dia");
+	if (sobras(await tenho(ctx), fica).length === 0) throw new Falha("não tenho nada para guardar: só o que uso no dia a dia");
 	for (let i = 0; i < 4; i++) {
 		const e = await ctx.corpo.estado();
 		const [bau] = meusBaus(ctx, e.dimensao).filter((b) => !cheios.has(chave(b)) && noPlano(b, e) < 200).sort((a, b) => distancia(a, e) - distancia(b, e));

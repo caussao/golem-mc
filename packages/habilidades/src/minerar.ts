@@ -163,7 +163,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		const itens = await tenho(ctx);
 		const falta = alvoTotal - (itens.get(item) ?? 0);
 		const completo = falta <= 0;
-		await abrirEspaco(ctx);
+		await abrirEspaco(ctx, 4, [item]);
 		// Árvore começada vai até o último tronco: os do alto sempre pareceriam mais caros que o pé da vizinha.
 		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular)
 			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;

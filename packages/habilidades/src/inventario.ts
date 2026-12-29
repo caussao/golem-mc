@@ -10,7 +10,15 @@ export const BLOCOS_COMUNS = ["cobblestone", "dirt", "cobbled_deepslate", "andes
 const LIXO = [
 	"rotten_flesh", "poisonous_potato", "spider_eye", "andesite", "diorite", "granite", "tuff", "gravel", "flint", "sand", "snowball",
 	"kelp", "seagrass", "dandelion", "poppy", "egg", "ink_sac", "pointed_dripstone", "short_grass", "moss_block", "clay_ball", "feather",
+	"pink_petals", "wildflowers", "leaf_litter", "cornflower", "azure_bluet", "oxeye_daisy",
 ];
+/** Pode ter uso: só sai se nem sem o lixo houver lugar. */
+const QUASE_LIXO = ["bone", "string", "arrow", "leather", "raw_copper", "gunpowder"];
+/** Ferramenta que outra melhor do mesmo tipo já aposentou. */
+const aposentada = (p: Pilha, pilhas: readonly Pilha[]) => {
+	const tipo = /^wooden(_(?:pickaxe|axe|shovel|sword|hoe))$/.exec(p.item)?.[1];
+	return tipo !== undefined && pilhas.some((x) => x !== p && x.item.endsWith(tipo) && forca(x.item) > forca(p.item));
+};
 
 const forca = (item: string) => {
 	const nivel = NIVEIS.findIndex((n) => item.startsWith(`${n}_`));
@@ -111,15 +119,16 @@ export async function segurar(ctx: Contexto, item: string): Promise<number> {
 }
 
 /** Joga fora o que não serve quando o inventário está enchendo. */
-export async function abrirEspaco(ctx: Contexto, livres = 4): Promise<void> {
+export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly string[] = []): Promise<void> {
 	let pilhas = await ctx.corpo.inventario();
 	if (36 - pilhas.length >= livres) return;
 	const total = contar(pilhas);
-	const sobra = pilhas.filter((p) => !ctx.separado?.has(p.item) && (LIXO.includes(p.item) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves")));
+	const serve = (p: Pilha) => ctx.separado?.has(p.item) === true || poupar.includes(p.item);
+	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves")));
 	// Uma pilha de sementes basta para qualquer plantação.
 	sobra.push(...pilhas.filter((p) => p.item === "wheat_seeds").slice(1));
 	for (const item of BLOCOS_COMUNS) {
-		if (ctx.separado?.has(item)) continue;
+		if (ctx.separado?.has(item) || poupar.includes(item)) continue;
 		let excesso = (total.get(item) ?? 0) - 128;
 		for (const p of pilhas.filter((x) => x.item === item && x.espaco !== BARRA.blocos)) {
 			if (excesso < p.quantidade) break;
@@ -127,12 +136,16 @@ export async function abrirEspaco(ctx: Contexto, livres = 4): Promise<void> {
 			excesso -= p.quantidade;
 		}
 	}
-	for (const p of sobra) {
-		await ctx.corpo.largar(p.espaco);
-		await ctx.respirar(60);
-		pilhas = pilhas.filter((x) => x !== p);
-		if (36 - pilhas.length >= livres + 2) return;
-	}
+	const largar = async (lista: readonly Pilha[], ate: number) => {
+		for (const p of lista) {
+			if (36 - pilhas.length >= ate) return;
+			await ctx.corpo.largar(p.espaco);
+			await ctx.respirar(60);
+			pilhas = pilhas.filter((x) => x !== p);
+		}
+	};
+	await largar(sobra, livres + 2);
+	await largar(pilhas.filter((p) => QUASE_LIXO.includes(p.item) && !serve(p)), livres);
 }
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

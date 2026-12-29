@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarNoBau, intocavel, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarTudo, intocavel, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, sobras, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -116,7 +116,9 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 		const perto = noPlano(bau, e) < 200;
 		const ficar = new Map(FICAR);
 		for (const [item, m] of Object.entries(metas(ctx.memoria))) ficar.set(item, Math.max(ficar.get(item) ?? 0, m.quantidade));
-		if (perto) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarNoBau(c, bau, ficar, ferramenta) } });
+		// O material da obra em andamento anda com ele: guardar seria buscar de novo em seguida.
+		const fica = (item: string) => (ferramenta(item) || ctx.separado?.has(item) ? Infinity : ficar.get(item) ?? 0);
+		if (perto && sobras(itens, fica).length > 2) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarTudo(c, fica) } });
 	}
 	if (pedra) {
 		for (const [item, m] of Object.entries(metas(ctx.memoria))) {

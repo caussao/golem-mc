@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pilha } from "@golem/corpo";
 import { Jogo } from "@golem/planejador";
-import { espacoParaQuebrar, melhorComida } from "../src/inventario.ts";
+import type { Contexto } from "../src/contexto.ts";
+import { abrirEspaco, espacoParaQuebrar, melhorComida } from "../src/inventario.ts";
 
 const jogo = new Jogo([], new Map([["dirt", "shovel"], ["stone", "pickaxe"]]), new Map());
 const picareta: Pilha = { espaco: 1, item: "stone_pickaxe", quantidade: 1, desgaste: 3, resistencia: 131 };
@@ -21,4 +22,23 @@ test("prefere comida pronta; crua só se não houver outra", () => {
 	const pao: Pilha = { espaco: 6, item: "bread", quantidade: 1 };
 	assert.equal(melhorComida([crua, pao])?.item, "bread");
 	assert.equal(melhorComida([crua])?.item, "beef");
+});
+
+test("com a mochila cheia joga fora o lixo, e nunca o que a obra ou o passo usa", async () => {
+	const itens = ["stone_pickaxe", "wooden_pickaxe", "sand", "gravel", "raw_copper", "bone", "cherry_stairs", ...Array.from({ length: 27 }, () => "snowball"), "oak_log", "coal"];
+	const abrir = async (livres: number, cheia: string[], separado: string[] = []) => {
+		let pilhas = cheia.map((item, espaco) => ({ espaco, item, quantidade: 16 }));
+		const ctx = {
+			separado: new Set(separado), respirar: async () => false,
+			corpo: { inventario: async () => pilhas, largar: async (s: number) => { pilhas = pilhas.filter((p) => p.espaco !== s); } },
+		} as unknown as Contexto;
+		await abrirEspaco(ctx, livres, ["raw_copper"]);
+		return pilhas.map((p) => p.item);
+	};
+	const ficou = await abrir(3, itens, ["sand"]);
+	assert.equal(ficou.length, 31);
+	for (const i of ["stone_pickaxe", "sand", "raw_copper", "bone", "cherry_stairs", "oak_log", "coal"]) assert.ok(ficou.includes(i), i);
+	assert.ok(!ficou.includes("wooden_pickaxe"));
+	const apertado = await abrir(1, [...Array.from({ length: 34 }, () => "oak_log"), "bone", "raw_copper"]);
+	assert.ok(!apertado.includes("bone") && apertado.includes("raw_copper"));
 });
