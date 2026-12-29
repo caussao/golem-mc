@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { lerConfigIA, type SemIA } from "../src/index.ts";
+import { arquivoDeUso, lerConfigIA, lerUso, type SemIA } from "../src/index.ts";
 import { ambienteDoPlano } from "../src/plano.ts";
 import { criar, fala, pasta, revisao } from "./falso.ts";
 
@@ -32,6 +32,18 @@ test("plano: pergunta ao Claude Code sem ferramentas e sem a chave da API", asyn
 	assert.match(entrada, /chega mais/);
 	assert.match(sistema, /Golem/);
 	assert.ok(c.gasto().total > 0);
+});
+
+test("cada chamada fica anotada com tempo, tokens e resposta, também a que falha", async () => {
+	const arquivoDeGasto = join(pasta(), "gasto.json");
+	await criar("", { config: plano(), programa: claudeFalso(certo(VEM)).programa, arquivoDeGasto }).entender(fala("chega mais"));
+	await assert.rejects(criar("", { config: plano(), programa: claudeFalso("nada").programa, arquivoDeGasto }).rever(revisao));
+	const [a, b] = lerUso(arquivoDeUso(arquivoDeGasto));
+	assert.deepEqual([a!.papel, a!.entrada, a!.saida, a!.fim, a!.pergunta], ["triagem", 1000, 200, "ok", "chega mais"]);
+	assert.match(a!.resposta, /vem/);
+	assert.ok(a!.ms > 0 && a!.valor > 0);
+	assert.match(b!.fim, /fora-do-ar/);
+	assert.deepEqual(lerUso(arquivoDeUso(arquivoDeGasto), Date.now() + 1000), []);
 });
 
 test("plano: limite, falta de login e falta do programa viram o motivo certo e não contam como gasto", async () => {

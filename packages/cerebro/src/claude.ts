@@ -8,6 +8,7 @@ import type { ConfigIA, Esforco, Papel } from "./config.ts";
 import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
 import { ESQUEMA_AJUSTES, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
+import { anotarUso, arquivoDeUso } from "./uso.ts";
 import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaVisita, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
@@ -48,6 +49,8 @@ interface Pergunta {
 	esquema: Record<string, unknown>;
 	dados: string | Anthropic.ContentBlockParam[];
 	vidaPropria?: boolean;
+	/** Do que se trata, em poucas palavras, para a lista de chamadas. */
+	assunto: string;
 	/** Confere o formato no lugar de `segue`, que só entende os esquemas deste pacote. */
 	serve?: (v: unknown) => boolean;
 }
@@ -56,6 +59,7 @@ export class CerebroClaude implements Cerebro {
 	readonly #config: ConfigIA;
 	readonly #jogo: Conhecido;
 	readonly #caixa: Caixa;
+	readonly #uso: string;
 	readonly #registrar: (texto: string) => void;
 	readonly #baseURL: string | undefined;
 	readonly #programa: readonly string[] | undefined;
@@ -73,18 +77,19 @@ export class CerebroClaude implements Cerebro {
 		this.#programa = programa;
 		this.#agora = agora;
 		this.#oficina = oficina;
+		this.#uso = arquivoDeUso(arquivoDeGasto);
 		this.#caixa = new Caixa({ arquivo: arquivoDeGasto, tetos: config.tetos, agora, registrar });
 	}
 
 	async entender(p: PedidoDeFala, sinal?: AbortSignal): Promise<Ordem[]> {
 		const dados = dadosDaFala(p);
-		let r = await this.#perguntar<{ complexa?: boolean; ordens: Ordem[] }>({ papel: "triagem", sistema: SISTEMA_TRIAGEM, esquema: ESQUEMA_TRIAGEM, dados }, sinal);
-		if (r.complexa) r = await this.#perguntar({ papel: "estrategista", sistema: SISTEMA_ORDENS, esquema: ESQUEMA_ORDENS, dados }, sinal);
+		let r = await this.#perguntar<{ complexa?: boolean; ordens: Ordem[] }>({ papel: "triagem", sistema: SISTEMA_TRIAGEM, esquema: ESQUEMA_TRIAGEM, dados, assunto: p.frase }, sinal);
+		if (r.complexa) r = await this.#perguntar({ papel: "estrategista", sistema: SISTEMA_ORDENS, esquema: ESQUEMA_ORDENS, dados, assunto: p.frase }, sinal);
 		return conferirOrdens(r.ordens, p.frase, this.#jogo);
 	}
 
 	async rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes> {
-		const r = await this.#perguntar<Ajustes>({ papel: "estrategista", sistema: SISTEMA_REVISAO, esquema: ESQUEMA_AJUSTES, dados: dadosDaRevisao(p), vidaPropria: true }, sinal);
+		const r = await this.#perguntar<Ajustes>({ papel: "estrategista", sistema: SISTEMA_REVISAO, esquema: ESQUEMA_AJUSTES, dados: dadosDaRevisao(p), vidaPropria: true, assunto: `revisão (${p.motivo})` }, sinal);
 		return conferirAjustes(r, p, this.#jogo);
 	}
 
@@ -95,7 +100,7 @@ export class CerebroClaude implements Cerebro {
 	async projetar(p: PedidoDeProjeto, sinal?: AbortSignal): Promise<Planta> {
 		const relogio = AbortSignal.timeout(this.#config.prazos.arquiteto * 2000);
 		const ate = sinal ? AbortSignal.any([sinal, relogio]) : relogio;
-		const desenhista = { papel: "arquiteto", sistema: SISTEMA_ARQUITETO } as const;
+		const desenhista = { papel: "arquiteto", sistema: SISTEMA_ARQUITETO, assunto: p.frase } as const;
 		let planta: Planta;
 		let projeto: Projeto | undefined;
 		let problemas: string[] = [];
@@ -141,7 +146,7 @@ export class CerebroClaude implements Cerebro {
 		return this.#caixa.gasto();
 	}
 
-	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false, serve = (v) => segue(esquema, v) }: Pergunta, sinal?: AbortSignal): Promise<T> {
+	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false, assunto, serve = (v) => segue(esquema, v) }: Pergunta, sinal?: AbortSignal): Promise<T> {
 		if (!this.#config.ligada) throw new SemIA("desligada");
 		if (sinal?.aborted) throw new SemIA("prazo", "cancelada");
 		if (this.#agora() < this.#esperarAte) throw new SemIA("fora-do-ar", "esperando para tentar de novo");
@@ -162,20 +167,37 @@ export class CerebroClaude implements Cerebro {
 		const comeco = performance.now();
 		const contar = (fim: string) => this.#registrar(`IA (${papel}): ${fim}, ${((performance.now() - comeco) / 1000).toFixed(1)} s`);
 		let resposta: Anthropic.Message;
+		let valor = 0;
+		const anotar = (fim: string, dito = "") => {
+			const u = resposta?.usage;
+			const cache = u?.cache_read_input_tokens ?? 0;
+			anotarUso(this.#uso, {
+				quando: Date.now(), papel, modelo, ms: Math.round(performance.now() - comeco), entrada: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + cache, cache,
+				saida: u?.output_tokens ?? 0, pensou: u?.output_tokens_details?.thinking_tokens ?? 0, valor, fim, pergunta: assunto.slice(0, 300), resposta: dito.slice(0, 600),
+			});
+		};
 		try {
 			resposta = await this.#chamar(papel, corpo, this.#config.prazos[papel] * 1000, (valor) => acertar(valor), () => { acertar = reservar(); }, sinal);
 		} catch (erro) {
 			const s = erro as SemIA;
 			contar(`${s.motivo} (${s.message})`);
+			anotar(`${s.motivo}: ${s.message}`);
 			throw s;
 		}
 		// Sem a conta de tokens, fica valendo o pior caso reservado.
 		if (Number.isFinite(resposta?.usage?.input_tokens) && Number.isFinite(resposta.usage.output_tokens)) {
-			const valor = custo(modelo, resposta.usage, preco);
+			valor = custo(modelo, resposta.usage, preco);
 			acertar(valor);
 			contar(`US$ ${valor.toFixed(4)}`);
 		}
-		return ler<T>(resposta, serve);
+		try {
+			const lido = ler<T>(resposta, serve);
+			anotar("ok", JSON.stringify(lido));
+			return lido;
+		} catch (erro) {
+			anotar(`${(erro as SemIA).motivo}: ${(erro as SemIA).message}`, resposta?.content?.findLast((b) => b.type === "text")?.text);
+			throw erro;
+		}
 	}
 
 	/**
