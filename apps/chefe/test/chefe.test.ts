@@ -641,6 +641,33 @@ test("o que falha não tranca: com as camas dando errado, os outros seguem e que
 	assert.ok(das.atual && !oque(das).startsWith("white_bed"), oque(das));
 });
 
+test("casa feita antes de ele limpar em volta: pede a limpeza uma vez só", async () => {
+	const m = await comVila(["G1", "G2"], "faz uma vila com 2 casas");
+	for (let i = 0; i < 40 && !m.ditos.some((d) => /a vila está pronta/.test(d)); i++) {
+		for (const g of m.golems) if (g.atual) g.acabar();
+		await m.passar(m.chefe);
+	}
+	const vila = m.memoria.guardado<any>("vila");
+	const relevo = m.memoria.guardado<any>("relevo");
+	const casa = vila.lotes.find((l: any) => l.tipo === "casa");
+	assert.equal(casa.estado, "pronto");
+	assert.equal(casa.volta, true, "as novas já nascem sabendo");
+	// Como o chefe antigo a deixou, com um morro do lado.
+	delete casa.volta;
+	for (const [i, c] of relevo.colunas.entries()) if (relevo.x + (i % relevo.largura) >= casa.area.x + casa.area.largura - 2) c.y = casa.y + 3;
+	m.memoria.guardar("vila", vila);
+	m.memoria.guardar("relevo", relevo);
+	const outro = m.novo();
+	for (let i = 0; i < 6; i++) await m.passar(outro);
+	const dele = m.golems.find((g) => g.atual?.tipo === "erguer")?.atual;
+	assert.ok(dele?.tipo === "erguer" && dele.obra.volta!.length > 8, m.golems.map(oque).join());
+	assert.equal(m.ditos.filter((d) => /terra encostada/.test(d)).length, 1, m.ditos.slice(-4).join(" | "));
+	m.golems.find((g) => g.atual?.tipo === "erguer")!.acabar();
+	for (let i = 0; i < 6; i++) await m.passar(outro);
+	assert.equal(m.memoria.guardado<any>("vila").lotes.find((l: any) => l.id === casa.id).estado, "pronto");
+	assert.equal(m.ditos.filter((d) => /terra encostada/.test(d)).length, 1);
+});
+
 test("à noite quem ia caçar recebe outra coisa, sem contar como falha, e de dia a caça volta", async () => {
 	const m = await comPreparo(["G1", "G2", "G3"]);
 	for (let vez = 0; vez < 4; vez++) {

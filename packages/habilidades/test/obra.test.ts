@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto } from "@golem/construcao";
+import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto, terraEmVolta } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { Canteiro, type Tarefinha } from "../src/canteiro.ts";
@@ -192,4 +192,44 @@ test("não trabalha nem ergue andaime em cima da cama, que não é bloco inteiro
 	const posto = c.melhorPosto({ ...cama, y: 66 }, [alto], 8)!;
 	assert.ok(posto.subir > 0);
 	assert.notDeepEqual([posto.pe.x, posto.pe.z], [cama.x, cama.z]);
+});
+
+test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore e beira de água como estão", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const terreno = await escolherTerreno(ctx, cabana(), m.eu);
+	const { origem: o, projeto: p } = terreno;
+	const la = (x: number, y: number, z: number) => chave({ x: o.x + x, y: o.y + y, z: o.z + z });
+	const daCasa = new Set(p.blocos.filter((b) => b.y <= 2).map((b) => `${b.x},${b.z}`));
+	const perto = (x: number, z: number) => Math.min(...[...daCasa].map((c) => { const [a, b] = c.split(",").map(Number); return Math.max(Math.abs(a! - x), Math.abs(b! - z)); }));
+	// Um barranco de três blocos do lado direito da casa.
+	const alto = (x: number, z: number) => (x > p.tamanho.x / 2 && z >= 0 && z < p.tamanho.z && perto(x, z) > 0 ? 3 : 0);
+	for (let x = 0; x < p.tamanho.x + 4; x++) for (let z = 0; z < p.tamanho.z; z++) for (let y = 1; y <= alto(x, z); y++) m.mundo.set(la(x, y, z), y === 3 ? "grass_block" : "dirt");
+	const parede = Math.max(...[...daCasa].map((c) => Number(c.split(",")[0])));
+	const [bau, tronco, agua] = [[parede + 1, 1, 1], [parede + 2, 4, 3], [parede + 2, 3, p.tamanho.z - 1]] as const;
+	m.mundo.set(la(...bau), "chest");
+	m.mundo.set(la(...tronco), "oak_log[axis=y]");
+	m.mundo.set(la(...agua), "water");
+	const volta = terraEmVolta(p, o, (x, z) => o.y + alto(x - o.x, z - o.z));
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...terreno, volta };
+	m.dar(materiais(p.blocos));
+	m.dar([["dirt", 32], ["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
+	const fazer = async () => { let r = ""; for (let i = 0; i < 100 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async () => "pronto" }); return r; };
+	assert.equal(await fazer(), "pronto", ctx.diario.slice(-8).join("\n"));
+	assert.equal(obra.certos, obra.total);
+	const sobrou = () => {
+		const s: string[] = [];
+		for (let x = 0; x < p.tamanho.x + 4; x++) for (let z = 0; z < p.tamanho.z; z++) for (let y = 1; y <= 3; y++) if (perto(x, z) > 0 && perto(x, z) <= 2 && /dirt|grass_block/.test(m.estado({ x: o.x + x, y: o.y + y, z: o.z + z }))) s.push(`${x},${y},${z}`);
+		return s;
+	};
+	// Só o que segura o tronco e o que está ao lado da água, ou embaixo dela ou do baú.
+	const deixa = (c: string) => [tronco, agua, bau].some(([x, , z]) => { const [a, , b] = c.split(",").map(Number); return Math.abs(a! - x) + Math.abs(b! - z) <= 1; });
+	assert.deepEqual(sobrou().filter((c) => !deixa(c)), []);
+	assert.equal(m.estado({ x: o.x + bau[0], y: o.y + bau[1], z: o.z + bau[2] }), "chest");
+	assert.match(m.estado({ x: o.x + tronco[0], y: o.y + 3, z: o.z + tronco[2] }), /grass_block/, "a árvore não fica no ar");
+	// Uma casa já pronta: só tira a terra, sem pedir nada.
+	const limpa = [parede + 1, 1, p.tamanho.z - 3] as const;
+	m.mundo.set(la(...limpa), "dirt");
+	assert.equal(await fazer(), "pronto");
+	assert.equal(m.estado({ x: o.x + limpa[0], y: o.y + 1, z: o.z + limpa[2] }), "air");
 });

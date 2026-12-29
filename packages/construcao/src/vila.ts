@@ -1,3 +1,4 @@
+import { terraEmVolta } from "./volta.ts";
 import { bausDoProjeto } from "./armazem.ts";
 import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Obra, PedidoDeObra, Projeto, Rumo, Tamanho } from "./contrato.ts";
@@ -61,6 +62,8 @@ export interface Lote {
 	pisos?: Record<string, number>;
 	/** Só na mina: onde ela pode cavar. Nenhum outro lote fica em cima. */
 	subsolo?: Caixa2[];
+	/** Só nas casas: já foi erguida sabendo da terra em volta. As de antes disso ganham uma visita. */
+	volta?: true;
 	/** Trecho da rua, em blocos a partir do centro. */
 	trecho?: [number, number];
 }
@@ -591,6 +594,17 @@ export function chaoDoLote(v: Vila, relevo: Relevo, l: Lote): NonNullable<Obra["
 		chao.alturas.push(y);
 	}
 	return chao;
+}
+
+/** A terra a tirar em volta desta casa. Rua, praça e lote dos outros ficam como estão. */
+export function voltaDoLote(v: Vila, relevo: Relevo, l: Lote): Pos[] {
+	if (l.tipo !== "casa" || !l.projeto || !l.origem) return [];
+	const outros = v.lotes.filter((o) => o.id !== l.id && cruzam(l.area, o.area, MARGEM_DA_OBRA));
+	return terraEmVolta(l.projeto, l.origem, (x, z) => {
+		const c = colunaEm(relevo, x, z);
+		if (!c || c.ruim || outros.some((o) => (o.pisos ? o.pisos[`${x},${z}`] !== undefined : cruzam({ x, z, largura: 1, fundo: 1 }, o.area)))) return undefined;
+		return c.y;
+	});
 }
 
 /** Uma linha por lote, para mostrar no terminal. */

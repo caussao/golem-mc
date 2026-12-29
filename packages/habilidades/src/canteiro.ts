@@ -20,6 +20,9 @@ const SUBSTITUI = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|wate
 const PERIGO = /^(lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder_snow|cobweb|wither_rose|pointed_dripstone|campfire|soul_campfire)$/;
 /** O que ele mesmo semeou não é mato. */
 const PLANTADO = /^(wheat|carrots|potatoes|beetroots)$|_sapling$/;
+/** O que o mundo já traz no chão. Em volta da casa só isto sai: baú, cerca e tocha de alguém ficam. */
+const NATURAL = /^(grass_block|(coarse_|rooted_)?dirt|podzol|mycelium|mud|clay|moss_block|(red_)?sand|(red_)?sandstone|gravel|stone|deepslate|granite|diorite|andesite|tuff|calcite|dripstone_block|snow_block|(\w+_)?terracotta|\w+_ore)$/;
+const MOLHA = /^(water|lava)$/;
 const ABRE = /_door$|_gate$/;
 const SOBE = /^ladder$|vine/;
 /** Entram depois das paredes e do telhado, já sem andaime no caminho. A fogueira não: ela fica no alto da chaminé. */
@@ -87,6 +90,8 @@ export class Canteiro {
 	readonly #alicerce = new Set<number>();
 	/** Blocos do projeto que são de outra parte da obra. */
 	readonly #deOutra = new Set<number>();
+	/** Terra do morro encostada na casa. */
+	readonly #volta = new Set<number>();
 	/** Os blocos do projeto que cabem a este canteiro. */
 	readonly #blocos: BlocoDoProjeto[] = [];
 	/** O terreno já foi limpo: terra ou pedra fora do projeto é andaime. */
@@ -116,6 +121,12 @@ export class Canteiro {
 			if (!minha(b)) continue;
 			this.#quer.set(i(b), b.estado);
 			this.#blocos.push(b);
+		}
+		for (const v of obra.volta ?? []) {
+			const p = { x: o.x + v.x, y: o.y + v.y, z: o.z + v.z };
+			if (!this.dentro(p) || this.#quer.has(this.indice(p)) || this.#deOutra.has(this.indice(p))) continue;
+			this.#quer.set(this.indice(p), null);
+			this.#volta.add(this.indice(p));
 		}
 		for (const a of (obra.alicerce ?? []).filter(minha)) {
 			this.#quer.set(i(a), "cobblestone");
@@ -168,10 +179,23 @@ export class Canteiro {
 	#certo(i: number, quer: Estado | null): boolean {
 		const b = this.#mundo[i];
 		if (!b) return false;
+		if (this.#volta.has(i) && !b.ar && !this.#sai(b)) return true;
 		// Num bosque de pé, a árvore é a colheita.
 		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
 		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9;
 		return !b.ar && confere(quer, b.estado);
+	}
+
+	/** Tirar esta terra de volta da casa faz bem? Não, se soltar água ou lava, ou se deixar uma árvore no ar. */
+	#sai(b: Bloco): boolean {
+		if (!NATURAL.test(b.id) && !BLOCOS_COMUNS.includes(b.id)) return false;
+		if (LADOS.some((l) => l.y >= 0 && MOLHA.test(this.ver({ x: b.x + l.x, y: b.y + l.y, z: b.z + l.z })?.id ?? ""))) return false;
+		for (let p = { ...b, y: b.y + 1 }; ; p = { ...p, y: p.y + 1 }) {
+			const c = this.ver(p);
+			if (!c || c.ar) return true;
+			if (/_(log|stem|wood)$/.test(c.id)) return false;
+			if (!this.#volta.has(this.indice(p))) return SUBSTITUI.test(c.id) || c.altura <= 0.2;
+		}
 	}
 
 	/** Terra ou pedra que não é do projeto nem estava ali antes. */

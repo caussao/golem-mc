@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { type Cerebro, type OrdemAoChefe, SemIA } from "@golem/cerebro";
 import {
 	acrescentar, areaDaVila, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
-	lugaresDasCamas, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista,
+	lugaresDasCamas, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type Caixa, E_NOITE } from "@golem/habilidades";
@@ -44,6 +44,8 @@ interface Entrega {
 	/** Só em `equipar`: o que do estoque já tem dono. */
 	itens?: string[];
 	cama?: boolean;
+	/** Só em `erguer`: quem pegou sabe da terra a tirar em volta. */
+	volta?: true;
 	quando: number;
 	passos: number;
 	/** Quando `passos` mudou pela última vez. */
@@ -84,6 +86,8 @@ const TERRENOS = 8;
 /** De quem está mais longe que isto da vila, o chefe não espera a caminhada: chama com /tp. */
 const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;
+/** Menos terra do que isto em volta de uma casa pronta não vale a viagem. */
+const POUCA_TERRA = 8;
 /** O chefe não vê o relógio do jogo: pergunta de novo de tempos em tempos se já dá para caçar. */
 const ATE_CLAREAR = 2 * 60_000;
 /** Entre uma busca e outra da mesma coisa para a equipe. */
@@ -200,6 +204,7 @@ export class Chefe implements Central {
 		}));
 		for (const c of this.#contatos) if (this.#respondeu(c.id)) await this.#recolher(c);
 		this.#cobrarSumidos();
+		this.#limparEmVolta();
 		this.#conferirFim();
 		if (this.#estado.parado) return;
 		for (const c of this.#contatos) {
@@ -369,6 +374,7 @@ export class Chefe implements Central {
 			const l = this.#vila && loteDe(this.#vila, e.lote!);
 			if (l) {
 				l.estado = "pronto";
+				if (e.volta) l.volta = true;
 				this.#salvarVila();
 				const [prontos, total] = this.#contagem();
 				this.#falar(`pronto: ${l.nome}, por ${r.nome}. ${prontos} de ${total}.`);
@@ -477,6 +483,22 @@ export class Chefe implements Central {
 		return s.proximo;
 	}
 
+	/** Casa erguida antes de ele saber limpar em volta: volta para a fila, e quem pegar só tira a terra encostada nela. */
+	#limparEmVolta(): void {
+		if (!this.#vila || !this.#relevo || (this.#estado.fase !== "erguendo" && this.#estado.fase !== "pronta")) return;
+		const cheias = this.#lotes().filter((l) => l.tipo === "casa" && l.estado === "pronto" && !l.volta);
+		if (cheias.length === 0) return;
+		for (const l of cheias) {
+			l.volta = true;
+			if (voltaDoLote(this.#vila, this.#relevo, l).length < POUCA_TERRA) continue;
+			l.estado = "fazendo";
+			this.#estado.fase = "erguendo";
+			this.#falar(`a ${l.nome} ficou com terra encostada nas paredes: vou mandar limpar em volta.`);
+		}
+		this.#salvarVila();
+		this.#salvar();
+	}
+
 	#conferirFim(): void {
 		if (this.#estado.fase !== "erguendo" || this.#lotes().some((l) => l.estado !== "pronto")) return;
 		if (this.#estado.escura) {
@@ -510,7 +532,7 @@ export class Chefe implements Central {
 		if (tarefa.tipo !== "olhar" && await this.#trazer(c, r)) return;
 		// O relógio na chave: se o estado do chefe se perder, ela não repete a de uma entrega antiga.
 		const chave = `${agora.toString(36)}.${++this.#estado.feitas}`;
-		const e: Entrega = { ...resto, chave, golem: c.id, tipo: tarefa.tipo, texto: tarefa.texto, quando: agora, passos: 0, mudou: agora };
+		const e: Entrega = { ...resto, chave, golem: c.id, tipo: tarefa.tipo, texto: tarefa.texto, quando: agora, passos: 0, mudou: agora, ...(tarefa.tipo === "erguer" && tarefa.obra.volta ? { volta: true as const } : {}) };
 		// Em disco antes de sair: se o chefe cair agora, ao voltar ele sabe com quem ela está.
 		this.#estado.entregas.push(e);
 		const lote = e.lote === undefined ? undefined : loteDe(this.#vila!, e.lote);
@@ -613,7 +635,7 @@ export class Chefe implements Central {
 		return {
 			tipo: "erguer", texto: l.nome,
 			obra: {
-				chave: `${this.#estado.vila}/${l.id}`, nome: l.nome, dimensao: this.#vila!.dimensao, projeto: l.projeto!, origem: l.origem!, alicerce: l.alicerce ?? [], chao: chaoDoLote(this.#vila!, this.#relevo!, l),
+				chave: `${this.#estado.vila}/${l.id}`, nome: l.nome, dimensao: this.#vila!.dimensao, projeto: l.projeto!, origem: l.origem!, alicerce: l.alicerce ?? [], chao: chaoDoLote(this.#vila!, this.#relevo!, l), ...(l.tipo === "casa" ? { volta: voltaDoLote(this.#vila!, this.#relevo!, l) } : {}),
 				...(l.tipo !== "casa" && deFrente(l) ? { campo: l.tipo as CampoDaVila } : {}), ...(l.pedido?.campo && l.pedido.bicho ? { bicho: l.pedido.bicho } : {}), ...(l.subsolo ? { subsolo: l.subsolo } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
 			},
 		};

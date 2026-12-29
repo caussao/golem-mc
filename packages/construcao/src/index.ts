@@ -12,3 +12,4 @@ export { type Luxos, LUXOS, TODO_LUXO } from "./rustico.ts";
 export * from "./schem.ts";
 export * from "./validar.ts";
 export * from "./vila.ts";
+export * from "./volta.ts";

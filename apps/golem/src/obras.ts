@@ -37,7 +37,7 @@ export type ObraGuardada = Campo & Mina & {
 	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string;
 	luz?: { voltas: number; tochas: number; antes: number; sobrou: number };
 };
-type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
+type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao" | "volta">;
 type Onde = Pos & { dimensao: string };
 
 /** Dono das obras que ele faz por conta própria. */
@@ -195,10 +195,10 @@ export class Obras {
 		// Cancelada enquanto ele trabalhava nela.
 		if (this.#itens.get(o.id) !== o) return;
 		const { memoria } = this.#ctx;
-		const { projeto, alicerce, chao, ...leve } = o;
+		const { projeto, alicerce, chao, volta, ...leve } = o;
 		const antes = this.#gravado.get(o.id);
-		if (projeto !== antes?.projeto || alicerce !== antes?.alicerce || chao !== antes?.chao) {
-			const desenho: Desenho = { ...(projeto ? { projeto } : {}), ...(alicerce ? { alicerce } : {}), ...(chao ? { chao } : {}) };
+		if (projeto !== antes?.projeto || alicerce !== antes?.alicerce || chao !== antes?.chao || volta !== antes?.volta) {
+			const desenho: Desenho = { ...(projeto ? { projeto } : {}), ...(alicerce ? { alicerce } : {}), ...(chao ? { chao } : {}), ...(volta ? { volta } : {}) };
 			memoria.guardar(`obra:${o.id}:desenho`, desenho);
 			this.#gravado.set(o.id, desenho);
 		}
@@ -275,10 +275,10 @@ export class Obras {
 		// Um conserto da luz mede tudo de novo.
 		if (o.pedido.terreno && (!o.origem || o.fase !== "erguendo")) return this.#medir(o);
 		if (!o.origem) {
-			const { projeto, origem, alicerce, chao, semLugar } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto!, o.perto, o.pedido.lugar, this.#aplainadoPerto(o));
+			const { projeto, origem, alicerce, chao, volta, semLugar } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto!, o.perto, o.pedido.lugar, this.#aplainadoPerto(o));
 			// Cancelada enquanto ele procurava o lugar.
 			if (this.achar(o.id) !== o) return "andou";
-			Object.assign(o, { projeto, origem, alicerce, chao });
+			Object.assign(o, { projeto, origem, alicerce, chao, ...(volta && !o.pedido.campo ? { volta } : {}) });
 			if (semLugar) o.recado = `não achei onde pôr a obra ${o.pedido.lugar === "agua" ? "na beira da água" : "no alto de um morro"} por aqui. Vou fazer em ${texto(origem)}; se não servir, diga "cancela".`;
 			this.#comecar(o);
 			this.salvar(o);
@@ -414,6 +414,11 @@ export class Obras {
 	campo(de: TipoDeCampo, perto: Onde): ObraGuardada | undefined {
 		return this.lista.filter((o) => o.pedido.campo === de && o.origem && o.terminou !== undefined && o.dimensao === perto.dimensao)
 			.sort((a, b) => distancia(a.origem!, perto) - distancia(b.origem!, perto))[0];
+	}
+
+	/** Está lá embaixo, em uma mina com mais por cavar. O que ficar pronto na casa dela espera ele subir. */
+	cavando(e: Onde): boolean {
+		return this.lista.some((o) => o.pedido.campo === "mina" && o.origem && o.terminou !== undefined && o.dimensao === e.dimensao && !minaAcabada(o) && e.y < o.origem.y - DENTRO_DA_MINA && noPlano(o.origem, e) < 120);
 	}
 
 	/** Os campos que já pedem cuidado, sem ir longe nem andar por aí à noite. Embaixo da terra não importa a hora. */

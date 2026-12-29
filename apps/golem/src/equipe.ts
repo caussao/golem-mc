@@ -5,7 +5,7 @@ import type { Dono, Fila, Trabalho } from "./fila.ts";
 import type { Obras } from "./obras.ts";
 
 /** Uma obra já desenhada e com lugar no mundo. `limpo` e `comecou` vêm de quem a largou no meio. */
-export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "limpo" | "comecou"> & {
+export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "limpo" | "comecou" | "volta"> & {
 	/** A mesma para todos os Golems, de uma entrega para outra: é por ela que se reserva a obra. */
 	chave: string;
 	/** Depois da cerca, ainda há o que arar, molhar e semear. */
@@ -255,6 +255,7 @@ function lerObra(x: unknown): ObraDaEquipe {
 	return {
 		chave: palavra(o.chave, "chave da obra", 64), nome: palavra(o.nome, "nome da obra"), dimensao: id(o.dimensao, "dimensão"), projeto: lerProjeto(o.projeto), origem: lugar(o.origem, "origem"),
 		alicerce: lista(o.alicerce, "alicerce", BLOCOS).map((a) => lugar(a, "alicerce", 256)), chao: { x: inteiro(chao.x, "chão.x", -BORDA, BORDA), z: inteiro(chao.z, "chão.z", -BORDA, BORDA), largura, alturas },
+		...(o.volta === undefined ? {} : { volta: lista(o.volta, "volta", 4000).map((a) => lugar(a, "volta", 256)) }),
 		...(o.campo === undefined ? {} : { campo: TIPOS_DE_CAMPO.find((c) => c === o.campo) ?? recusar("esse campo não existe") }),
 		...(o.bicho === undefined ? {} : { bicho: typeof o.bicho === "string" && Object.hasOwn(ISCAS, o.bicho) ? o.bicho : recusar("esse bicho não se cria") }),
 		...(o.subsolo === undefined ? {} : { subsolo: lista(o.subsolo, "subsolo", 4).map((c) => pedaco(c, "subsolo")) }),

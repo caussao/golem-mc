@@ -115,6 +115,8 @@ export interface Obra {
 	origem?: Pos;
 	/** Blocos de apoio embaixo do piso, onde o terreno afunda. Coordenadas do projeto, y negativo. */
 	alicerce?: Pos[];
+	/** Terra do morro a tirar em volta das paredes. Coordenadas do projeto, fora dele. Só sai o que for terreno natural. */
+	volta?: Pos[];
 	/** O terreno já foi limpo: dali em diante, terra ou pedra fora do projeto é andaime. */
 	limpo?: boolean;
 	/** Altura do chão em volta antes de começar, coluna a coluna (x primeiro). O que for posto acima disso e não for do projeto é andaime. */

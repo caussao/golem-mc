@@ -1,4 +1,4 @@
-import { type Caixa2, type ColunaDoRelevo, colunaEm, girar, type Lugar, type Obra, type Projeto, type Relevo } from "@golem/construcao";
+import { type Caixa2, type ColunaDoRelevo, colunaEm, girar, type Lugar, type Obra, type Projeto, type Relevo, terraEmVolta } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { MARGEM } from "./canteiro.ts";
 import { type Contexto, Falha, noPlano, texto } from "./contexto.ts";
@@ -14,7 +14,7 @@ const VEGETAL = /_log$|_wood$|_leaves$|_stem$|mushroom_block$|^bee_nest$|^(bambo
 
 export type Coluna = ColunaDoRelevo;
 export type Mapa = Relevo;
-export type Terreno = Required<Pick<Obra, "projeto" | "origem" | "alicerce" | "chao">>;
+export type Terreno = Required<Pick<Obra, "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "volta">;
 
 export function lerColuna(blocos: readonly Bloco[]): Coluna {
 	let arvore = 0;
@@ -134,7 +134,11 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 	for (const b of p.blocos) if (b.y === 0) for (let y = origem.y - 1; y > em(origem.x + b.x, origem.z + b.z)!.y; y--) alicerce.push({ x: b.x, y: y - origem.y, z: b.z });
 	const chao = { x: origem.x - MARGEM, z: origem.z - MARGEM, largura: p.tamanho.x + 2 * MARGEM, alturas: [] as number[] };
 	for (let z = 0; z < p.tamanho.z + 2 * MARGEM; z++) for (let x = 0; x < chao.largura; x++) chao.alturas.push(em(chao.x + x, chao.z + z)?.y ?? origem.y + 64);
-	return { projeto: p, origem, alicerce, chao };
+	const volta = terraEmVolta(p, origem, (x, z) => {
+		const c = em(x, z);
+		return !c || c.ruim || proibido(x, z) ? undefined : c.y;
+	});
+	return { projeto: p, origem, alicerce, chao, volta };
 }
 
 /** O chão em volta de `c`, coluna a coluna. */
