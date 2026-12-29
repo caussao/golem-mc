@@ -1,5 +1,5 @@
 import type { Entidade, Pos } from "@golem/corpo";
-import { type Cerca, cercado, cercaDe, cercas, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
+import { abrirPorteira, type Cerca, cercado, cercaDe, cercas, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
 import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, texto } from "./contexto.ts";
 import { espacoSemDesgaste, segurar, tenho } from "./inventario.ts";
 import type { Campo } from "./lavoura.ts";
@@ -120,6 +120,7 @@ async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entid
 	const antes = (await doCercado(ctx, cerca, bicho)).length;
 	for (let i = 0; i < 3; i++) {
 		await iscaNaMao(ctx, bicho);
+		await abrirPorteira(ctx, cerca);
 		await pisar(ctx, cerca.dentro);
 		await pisar(ctx, mais(cerca.dentro, rumo.x * 4, 0, rumo.z * 4));
 		if (await esperarAte(ctx, 7_000, async () => (await doCercado(ctx, cerca, bicho)).length > antes)) break;
@@ -127,13 +128,11 @@ async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entid
 		await pisar(ctx, cerca.fora);
 		await ctx.respirar(1_500);
 	}
-	await pisar(ctx, cerca.dentro);
-	await fecharPorteira(ctx, cerca);
+	// Guarda a comida ainda no fundo: com ela na mão, eles o seguiriam de volta para fora.
 	const mao = espacoSemDesgaste(await ctx.corpo.inventario());
 	if (mao !== undefined) await ctx.corpo.selecionar(mao);
-	const ficaram = await doCercado(ctx, cerca, bicho);
-	await ctx.respirar(800);
 	await passarPorteira(ctx, cerca, "sair");
+	const ficaram = await doCercado(ctx, cerca, bicho);
 	ctx.registrar(`${ficaram.length} ${bicho} no cercado`);
 	return ficaram;
 }
@@ -171,8 +170,15 @@ async function conduzir(ctx: Contexto, alvo: Entidade, destino: Pos, bicho: stri
 			await ctx.respirar(500);
 			continue;
 		}
-		while ((await ctx.corpo.navegacao()).ativa) {
+		let de = e;
+		for (let desde = Date.now(); (await ctx.corpo.navegacao()).ativa;) {
 			if (await ctx.respirar(150)) break;
+			const agora = await ctx.corpo.estado();
+			if (distancia(agora, de) > 0.5) [de, desde] = [agora, Date.now()];
+			else if (Date.now() - desde > 4_000) {
+				falhas++;
+				break;
+			}
 			if (((await onde())?.distancia ?? 99) > 5) break;
 		}
 		await ctx.corpo.parar();

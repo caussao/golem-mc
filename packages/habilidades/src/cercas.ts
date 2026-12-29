@@ -39,6 +39,14 @@ async function aberta(ctx: Contexto, c: Cerca): Promise<boolean | undefined> {
 	return b?.id.endsWith("_gate") ? b.estado.includes("open=true") : undefined;
 }
 
+/** Abre com a própria mão: o navegador às vezes só empurra a porteira fechada. */
+export async function abrirPorteira(ctx: Contexto, c: Cerca): Promise<void> {
+	for (let i = 0; i < 3 && await aberta(ctx, c) === false; i++) {
+		await ctx.corpo.usarEm(c.porteira);
+		await esperarAte(ctx, 500, async () => await aberta(ctx, c) !== false);
+	}
+}
+
 /** Fecha a porteira se ela estiver aberta e ao alcance. O navegador abre, mas segue em frente sem fechar. */
 export async function fecharPorteira(ctx: Contexto, c: Cerca): Promise<boolean> {
 	for (let i = 0; i < 3; i++) {
@@ -67,7 +75,7 @@ export async function passarPorteira(ctx: Contexto, c: Cerca, sentido: "entrar" 
 	const passou = async () => cercado(c, await ctx.corpo.estado()) === (sentido === "entrar");
 	if (noPlano(await ctx.corpo.estado(), meio(de)) > 1.5) await irPara(ctx, meio(de), { alcance: 1, prazo: 90 });
 	for (let i = 0; i < 3 && !(await passou()); i++) {
-		await pisar(ctx, de);
+		if (await pisar(ctx, de)) await abrirPorteira(ctx, c);
 		if (await pisar(ctx, para) || await passou()) break;
 		// O navegador não achou a passagem: abre com a mão e anda reto.
 		if (await aberta(ctx, c) === false) await ctx.corpo.usarEm(c.porteira);
