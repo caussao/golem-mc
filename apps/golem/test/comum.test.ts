@@ -17,6 +17,7 @@ function cena(tarefa: Tarefa, junta: (m: MundoFalso, p: Pedido) => void = (m, p)
 	const ctx = Object.assign(m.contexto(), { memoria });
 	// O baú guarda a pilha em que se clica.
 	let aberta = false;
+	ctx.corpo.vestido = async () => [];
 	ctx.corpo.fechar = async () => { aberta = false; };
 	ctx.corpo.abrir = async () => { aberta = true; };
 	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
@@ -74,5 +75,17 @@ test("se equipar: pega o que falta e arma a cama no primeiro lugar livre da vila
 	assert.deepEqual(c.pedidos, ["iron_pickaxe 1", "white_bed 1"], "o machado ele já tinha");
 	const cama = c.ctx.memoria.guardado<{ x: number; z: number }>("cama");
 	assert.ok(cama && Math.hypot(cama.x - 12, cama.z - 6) < 3, `${JSON.stringify(cama)}\n${c.ctx.diario.join("\n")}`);
-	assert.deepEqual(semFerro(new Map([["diamond_pickaxe", 1], ["iron_axe", 1]])), ["iron_shovel"], "a de diamante serve");
+	const corpo = ["iron_helmet", "diamond_chestplate", "iron_leggings", undefined, "shield"];
+	assert.deepEqual(semFerro(new Map([["diamond_pickaxe", 1], ["iron_axe", 1]]), corpo), ["iron_shovel", "iron_boots", "iron_sword"], "a de diamante serve, e o que ele veste conta");
+});
+
+test("se equipar com a cama já armada longe das outras: desarma e leva, sem fazer outra", async () => {
+	const c = cena({ tipo: "equipar", itens: [], camas: [{ x: 12, y: 64, z: 6 }] });
+	c.m.mundo.set("-6,64,-4", "white_bed[facing=north,part=foot]").set("-6,64,-5", "white_bed[facing=north,part=head]");
+	c.ctx.memoria.guardar("cama", { x: -6, y: 64, z: -4 });
+	await c.ate();
+	assert.deepEqual(c.pedidos, [], c.ctx.diario.join("\n"));
+	const cama = c.ctx.memoria.guardado<{ x: number; z: number }>("cama");
+	assert.ok(cama && cama.x === 12 && cama.z === 6, `${JSON.stringify(cama)}\n${c.ctx.diario.join("\n")}`);
+	assert.equal(c.m.estado({ x: -6, y: 64, z: -4 }), "air");
 });

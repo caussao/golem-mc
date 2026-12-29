@@ -538,11 +538,10 @@ export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
 }
 
 /**
- * Onde cada um arma a cama enquanto as casas não existem: perto do centro, plano e longe dos andaimes. Cada lugar é
- * o pé da cama; a cabeceira fica ao norte e o vão para descer, a leste.
+ * Onde a equipe dorme enquanto as casas não existem: todas as camas juntas, em fileira, perto do centro, em chão plano
+ * e longe dos andaimes. Cada lugar é o pé da cama; a cabeceira fica ao norte e o vão para descer, a leste.
  */
 export function lugaresDasCamas(v: Vila, relevo: Relevo, quantos: number): Pos[] {
-	const escolhidos: Pos[] = [];
 	const { x: x0, z: z0, largura, fundo } = areaDaVila(v, 12);
 	const candidatos: Pos[] = [];
 	for (let x = x0; x < x0 + largura; x++) for (let z = z0 + 1; z < z0 + fundo; z++) {
@@ -553,11 +552,18 @@ export function lugaresDasCamas(v: Vila, relevo: Relevo, quantos: number): Pos[]
 		candidatos.push({ x, y: y + 1, z });
 	}
 	const longe = (p: Pos) => Math.hypot(p.x - v.centro.x, p.z - v.centro.z);
-	for (const p of candidatos.sort((a, b) => longe(a) - longe(b))) {
-		if (escolhidos.length >= quantos) break;
-		if (escolhidos.every((o) => Math.abs(o.x - p.x) >= 4 || Math.abs(o.z - p.z) >= 4)) escolhidos.push(p);
-	}
-	return escolhidos;
+	candidatos.sort((a, b) => longe(a) - longe(b));
+	// Em volta de cada começo possível, as camas mais juntas que cabem. Na mesma fileira conta como mais perto.
+	const juntas = (p: Pos) => {
+		const daqui = (o: Pos) => Math.abs(o.x - p.x) + 2 * Math.abs(o.z - p.z) + 2 * Math.abs(o.y - p.y);
+		const grupo: Pos[] = [];
+		for (const c of candidatos.filter((o) => daqui(o) <= 4 * quantos).sort((a, b) => daqui(a) - daqui(b))) {
+			if (grupo.length >= quantos) break;
+			if (grupo.every((o) => Math.abs(o.x - c.x) >= 2 && (o.x - c.x) % 2 === 0 || Math.abs(o.z - c.z) >= 3)) grupo.push(c);
+		}
+		return { grupo, nota: grupo.reduce((s, o) => s + daqui(o), 0) / 2 + longe(p) + (quantos - grupo.length) * 50 };
+	};
+	return candidatos.filter((_, i) => i < 60 || i % 25 === 0).slice(0, 200).map(juntas).sort((a, b) => a.nota - b.nota)[0]?.grupo ?? [];
 }
 
 /** A vila toda, com um pouco em volta: é o que precisa ficar claro à noite. */

@@ -2,12 +2,15 @@ import type { Relevo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { centro, chave, type Contexto, distancia, Falha, texto } from "./contexto.ts";
 import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
-import { tenho } from "./inventario.ts";
+import { eCrua, tenho } from "./inventario.ts";
 import { irPara } from "./mover.ts";
+import { ficaComigo } from "./passeios.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { lerRelevo } from "./terreno.ts";
 
 const CHEIO = 26;
+/** Quanto de cada coisa ele leva consigo ao sair do estoque: o do dia a dia, o que ainda vai ao fogo, e com que acender. */
+const carrego = (i: string) => (eCrua(i) || i.startsWith("raw_") ? Infinity : i === "coal" || i === "charcoal" ? 16 : /^(crafting_table|furnace|chest)$/.test(i) ? 1 : ficaComigo(i));
 
 /**
  * Leva `quantidade` do item para o estoque comum, nos lugares combinados. Quem chega primeiro põe o baú.
@@ -31,6 +34,8 @@ export async function abastecer(ctx: Contexto, item: string, quantidade: number,
 		const conhecido = meusBaus(ctx, e.dimensao).find((l) => chave(l) === chave(onde));
 		if (Object.values((conhecido?.dados.itens ?? {}) as Record<string, number>).reduce((s, n) => s + Math.ceil(n / 64), 0) > CHEIO) continue;
 		await guardarNoBau(ctx, onde, new Map([[item, fica]]), (i) => i !== item);
+		// Já que o baú está aberto para ele, deixa também o que só pesa: outro da equipe usa.
+		await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, i === item ? Infinity : carrego(i)])), () => false);
 		const sobrou = ((await tenho(ctx)).get(item) ?? 0) - fica;
 		if (sobrou <= 0) {
 			ctx.registrar(`deixei ${quantidade} ${item} no estoque, em ${texto(onde)}`);

@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type OrdemAoChefe, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, areaDaVila, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, areaDaVila, bausDoProjeto, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	lugaresDasCamas, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
@@ -15,7 +15,7 @@ import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type 
 import { COMIDA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
 import { oQueJuntar } from "./materiais.ts";
-import { CAMA, type Falta, ferroDe, maximoErguendo, oQuePreparar, paraEquipar } from "./preparo.ts";
+import { CAMA, type Falta, ferroDe, maximoErguendo, type Onde, oQuePreparar, paraEquipar } from "./preparo.ts";
 
 /** Os prazos, em ms. Os testes encurtam. */
 export interface Prazos {
@@ -77,6 +77,10 @@ interface Estado {
 	primeiro?: number[];
 	/** Quem o chefe mandou parar, para "continua" valer para eles também. */
 	mandados?: string[];
+	/** Onde a equipe desta vila dorme. */
+	dormitorio?: { vila: string; camas: Pos[] };
+	/** A vila em que não coube um armazém. */
+	semArmazem?: string;
 }
 /** Sem lugar para tudo, que parte do pedido tentar, e o menor que ainda é uma vila. */
 const PARTES = [1, 0.75, 0.5, 0.35];
@@ -107,6 +111,7 @@ const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] 
 	const vem = uteis !== false && casas >= CASAS_PARA_UTEIS;
 	return [...(cercado ? [CERCADO] : []), ...(vem ? UTEIS : []), ...(mina ?? vem ? [{ campo: "mina" } as const] : [])];
 };
+const eArmazem = (l: Lote) => l.pedido?.modelo === "armazem";
 const MADEIRA = "oak";
 
 export interface OpcoesDoChefe {
@@ -204,6 +209,7 @@ export class Chefe implements Central {
 		}));
 		for (const c of this.#contatos) if (this.#respondeu(c.id)) await this.#recolher(c);
 		this.#cobrarSumidos();
+		this.#garantirArmazem();
 		this.#limparEmVolta();
 		this.#conferirFim();
 		if (this.#estado.parado) return;
@@ -230,8 +236,19 @@ export class Chefe implements Central {
 		const equipe = this.#equipados();
 		if (this.#estado.fase !== "erguendo" || equipe.length < 2 || this.#contatos.some((c) => this.#respondeu(c.id)?.livre)) return;
 		const obras = this.#erguendo().filter((e) => this.#respondeu(e.golem));
-		if (obras.length <= maximoErguendo(equipe.length, true)) return;
 		const certos = (e: Entrega) => this.#estado.obras[e.lote!]?.certos ?? 0;
+		const maximo = maximoErguendo(equipe.length, true);
+		const armazem = this.#lotes().find((l) => eArmazem(l) && l.estado !== "pronto");
+		if (armazem && !obras.some((e) => e.lote === armazem.id)) {
+			for (const e of obras.sort((a, b) => certos(a) - certos(b))) {
+				const c = this.#contatos.find((x) => x.id === e.golem)!;
+				if (this.#proximoLote(c, this.#respondeu(c.id)!)?.id !== armazem.id) continue;
+				this.#devolver(e, "primeiro o armazém", false);
+				await c.soltar(e.chave).catch(() => undefined);
+				return;
+			}
+		}
+		if (obras.length <= maximo) return;
 		for (const e of obras.sort((a, b) => certos(a) - certos(b))) {
 			const c = this.#contatos.find((x) => x.id === e.golem)!;
 			if (!this.#falta(c)) continue;
@@ -249,7 +266,49 @@ export class Chefe implements Central {
 		return this.#contatos.flatMap((c) => { const r = this.#respondeu(c.id); return r && !r.pausado && this.#prepara(r) ? [r] : []; });
 	}
 	#deMaterial(e: Entrega): boolean { return /_log$|^cobblestone$/.test(e.item ?? "") && !this.#estado.pedidos?.some((p) => p.item === e.item); }
-	readonly #naVila = (p: Pos): boolean => this.#vila !== undefined && Math.hypot(p.x - this.#vila.centro.x, p.z - this.#vila.centro.z) < LONGE;
+	readonly #onde: Onde = {
+		perto: (p) => this.#vila !== undefined && Math.hypot(p.x - this.#vila.centro.x, p.z - this.#vila.centro.z) < LONGE,
+		junto: (p) => this.#dormitorio().some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 1.5),
+	};
+
+	/** Onde a equipe dorme. Decidido uma vez só: se mudasse a cada casa nova, eles passariam o dia mudando a cama. */
+	#dormitorio(): Pos[] {
+		const { dormitorio, vila } = this.#estado;
+		if (dormitorio?.vila === vila) return dormitorio.camas;
+		if (!this.#vila || !this.#relevo || this.#estado.fase !== "erguendo") return [];
+		const camas = lugaresDasCamas(this.#vila, this.#relevo, this.#contatos.length + 4);
+		this.#estado.dormitorio = { vila, camas };
+		this.#salvar();
+		return camas;
+	}
+
+	/** Vila sem armazém: acha lugar para um, nem que seja no de uma casa que ninguém começou. Sem ele não há onde guardar nada. */
+	#garantirArmazem(): void {
+		const { fase, pedido, semArmazem, vila, primeiro } = this.#estado;
+		if (fase !== "erguendo" || !this.#vila || !this.#relevo || semArmazem === vila || pedido?.uteis === false || this.#equipados().length === 0) return;
+		const casas = this.#lotes().filter((l) => l.tipo === "casa");
+		if (casas.length < CASAS_PARA_UTEIS || casas.some(eArmazem)) return;
+		const armazem: PedidoDeObra = { estilo: "rustico", modelo: "armazem" };
+		const { centro } = this.#vila;
+		const longe = (l: Lote) => Math.hypot(l.area.x + l.area.largura / 2 - centro.x, l.area.z + l.area.fundo / 2 - centro.z);
+		const livres = casas.filter((l) => l.estado === "livre" && !primeiro?.includes(l.id)).sort((a, b) => longe(a) - longe(b));
+		const tentar = (faz: () => Lote, frase: string) => {
+			try {
+				const l = faz();
+				this.#falar(`${frase}, com ${bausDoProjeto(l.projeto!).length} baús: a equipe não tinha onde guardar as coisas. Ele vem antes das casas.`);
+				return true;
+			} catch (e) {
+				if (!(e instanceof VilaInviavel)) throw e;
+				return false;
+			}
+		};
+		if (tentar(() => acrescentar(this.#vila!, this.#relevo!, armazem), "pus um armazém no plano") || livres.some((l) => tentar(() => trocar(this.#vila!, this.#relevo!, l.id, armazem), `a ${l.nome} vira um armazém`))) this.#salvarVila();
+		else {
+			this.#estado.semArmazem = vila;
+			this.#falar("não achei lugar para um armazém nesta vila: as coisas ficam nos baús da praça.");
+		}
+		this.#salvar();
+	}
 
 	/** O que a equipe ainda não tem e ninguém foi buscar, que este Golem possa buscar agora. */
 	#falta(c: Contato): Falta | undefined {
@@ -262,7 +321,7 @@ export class Chefe implements Central {
 		for (const e of this.#estado.entregas) if (e.tipo === "juntar") vindo[e.item!] = (vindo[e.item!] ?? 0) + e.quantidade!;
 		// Acabou de chegar e o baú não mostra: alguém já usou, ou a notícia não veio. Buscar de novo em seguida não teria fim.
 		const agora = this.#agora(), dono = (item: string) => this.#estado.pedidos?.some((p) => p.item === item);
-		return oQuePreparar(equipe, this.#estoque(), vindo, this.#naVila, this.#estado.pedidos, this.#camasDasCasas()).filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + BUSCAR_DE_NOVO < agora);
+		return oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas()).filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + BUSCAR_DE_NOVO < agora);
 	}
 	#camasDasCasas(): number {
 		return this.#estado.entregas.filter((e) => e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length;
@@ -276,7 +335,7 @@ export class Chefe implements Central {
 	#paraEquipar(c: Contato, r: RetratoDaEquipe): { itens: string[]; cama: boolean } | undefined {
 		if (!this.#prepara(r) || !this.#vila || !this.#relevo || this.#castigado(c.id, "equipar ")) return undefined;
 		const outros = this.#estado.entregas.filter((e) => e.tipo === "equipar" && e.golem !== c.id);
-		return paraEquipar(r, this.#estoque(), this.#naVila, { camas: outros.filter((e) => e.cama).length, ferro: outros.reduce((s, e) => s + ferroDe(e.itens ?? []), 0) });
+		return paraEquipar(r, this.#estoque(), this.#onde, { camas: outros.filter((e) => e.cama).length, ferro: outros.reduce((s, e) => s + ferroDe(e.itens ?? []), 0) });
 	}
 	/** Se mais um pode ir para as obras sem deixar a equipe sem quem busque material. */
 	#cabeMaisUm(r: RetratoDaEquipe): boolean {
@@ -578,12 +637,13 @@ export class Chefe implements Central {
 		const longe = (l: Lote) => (r.onde ? Math.hypot(l.area.x + l.area.largura / 2 - r.onde.x, l.area.z + l.area.fundo / 2 - r.onde.z) : 0);
 		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
 		const vez = (l: Lote) => {
+			if (this.#prepara(r) && eArmazem(l)) return -1;
 			if (l.estado === "fazendo") return 0;
 			const pedido = this.#estado.primeiro?.indexOf(l.id) ?? -1;
 			if (pedido >= 0) return 0.1 + pedido / 1000;
 			if (!deFrente(l)) return 2;
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
-			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : l.pedido?.modelo === "armazem" ? 0.6 : 1;
+			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : 1;
 		};
 		return this.#lotes().filter((l) => l.estado !== "pronto" && (!soLimpar || l.soLimpar) && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || longe(a) - longe(b) || a.id - b.id)[0];
@@ -591,7 +651,7 @@ export class Chefe implements Central {
 
 	/** Os lugares de cama na ordem dele: cada um começa por um, para dois não disputarem o mesmo. */
 	#camasPara(c: Contato): Pos[] {
-		const lugares = lugaresDasCamas(this.#vila!, this.#relevo!, this.#contatos.length + 4);
+		const lugares = this.#dormitorio();
 		const vez = this.#contatos.indexOf(c) % Math.max(1, lugares.length);
 		return [...lugares.slice(vez), ...lugares.slice(0, vez)];
 	}
@@ -619,7 +679,8 @@ export class Chefe implements Central {
 			const falta = r.sabe.includes("juntar") && lugares.length > 0 ? this.#falta(c) : undefined;
 			// O mais urgente sai na frente; depois um já ergue, enquanto os outros buscam o resto.
 			const ninguemErgue = this.#erguendo().length === 0, alguemBusca = entregas.some((e) => e.tipo === "juntar");
-			if (falta && !(erguer && ninguemErgue && alguemBusca)) return { ...falta, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: lugares, vila: this.#cercas() } };
+			const guardar = erguer && alguemBusca && this.#cabeMaisUm(r) && eArmazem(loteDe(vila, erguer.lote)!);
+			if (falta && !guardar && !(erguer && ninguemErgue && alguemBusca)) return { ...falta, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: lugares, vila: this.#cercas() } };
 		}
 		if (erguer && this.#cabeMaisUm(r)) return erguer;
 		const limpar = darLote(this.#proximoLote(c, r, true));

@@ -284,7 +284,7 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 		case "erguer": return { ...base, tipo: "erguer", obra: lerObra(o.obra) };
 		case "iluminar": return { ...base, tipo: "iluminar", luz: lerLuz(o.luz) };
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 32).map((b) => lugar(b, "baú")) };
-		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 8).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
+		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
 		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
 		default: return recusar("não sei fazer esse tipo de tarefa");
 	}

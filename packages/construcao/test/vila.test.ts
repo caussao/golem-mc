@@ -79,8 +79,9 @@ test("as camas de quem ergue a vila ficam em chão plano, fora dos lotes e separ
 		for (const [i, c] of camas.entries()) {
 			for (const [dx, dz] of [[0, 0], [0, -1], [1, 0], [1, -1]] as const) assert.equal(colunaEm(r, c.x + dx, c.z + dz)!.y, c.y - 1);
 			for (const l of v.lotes) assert.ok(c.x + 1 < l.area.x || c.x > l.area.x + l.area.largura || c.z < l.area.z || c.z - 1 > l.area.z + l.area.fundo, l.nome);
-			for (const o of camas.slice(i + 1)) assert.ok(Math.abs(o.x - c.x) >= 4 || Math.abs(o.z - c.z) >= 4);
+			for (const o of camas.slice(i + 1)) assert.ok(Math.abs(o.x - c.x) >= 2 || Math.abs(o.z - c.z) >= 3, "sobra o vão para descer");
 		}
+		for (const c of camas) assert.ok(Math.hypot(c.x - camas[0]!.x, c.z - camas[0]!.z) <= 16, "todas juntas");
 	}
 });
 

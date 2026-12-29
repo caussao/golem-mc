@@ -515,12 +515,13 @@ export class Gerente implements Central {
 		retrato: async () => {
 			const e = await this.ctx.corpo.estado().catch(() => undefined);
 			const itens = e && await tenho(this.ctx).catch(() => undefined);
+			const vestido = itens && await this.ctx.corpo.vestido().catch(() => undefined);
 			const cama = this.ctx.memoria.guardado<Pos | null>("cama");
 			return {
 				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
 				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
-				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens) } } : {}),
+				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido) } } : {}),
 			};
 		},
 		receber: (t) => {

@@ -576,11 +576,12 @@ async function comPreparo(nomes: string[], frase = "faz uma vila com 6 casas", e
 }
 const oque = (g: GolemDeMentira) => { const t = g.atual; return !t ? "nada" : t.tipo === "juntar" ? `${t.item} ${t.quantidade}` : t.tipo === "erguer" ? `erguer ${t.obra.campo ?? "casa"}` : t.tipo; };
 
-test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferro, outro a comida, e um começa pela plantação", async () => {
+test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferro, outro a comida, e um começa pelo armazém", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
-	assert.deepEqual(m.golems.map(oque).sort(), ["comida 32", "erguer plantacao", "iron_ingot 28", "white_bed 4"]);
+	assert.deepEqual(m.golems.map(oque).sort(), ["comida 32", "erguer casa", "iron_ingot 28", "white_bed 4"]);
 	const das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
 	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!;
+	assert.equal(planta.atual?.tipo === "erguer" && planta.atual.obra.nome, "armazém");
 	assert.deepEqual(lerTarefa(structuredClone(das.atual)), das.atual, "a porta aceita");
 	m.acabar(das);
 	await m.passar(m.chefe);
@@ -592,7 +593,7 @@ test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferr
 	assert.notDeepEqual(a, b, "cada um no seu lugar");
 	m.acabar(planta);
 	await m.passar(m.chefe);
-	assert.equal(oque(planta), "erguer plantacao", "e volta para a mesma obra");
+	assert.equal(planta.atual?.tipo === "erguer" && planta.atual.obra.nome, "armazém", "e volta para a mesma obra");
 });
 
 test("no máximo parte da equipe ergue ao mesmo tempo, e a vila ainda assim termina", async () => {
@@ -743,4 +744,60 @@ test("limpar em volta de uma casa pronta não espera a obra dos outros", async (
 	await m.passar(outro);
 	const depois = lotes().find((l) => l.id === casa.id);
 	assert.deepEqual([depois.estado, depois.soLimpar], ["pronto", undefined]);
+});
+
+test("vila antiga sem armazém: o chefe arruma lugar para um, e ele passa na frente das obras em curso", async () => {
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], "faz uma vila com 6 casas sem lugares uteis");
+	const nome = (g: GolemDeMentira) => (g.atual?.tipo === "erguer" ? g.atual.obra.nome : undefined);
+	const vila = m.memoria.guardado<any>("vila");
+	assert.ok(!vila.lotes.some((l: any) => l.nome === "armazém"));
+	const estado = m.memoria.guardado<any>("chefe");
+	delete estado.pedido.uteis;
+	m.memoria.guardar("chefe", estado);
+	m.memoria.guardar("vila", vila);
+	const antes = vila.lotes.filter((l: any) => l.tipo === "casa").length;
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [] };
+	const outro = m.novo();
+	for (let i = 0; i < 12 && !m.golems.some((g) => nome(g) === "armazém"); i++) await m.passar(outro);
+	assert.ok(m.golems.some((g) => nome(g) === "armazém"), m.golems.map((g) => nome(g) ?? oque(g)).join());
+	const lotes = m.memoria.guardado<any>("vila").lotes;
+	assert.equal(lotes.filter((l: any) => l.nome === "armazém").length, 1);
+	assert.ok(lotes.filter((l: any) => l.tipo === "casa").length - antes <= 1);
+	assert.equal(m.ditos.filter((d) => /armazém.*baús/.test(d)).length, 1, m.ditos.slice(-4).join(" | "));
+});
+
+test("armadura: depois das ferramentas e da comida o ferro é para ela, e cada um a veste de uma vez só", async () => {
+	const m = await comPreparo(["G1", "G2"]);
+	const armadura = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots", "iron_sword", "shield"];
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [...armadura] };
+	Object.assign(m.bau, { white_bed: 8, bread: 64, iron_ingot: 26 });
+	const outro = m.novo();
+	for (const g of m.golems) if (g.atual) g.acabar();
+	for (let i = 0; i < 6; i++) {
+		await m.passar(outro);
+		for (const g of m.golems) if (g.atual?.tipo === "equipar" && g.atual.camas.length > 0) { assert.deepEqual(g.atual.itens, [], "com 26 não dá a armadura toda"); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
+	}
+	assert.ok(m.golems.some((g) => oque(g).startsWith("iron_ingot")), `${m.golems.map(oque).join()}: ainda falta para os dois`);
+	m.bau.iron_ingot = 27;
+	for (let i = 0; i < 3; i++) await m.passar(outro);
+	const seu = m.golems.find((g) => g.atual?.tipo === "equipar" && g.atual.itens.length > 0)?.atual;
+	assert.ok(seu?.tipo === "equipar", m.golems.map(oque).join());
+	assert.deepEqual(seu.itens, armadura, "a armadura inteira");
+	assert.deepEqual(lerTarefa(structuredClone(seu)), seu, "a porta aceita");
+});
+
+test("camas da equipe: uma ao lado da outra, e quem armou a sua longe a leva para junto sem ninguém buscar lã", async () => {
+	const m = await comPreparo(["G1", "G2", "G3"]);
+	const { x, y, z } = m.memoria.guardado<any>("vila").centro;
+	for (const [i, g] of m.golems.entries()) { g.tem = { camaNaMao: false, semFerro: [], cama: { x: x + 40 + 20 * i, y, z } }; if (g.atual) g.acabar(); }
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64 });
+	const outro = m.novo();
+	const mudou = new Map<number, { x: number; z: number }>();
+	for (let i = 0; i < 12; i++) {
+		await m.passar(outro);
+		for (const [n, g] of m.golems.entries()) if (g.atual?.tipo === "equipar") { mudou.set(n, g.atual.camas[0]!); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
+	}
+	assert.equal(mudou.size, 3, [...mudou.keys()].join());
+	const [a, b, c] = [...mudou.values()];
+	for (const [p, q] of [[a, b], [b, c], [a, c]]) assert.ok(Math.hypot(p!.x - q!.x, p!.z - q!.z) <= 8, JSON.stringify([...mudou.values()]));
 });
