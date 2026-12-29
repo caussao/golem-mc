@@ -9,7 +9,7 @@ export type Tipo =
 	| "recurso" | "bioma" | "estrutura" | "construcao" | "bau" | "estacao" | "mob" | "perigo" | "caminho" | "acontecimento"
 	/** Lugar que um dono batizou. */
 	| "marcado";
-/** De onde veio a lembrança. O modo justo vai poder ignorar o que veio por raio-X. */
+/** De onde veio a lembrança. O modo justo ignora o que veio por raio-X: veja `soVisto`. */
 export type Origem = "visto" | "raio-x" | "contado" | "deduzido";
 
 export interface Lugar {
@@ -69,11 +69,15 @@ export function confianca(l: Pick<Lugar, "tipo" | "vistoUltimo" | "origem">, ago
 const PESO_CONFIANCA = 60;
 const PESO_PERIGO = 80;
 const COPIAS = 3;
+/** Condição em que uma lembrança vista não cede a uma de raio-X. */
+const FICA = "(origem = 'visto' AND excluded.origem = 'raio-x' AND tipo = 'recurso' AND esgotado = 0)";
 
 type Linha = Record<string, string | number | null>;
 
 /** O mapa do mundo na cabeça do Golem. Um arquivo por mundo. */
 export class Memoria {
+	/** Modo justo: o que veio por raio-X continua guardado, mas não aparece em busca nenhuma, e nada novo entra assim. */
+	soVisto = false;
 	readonly #db: DatabaseSync;
 	readonly #agora: () => number;
 	readonly #comandos = new Map<string, StatementSync>();
@@ -99,6 +103,10 @@ export class Memoria {
 			CREATE INDEX IF NOT EXISTS lugar_celula ON lugar (dimensao, tipo, celula);
 			CREATE TABLE IF NOT EXISTS estado (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 		`);
+		// Até a versão 1, minério encostado em qualquer caverna era gravado como visto, sem ele ter olhado.
+		if (Number(this.#db.prepare("PRAGMA user_version").get()!.user_version) < 1) {
+			this.#db.exec("UPDATE lugar SET origem = 'raio-x' WHERE tipo = 'recurso' AND origem = 'visto' AND chave LIKE '%_ore'; PRAGMA user_version = 1");
+		}
 	}
 
 	fechar(): void {
@@ -126,15 +134,19 @@ export class Memoria {
 
 	/** Cria ou atualiza. Ver de novo renova a confiança e desfaz o "esgotado". */
 	lembrar(l: NovoLugar): void {
+		if (this.soVisto && l.origem === "raio-x") return;
 		const agora = this.#agora();
 		this.#sql(`
 			INSERT INTO lugar (tipo, chave, dimensao, celula, x, y, z, quantidade, origem, dados, primeiro, ultimo)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (dimensao, tipo, chave, celula) DO UPDATE SET
-				x = excluded.x, y = excluded.y, z = excluded.z, quantidade = excluded.quantidade,
-				-- Ter visto com os próprios olhos vale mais do que o raio-X.
-				origem = CASE WHEN origem = 'visto' THEN origem ELSE excluded.origem END,
-				dados = json_patch(dados, excluded.dados), ultimo = excluded.ultimo, esgotado = 0
+				-- Ter visto com os próprios olhos vale mais do que o raio-X: os blocos que ele viu não se misturam
+				-- com os que só o raio-X mostra. Bicho anda, e veio visto que acabou não conta mais.
+				x = CASE WHEN ${FICA} THEN x ELSE excluded.x END, y = CASE WHEN ${FICA} THEN y ELSE excluded.y END,
+				z = CASE WHEN ${FICA} THEN z ELSE excluded.z END, quantidade = CASE WHEN ${FICA} THEN quantidade ELSE excluded.quantidade END,
+				dados = CASE WHEN ${FICA} THEN dados ELSE json_patch(dados, excluded.dados) END,
+				origem = CASE WHEN ${FICA} OR (origem = 'visto' AND (excluded.origem <> 'raio-x' OR tipo NOT IN ('recurso', 'mob', 'perigo'))) THEN 'visto' ELSE excluded.origem END,
+				ultimo = excluded.ultimo, esgotado = 0
 		`).run(l.tipo, l.chave, l.dimensao, l.celula ?? `${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)}`,
 			l.x, l.y, l.z, l.quantidade ?? 1, l.origem ?? "visto", JSON.stringify(l.dados ?? {}), agora, agora);
 	}
@@ -148,9 +160,13 @@ export class Memoria {
 		this.#sql("DELETE FROM lugar WHERE id = ?").run(id);
 	}
 
+	#vale(l: Pick<Lugar, "origem">): boolean {
+		return !this.soVisto || l.origem !== "raio-x";
+	}
+
 	/** Tudo o que há em uma célula, inclusive o que já acabou. */
 	naCelula(dimensao: string, tipo: Tipo, celula: string): Lugar[] {
-		return this.#sql("SELECT * FROM lugar WHERE dimensao = ? AND tipo = ? AND celula = ?").all(dimensao, tipo, celula).map((l) => ler(l as Linha));
+		return this.#sql("SELECT * FROM lugar WHERE dimensao = ? AND tipo = ? AND celula = ?").all(dimensao, tipo, celula).map((l) => ler(l as Linha)).filter((l) => this.#vale(l));
 	}
 
 	/**
@@ -177,7 +193,7 @@ export class Memoria {
 				for (const linha of this.#noQuadrado(perto, f, q.tipo, chave)) {
 					if (achados.has(Number(linha.id))) continue;
 					const l = ler(linha);
-					if ( q.aceitar && !q.aceitar(l)) continue;
+					if (!this.#vale(l) || (q.aceitar && !q.aceitar(l))) continue;
 					const distancia = Math.hypot(l.x - perto.x, l.y - perto.y, l.z - perto.z);
 					if (distancia > raio) continue;
 					const c = confianca(l, agora);
@@ -211,7 +227,7 @@ export class Memoria {
 			"SELECT tipo, origem, ultimo, y FROM lugar WHERE dimensao = ? AND tipo = 'perigo' AND faixa BETWEEN ? AND ? AND x BETWEEN ? AND ? AND z BETWEEN ? AND ?",
 		).all(p.dimensao, Math.floor((p.x - 16) / 128), Math.floor((p.x + 16) / 128), p.x - 16, p.x + 16, p.z - 16, p.z + 16).reduce((s, linha) => {
 			const l = linha as Linha;
-			if (Math.abs(Number(l.y) - p.y) > 16) return s;
+			if (Math.abs(Number(l.y) - p.y) > 16 || !this.#vale({ origem: l.origem as Origem })) return s;
 			return s + confianca({ tipo: "perigo", origem: l.origem as Origem, vistoUltimo: Number(l.ultimo) }, agora);
 		}, 0);
 	}
@@ -228,7 +244,7 @@ export class Memoria {
 		const linhas = dimensao === undefined
 			? this.#sql("SELECT * FROM lugar WHERE tipo = ?").all(tipo)
 			: this.#sql("SELECT * FROM lugar WHERE tipo = ? AND dimensao = ?").all(tipo, dimensao);
-		return linhas.map((l) => ler(l as Linha));
+		return linhas.map((l) => ler(l as Linha)).filter((l) => this.#vale(l));
 	}
 
 	/** Estado do programa que precisa sobreviver a uma queda: fila, modo, base. */

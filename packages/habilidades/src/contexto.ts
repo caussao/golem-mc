@@ -33,7 +33,12 @@ export interface Contexto {
 	procura: { item: string; vezes: number };
 	/** Itens de uma obra em andamento: não são sobra para jogar fora. */
 	separado?: ReadonlySet<string> | undefined;
+	/** Os comandos que valem neste servidor. Ausente, os dois. */
+	readonly comandos?: Comandos | undefined;
 }
+
+export interface Comandos { kill: boolean; tp: boolean }
+export const noModoJusto = (ctx: Pick<Contexto, "corpo">) => ctx.corpo.percepcao === "justo";
 
 const EVITAR_MS = 20 * 60_000;
 const chaveEvitar = (id: string, p: { x: number; z: number }) => `${id}:${Math.floor(p.x / 16)},${Math.floor(p.z / 16)}`;
@@ -57,16 +62,18 @@ export class ContextoVivo implements Contexto {
 	readonly evitar = new Map<string, number>();
 	procura = { item: "", vezes: 0 };
 	separado: ReadonlySet<string> | undefined;
+	readonly comandos: Comandos | undefined;
 	#reflexo: Reflexo = async () => false;
 	#parar: string | undefined;
 	#dentroDoReflexo = false;
 	#ultimoReflexo = 0;
 
-	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void }) {
+	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined }) {
 		this.corpo = p.corpo;
 		this.memoria = p.memoria;
 		this.jogo = p.jogo;
 		this.registrar = p.registrar;
+		this.comandos = p.comandos;
 	}
 
 	usarReflexo(r: Reflexo): void {

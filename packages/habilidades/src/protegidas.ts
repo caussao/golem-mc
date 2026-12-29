@@ -5,8 +5,15 @@ import type { Contexto } from "./contexto.ts";
 export interface Caixa { dimensao: string; min: Pos; max: Pos }
 
 const NOME = "protegidas";
+/** Onde um dono mandou não mexer, no arquivo de perfis. As outras são obras dele, em que ele pode trabalhar. */
+const PROIBIDAS = "areas-proibidas";
+export const proibidas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Caixa[] =>
+	(ctx.memoria.guardado<Caixa[]>(PROIBIDAS) ?? []).filter((c) => c.dimensao === dimensao);
+/** Vale o arquivo de agora: área tirada de lá deixa de valer. */
+export const proibir = (memoria: Contexto["memoria"], areas: readonly Caixa[]) => memoria.guardar(PROIBIDAS, areas);
+
 export const protegidas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Caixa[] =>
-	(ctx.memoria.guardado<Caixa[]>(NOME) ?? []).filter((c) => c.dimensao === dimensao);
+	[...(ctx.memoria.guardado<Caixa[]>(NOME) ?? []).filter((c) => c.dimensao === dimensao), ...proibidas(ctx, dimensao)];
 
 export function proteger(ctx: Pick<Contexto, "memoria">, nova: Caixa): void {
 	const todas = ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
