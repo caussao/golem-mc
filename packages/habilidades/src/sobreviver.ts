@@ -126,6 +126,11 @@ export class Reflexos {
 				if (agora.vida <= 0) throw new Morreu("morri fugindo");
 				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
 				if (perto.length === 0) break;
+				// Um zumbi pequeno corre mais que ele: sozinho e sempre no encalço, é melhor encarar do que morrer correndo.
+				if (i >= 2 && perto.length === 1 && perto[0]!.tipo !== "creeper" && perto[0]!.distancia < 7) {
+					this.#limite = 0;
+					return this.#lutar();
+				}
 				await this.#afastar(agora, perto);
 			}
 		}
