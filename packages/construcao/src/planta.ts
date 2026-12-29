@@ -73,7 +73,27 @@ export function gerar(planta: Planta): Projeto {
 			const [da, db] = [a, b].map((r) => dentro(x + PASSO[r].x, y, z + PASSO[r].z, comAltura));
 			if (da !== db) return da ? b : a;
 		}
-		return undefined;
+		// Casa redonda ou em outro formato, feita de blocos: de um lado dá para sair andando, do outro não.
+		const [sa, sb] = [a, b].map((r) => sai(x + PASSO[r].x, y, z + PASSO[r].z, { x, z }));
+		return sa === sb ? undefined : sa ? a : b;
+	};
+	/** Desta célula se chega à volta da obra, na mesma camada, sem atravessar parede. `tampa` conta como parede; cerca, não. */
+	const sai = (x: number, y: number, z: number, tampa: { x: number; z: number }): boolean => {
+		const daCamada = [...celulas.values()].filter((c) => c.y === y);
+		const fechada = new Set(daCamada.filter((c) => formaDe(c.estado) !== "cerca").map((c) => `${c.x} ${c.z}`)).add(`${tampa.x} ${tampa.z}`);
+		const xs = daCamada.map((c) => c.x), zs = daCamada.map((c) => c.z);
+		const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+		if (fechada.has(`${x} ${z}`)) return false;
+		const vistas = new Set([`${x} ${z}`]);
+		const falta: [number, number][] = [[x, z]];
+		for (let c = falta.pop(); c; c = falta.pop()) {
+			if (c[0] < x0 || c[0] > x1 || c[1] < z0 || c[1] > z1) return true;
+			for (const r of RUMOS) {
+				const n: [number, number] = [c[0] + PASSO[r].x, c[1] + PASSO[r].z], chave = `${n[0]} ${n[1]}`;
+				if (!fechada.has(chave) && !vistas.has(chave)) { vistas.add(chave); falta.push(n); }
+			}
+		}
+		return false;
 	};
 	const portas: (Pos & { rumo: Rumo; externa: boolean })[] = [];
 	const luzes: De<"luz">[] = [];

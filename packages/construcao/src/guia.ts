@@ -51,6 +51,7 @@ Valem na ordem da lista: o que vem depois cobre o que veio antes. Ordem que func
 - movel: crafting_table, furnace, chest, barrel, white_bed... rumo é para onde a frente aponta. Na cama, x, y, z são os pés, e o rumo vai dos pés à cabeceira.
 - luz: tocha. Ela se prende sozinha na parede ao lado ou no bloco de baixo.
 - bloco: um bloco, ou uma caixa cheia com largura, altura e profundidade. Serve para vigas, contrafortes e detalhes.
+  Paredes redondas ou em outro formato são feitas com ele: um anel de caixas de 1 de espessura, fechado em toda a altura, com os cantos encostando de lado e não só na diagonal, antes das portas e janelas. O telhado delas são camadas de caixas cada vez menores.
 - vazio: apaga uma caixa.
 
 # Regras
