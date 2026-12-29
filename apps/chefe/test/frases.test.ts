@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lerFrase } from "../src/frases.ts";
+import { lerFrase, lerFrases, falaDeVila } from "../src/frases.ts";
 
 const vila = (extras: object = {}) => ({ tipo: "vila", pedido: { casas: 6, modelo: {}, plantacao: true, ...extras } });
 
@@ -40,4 +40,17 @@ test("mudanças no plano e perguntas", () => {
 
 test("o que ele não entende não vira outra coisa", () => {
 	for (const f of ["", "pega 6 ferros", "troca a casa 3 por um dragão", "faz uma vila de chocolate", "faz uma casa", "tira"]) assert.equal(lerFrase(f), undefined, f);
+});
+
+test("uma frase com várias ordens vale inteira, ou não vale", () => {
+	const tipos = (f: string) => lerFrases(f)?.map((o) => o.tipo);
+	assert.deepEqual(lerFrases("pare todos eles, vamos fazer uma vila"), [{ tipo: "para" }, vila()]);
+	for (const [f, t] of [
+		["Parem tudo e façam uma vila com 4 casas", ["para", "vila"]], ["para! faz uma vila com 6 casas, praça, ruas e plantação", ["para", "vila"]],
+		["beleza, então cancela a vila e depois faz uma vila com 2 casas", ["cancela", "vila"]], ["mais uma cabana e ilumina a vila", ["acrescentar", "iluminar"]],
+		["para todos os golems", ["para"]], ["faz uma vila com 6 casas e um bosque", ["vila"]],
+	] as const) assert.deepEqual(tipos(f), t, f);
+	for (const f of ["não para, faz uma vila", "quando chover, faz uma vila", "para e pega 6 ferros", "", ", e"]) assert.equal(lerFrases(f), undefined, f);
+	assert.ok(falaDeVila("quando chover, faz uma vila"));
+	assert.ok(!falaDeVila("descansa um pouco"));
 });

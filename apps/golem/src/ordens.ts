@@ -292,8 +292,7 @@ export function lerOrdem(frase: string, jogo: Jogo, ctx: Contexto = {}): Ordem[]
 		if (!repete) serie = verbo ? { verbo, desde: ordens.length } : undefined;
 		const trabalhou = ordens.some((o) => o.tipo === "trabalho");
 		if (trabalhou && novas.some((o) => NA_HORA.has(o.tipo))) return undefined;
-		// Parado, ele não faria o resto.
-		if (ordens.some((o) => o.tipo === "para") && novas.some((o) => o.tipo === "trabalho" || o.tipo === "continua")) return undefined;
+		if (ordens.some((o) => o.tipo === "para") && novas.some((o) => o.tipo === "continua")) return undefined;
 		// "Para! Para!"
 		if (Object.keys(novas[0]!).length > 1 || novas[0]!.tipo !== ordens.at(-1)?.tipo) ordens.push(...novas);
 		// "Pega 6 ferros e 3 madeiras pra mim": quer os dois.

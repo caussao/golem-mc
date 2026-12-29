@@ -606,6 +606,7 @@ export class Gerente implements Central {
 		}
 		const respostas: string[] = [];
 		let trabalhou = false;
+		let parou = false;
 		for (const lida of ordens) {
 			let o = lida;
 			// O que vale na hora sairia antes do trabalho pedido na mesma frase.
@@ -626,9 +627,13 @@ export class Gerente implements Central {
 				respostas.push(`deixei de lado: ${descreverTarefa(o.tarefa)}.`);
 				continue;
 			}
+			// "Para com isso e faz uma casa": larga o que era dele e começa por aqui. O pedido de outra pessoa não perde a vez.
+			const troca = o.tipo === "trabalho" && parou;
+			if (troca) this.#pausar(false);
+			parou = o.tipo === "para" && (this.#emMaos()?.autor.uuid ?? dono.uuid) === dono.uuid;
 			trabalhou ||= o.tipo === "trabalho";
 			const descrita = daIA || ordens.length > 1;
-			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via, quando, frase);
+			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via, quando, frase, troca);
 			if (r) respostas.push(r);
 		}
 		return respostas.join(" ") || "certo.";
@@ -638,7 +643,7 @@ export class Gerente implements Central {
 		for (const [c, dono] of this.#pensando) if (!de || dono.uuid === de.uuid) c.abort();
 	}
 
-	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via, quando: number, frase: string): Promise<string> {
+	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via, quando: number, frase: string, naFrente = false): Promise<string> {
 		const { memoria, corpo, jogo } = this.ctx;
 		switch (ordem.tipo) {
 			case "para": {
@@ -734,6 +739,7 @@ export class Gerente implements Central {
 				if (typeof obra === "string") return obra;
 				const ocupado = this.fila.itens.find((t) => t.id === this.#fazendo);
 				const novo = this.fila.entrar(dono, nome, tarefa, via, quando, this.#fazendo);
+				if (naFrente) this.fila.naFrente(novo.id);
 				if (obra) {
 					novo.obra = obra();
 					this.fila.salvar();

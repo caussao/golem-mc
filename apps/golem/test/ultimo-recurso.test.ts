@@ -59,3 +59,15 @@ test("quem assume fica com o corpo só para si; ao devolver, ou sumir, ele volta
 		assert.match(g.atividade, /^seguindo/);
 	});
 });
+
+test("para com isso e faz outra coisa: a nova passa na frente e ele não fica parado", async () => {
+	await comGerente("ajudante", 0, async (_m, g) => {
+		await g.pedir(ana, "vai dormir");
+		await g.pedir(ana, "para e guarda tudo no baú");
+		const r = await g.retrato();
+		assert.equal(r.pausado, false);
+		assert.match(r.fila[0]?.texto ?? "", /guardar/);
+		await g.pedir(ana, "para");
+		assert.equal((await g.retrato()).pausado, true);
+	});
+});

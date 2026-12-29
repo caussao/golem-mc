@@ -100,7 +100,7 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	if (/^(?:(?:a |nossa )?vila|status|como (?:esta|ta|vai|estao)(?: .*)?|andamento|situacao)$/.test(f)) return { tipo: "status" };
 	if (/^(?:a )?(?:equipe|golens|golems|quem (?:esta|ta) .*)$/.test(f)) return { tipo: "equipe" };
 	if (/^(?:(?:mostra|mostre|ver|qual e) )?(?:o )?(?:plano|lotes|mapa)(?: da vila)?$/.test(f)) return { tipo: "plano" };
-	if (/^(?:para|pare|parem|para tudo|parem tudo|pausa|espera|esperem)$/.test(f)) return { tipo: "para" };
+	if (/^(?:(?:para|pare|parem|pausa|pausem|espera|esperem)(?: (?:tudo|todos|todo mundo|(?:todos )?(?:eles|os go?lems?|os golens)|a equipe(?: toda)?|o que (?:esta|estao|voces estao) fazendo|agora|um pouco))*|(?:manda|mande) (?:todos|todo mundo|eles|a equipe) parar(?:em)?)$/.test(f)) return { tipo: "para" };
 	if (/^(?:continua|continue|continuem|volta|voltem|segue|retoma|pode continuar)(?: (?:a vila|o trabalho))?$/.test(f)) return { tipo: "continua" };
 	if (/^(?:ajuda|help|o que (?:voce )?(?:sabe|pode) fazer)$/.test(f)) return { tipo: "ajuda" };
 	if (/^(?:cancela|cancele|esquece|esqueca|desiste|desista)(?: d?[ao])? ?(?:vila|plano|resto|tudo)$/.test(f)) return { tipo: "cancela" };
@@ -135,3 +135,32 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	const pedido = lerVila(frase.replace(/^\s*(?:o\s+)?chefe[\s,:]+/iu, ""));
 	return pedido && { tipo: "vila", pedido };
 }
+
+const ENCHE = /^(?:e|ai|agora|entao|depois|ok|beleza|certo|bom|bem|gente|pessoal|galera|chefe|por favor)$/;
+const COMECO = /^(?:(?:e|ai|agora|entao|depois|ok|beleza|certo|bom|bem|gente|pessoal|galera) )+/i;
+
+/** Uma frase com várias ordens: "pare todos eles, vamos fazer uma vila". Só vale se todas forem entendidas. */
+export function lerFrases(frase: string): OrdemDoChefe[] | undefined {
+	const inteira = lerFrase(frase);
+	if (inteira) return [inteira];
+	// Um recado é para o Golem ler inteiro.
+	if (/^\s*@/.test(frase)) return undefined;
+	const pedacos = frase.split(/([,;.!?\n]+|\s(?:e|depois|então|entao)\s)/iu);
+	const ordens: OrdemDoChefe[] = [];
+	for (let i = 0; i < pedacos.length;) {
+		if (!pedacos[i]!.trim() || ENCHE.test(semAcento(pedacos[i]!).trim())) {
+			i += 2;
+			continue;
+		}
+		// O pedaço mais comprido que faz sentido: a vírgula também separa "6 casas, praça e ruas".
+		let fim = pedacos.length - (pedacos.length % 2 === 0 ? 2 : 1), ordem: OrdemDoChefe | undefined;
+		for (; fim >= i && !ordem; fim -= 2) ordem = lerFrase(pedacos.slice(i, fim + 1).join("").trim().replace(COMECO, "").replace(/^então /iu, ""));
+		if (!ordem) return undefined;
+		ordens.push(ordem);
+		i = fim + 4;
+	}
+	return ordens.length > 0 ? ordens : undefined;
+}
+
+/** Pede uma vila em algum pedaço da frase, mesmo que o resto não se entenda. */
+export const falaDeVila = (frase: string): boolean => frase.split(/[,;.!?\n]+|\se\s/u).some((p) => lerFrase(p.trim())?.tipo === "vila");

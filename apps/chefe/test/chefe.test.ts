@@ -356,3 +356,13 @@ test("a IA só ajuda a ler o que o código não entendeu", async () => {
 	assert.equal(r.pausado, true);
 	assert.ok(r.obras.length > 4 && chefe.previa(r.obras[1]!.id, "nordeste")!.length > 1000);
 });
+
+test("parar e fazer uma vila na mesma frase: começa a vila", async () => {
+	const { chefe, golems, passar } = await comVila(["G1"]);
+	await chefe.pedir(ana, "cancela a vila");
+	const r = await chefe.pedir(ana, "pare todos eles, vamos fazer uma vila");
+	assert.match(r, /^parei o que estavam fazendo\. vou fazer uma vila com 6 casas/);
+	assert.equal((await chefe.retrato()).pausado, false);
+	await passar(chefe);
+	assert.equal(golems[0]!.atual?.tipo, "olhar");
+});

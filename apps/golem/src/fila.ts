@@ -72,6 +72,12 @@ export class Fila {
 		return t;
 	}
 
+	/** Passa na frente de tudo: "para com isso e faz uma casa". */
+	naFrente(id: number): void {
+		this.#itens = [...this.#itens.filter((t) => t.id === id), ...this.#itens.filter((t) => t.id !== id)];
+		this.salvar();
+	}
+
 	sair(id: number): void {
 		this.#itens = this.#itens.filter((t) => t.id !== id);
 		this.salvar();

@@ -92,6 +92,7 @@ const ENTENDE: readonly (readonly [string, ...Ordem[]])[] = [
 	["lembra que eu não gosto de bétula", { tipo: "preferir", texto: "não gosto de bétula" }],
 
 	["Para! Vem aqui.", { tipo: "para" }, { tipo: "vem" }],
+	["para e pega 6 ferros", { tipo: "para" }, obter("iron_ingot", 6)],
 	["pega 6 ferros e volta aqui", t({ tipo: "obter", modo: "fazer", item: "iron_ingot", quantidade: 6, entregar: false }), { tipo: "vem" }],
 	["pega 6 ferros e 3 madeiras", obter("iron_ingot", 6), obter("oak_log", 3)],
 	["pega 6 ferros, 3 madeiras e 2 tochas pra mim", obter("iron_ingot", 6, true), obter("oak_log", 3, true), obter("torch", 2, true)],
@@ -112,7 +113,7 @@ const NAO_ENTENDE = [
 	// Uma parte que não deu para entender derruba a frase
 	"pega 6 ferros e faz um castelo", "vem aqui e conta uma piada",
 	// Sairiam fora de ordem
-	"para e pega 6 ferros", "vai pra vila e lembra daqui como vila nova",
+	"vai pra vila e lembra daqui como vila nova",
 	// Pode ser de alguém
 	"mata o João", "mata o aldeão", "mata 1 gato",
 	"esquece o ferro", "guarda 3 ferros no baú", "oi", "tudo bem?", "gosto de você", "prefiro que você fique longe", "/kill", "",

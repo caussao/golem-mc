@@ -10,7 +10,7 @@ import type { Aviso, Central, Retrato, RetratoDaObra } from "../../golem/src/cen
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import type { Dono } from "../../golem/src/fila.ts";
 import type { Contato } from "./contato.ts";
-import { AJUDA, lerFrase, MAX_CASAS, type OrdemDoChefe, type PedidoDaVila } from "./frases.ts";
+import { AJUDA, falaDeVila, lerFrases, MAX_CASAS, type OrdemDoChefe, type PedidoDaVila } from "./frases.ts";
 import { oQueJuntar } from "./materiais.ts";
 
 /** Os prazos, em ms. Os testes encurtam. */
@@ -411,26 +411,33 @@ export class Chefe implements Central {
 	// --- o que os donos pedem ----------------------------------------------------------
 
 	async pedir(dono: Dono, frase: string): Promise<string> {
-		let ordem = lerFrase(frase);
-		if (!ordem) {
+		let ordens = lerFrases(frase);
+		let sobrou = "";
+		if (!ordens) {
 			if (!this.#cerebro) return `não entendi. ${AJUDA}`;
-			const lida = await this.#perguntar(dono, frase);
-			if (typeof lida === "string") return lida;
-			ordem = lida;
+			const lidas = await this.#perguntar(dono, frase);
+			if (typeof lidas === "string") return lidas;
+			ordens = lidas;
+			// A IA não sabe pedir vilas: melhor avisar do que deixar o pedido sumir.
+			if (falaDeVila(frase)) sobrou = ' Sobre a vila, me peça só isso: "faz uma vila com 6 casas".';
 		}
-		this.#registrar(`${dono.nome} pediu: ${frase} → ${ordem.tipo}`);
-		try {
-			const r = await this.#cumprir(dono, ordem);
-			void this.passo().catch((e: unknown) => this.#registrar(`problema: ${(e as Error).message}`));
-			return r;
-		} catch (e) {
-			if (e instanceof VilaInviavel) return `não deu: ${e.message}.`;
-			throw e;
+		this.#registrar(`${dono.nome} pediu: ${frase} → ${ordens.map((o) => o.tipo).join(", ")}`);
+		const respostas: string[] = [];
+		for (const o of ordens) {
+			try {
+				respostas.push(await this.#cumprir(dono, o));
+			} catch (e) {
+				if (!(e instanceof VilaInviavel)) throw e;
+				respostas.push(`não deu: ${e.message}.`);
+			}
 		}
+		void this.passo().catch((e: unknown) => this.#registrar(`problema: ${(e as Error).message}`));
+		// "Para, faz uma vila": já voltou ao trabalho, e não falta dizer "continua".
+		return respostas.map((r) => (r === PAREI && !this.#estado.parado ? "parei o que estavam fazendo." : r)).join(" ") + sobrou;
 	}
 
 	/** A IA só traduz a frase para o que o código já sabe fazer. */
-	async #perguntar(dono: Dono, frase: string): Promise<OrdemDoChefe | string> {
+	async #perguntar(dono: Dono, frase: string): Promise<OrdemDoChefe[] | string> {
 		const [prontos, total] = this.#contagem();
 		let ordens: Ordem[];
 		try {
@@ -445,11 +452,13 @@ export class Chefe implements Central {
 			if (!(e instanceof SemIA)) throw e;
 			return `não entendi, e a IA não ajudou (${e.motivo}). ${AJUDA}`;
 		}
-		for (const o of ordens) {
-			if (o.tipo === "para" || o.tipo === "continua" || o.tipo === "status") return { tipo: o.tipo };
-			if (o.tipo === "trabalho" && o.tarefa.tipo === "construir" && !o.tarefa.pedido.campo && !o.tarefa.pedido.arquivo) return { tipo: "acrescentar", pedido: o.tarefa.pedido, vezes: 1 };
-			if (o.tipo === "responder") return o.texto;
-		}
+		const minhas = ordens.flatMap((o): OrdemDoChefe[] => {
+			if (o.tipo === "para" || o.tipo === "continua" || o.tipo === "status") return [{ tipo: o.tipo }];
+			return o.tipo === "trabalho" && o.tarefa.tipo === "construir" && !o.tarefa.pedido.campo && !o.tarefa.pedido.arquivo ? [{ tipo: "acrescentar", pedido: o.tarefa.pedido, vezes: 1 }] : [];
+		});
+		if (minhas.length > 0) return minhas;
+		const fala = ordens.find((o) => o.tipo === "responder");
+		if (fala) return fala.texto;
 		return `isso eu não faço; um Golem faz. Diga "@${this.#vistos.values().next().value?.retrato.nome ?? "Golem"} ${frase}".`;
 	}
 
@@ -472,7 +481,7 @@ export class Chefe implements Central {
 			case "para":
 				this.#estado.parado = true;
 				await this.#recolherTudo();
-				return "parei a equipe. O que está pela metade fica guardado; diga \"continua\" para seguir.";
+				return PAREI;
 			case "continua":
 				this.#estado.parado = false;
 				this.#salvar();
@@ -636,5 +645,6 @@ export class Chefe implements Central {
 }
 
 type SemChave = TarefaDeEquipe extends infer T ? (T extends TarefaDeEquipe ? Omit<T, "chave"> : never) : never;
+const PAREI = 'parei a equipe. O que está pela metade fica guardado; diga "continua" para seguir.';
 const semNumero = (nome: string) => nome.replace(/^casa \d+: /, "");
 const minutos = (ms: number) => { const m = Math.round(ms / 60_000); return m === 1 ? "1 minuto" : `${m} minutos`; };
