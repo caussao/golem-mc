@@ -294,7 +294,7 @@ export class Obras {
 		this.#lembrar(o);
 		this.#soltar(o);
 		const p = porcento(o);
-		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.`;
+		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.${o.semCama ? " Faltou a cama: não achei ovelhas por perto." : ""}`;
 	}
 
 	/** O pedido saiu da fila antes do fim. Devolve o que ficou, para contar a quem pediu. */

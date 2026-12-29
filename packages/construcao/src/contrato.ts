@@ -103,6 +103,8 @@ export interface Obra {
 	partes?: ParteDaObra[];
 	comecou?: number;
 	terminou?: number;
+	/** Não havia ovelhas por perto, e ela ficou pronta sem a cama. */
+	semCama?: boolean;
 	/** Última conferência, para o painel. */
 	certos?: number;
 	total?: number;
