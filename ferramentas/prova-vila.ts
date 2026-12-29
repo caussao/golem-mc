@@ -1,0 +1,273 @@
+/**
+ * Prova da fase 6: uma vila com 6 casas, praça, ruas, luz e o lote da plantação, pedida pelo terminal ao chefe,
+ * com uma mudança de plano no meio. Os programas são os de verdade, um por Golem e o do chefe, todos no mesmo
+ * mundo. Quem confere bloco por bloco é o servidor.
+ *
+ *   npm run prova:vila                              três Golems
+ *   npm run prova:vila -- --golems 1                um só, para comparar o tempo
+ *   npm run prova:vila -- --derrubar                desliga o Golem2 no meio de uma casa; a vila tem que terminar
+ *   npm run prova:vila -- --dado                    material dado pelo console, sem monstros nem noite
+ *   npm run prova:vila -- --dado --semente plano    o mesmo, em terreno plano
+ *
+ * `--dado` é só para acertar a divisão do trabalho mais depressa: não vale como prova. A comparação de tempo é
+ * entre a última rodada com um e a última com três, na mesma semente, com as mesmas opções.
+ */
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createInterface } from "node:readline";
+import { setTimeout as esperar } from "node:timers/promises";
+import { parseArgs, stripVTControlCharacters } from "node:util";
+import { type Lote, materiais, seAtrapalham, type Vila } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { ate, EQUIPE, MundoDeTeste, TESTE, uuidOffline, VAGA_DA_EQUIPE } from "./jogo-de-teste.ts";
+import { RAIZ } from "./servidor.ts";
+
+const { values } = parseArgs({ options: {
+	golems: { type: "string", default: "3" }, casas: { type: "string", default: "6" }, semente: { type: "string", default: "321" }, horas: { type: "string", default: "8" },
+	dado: { type: "boolean", default: false }, derrubar: { type: "boolean", default: false }, "sem-mudanca": { type: "boolean", default: false }, frase: { type: "string" },
+} });
+const quantos = Number(values.golems);
+if (![1, 2, 3].includes(quantos)) throw new Error("--golems aceita de 1 a 3");
+if (values.derrubar && quantos === 1) throw new Error("--derrubar precisa de pelo menos dois Golems");
+const nomes = EQUIPE.slice(0, quantos);
+const plano = values.semente === "plano";
+const frase = values.frase ?? `faz uma vila com ${values.casas} casas pequenas`;
+const MINIMO = 0.98;
+/** O lugar do mundo novo pode não servir para uma vila. Em quantos se tenta. */
+const LUGARES = 5;
+
+const pasta = join(TESTE, "vila");
+const arquivoDoResultado = (n: number) => join(pasta, `resultado-${n}.json`);
+const pastaDe = (quem: string) => join(pasta, quem.toLowerCase());
+const portaDoChefe = join(pastaDe("chefe"), "porta.json");
+await mkdir(pasta, { recursive: true });
+for (const quem of [...EQUIPE, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
+
+let falhas = 0;
+function conferir(nome: string, ok: boolean, detalhe = ""): void {
+	if (!ok) falhas++;
+	const linha = `${ok ? "✔" : "✖"} ${nome}${detalhe ? `: ${detalhe}` : ""}`;
+	console.log(linha);
+	m.anotar(linha);
+}
+
+interface EstadoDoChefe { fase: string; entregas: { chave: string; golem: string; tipo: string; texto: string; lote?: number }[]; obras: Record<string, { certos: number; total: number }> }
+/** O que o chefe gravou, lido do arquivo dele sem mexer em nada. */
+function ler<T>(chave: string): T | undefined {
+	const arquivo = join(pastaDe("chefe"), "chefe.db");
+	if (!existsSync(arquivo)) return undefined;
+	const db = new DatabaseSync(arquivo, { readOnly: true, timeout: 2000 });
+	try {
+		const l = db.prepare("SELECT valor FROM estado WHERE chave = ?").get(chave);
+		return l && (JSON.parse(String(l.valor)) as T | null) || undefined;
+	} finally {
+		db.close();
+	}
+}
+const doChefe = () => ler<EstadoDoChefe>("chefe");
+const daVila = () => ler<Vila>("vila");
+const quemE = (arquivo: string) => nomes.find((n) => arquivo.toLowerCase().includes(`${pastaDe(n)}`.toLowerCase())) ?? arquivo;
+
+const conversar = async (...args: string[]) => {
+	const r = await new Promise<string>((ok) => {
+		execFile(process.execPath, [join(RAIZ, "apps/golem/src/conversar.ts"), "--arquivo", portaDoChefe, ...args], { timeout: 90_000 }, (_e, fora, erro) => ok(stripVTControlCharacters(fora + erro).trim()));
+	});
+	m.anotar(`terminal: ${args.join(" ")} → ${r}`);
+	return r;
+};
+
+const programas = new Map<string, ChildProcess>();
+/** Abre um programa e espera a linha que diz que está pronto. */
+async function abrir(quem: string, args: string[], pronto: RegExp): Promise<void> {
+	const p = spawn(process.execPath, args, { cwd: RAIZ, stdio: ["ignore", "pipe", "pipe"] });
+	programas.set(quem, p);
+	createInterface({ input: p.stderr! }).on("line", (l) => m.anotar(`[${quem}] ERRO ${l}`));
+	await new Promise<void>((ok, falha) => {
+		p.once("exit", (c) => falha(new Error(`${quem} fechou sozinho (código ${c})`)));
+		createInterface({ input: p.stdout! }).on("line", (l) => { m.anotar(`[${quem}] ${l}`); if (pronto.test(l)) ok(); });
+	});
+}
+async function fechar(quem: string): Promise<void> {
+	const p = programas.get(quem);
+	programas.delete(quem);
+	if (!p || p.exitCode !== null) return;
+	const fim = new Promise((ok) => p.once("exit", ok));
+	p.kill();
+	await fim;
+}
+
+const comeco = { pedido: 0 };
+const minutos = () => Math.round((Date.now() - comeco.pedido) / 6000) / 10;
+const m = await MundoDeTeste.abrir({
+	vaga: VAGA_DA_EQUIPE, golems: nomes, semente: values.semente, diario: `vila-${quantos}`, jogadores: ["Ana"], donos: ["Ana"],
+	...(plano ? { propriedades: { "level-type": "minecraft\\:flat", "generate-structures": "false" } } : {}),
+});
+try {
+	const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }];
+	m.comando("clear @a", "gamemode spectator Ana");
+	if (values.dado) m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
+	for (const n of nomes) await m.placar(n, "deathCount").catch(() => 0);
+	/** Todos juntos, a `longe` blocos do começo do mundo. */
+	const levar = async (longe: number) => {
+		m.comando(`spreadplayers ${longe} 0 0 8 false ${nomes[0]}`);
+		await esperar(2_000);
+		m.comando(...nomes.slice(1).map((n) => `tp ${n} ${nomes[0]}`), `tp Ana ${nomes[0]}`);
+		await esperar(3_000);
+	};
+	await levar(0);
+
+	for (const n of nomes) {
+		await mkdir(pastaDe(n), { recursive: true });
+		await writeFile(join(pastaDe(n), "config.json"), JSON.stringify({ ponte: join(m.pastas.get(n)!, "config", "mcpfabric.config.json"), golem: n, donos, guard: true, pasta: pastaDe(n), porta: 0, equipe: pastaDe("equipe"), chefe: portaDoChefe }));
+	}
+	await mkdir(pastaDe("chefe"), { recursive: true });
+	await writeFile(join(pastaDe("chefe"), "config.json"), JSON.stringify({ donos, golems: nomes.map((n) => join(pastaDe(n), "porta.json")), pasta: pastaDe("chefe"), porta: 0 }));
+	const ligar = (n: string) => abrir(n, [join(RAIZ, "apps/golem/src/main.ts"), "--config", join(pastaDe(n), "config.json"), "--modo", "ajudante", "--sem-ia"], /no modo/);
+	for (const n of nomes) await ligar(n);
+	await abrir("chefe", [join(RAIZ, "apps/chefe/src/main.ts"), "--config", join(pastaDe("chefe"), "config.json"), "--sem-ia"], /Chefe ligado/);
+	const equipe = async () => (await conversar("equipe")).match(/Golem\d: (?!desligado)/g)?.length ?? 0;
+	conferir("o chefe acha toda a equipe, sem conta no jogo", await ate(30, async () => await equipe() === quantos, 2_000));
+
+	let vila: Vila | undefined;
+	for (let i = 0; i < LUGARES && !vila; i++) {
+		if (i > 0) await levar(i * 200);
+		comeco.pedido = Date.now();
+		const resposta = await conversar(frase);
+		if (i === 0) conferir("o pedido pelo terminal é aceito", /vou fazer uma vila/.test(resposta), resposta);
+		await ate(300, () => ["erguendo", "sem-vila"].includes(doChefe()?.fase ?? ""), 1_000);
+		vila = daVila();
+	}
+	if (!vila) throw new Error(`nenhum de ${LUGARES} lugares serviu para a vila; tente outra semente`);
+	const casas = vila.lotes.filter((l) => l.tipo === "casa");
+	conferir("o plano tem as casas, a praça, as ruas e o lote da plantação", casas.length === Number(values.casas) && ["rua", "praca", "plantacao"].every((t) => vila!.lotes.some((l) => l.tipo === t)), await conversar("plano"));
+
+	const vistas = new Set<string>();
+	let disputas = 0;
+	let dito = "";
+	let trocada: number | undefined;
+	let largada: { lote: number; por: string } | undefined;
+	let retomada = "";
+	const ferramentas = ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64"];
+	const terminou = await ate(Number(values.horas) * 3600, async () => {
+		const [estado, agora] = [doChefe(), daVila()];
+		if (!estado || !agora) return false;
+		const lote = (id: number) => agora.lotes.find((l) => l.id === id);
+		const emObra = estado.entregas.flatMap((e) => (e.lote === undefined ? [] : lote(e.lote) ?? []));
+		// Dois na mesma obra, ou em obras coladas.
+		if (emObra.some((a, i) => emObra.some((b, j) => i < j && (a.id === b.id || seAtrapalham(a, b))))) disputas++;
+		for (const e of estado.entregas) {
+			if (vistas.has(e.chave)) continue;
+			vistas.add(e.chave);
+			const quem = quemE(e.golem);
+			if (largada && e.lote === largada.lote && quem !== largada.por) retomada = quem;
+			const l = e.lote === undefined ? undefined : lote(e.lote);
+			if (!values.dado || !l?.projeto) continue;
+			m.comando(`clear ${quem}`, ...ferramentas.map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
+		}
+		const prontos = agora.lotes.filter((l) => l.estado === "pronto");
+		const resumo = `${prontos.length} de ${agora.lotes.filter((l) => l.projeto).length}`;
+		if (resumo !== dito) console.log(`${resumo} obras em ${minutos()} min`);
+		dito = resumo;
+
+		if (!values["sem-mudanca"] && trocada === undefined && prontos.some((l) => l.tipo === "casa")) {
+			const livre = agora.lotes.findLast((l) => l.tipo === "casa" && l.estado === "livre");
+			if (livre) {
+				trocada = livre.id;
+				const antes = JSON.stringify(prontos.map((l) => [l.id, l.origem]));
+				const r = await conversar(`troca a casa ${livre.id} por uma torre pequena`);
+				const depois = daVila()!;
+				conferir("muda o plano no meio, sem mexer no que está pronto", /trocado/.test(r) && antes === JSON.stringify(prontos.map((l) => [l.id, depois.lotes.find((x) => x.id === l.id)?.origem])), r);
+			}
+		}
+		if (values.derrubar && !largada) {
+			const dele = estado.entregas.find((e) => quemE(e.golem) === "Golem2" && e.lote !== undefined && lote(e.lote)?.tipo === "casa");
+			const o = dele && estado.obras[dele.lote!];
+			if (o && o.total > 0 && o.certos / o.total > 0.3 && o.certos / o.total < 0.9) {
+				largada = { lote: dele.lote!, por: "Golem2" };
+				await fechar("Golem2");
+				// O corpo dele não pode ficar parado dentro da obra.
+				m.comando("kick Golem2");
+				console.log(`Golem2 desligado com a casa ${dele.lote} em ${Math.floor(100 * o.certos / o.total)}%, aos ${minutos()} min`);
+			}
+		}
+		return estado.fase === "pronta";
+	}, 1_000);
+	const levou = minutos();
+	conferir("a vila termina", terminou, `${dito} obras em ${levou} min`);
+	conferir("nunca houve dois na mesma obra nem em obras coladas", disputas === 0, disputas > 0 ? `${disputas} vezes` : "");
+	if (values.derrubar) conferir("a casa de quem caiu foi terminada por outro", retomada !== "", largada ? `casa ${largada.lote}, por ${retomada || "ninguém"}` : "não houve casa pela metade para derrubar");
+	conferir("responde pelo terminal no fim", /pronta/.test(await conversar("status")) || !terminou);
+	for (const quem of [...programas.keys()]) await fechar(quem);
+
+	const pronta = daVila()!;
+	const c = await conferirNoServidor(pronta);
+	for (const l of c.lotes) {
+		const bom = l.certos >= l.total * MINIMO && l.tapados === 0;
+		conferir(l.nome, bom, `${l.certos} de ${l.total} blocos (${(100 * l.certos / l.total).toFixed(1)}%)${l.tapados > 0 ? `, ${l.tapados} lugares tapados` : ""}`);
+	}
+	conferir("praça e ruas têm luz acesa", c.luzes > 0 && c.acesas >= c.luzes * MINIMO, `${c.acesas} de ${c.luzes}`);
+	if (trocada !== undefined) conferir("a casa trocada virou torre", pronta.lotes.find((l) => l.id === trocada)?.pedido?.estilo === "torre");
+	console.log("  plantação: o lote está reservado; plantar é da fase 4, e esta prova não confere plantio.");
+	const mortes = await Promise.all(nomes.map(async (n) => `${n} ${await m.placar(n, "deathCount").catch(() => "?")}`));
+	console.log(`  mortes: ${mortes.join(", ")}`);
+	await fotografar(pronta).catch((e: unknown) => m.anotar(`sem foto: ${(e as Error).message}`));
+
+	const opcoes = { semente: values.semente, dado: values.dado, frase };
+	if (terminou) await writeFile(arquivoDoResultado(quantos), JSON.stringify({ ...opcoes, derrubar: values.derrubar, minutos: levou }));
+	const [um, tres] = await Promise.all([1, 3].map((n) => readFile(arquivoDoResultado(n), "utf8").then((t) => JSON.parse(t) as typeof opcoes & { minutos: number }, () => undefined)));
+	if (terminou && um && tres && (["semente", "dado", "frase"] as const).every((k) => um[k] === tres[k])) {
+		conferir("três levam até metade do tempo de um", tres.minutos <= um.minutos / 2, `${tres.minutos} min contra ${um.minutos} min`);
+	} else console.log("  tempo: para comparar, rode com --golems 1 e com --golems 3, com as mesmas opções.");
+} catch (e) {
+	m.anotar(`ERRO ${(e as Error).stack}`);
+	conferir("a prova terminou", false, (e as Error).message);
+} finally {
+	for (const quem of [...programas.keys()]) await fechar(quem);
+	await m.fechar();
+}
+if (values.dado) console.log("MATERIAL DADO: não vale como prova.");
+console.log(falhas === 0 ? "Vila completa." : `${falhas} falha(s). Diário: run/teste/diarios/vila-${quantos}.log`);
+process.exit(falhas === 0 ? 0 : 1);
+
+interface Conferido { nome: string; total: number; certos: number; tapados: number }
+/** O servidor compara cada célula e conta em placares, que os Golems não têm como influenciar. */
+async function conferirNoServidor(v: Vila): Promise<{ lotes: Conferido[]; luzes: number; acesas: number }> {
+	const lotes = v.lotes.filter((l): l is Lote & Required<Pick<Lote, "projeto" | "origem">> => l.projeto !== undefined && l.origem !== undefined);
+	const la = (l: { origem: Pos }, p: Pos) => `${l.origem.x + p.x} ${l.origem.y + p.y} ${l.origem.z + p.z}`;
+	const xs = lotes.flatMap((l) => [l.origem.x, l.origem.x + l.projeto.tamanho.x]);
+	const zs = lotes.flatMap((l) => [l.origem.z, l.origem.z + l.projeto.tamanho.z]);
+	// Longe dos jogadores, o servidor não carrega o terreno e nenhum bloco confere.
+	m.comando(`forceload add ${Math.min(...xs)} ${Math.min(...zs)} ${Math.max(...xs)} ${Math.max(...zs)}`, "scoreboard objectives add prova dummy", "scoreboard players set luz prova 0");
+	await esperar(5_000);
+	let luzes = 0;
+	for (const l of lotes) {
+		m.comando(`scoreboard players set certos${l.id} prova 0`, `scoreboard players set livres${l.id} prova 0`);
+		for (const b of l.projeto.blocos) {
+			m.comando(`execute if block ${la(l, b)} ${b.estado} run scoreboard players add certos${l.id} prova 1`);
+			if (l.tipo === "casa" || !/torch|lantern/.test(b.estado)) continue;
+			luzes++;
+			m.comando(`execute if block ${la(l, b)} ${b.estado} run scoreboard players add luz prova 1`);
+		}
+		for (const p of l.projeto.vazios) m.comando(`execute if block ${la(l, p)} #air run scoreboard players add livres${l.id} prova 1`);
+		await esperar(500);
+	}
+	await esperar(3_000);
+	const conta = async (nome: string) => Number((await m.perguntar(`scoreboard players get ${nome} prova`, new RegExp(`${nome} has (\\d+) \\[`)))[1]);
+	const feitos: Conferido[] = [];
+	for (const l of lotes) feitos.push({ nome: l.nome, total: l.projeto.blocos.length, certos: await conta(`certos${l.id}`), tapados: l.projeto.vazios.length - await conta(`livres${l.id}`) });
+	return { lotes: feitos, luzes, acesas: await conta("luz") };
+}
+
+/** Duas fotos do alto, de cantos opostos. */
+async function fotografar(v: Vila): Promise<void> {
+	const { x, y, z } = v.centro;
+	m.comando("time set noon", "weather clear", `gamemode spectator ${nomes[0]}`);
+	for (const [i, s] of [-1, 1].entries()) {
+		m.comando(`tp ${nomes[0]} ${x + s * 32} ${y + 28} ${z + s * 32} facing ${x} ${y} ${z}`);
+		await esperar(5_000);
+		await writeFile(join(pasta, `vila-${quantos}-${i + 1}.png`), await m.foto());
+	}
+}
