@@ -4,7 +4,7 @@ import { COMIDAS, Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
-import { colocar, marcarMeu, planosPerto, recolher, RUMOS } from "./fabricar.ts";
+import { irAoSeco, colocar, marcarMeu, planosPerto, recolher, RUMOS } from "./fabricar.ts";
 import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
 import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
@@ -238,7 +238,10 @@ export async function guardarTudo(ctx: Contexto): Promise<void> {
 		}
 	}
 	await conseguirBau(ctx);
-	const onde = await lugarParaBau(ctx);
+	const onde = await lugarParaBau(ctx).catch(async (x) => {
+		if (!(x instanceof Falha) || !(await irAoSeco(ctx))) throw x;
+		return lugarParaBau(ctx);
+	});
 	await porBau(ctx, onde);
 	ctx.registrar(`pus um baú em ${texto(onde)}`);
 	if (!(await guardar(onde))) throw new Falha("o baú encheu e ainda sobrou coisa para guardar");

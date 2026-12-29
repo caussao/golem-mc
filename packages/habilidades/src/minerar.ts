@@ -79,6 +79,35 @@ export async function conhecerVeio(ctx: Pick<Contexto, "corpo">, inicio: Pos, bl
 	}
 }
 
+const TRONCO = /_(log|stem)$/;
+/** Mais alto que isto é árvore gigante: subir e descer custa mais do que a madeira do topo. */
+const ALTURA_DA_ARVORE = 10;
+
+/** Os troncos ligados a este, sem passar para a árvore vizinha nem para a parede de uma obra. */
+export async function conhecerArvore(ctx: Contexto, tronco: Pos, blocos: readonly string[], veio: Map<string, Pos>): Promise<void> {
+	const { dimensao } = await ctx.corpo.estado();
+	const obras = protegidas(ctx, dimensao);
+	const ligados = new Map<string, Pos>();
+	await conhecerVeio(ctx, tronco, blocos, ligados);
+	for (const [c, b] of ligados) {
+		if (noPlano(b, tronco) <= 4.5 && b.y - tronco.y <= ALTURA_DA_ARVORE && !obras.some((o) => dentroDe(o, b, 3))) veio.set(c, b);
+	}
+}
+
+/** Vai até onde a mão alcança. Do pé da árvore se alcança o sexto tronco: não precisa subir nela. */
+async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos): Promise<void> {
+	const acima = bloco.y - Math.floor(e.y);
+	if (TRONCO.test(bloco.id) && acima >= 2 && acima <= 5) {
+		try {
+			await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.2, prazo: 25 });
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+		}
+		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
+	}
+	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo: 150 });
+}
+
 /** O minério mais perto entre os que sobraram do veio e que a ferramenta atual consegue aproveitar. */
 async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readonly string[]): Promise<Bloco | undefined> {
 	if (veio.size === 0) return undefined;
@@ -98,6 +127,7 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 	const conhecidos = new Set<string>();
 	let falhas = 0;
 	let alem = 0;
+	const arvore = blocos.some((b) => TRONCO.test(b));
 	/** Destinos que falharam sem ele sair do lugar: a culpa pode ser de onde ele está, e não deles. */
 	const semSair: (Pos & { id: string })[] = [];
 	for (;;) {
@@ -106,7 +136,8 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 		const falta = alvoTotal - (itens.get(item) ?? 0);
 		const completo = falta <= 0;
 		await abrirEspaco(ctx);
-		const bloco = !completo ? await escolherBloco(ctx, blocos, pular)
+		// Árvore começada vai até o último tronco: os do alto sempre pareceriam mais caros que o pé da vizinha.
+		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular)
 			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;
 		// Um item que chega atrasado se passa pelo do bloco seguinte, e o último fica no chão.
 		if (completo && !bloco) return apanhar(ctx, item);
@@ -121,17 +152,17 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
 		}
-		if (bloco.id.endsWith("_ore") && !conhecidos.has(chave(bloco))) {
-			await conhecerVeio(ctx, bloco, blocos, veio);
+		if ((arvore || bloco.id.endsWith("_ore")) && !conhecidos.has(chave(bloco))) {
+			await (arvore ? conhecerArvore : conhecerVeio)(ctx, bloco, blocos, veio);
 			for (const c of veio.keys()) conhecidos.add(c);
 		}
 		// Dando certo ou não, este já foi tentado.
 		veio.delete(chave(bloco));
 		const e = await ctx.corpo.estado();
 		if (distancia(olhos(e), centro(bloco)) > ALCANCE) {
-			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? "resto do veio" : `faltam ${falta} ${item}`})`);
+			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? (arvore ? "resto da árvore" : "resto do veio") : `faltam ${falta} ${item}`})`);
 			try {
-				await irPara(ctx, centro(bloco), { alcance: 2.6, prazo: 150 });
+				await chegarPerto(ctx, bloco, e);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (!(x instanceof Falha)) throw x;

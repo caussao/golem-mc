@@ -38,6 +38,7 @@ const ANDARES: Readonly<Record<string, number>> = { "1": 1, um: 1, "2": 2, dois:
 const FAZER = "faz|faca|fazer|constroi|construa|construir|constroe|ergue|erga|erguer|levanta|levante|levantar|monta|monte|montar";
 const PRA_MIM = "(?:pra|para) (?:mim|a gente|nos)";
 const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]) ((?:pequen[ao]|grande|enorme) )?(${OBRA})(?: (.+))?$`);
+const PLANTA = new RegExp(`^(?:me )?(?:${FAZER}|quero)(?: ${PRA_MIM})? (?:[ao] )?(?:planta|arquivo|schem|schematic) (?:d[aeo] )?(.+?)(?: schem)?(?: aqui(?: perto)?)?$`);
 const REPARA = /^(?:conserta|conserte|consertar|repara|repare|reparar|arruma|arrume|arrumar|restaura|restaure|restaurar|termina|termine|terminar|acaba|acabe|continua|continue) (?:[ao]|(?:a )?minha|ess[ae]|est[ae]|aquel[ae]) (.+)$/;
 
 /** `undefined`: não é frase de obra, ou tem algo que só a IA entende. */
@@ -48,6 +49,8 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 		if (/^(?:obra|construcao)$/.test(reparo)) return tarefa({ tipo: "reparar" });
 		return nomeLivre(reparo) ? tarefa({ tipo: "reparar", nome: comoEscrito(reparo) }) : undefined;
 	}
+	const planta = PLANTA.exec(f)?.[1];
+	if (planta) return tarefa({ tipo: "construir", pedido: { arquivo: comoEscrito(planta) } });
 	const m = PEDE.exec(f);
 	if (!m) return undefined;
 	const pedido: PedidoDeObra = { ...TIPOS[m[2]!] };

@@ -39,6 +39,8 @@ const CONSTRUIR: readonly (readonly [string, PedidoDeObra, string?])[] = [
 	["levanta uma torre bem grande", { estilo: "torre", tamanho: "grande" }],
 	["constrói outra casa aqui", {}],
 	["quero que construa uma casa", {}],
+	["constrói a planta Casa do Lago aqui", { arquivo: "Casa do Lago" }],
+	["faz o arquivo celeiro.schem", { arquivo: "celeiro" }],
 ];
 const REPARAR: readonly (readonly [string, string?])[] = [
 	["conserta a casa", "casa"], ["arruma a cabana", "cabana"], ["repara a torre de pedra", "torre de pedra"], ["termina a cabana de carvalho 2", "cabana de carvalho 2"],

@@ -15,6 +15,7 @@ import { comidaParaObra, faltaParaMeta, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
+import { Plantas } from "./plantas.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
 
@@ -60,6 +61,8 @@ export interface OpcoesGerente {
 	nome?: string;
 	/** Entre uma revisão da IA e outra, em ms. */
 	intervaloRevisao?: number;
+	/** Pasta com os arquivos `.schem` que os donos podem pedir pelo nome. */
+	plantas?: string;
 	/** Troca partes de como se constrói. Para os testes. */
 	obras?: Partial<Ferramentas>;
 }
@@ -72,6 +75,7 @@ export class Gerente implements Central {
 	readonly ctx: ContextoVivo;
 	readonly fila: Fila;
 	readonly #obras: Obras;
+	readonly #plantas: Plantas;
 	readonly donos: readonly Dono[];
 	readonly #nome: string;
 	readonly #cerebro: Cerebro | undefined;
@@ -115,8 +119,9 @@ export class Gerente implements Central {
 		this.ctx.usarReflexo(new Reflexos(this.ctx).agir);
 		this.fila = new Fila(o.memoria);
 		this.donos = o.donos;
+		this.#plantas = new Plantas(o.plantas);
 		this.#obras = new Obras({
-			ctx: this.ctx, ferramentas: o.obras, cerebro: o.cerebro, principal: o.donos[0],
+			ctx: this.ctx, ferramentas: o.obras, cerebro: o.cerebro, principal: o.donos[0], plantas: this.#plantas,
 			// Só tira do lugar quem está à toa ou cuidando da própria vida.
 			acordar: () => {
 				if (this.#fazendo === undefined && !this.#pausado && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("projeto pronto");
@@ -483,6 +488,8 @@ export class Gerente implements Central {
 	async #prepararObra(dono: Dono, tarefa: Extract<Tarefa, { tipo: "construir" | "reparar" }>, frase: string): Promise<string | (() => number)> {
 		const { onde } = await this.#ondeEsta(dono);
 		if (tarefa.tipo === "construir") {
+			const { arquivo } = tarefa.pedido;
+			if (arquivo !== undefined && !await this.#plantas.achar(arquivo)) return this.#plantas.faltando(arquivo);
 			const lugar = tarefa.onde === undefined ? onde : acharDestino(this.ctx, tarefa.onde, await this.ctx.corpo.estado());
 			return lugar ? () => this.#obras.criar(dono, tarefa.pedido, frase, lugar).id : `não sei onde fica ${tarefa.onde}. Vá até lá e diga "marca aqui como ${tarefa.onde}".`;
 		}

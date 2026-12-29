@@ -56,7 +56,7 @@ const ia = lerConfigIA(config.ia);
 // Só com "ia" no arquivo: uma chave esquecida no ambiente não pode começar a gastar sozinha.
 const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
 const gerente = new Gerente({
-	corpo, memoria, jogo, donos: config.donos, nome: config.golem, registrar,
+	corpo, memoria, jogo, donos: config.donos, nome: config.golem, registrar, plantas: join(RAIZ, "data", "plantas"),
 	...(values.modo ? { modo: values.modo as Modo } : {}),
 	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(RAIZ, "data", "gasto.json"), registrar }) } : {}),
 });

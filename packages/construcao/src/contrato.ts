@@ -42,6 +42,8 @@ export interface PedidoDeObra {
 	/** Material das paredes: `planks`, `log`, `cobblestone`, `stone_bricks`, `sandstone`, `bricks`... */
 	parede?: string;
 	andares?: number;
+	/** Nome de um arquivo `.schem` que a pessoa guardou. Com ele, o resto não vale. */
+	arquivo?: string;
 }
 
 /** Quanto falta para o mundo ficar igual ao projeto. */

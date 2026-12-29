@@ -4,9 +4,11 @@ import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, para
 import type { Pos } from "@golem/corpo";
 import { avancarObra, type Contexto, distancia, escolherTerreno, Falha, type MeiosDaObra } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
+import { Planejador, SemPlano } from "@golem/planejador";
 import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
 import { nomeDaObra, nomeEmPortugues } from "./nomes.ts";
+import type { Plantas } from "./plantas.ts";
 
 /** Tudo o que faz uma obra andar. Os testes trocam o que precisam. */
 export interface Ferramentas extends Oficina {
@@ -42,6 +44,7 @@ export class Obras {
 	readonly #ferramentas: Ferramentas;
 	readonly #cerebro: Cerebro | undefined;
 	readonly #principal: Dono | undefined;
+	readonly #plantas: Plantas | undefined;
 	/** Chamada quando há o que fazer com um projeto, ou quando ele não deu certo. */
 	readonly #acordar: () => void;
 	/** Avisos saindo agora, ou que não saíram: quando tentar de novo. */
@@ -57,11 +60,12 @@ export class Obras {
 	readonly #previas = new WeakMap<Projeto, Map<Vista, Buffer>>();
 	readonly #versoes = new WeakMap<Projeto, string>();
 
-	constructor(o: { ctx: Contexto; ferramentas?: Partial<Ferramentas> | undefined; cerebro?: Cerebro | undefined; principal: Dono | undefined; acordar: () => void }) {
+	constructor(o: { ctx: Contexto; ferramentas?: Partial<Ferramentas> | undefined; cerebro?: Cerebro | undefined; principal: Dono | undefined; plantas?: Plantas | undefined; acordar: () => void }) {
 		this.#ctx = o.ctx;
 		this.#ferramentas = { ...REAIS, ...o.ferramentas };
 		this.#cerebro = o.cerebro;
 		this.#principal = o.principal;
+		this.#plantas = o.plantas;
 		this.#acordar = o.acordar;
 		const { memoria } = o.ctx;
 		const salvo = memoria.guardado<{ ids: number[]; proximo: number }>("obras");
@@ -333,6 +337,7 @@ export class Obras {
 
 	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
 		const { memoria, registrar } = this.#ctx;
+		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
 		const madeira = this.#madeiraDaRegiao(o);
 		if (this.#cerebro) {
 			try {
@@ -355,6 +360,26 @@ export class Obras {
 			}
 		}
 		throw motivo;
+	}
+
+	/** Melhor recusar agora do que descobrir com meia obra de pé que falta um bloco impossível. */
+	async #doArquivo(nome: string): Promise<Projeto> {
+		if (!this.#plantas) throw new Error("não tenho pasta de plantas");
+		const projeto = await this.#plantas.abrir(nome);
+		const [problema] = this.#ferramentas.validar(projeto);
+		if (problema) throw new Error(problema);
+		const planejador = new Planejador(this.#ctx.jogo);
+		const sem = [...materiais(projeto.blocos).keys()].filter((item) => {
+			try {
+				planejador.planejar({ tipo: "ter", item, quantidade: 1 }, { inventario: new Map() });
+				return false;
+			} catch (e) {
+				if (e instanceof SemPlano) return true;
+				throw e;
+			}
+		});
+		if (sem.length > 0) throw new Error(`não sei conseguir ${sem.slice(0, 5).map((i) => nomeEmPortugues(i, 2)).join(", ")}${sem.length > 5 ? ` e mais ${sem.length - 5}` : ""}`);
+		return projeto;
 	}
 
 	#conferido(planta: () => Parameters<Ferramentas["gerar"]>[0]): Projeto {

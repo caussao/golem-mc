@@ -1,7 +1,7 @@
 import type { Bloco, Janela, Pilha, Pos } from "@golem/corpo";
 import type { Passo, Receita } from "@golem/planejador";
 import {
-	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, texto,
+	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, SemSaida, texto,
 } from "./contexto.ts";
 import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
 import { arrumarBarra, segurar, tenho } from "./inventario.ts";
@@ -42,8 +42,34 @@ export async function planosPerto(ctx: Pick<Contexto, "corpo">, p: Pos, livres: 
 		.sort((a, b) => distancia(a, p) - distancia(b, p));
 }
 
-/** Acha um lugar para um bloco: ao lado; em túnel apertado, abrindo um; ou a alguns passos, no seco. */
+const SOLO = ["grass_block", "dirt", "coarse_dirt", "podzol", "sand", "red_sand", "gravel", "stone", "sandstone", "terracotta", "snow_block"];
+
+/** Do fundo de um lago ou de um buraco, vai até o chão seco e aberto mais próximo. `false`: não achou, ou não chegou. */
+export async function irAoSeco(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const chao = (await ctx.corpo.varrer(4, SOLO, 200)).achados.filter((b) => b.y >= e.y - 1).sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 100);
+	const acima = await ctx.corpo.blocos(chao.flatMap((b) => [mais(b, 0, 1, 0), mais(b, 0, 2, 0)]));
+	const secos = chao.filter((_, i) => acima[2 * i]?.ar && acima[2 * i + 1]?.ar);
+	for (const b of secos.filter((_, i) => i % 5 === 0).slice(0, 3)) {
+		ctx.registrar(`sem espaço aqui; indo para o seco em ${texto(b)}`);
+		try {
+			await irPara(ctx, centro(mais(b, 0, 1, 0)), { alcance: 1, prazo: 40 });
+			return true;
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+		}
+	}
+	return false;
+}
+
+/** Acha um lugar para um bloco: ao lado; em túnel apertado, abrindo um; a alguns passos; ou onde for seco. */
 async function colocarPerto(ctx: Contexto, item: string): Promise<Pos> {
+	const onde = await colocarPorAqui(ctx, item) ?? (await irAoSeco(ctx) ? await colocarPorAqui(ctx, item) : undefined);
+	if (!onde) throw new SemSaida(`sem lugar para pôr ${item} perto de ${texto(await ctx.corpo.estado())}`);
+	return onde;
+}
+
+async function colocarPorAqui(ctx: Contexto, item: string): Promise<Pos | undefined> {
 	const e = await ctx.corpo.estado();
 	const p = pes(e);
 	const aqui = await colocarAoLado(ctx, item, false);
@@ -56,7 +82,7 @@ async function colocarPerto(ctx: Contexto, item: string): Promise<Pos> {
 		const la = await colocarAoLado(ctx, item, false);
 		if (la) return la;
 	}
-	throw new Falha(`sem lugar para pôr ${item} perto de ${texto(p)}`);
+	return undefined;
 }
 
 async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promise<Pos | undefined> {
