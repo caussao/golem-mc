@@ -1,5 +1,5 @@
 /**
- * Prova da fase 6: uma vila com 6 casas, praça, ruas, luz e o lote da plantação, pedida pelo terminal ao chefe,
+ * Prova da fase 6: uma vila com 6 casas, praça, ruas, luz e plantação, pedida pelo terminal ao chefe,
  * com uma mudança de plano no meio. Os programas são os de verdade, um por Golem e o do chefe, todos no mesmo
  * mundo. Quem confere bloco por bloco é o servidor.
  *
@@ -142,7 +142,7 @@ try {
 	}
 	if (!vila) throw new Error(`nenhum de ${LUGARES} lugares serviu para a vila; tente outra semente`);
 	const casas = vila.lotes.filter((l) => l.tipo === "casa");
-	conferir("o plano tem as casas, a praça, as ruas e o lote da plantação", casas.length === Number(values.casas) && ["rua", "praca", "plantacao"].every((t) => vila!.lotes.some((l) => l.tipo === t)), await conversar("plano"));
+	conferir("o plano tem as casas, a praça, as ruas e a plantação", casas.length === Number(values.casas) && ["rua", "praca", "plantacao"].every((t) => vila!.lotes.some((l) => l.tipo === t)), await conversar("plano"));
 
 	const vistas = new Set<string>();
 	let disputas = 0;
@@ -150,6 +150,7 @@ try {
 	let trocada: number | undefined;
 	let largada: { lote: number; por: string } | undefined;
 	let retomada = "";
+	const daHorta = ["stone_hoe", "water_bucket", "wheat_seeds 32", "oak_slab 4"];
 	const ferramentas = ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64"];
 	const terminou = await ate(Number(values.horas) * 3600, async () => {
 		const [estado, agora] = [doChefe(), daVila()];
@@ -165,7 +166,7 @@ try {
 			if (largada && e.lote === largada.lote && quem !== largada.por) retomada = quem;
 			const l = e.lote === undefined ? undefined : lote(e.lote);
 			if (!values.dado || !l?.projeto) continue;
-			m.comando(`clear ${quem}`, ...ferramentas.map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
+			m.comando(`clear ${quem}`, ...[...ferramentas, ...(l.tipo === "plantacao" ? daHorta.map((i) => i.replace("oak", l.pedido?.madeira ?? "oak")) : [])].map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
 		}
 		const prontos = agora.lotes.filter((l) => l.estado === "pronto");
 		const resumo = `${prontos.length} de ${agora.lotes.filter((l) => l.projeto).length}`;
@@ -210,7 +211,7 @@ try {
 	}
 	conferir("praça e ruas têm luz acesa", c.luzes > 0 && c.acesas >= c.luzes * MINIMO, `${c.acesas} de ${c.luzes}`);
 	if (trocada !== undefined) conferir("a casa trocada virou torre", pronta.lotes.find((l) => l.id === trocada)?.pedido?.estilo === "torre");
-	console.log("  plantação: o lote está reservado; plantar é da fase 4, e esta prova não confere plantio.");
+	if (pronta.lotes.some((l) => l.tipo === "plantacao")) conferir("a plantação está arada e semeada", c.arados >= 10 && c.pes >= 8, `${c.arados} blocos arados, ${c.pes} pés de trigo`);
 	const mortes = await Promise.all(nomes.map(async (n) => `${n} ${await m.placar(n, "deathCount").catch(() => "?")}`));
 	console.log(`  mortes: ${mortes.join(", ")}`);
 	await fotografar(pronta).catch((e: unknown) => m.anotar(`sem foto: ${(e as Error).message}`));
@@ -234,31 +235,38 @@ process.exit(falhas === 0 ? 0 : 1);
 
 interface Conferido { nome: string; total: number; certos: number; tapados: number }
 /** O servidor compara cada célula e conta em placares, que os Golems não têm como influenciar. */
-async function conferirNoServidor(v: Vila): Promise<{ lotes: Conferido[]; luzes: number; acesas: number }> {
+async function conferirNoServidor(v: Vila): Promise<{ lotes: Conferido[]; luzes: number; acesas: number; arados: number; pes: number }> {
 	const lotes = v.lotes.filter((l): l is Lote & Required<Pick<Lote, "projeto" | "origem">> => l.projeto !== undefined && l.origem !== undefined);
 	const la = (l: { origem: Pos }, p: Pos) => `${l.origem.x + p.x} ${l.origem.y + p.y} ${l.origem.z + p.z}`;
 	const xs = lotes.flatMap((l) => [l.origem.x, l.origem.x + l.projeto.tamanho.x]);
 	const zs = lotes.flatMap((l) => [l.origem.z, l.origem.z + l.projeto.tamanho.z]);
 	// Longe dos jogadores, o servidor não carrega o terreno e nenhum bloco confere.
-	m.comando(`forceload add ${Math.min(...xs)} ${Math.min(...zs)} ${Math.max(...xs)} ${Math.max(...zs)}`, "scoreboard objectives add prova dummy", "scoreboard players set luz prova 0");
+	m.comando(`forceload add ${Math.min(...xs)} ${Math.min(...zs)} ${Math.max(...xs)} ${Math.max(...zs)}`, "scoreboard objectives add prova dummy", ...["luz", "arados", "pes"].map((n) => `scoreboard players set ${n} prova 0`));
 	await esperar(5_000);
 	let luzes = 0;
 	for (const l of lotes) {
 		m.comando(`scoreboard players set certos${l.id} prova 0`, `scoreboard players set livres${l.id} prova 0`);
+		const horta = l.tipo === "plantacao";
 		for (const b of l.projeto.blocos) {
-			m.comando(`execute if block ${la(l, b)} ${b.estado} run scoreboard players add certos${l.id} prova 1`);
-			if (l.tipo === "casa" || !/torch|lantern/.test(b.estado)) continue;
+			// Na plantação a terra vira grama, chão arado ou poço, e a porteira muda de frente quando alguém passa.
+			const valem = !horta ? [b.estado] : b.estado === "dirt" ? ["dirt", "grass_block", "farmland", "water", `${l.pedido?.madeira ?? v.madeira}_slab[waterlogged=true]`] : [b.estado.replace(/\[.*/, "")];
+			for (const e of valem) m.comando(`execute if block ${la(l, b)} ${e} run scoreboard players add certos${l.id} prova 1`);
+			if (horta && b.y === 0) m.comando(`execute if block ${la(l, b)} farmland run scoreboard players add arados prova 1`);
+			if (l.tipo === "casa" || horta || !/torch|lantern/.test(b.estado)) continue;
 			luzes++;
 			m.comando(`execute if block ${la(l, b)} ${b.estado} run scoreboard players add luz prova 1`);
 		}
-		for (const p of l.projeto.vazios) m.comando(`execute if block ${la(l, p)} #air run scoreboard players add livres${l.id} prova 1`);
+		for (const p of l.projeto.vazios) {
+			m.comando(`execute if block ${la(l, p)} #air run scoreboard players add livres${l.id} prova 1`);
+			if (horta) m.comando(...[`livres${l.id}`, "pes"].map((n) => `execute if block ${la(l, p)} wheat run scoreboard players add ${n} prova 1`));
+		}
 		await esperar(500);
 	}
 	await esperar(3_000);
 	const conta = async (nome: string) => Number((await m.perguntar(`scoreboard players get ${nome} prova`, new RegExp(`${nome} has (\\d+) \\[`)))[1]);
 	const feitos: Conferido[] = [];
 	for (const l of lotes) feitos.push({ nome: l.nome, total: l.projeto.blocos.length, certos: await conta(`certos${l.id}`), tapados: l.projeto.vazios.length - await conta(`livres${l.id}`) });
-	return { lotes: feitos, luzes, acesas: await conta("luz") };
+	return { lotes: feitos, luzes, acesas: await conta("luz"), arados: await conta("arados"), pes: await conta("pes") };
 }
 
 /** Duas fotos do alto, de cantos opostos. */
