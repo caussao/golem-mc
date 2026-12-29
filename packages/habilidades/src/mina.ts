@@ -333,7 +333,7 @@ async function andar(ctx: Contexto, para: Pos): Promise<boolean> {
 
 /** Tira o que caiu no túnel, como cascalho, e repõe o piso que falte. Fica no ponto vizinho. */
 async function desobstruir(ctx: Contexto, t: Tuneis, no: No): Promise<void> {
-	ctx.registrar(`o túnel fechou em ${texto(no.p)}: abro de novo`);
+	ctx.registrar(`o túnel em ${texto(no.p)} fechou ou furou: conserto`);
 	for (let vez = 0, livre = 0; vez < 24 && livre < 2; vez++) {
 		const fechada = (await ctx.corpo.blocos(celulasDe(no.p, no.alto))).find((b) => b.y <= t.piso && b.altura > 0);
 		if (fechada) await quebrar(ctx, fechada);

@@ -16,6 +16,14 @@ test("na obra, só para para comer com fome ou ferido sem poder se curar", () =>
 	assert.equal(comidaParaObra(new Map([["cooked_beef", 1]]), corpo(9, 10)), undefined);
 });
 
+test("carne crua na mochila não mata a fome: assa a que tem mais, com a fornalha que leva; no fogo, espera", () => {
+	const leva = new Map([["wooden_pickaxe", 1], ["furnace", 3], ["porkchop", 3], ["chicken", 6]]);
+	assert.deepEqual(comidaParaObra(leva, corpo(6, 5), { escuro: true, noite: true }), { pedido: { tipo: "ter", item: "cooked_chicken", quantidade: 6 } });
+	assert.equal(comidaParaObra(new Map([["wooden_pickaxe", 1], ["furnace", 3]]), corpo(6, 5), { noFogo: new Map([["cooked_chicken", 6]]) }), undefined);
+	const semNada = comidaParaObra(new Map([["wooden_pickaxe", 1], ["chicken", 6]]), corpo(20, 5));
+	assert.ok(semNada && "acao" in semNada, "sem como assar, vai atrás de comida");
+});
+
 test("com carne crua e picareta de pedra, assa em vez de caçar", () => {
 	assert.deepEqual(comidaParaObra(new Map([["beef", 2], ["stone_pickaxe", 1]]), corpo(20, 10)), { pedido: { tipo: "ter", item: "cooked_beef", quantidade: 2 } });
 });

@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirAgora, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, ferido, FOME_QUE_CURA, fornadas, guardarTudo, horaDeVoltar, intocavel, itensDoBau, meusBaus, naSuperficie, noMeuCercado, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, semFolga, sobras, tenho,
+	cacar, camaNaMao, eCrua, type Contexto, distancia, dormirAgora, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, ferido, FOME_QUE_CURA, fornadas, guardarTudo, horaDeVoltar, intocavel, itensDoBau, meusBaus, naSuperficie, noMeuCercado, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, semFolga, sobras, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { corDaCama } from "./cores.ts";
@@ -63,7 +63,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	if (guardada) lista.push({ nome: "comida do baú", nota: e.fome < 15 ? 97 : 57, fazer: { pedido: guardada } });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
-	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
+	if (crua && podeAssar(itens) && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
 
 	// Guarda um pouco de trigo para os bichos do cercado, se não estiver faltando para ele.
 	const nosBaus = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (aberto ? PERTO_NO_ESCURO : 100)).reduce((s, b) => s + (itensDoBau(b).get("wheat") ?? 0), 0);
@@ -163,6 +163,9 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 }
 
 const FOME_NA_OBRA = 14;
+/** Para assar basta a fornalha, ou a pedra dela. Quem só tem picareta de madeira também carrega fornalha. */
+const podeAssar = (itens: ReadonlyMap<string, number>): boolean => (itens.get("furnace") ?? 0) > 0 || (itens.get("cobblestone") ?? 0) >= 8
+	|| [...itens.keys()].some((i) => i.endsWith("_pickaxe") && !i.startsWith("wooden_") && !i.startsWith("golden_"));
 
 /** A comida pronta que há nos baús dele por perto, como um pedido. */
 export function comidaGuardada(ctx: Contexto, e: Estado, itens: ReadonlyMap<string, number>, escuro: boolean): Pedido | undefined {
@@ -175,17 +178,19 @@ export function comidaGuardada(ctx: Contexto, e: Estado, itens: ReadonlyMap<stri
  * Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora.
  * No escuro e sem armadura ele não sai para caçar: com fome, continua a obra; ferido, espera o dia fechado.
  */
-export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o: { escuro?: boolean; noite?: boolean; guardada?: Pedido | undefined } = {}): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o: { escuro?: boolean; noite?: boolean; guardada?: Pedido | undefined; noFogo?: ReadonlyMap<string, number> } = {}): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
 	// Ferido, ele precisa comer antes de continuar andando por aí.
 	const semCura = ferido(e) && e.fome < FOME_QUE_CURA;
-	if ((e.fome > FOME_NA_OBRA && !semCura) || pontosDeComida(itens) >= 8) return undefined;
-	const crua = Object.keys(COZIDA).find((c) => (itens.get(c) ?? 0) >= 2);
-	const pedra = [...itens.keys()].some((i) => i.endsWith("_pickaxe") && !i.startsWith("wooden_") && !i.startsWith("golden_"));
+	// Carne crua não conta: ele só a come na última hora, e passaria a obra inteira com fome ao lado dela.
+	const pronta = pontosDeComida(new Map([...itens].filter(([i]) => !eCrua(i)))) + pontosDeComida(o.noFogo ?? new Map());
+	if ((e.fome > FOME_NA_OBRA && !semCura) || pronta >= 8) return undefined;
+	const [crua] = Object.keys(COZIDA).filter((c) => (itens.get(c) ?? 0) >= 2).sort((a, b) => itens.get(b)! - itens.get(a)!);
+	const assa = podeAssar(itens);
 	if (o.guardada) return { pedido: o.guardada };
-	if ((!crua || !pedra) && o.escuro && e.fome > FOME_NO_FIM) return semCura && o.noite ? { acao: esperarAbrigado } : undefined;
-	if (!crua || !pedra) return { acao: buscarComida };
-	const pronta = COZIDA[crua]!;
-	return { pedido: { tipo: "ter", item: pronta, quantidade: (itens.get(pronta) ?? 0) + itens.get(crua)! } };
+	if ((!crua || !assa) && o.escuro && e.fome > FOME_NO_FIM) return semCura && o.noite ? { acao: esperarAbrigado } : undefined;
+	if (!crua || !assa) return { acao: buscarComida };
+	const assada = COZIDA[crua]!;
+	return { pedido: { tipo: "ter", item: assada, quantidade: (itens.get(assada) ?? 0) + itens.get(crua)! } };
 }
 
 function madeiraPreferida(itens: ReadonlyMap<string, number>): string {

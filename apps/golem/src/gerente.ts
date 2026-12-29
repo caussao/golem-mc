@@ -1224,7 +1224,8 @@ export class Gerente implements Central {
 		if (!noite) this.#noiteDaObra = undefined;
 		// Uma noite que não acaba, como a de um mundo com o relógio parado, não pode segurar o pedido do dono.
 		const escuro = Date.now() - (this.#noiteDaObra ?? Date.now()) < NOITE_INTEIRA && !(await armadurado(ctx)) && (escurecendo(ctx) || horaDeVoltar(ctx, IDA_E_VOLTA_DA_CACA));
-		const fazer = comidaParaObra(itens, e, { escuro, noite, guardada: comidaGuardada(ctx, e, itens, escuro) });
+		const noFogo = new Map(fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64).map((f) => [f.item, f.quantidade]));
+		const fazer = comidaParaObra(itens, e, { escuro, noite, noFogo, guardada: comidaGuardada(ctx, e, itens, escuro) });
 		if (!fazer) return false;
 		if (noite) this.#noiteDaObra ??= Date.now();
 		this.#atividade = "acao" in fazer && fazer.acao === esperarAbrigado ? ABRIGAR_SE : `${nome}: buscando comida`;
