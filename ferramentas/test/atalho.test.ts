@@ -19,6 +19,9 @@ test("o ícone traz cada tamanho no lugar que o índice diz", () => {
 		fim += i.readUInt32LE(e + 8);
 	}
 	assert.equal(i.length, fim);
+	const todos = icone();
+	const tem = Array.from({ length: todos.readUInt16LE(4) }, (_, n) => todos[6 + 16 * n]);
+	for (const lado of [36, 72]) assert.ok(tem.includes(lado), `falta ${lado}, o de telas em 150%`);
 	const ponto = (x: number, y: number) => [...rosto(16).pixels.subarray((y * 16 + x) * 4, (y * 16 + x) * 4 + 4)];
 	assert.deepEqual([ponto(3, 7), ponto(0, 0)], [[0xc2, 0x28, 0x2d, 255], [0, 0, 0, 0]]);
 });

@@ -56,7 +56,10 @@ function imagem(lado: number): Buffer {
 	return Buffer.concat([cabeca, cor, Buffer.alloc(Math.ceil(lado / 32) * 4 * lado)]);
 }
 
-export function icone(lados: readonly number[] = [16, 24, 32, 48, 64, 256]): Buffer {
+/** Os que o Windows pede em telas de 100% a 300%. Faltando o exato, ele encolhe um maior e o desenho sai borrado. */
+const LADOS = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 120, 128, 144, 192, 256];
+
+export function icone(lados: readonly number[] = LADOS): Buffer {
 	const imagens = lados.map(imagem);
 	const cabeca = Buffer.alloc(6 + 16 * lados.length);
 	cabeca.writeUInt16LE(1, 2);
@@ -170,5 +173,7 @@ if (import.meta.main || process.argv[1] === import.meta.filename) {
 	const pasta = values.em ? resolve(values.em) : execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
 	const destino = join(pasta, "Golem.exe");
 	compilar(destino);
+	// O Windows guarda o ícone antigo até alguém pedir para olhar de novo. Sem isso, só demora mais a aparecer.
+	try { execFileSync(join(process.env.WINDIR ?? "C:\\Windows", "System32", "ie4uinit.exe"), ["-show"], { windowsHide: true, timeout: 10_000 }); } catch { }
 	console.log(`Pronto: ${destino}\nDois cliques abrem o Golem.`);
 }
