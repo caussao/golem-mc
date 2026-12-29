@@ -117,7 +117,7 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 	const livre = (dimensao: string, p: Pos) => qual !== "furnace" || !(deOutros?.has(reservaDaEstacao(dimensao, p)) ?? false);
 	for (let tentativa = 0; tentativa < 3; tentativa++) {
 		const e = await ctx.corpo.estado();
-		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)) && livre(e.dimensao, b))[0];
+		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)) && !intocavel(ctx, e.dimensao, b) && livre(e.dimensao, b))[0];
 		let onde: Pos | undefined = perto;
 		let pus = false;
 		if (onde && distancia(olhos(e), centro(onde)) > ALCANCE - 0.3) {

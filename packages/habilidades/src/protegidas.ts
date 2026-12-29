@@ -57,6 +57,9 @@ export function intocavel(ctx: Pick<Contexto, "memoria">, dimensao: string, p: P
 	return caixas.some((c) => c.dono) && !caixas.some((c) => !c.dono);
 }
 
+/** As estações que ele conhece e pode usar: a bancada da casa de um dono não conta. */
+export const estacoes = (ctx: Pick<Contexto, "memoria">, dimensao: string) => ctx.memoria.todos("estacao", dimensao).filter((l) => !intocavel(ctx, dimensao, l));
+
 export const dentroDe = (c: Caixa, p: Pos, folga = 0) =>
 	p.x >= c.min.x - folga && p.x < c.max.x + 1 + folga && p.y >= c.min.y - folga && p.y < c.max.y + 1 + folga && p.z >= c.min.z - folga && p.z < c.max.z + 1 + folga;
 

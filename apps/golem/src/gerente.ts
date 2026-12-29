@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
@@ -1079,7 +1079,7 @@ export class Gerente implements Central {
 	async situacao(): Promise<Situacao> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
-		const perto = (tipo: string) => ctx.memoria.todos("estacao", e.dimensao).some((l) => l.chave === tipo && distancia(l, e) < 20 && !fornadas(ctx).some((f) => mesmaFornalha(f.onde, l)));
+		const perto = (tipo: string) => estacoes(ctx, e.dimensao).some((l) => l.chave === tipo && distancia(l, e) < 20 && !fornadas(ctx).some((f) => mesmaFornalha(f.onde, l)));
 		return {
 			inventario: await tenho(ctx),
 			estacoes: { mesa: perto("crafting_table"), fornalha: perto("furnace") },

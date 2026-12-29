@@ -214,7 +214,7 @@ Cada Golem precisa de uma conta de Minecraft própria, de um jogo aberto (passo 
 
 - `pasta`: onde este Golem guarda memória e andamento. **Cada um precisa da sua.**
 - `porta`: onde a conversa e o painel dele atendem, só neste computador. Se estiver ocupada, ele escolhe outra.
-- `equipe`: a pasta comum, **igual em todos**. É por ela que um não mexe no que o outro reservou, e que o que um viu serve para todos.
+- `equipe`: a pasta comum, **igual em todos**. É por ela que um não mexe no que o outro reservou, e que o que um viu serve para todos. Use uma pasta para cada mundo: ao mudar de mundo, troque a pasta em todos.
 - `chefe`: para ele levar ao chefe o que você pedir pelo chat do jogo.
 
 E um para o chefe, `data/chefe.json`:

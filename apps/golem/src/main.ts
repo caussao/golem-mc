@@ -88,7 +88,8 @@ const registrar = (t: string) => console.log(`${new Date().toLocaleTimeString("p
 const ia = lerConfigIA(config.ia);
 // Só com "ia" no arquivo: uma chave esquecida no ambiente não pode começar a gastar sozinha.
 const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
-const quadro = config.equipe === undefined ? undefined : new Quadro(join(resolve(RAIZ, config.equipe), `${mundo}.db`), config.golem);
+// O nome do mundo não serve de nome aqui: cada jogo o embaralha com uma chave própria, e o mesmo mundo tem um nome para cada Golem.
+const quadro = config.equipe === undefined ? undefined : new Quadro(join(resolve(RAIZ, config.equipe), "quadro.db"), config.golem);
 const portaDoChefe = config.chefe === undefined ? undefined : resolve(RAIZ, config.chefe);
 const gerente = new Gerente({
 	corpo, memoria, jogo, donos, comandos: comandosDe(guard, perfil), nome: config.golem, registrar, plantas: join(RAIZ, "data", "plantas"),

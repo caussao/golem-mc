@@ -217,7 +217,7 @@ async function buscarCaidos(ctx: Contexto, item: string, caidos: Entidade[], peg
  * Joga a quantidade exata na direção do jogador e espera ele apanhar. Devolve quanto chegou, também se
  * for interrompido no meio: quem chamou precisa saber, ou entregaria de novo o que já foi.
  */
-async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean, viagem: number): Promise<{ chegou: number; caiu: boolean }> {
+async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean, viagem: number, encostado: boolean): Promise<{ chegou: number; caiu: boolean }> {
 	const { corpo } = ctx;
 	const jaEstavam = new Set((await corpo.entidades(24, ["item"])).map((x) => x.uuid));
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
@@ -230,7 +230,7 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 			const alvo = await acharJogador(ctx, jogador);
 			if (!alvo || alvo.distancia > 5) break;
 			await corpo.fechar();
-			await corpo.olhar({ x: alvo.x, y: alvo.y + ondeMirar(alvo.y - (await corpo.estado()).y, alvo.distancia, viagem), z: alvo.z });
+			await corpo.olhar({ x: alvo.x, y: alvo.y + ondeMirar(alvo.y - (await corpo.estado()).y, alvo.distancia, encostado ? 0 : viagem), z: alvo.z });
 			// O servidor precisa receber para onde ele olha antes de o item sair.
 			if (i === 0) await ctx.respirar(200);
 			const pilhas = await corpo.inventario();
@@ -307,9 +307,10 @@ export async function entregar(ctx: Contexto, jogador: Jogador, item: string, qu
 			const n = Math.min(falta, await comigo());
 			if (n === 0 || (tudo && viagem > 0 && trouxe === 0 && !caiu)) break;
 			tive = true;
-			await chegarPerto(ctx, jogador, 3);
-			await darEspaco(ctx, jogador);
-			const foi = await jogar(ctx, jogador, item, n, tudo, viagem);
+			// Em barranco, o que cai entre os dois rola para longe: aí ele encosta e deixa nos pés dela.
+			await chegarPerto(ctx, jogador, caiu ? 0.8 : 3);
+			if (!caiu) await darEspaco(ctx, jogador);
+			const foi = await jogar(ctx, jogador, item, n, tudo, viagem, caiu);
 			caiu = foi.caiu;
 			entregue += foi.chegou;
 			ctx.registrar(`entreguei ${foi.chegou} de ${n} ${item} a ${jogador.nome}`);

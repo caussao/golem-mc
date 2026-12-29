@@ -9,7 +9,7 @@ import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
 import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
-import { intocavel } from "./protegidas.ts";
+import { estacoes, intocavel } from "./protegidas.ts";
 import { observar } from "./observar.ts";
 import { dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
@@ -257,7 +257,7 @@ async function conseguirBau(ctx: Contexto): Promise<void> {
 		await abrirEspaco(ctx, 2);
 		try {
 			const e = await ctx.corpo.estado();
-			const mesa = ctx.memoria.todos("estacao", e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
+			const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
 			const [passo] = planejador.planejar({ tipo: "ter", item: "chest", quantidade: 1 }, { inventario, estacoes: { mesa } });
 			if (passo) await executarPasso(ctx, passo);
 		} catch (x) {
@@ -329,7 +329,7 @@ export async function dormirAgora(ctx: Contexto): Promise<void> {
 	const { memoria } = ctx;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== "overworld") throw new Falha(`cama explode no ${nomeDaDimensao(e.dimensao)}: só durmo no mundo normal`);
-	const camas = memoria.todos("estacao", e.dimensao).filter((l) => l.chave === "bed").sort((a, b) => distancia(a, e) - distancia(b, e));
+	const camas = estacoes(ctx, e.dimensao).filter((l) => l.chave === "bed").sort((a, b) => distancia(a, e) - distancia(b, e));
 	// A conta da hora erra se outra pessoa dormiu ou se mexeram no relógio: com cama ao lado, vale tentar.
 	if (eNoite(ctx) === false && !(camas[0] && distancia(camas[0], e) < 24)) throw new Falha("ainda é de dia: só dá para dormir à noite");
 	const minha = memoria.guardado<Pos | null>("cama");

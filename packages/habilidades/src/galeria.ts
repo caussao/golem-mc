@@ -7,7 +7,7 @@ import { colocar } from "./fabricar.ts";
 import { abrirEspaco, arrumarBarra, BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { aguardarTrajeto, alturaEm, DE_ALGUEM, irPara } from "./mover.ts";
-import { dentroDe, protegidas } from "./protegidas.ts";
+import { dentroDe, estacoes, protegidas } from "./protegidas.ts";
 import { abrigar, recuperar } from "./sobreviver.ts";
 
 /**
@@ -72,7 +72,7 @@ async function prepararse(ctx: Contexto): Promise<void> {
 		if (!pedido) return;
 		await abrirEspaco(ctx, 2);
 		const e = await ctx.corpo.estado();
-		const mesa = ctx.memoria.todos("estacao", e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
+		const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
 		try {
 			const [passo] = planejador.planejar({ tipo: "ter", ...pedido }, { inventario, estacoes: { mesa } });
 			if (!passo) return;
