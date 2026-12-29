@@ -10,6 +10,8 @@ const VIDA_CRITICA = 8;
 const FOLGA_PARA_ABRIGO = 14;
 /** Só atacam se provocados. */
 const NEUTROS = new Set(["enderman", "zombified_piglin"]);
+/** Batem só de perto e não escalam. O creeper fica de fora: explode embaixo da coluna. */
+const SO_NO_CHAO = new Set(["zombie", "husk", "zombie_villager", "drowned", "slime", "zombified_piglin", "piglin_brute", "vindicator"]);
 const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
 
 /** O que acontece sem pensar, no meio de qualquer tarefa: respirar, lutar, recuar e comer. */
@@ -127,7 +129,8 @@ export class Reflexos {
 				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
 				if (perto.length === 0) break;
 				// Um zumbi pequeno corre mais que ele: sozinho e sempre no encalço, é melhor encarar do que morrer correndo.
-				if (i >= 2 && perto.length === 1 && perto[0]!.tipo !== "creeper" && perto[0]!.distancia < 7) {
+				if (i >= 1 && perto[0]!.distancia < 7 && perto.every((x) => SO_NO_CHAO.has(x.tipo)) && await subirColuna(this.#ctx)) break;
+				if (i >= 2 && perto.length === 1 && perto[0]!.tipo !== "creeper" && perto[0]!.distancia < 7 && melhorArma(await this.#ctx.corpo.inventario())) {
 					this.#limite = 0;
 					return this.#lutar();
 				}
@@ -171,6 +174,23 @@ export class Reflexos {
 		}
 		return true;
 	}
+}
+
+/** Sobe três blocos empilhando sob os pés: de lá, quem só bate de perto não o alcança. */
+async function subirColuna(ctx: Contexto): Promise<boolean> {
+	const { corpo } = ctx;
+	const itens = contar(await corpo.inventario());
+	if (BLOCOS_COMUNS.reduce((s, b) => s + (itens.get(b) ?? 0), 0) < 10) return false;
+	const e = await corpo.estado();
+	const p = pes(e);
+	if (!(await corpo.blocos([2, 3, 4].map((y) => mais(p, 0, y, 0)))).every((b) => b.ar)) return false;
+	await corpo.parar();
+	if (!(await corpo.ir({ ...centro(p), y: p.y + 3 }, { alcance: 0.6, cavar: false, empilhar: true, segundos: 8 }))) return false;
+	await esperarAte(ctx, 8_000, async () => !(await corpo.navegacao()).ativa);
+	await corpo.parar();
+	const subiu = (await corpo.estado()).y - e.y;
+	ctx.registrar(`subi ${subiu.toFixed(0)} blocos para fugir`);
+	return subiu >= 1.9;
 }
 
 export async function comer(ctx: Contexto): Promise<boolean> {
