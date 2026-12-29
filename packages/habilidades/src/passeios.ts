@@ -125,22 +125,32 @@ export async function emCercado(ctx: Pick<Contexto, "corpo" | "memoria">, onde: 
 	return muro.length > 0 && !muro.every((b) => meus.has(chave(b)));
 }
 
-/** Chega a uma distância de onde se enxerga o bicho e lê os nomes de quem está à vista. */
-async function lerNomes(ctx: Contexto, presa: Entidade): Promise<{ uuid: string; tipo: string; nome: string }[]> {
+/** Chega a uma distância de onde se enxerga o bicho e lê os nomes de quem está à vista. `undefined`: não conseguiu vê-lo. */
+async function lerNomes(ctx: Contexto, presa: Entidade): Promise<{ uuid: string; tipo: string; nome: string }[] | undefined> {
 	const { corpo } = ctx;
 	for (const fim = Date.now() + 25_000; Date.now() < fim; ) {
 		const agora = (await corpo.entidades(56)).find((x) => x.uuid === presa.uuid);
-		if (!agora) return [];
+		if (!agora) return undefined;
 		if (agora.distancia <= 9) {
 			await corpo.parar();
 			await corpo.olhar({ x: agora.x, y: agora.y + 0.6, z: agora.z });
 			const vistos = await corpo.nomesAVista(16);
 			if (vistos.some((v) => v.uuid === presa.uuid)) return vistos;
 		}
-		if (!(await corpo.ir(agora, { alcance: agora.distancia <= 9 ? 2 : 6, cavar: false, segundos: 8 }))) return [];
+		const alcance = agora.distancia <= 9 ? 2 : 6;
+		if (!(await corpo.ir(agora, { alcance, cavar: false, segundos: 8 }))) {
+			// Em morro ou depois de um barranco, só abrindo caminho.
+			try {
+				await irPara(ctx, agora, { alcance, prazo: 20 });
+			} catch (x) {
+				soFalha(x);
+				return undefined;
+			}
+			continue;
+		}
 		for (let i = 0; i < 8 && (await corpo.navegacao()).ativa; i++) if (await ctx.respirar(120)) break;
 	}
-	return [];
+	return undefined;
 }
 
 /** Mata a quantidade pedida do bicho e apanha o que cair. Poupa os que têm nome ou estão em cercado de alguém. */
@@ -163,6 +173,10 @@ export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: numb
 				continue;
 			}
 			const vistos = await lerNomes(ctx, presa);
+			if (!vistos) {
+				ctx.registrar(`não cheguei perto de ${bicho} em ${texto(presa)}`);
+				continue;
+			}
 			if (temNome(vistos, presa.uuid)) {
 				poupados++;
 				ctx.registrar(`poupei ${bicho} em ${texto(presa)}: ${vistos.find((v) => v.uuid === presa.uuid)?.nome ?? "não deu para ver se tem nome"}`);

@@ -1,4 +1,4 @@
-import type { Estado } from "@golem/corpo";
+import type { Estado, Pos } from "@golem/corpo";
 import { type Contexto, distancia, itensDoBau, meusBaus, texto } from "@golem/habilidades";
 import { type Achado, acharLugar, type Lugar, marcados } from "@golem/memoria";
 import { acharLugarComum, nomeEmPortugues } from "./nomes.ts";
@@ -16,12 +16,23 @@ const haQuanto = (ms: number) => {
 	return min < 2 ? "agora há pouco" : min < 90 ? `há ${min} min` : min < 36 * 60 ? `há ${Math.round(min / 60)} h` : `há ${Math.round(min / 1440)} dias`;
 };
 
-export function dizerOnde(ctx: Contexto, termo: string, e: Estado): string {
+/** Olha de novo em volta: a memória guarda minério e árvore por pedaço de mapa, nem sempre com o bloco certo. */
+async function blocoPerto(ctx: Contexto, l: Achado): Promise<Pos | undefined> {
+	const { achados } = await ctx.corpo.varrer(Math.min(7, Math.ceil(l.distancia / 16) + 1), [l.chave], 500);
+	const e = await ctx.corpo.estado();
+	return achados.sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+}
+
+export async function dizerOnde(ctx: Contexto, termo: string, e: Estado): Promise<string> {
 	const l = acharDestino(ctx, termo, e);
+	if (l?.tipo === "recurso" && l.distancia < 100) {
+		const b = await blocoPerto(ctx, l);
+		if (b) return `${nomeEmPortugues(termo)}: em ${texto(b)}, a ${Math.round(distancia(b, e))} blocos.`;
+	}
 	if (!l) return `ainda não vi ${nomeEmPortugues(termo)}. Posso procurar: "procura ${nomeEmPortugues(termo)}".`;
 	const quanto = l.quantidade > 1 ? `, uns ${l.quantidade}` : "";
 	const quando = l.tipo === "marcado" ? "" : `, visto ${haQuanto(Date.now() - l.vistoUltimo)}`;
-	return `${nomeEmPortugues(termo)}: em ${texto(l)}, a ${Math.round(l.distancia)} blocos${quanto}${quando}.`;
+	return `${nomeEmPortugues(termo)}: ${l.tipo === "marcado" ? "em" : "perto de"} ${texto(l)}, a ${Math.round(l.distancia)} blocos${quanto}${quando}.`;
 }
 
 /** O que vai para a IA sobre o mundo: os lugares com nome, a base, os baús e as estruturas mais próximas. */

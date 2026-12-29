@@ -100,6 +100,20 @@ export function paraEntregar(pilhas: readonly Pilha[], item: string, tudo: boole
 	return tudo && minhas.some((p) => resta(p) >= 0.1) ? minhas.filter((p) => resta(p) >= 0.1) : minhas;
 }
 
+/**
+ * Guarda o que um programa que caiu deixou preso no cursor ou na grade de fabricar. Nada disso aparece
+ * no inventário, e um clique qualquer trocaria os itens de lugar.
+ */
+export async function recuperarItensPresos(ctx: Contexto): Promise<void> {
+	const { corpo } = ctx;
+	await corpo.fechar();
+	const pilhas = await corpo.inventario();
+	const vaga = Array.from({ length: 36 }, (_, s) => s).find((s) => !pilhas.some((p) => p.espaco === s));
+	const nenhuma = { aberta: false, tipo: "", tamanho: 0 };
+	if (vaga !== undefined) await corpo.clicar(espacoNaJanela(nenhuma, vaga), "pegar");
+	for (let s = 1; s <= 4; s++) await corpo.clicar(s, "mover");
+}
+
 /** O próximo gesto para soltar exatamente `falta`: uma pilha inteira, um item só ou partir uma pilha ao meio. */
 export function proximoGesto(pilhas: readonly Pilha[], falta: number, temVaga: boolean): { gesto: "pilha" | "um" | "partir"; pilha: Pilha } | undefined {
 	const cabem = pilhas.filter((p) => p.quantidade <= falta);

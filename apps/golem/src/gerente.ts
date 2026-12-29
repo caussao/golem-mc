@@ -2,7 +2,7 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import type { Corpo, Estado, Fala } from "@golem/corpo";
 import {
 	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, Reflexos, seguir, serve, tenho, texto,
+	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, serve, tenho, texto,
 } from "@golem/habilidades";
 import { aprender, despreferir, esquecerMarcado, licoes, marcar, type Memoria, preferencias, preferir } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
@@ -115,6 +115,7 @@ export class Gerente implements Central {
 		await this.ctx.corpo.ouvir();
 		const escuta = this.#escutar();
 		try {
+			await recuperarItensPresos(this.ctx).catch((e) => this.ctx.registrar(`não consegui conferir o cursor: ${(e as Error).message}`));
 			while (!this.#encerrar) await this.#ciclo();
 		} finally {
 			this.#encerrar = true;
@@ -125,6 +126,7 @@ export class Gerente implements Central {
 
 	/** Corre ao lado da tarefa: é o que faz `para` valer na hora e a memória crescer pelo caminho. */
 	async #escutar(): Promise<void> {
+		let observando: Promise<void> | undefined;
 		while (!this.#encerrar) {
 			try {
 				for (const f of await this.ctx.corpo.ouvir()) {
@@ -132,12 +134,17 @@ export class Gerente implements Central {
 					if (dono) this.#atenderNoChat(dono, f.texto);
 				}
 				this.#revisor?.talvez((motivo) => this.#paraRevisar(motivo), () => this.#livre());
-				await this.#observarSeAndou();
 			} catch (e) {
 				this.ctx.registrar(`escuta: ${(e as Error).message}`);
 			}
-			await new Promise((ok) => setTimeout(ok, 400));
+			// Olhar o mapa em volta demora, e um `para` não pode esperar por isso.
+			observando ??= this.#observarSeAndou()
+				.catch((e) => this.ctx.registrar(`observação: ${(e as Error).message}`))
+				.then(() => new Promise<void>((ok) => setTimeout(ok, 400)))
+				.finally(() => { observando = undefined; });
+			await new Promise((ok) => setTimeout(ok, 150));
 		}
+		await observando;
 	}
 
 	async #observarSeAndou(): Promise<void> {

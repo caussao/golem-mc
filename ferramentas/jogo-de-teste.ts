@@ -1,12 +1,13 @@
 /** Peças das provas no jogo: clientes de desenvolvimento e servidores descartáveis, só neste PC. */
 import { type ChildProcess, spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createWriteStream, existsSync, type WriteStream } from "node:fs";
 import { copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
-import { Ponte } from "@golem/corpo";
-import { preparar, RAIZ, SERVIDOR_REAL } from "./servidor.ts";
+import { CorpoMcpFabric, Ponte } from "@golem/corpo";
+import { ligar, preparar, RAIZ, SERVIDOR_REAL } from "./servidor.ts";
 
 export const TESTE = join(RAIZ, "run", "teste");
 const MCPFABRIC = {
@@ -109,4 +110,258 @@ export async function prepararMundo(vaga: number, semente: string, extras: Recor
 	const eula = join(SERVIDOR_REAL.pasta, "eula.txt");
 	if (existsSync(eula)) await copyFile(eula, join(pasta, "eula.txt"));
 	return pasta;
+}
+
+const varint = (n: number) => {
+	const b: number[] = [];
+	for (n >>>= 0; n > 127; n >>>= 7) b.push((n & 127) | 128);
+	return Buffer.from([...b, n]);
+};
+/** Lê um varint; `undefined` se os bytes ainda não chegaram todos. */
+function lerVarint(b: Buffer, em = 0): { valor: number; fim: number } | undefined {
+	for (let i = 0, valor = 0; i < 5 && em + i < b.length; i++) {
+		valor |= (b[em + i]! & 127) << (7 * i);
+		if (b[em + i]! < 128) return { valor, fim: em + i + 1 };
+	}
+	return undefined;
+}
+const frase = (s: string) => Buffer.concat([varint(Buffer.byteLength(s)), Buffer.from(s)]);
+
+const SEM_COMPRESSAO = { "network-compression-threshold": "-1" };
+
+/**
+ * Um jogador de verdade para o servidor, mas sem jogo aberto: entra pela rede, fala no chat, pega o
+ * que jogam para ele e é movido pelo console. Só entra em servidor sem autenticação e sem
+ * compressão. Os números abaixo são os da versão 26.4.1 (protocolo 779).
+ */
+export class JogadorDeRede {
+	readonly nome: string;
+	readonly uuid: string;
+	readonly #rede: Socket;
+	#fase: "entrada" | "configuracao" | "jogo" = "entrada";
+	#pendente: Buffer = Buffer.alloc(0);
+	#onde = [0, 0, 0];
+	#motivo: string | undefined;
+
+	private constructor(nome: string, porta: number) {
+		this.nome = nome;
+		this.uuid = uuidOffline(nome);
+		this.#rede = connect(porta, "127.0.0.1");
+		this.#rede.on("data", (d: Buffer) => {
+			try { this.#receber(d); } catch (e) { this.#cair((e as Error).message); }
+		});
+		this.#rede.on("error", (e) => this.#cair(e.message));
+		this.#rede.on("close", () => this.#cair("o servidor fechou a conexão"));
+		const p = Buffer.alloc(2);
+		p.writeUInt16BE(porta);
+		this.#enviar(0, varint(779), frase("127.0.0.1"), p, varint(2));
+		this.#enviar(0, frase(nome), Buffer.from(this.uuid.replaceAll("-", ""), "hex"));
+	}
+
+	static async entrar(nome: string, porta: number): Promise<JogadorDeRede> {
+		// Logo depois de ligar, o servidor ainda recusa conexões.
+		let j = new JogadorDeRede(nome, porta);
+		for (const fim = Date.now() + 30_000; j.#fase !== "jogo"; await esperar(100)) {
+			if (Date.now() > fim) throw new Error(`${nome} não entrou: ${j.#motivo ?? "sem resposta"}`);
+			if (j.#motivo) j = new JogadorDeRede(nome, porta);
+		}
+		return j;
+	}
+
+	/** Por que saiu do servidor, se saiu. */
+	get caiu(): string | undefined { return this.#motivo; }
+
+	/** Fala no chat. Com barra na frente, é um comando. */
+	falar(texto: string): void {
+		if (this.#motivo) throw new Error(`${this.nome} saiu do servidor: ${this.#motivo}`);
+		if (texto.startsWith("/")) return this.#enviar(7, frase(texto.slice(1)));
+		const hora = Buffer.alloc(8);
+		hora.writeBigInt64BE(BigInt(Date.now()));
+		// Sem assinatura e sem confirmar mensagens lidas: basta em servidor de teste.
+		this.#enviar(9, frase(texto), hora, Buffer.alloc(8 + 1 + 1 + 3 + 1));
+	}
+
+	sair(): void { this.#rede.destroy(); }
+
+	#cair(motivo: string): void {
+		this.#motivo ??= motivo;
+		this.#rede.destroy();
+	}
+
+	#enviar(id: number, ...partes: Buffer[]): void {
+		const corpo = Buffer.concat([varint(id), ...partes]);
+		this.#rede.write(Buffer.concat([varint(corpo.length), corpo]));
+	}
+
+	#receber(dados: Buffer): void {
+		this.#pendente = Buffer.concat([this.#pendente, dados]);
+		for (let t; (t = lerVarint(this.#pendente)) && this.#pendente.length >= t.fim + t.valor; ) {
+			const corpo = this.#pendente.subarray(t.fim, t.fim + t.valor);
+			this.#pendente = this.#pendente.subarray(t.fim + t.valor);
+			const id = lerVarint(corpo)!;
+			this.#tratar(id.valor, corpo.subarray(id.fim));
+		}
+	}
+
+	#tratar(id: number, d: Buffer): void {
+		if (this.#fase === "entrada") {
+			if (id === 0) this.#cair(d.toString("utf8", 1));
+			else if (id === 4) this.#enviar(2, varint(lerVarint(d)!.valor), Buffer.from([0]));
+			else if (id === 2) {
+				this.#enviar(3);
+				this.#fase = "configuracao";
+				this.#enviar(0, frase("pt_br"), Buffer.from([2, 0, 1, 0, 1, 0, 1, 2]));
+			}
+		} else if (this.#fase === "configuracao") {
+			if (id === 2) this.#cair(d.toString("utf8"));
+			else if (id === 4) this.#enviar(4, d);
+			else if (id === 5) this.#enviar(5, d);
+			else if (id === 15) this.#enviar(7, varint(0));
+			else if (id === 3) {
+				this.#enviar(3);
+				this.#fase = "jogo";
+			}
+		} else if (id === 33) this.#cair(d.toString("utf8"));
+		else if (id === 46) this.#enviar(28, d);
+		else if (id === 63) this.#enviar(45, d);
+		else if (id === 12) this.#enviar(11, Buffer.from([0x41, 0x10, 0, 0]));
+		else if (id === 74) {
+			// Aceita a posição que o servidor deu. Cada eixo pode vir inteiro ou como diferença: quem diz é o número do fim.
+			const n = lerVarint(d)!;
+			const relativos = d.readInt32BE(d.length - 4);
+			const posicao = Buffer.alloc(24);
+			this.#onde = this.#onde.map((antes, i) => d.readDoubleBE(n.fim + i * 8) + (relativos & (1 << i) ? antes : 0));
+			this.#onde.forEach((v, i) => posicao.writeDoubleBE(v, i * 8));
+			this.#enviar(0, d.subarray(0, n.fim), posicao, Buffer.alloc(8));
+			this.#enviar(44);
+		}
+	}
+}
+
+export interface OpcoesDoMundo {
+	vaga: number;
+	semente: string;
+	/** Entram pela rede, em modo criativo: nenhum monstro os incomoda. */
+	jogadores: readonly string[];
+	/** Quem o servidor deixa usar `/golem`. */
+	donos: readonly string[];
+	propriedades?: Record<string, string>;
+	/** Nome do arquivo em `run/teste/diarios`, sem o final. Aparece também no painel de câmeras. */
+	diario: string;
+}
+
+/** Espera até `pronto` valer. Uma falha passageira da ponte conta como "ainda não". */
+export async function ate(segundos: number, pronto: () => Promise<boolean> | boolean, cada = 150): Promise<boolean> {
+	for (const fim = Date.now() + segundos * 1000; Date.now() < fim; await esperar(cada)) {
+		if (await Promise.resolve().then(pronto).catch(() => false)) return true;
+	}
+	return false;
+}
+
+/** Um servidor com mundo novo, um jogo aberto para o Golem e os outros jogadores pela rede. */
+export class MundoDeTeste {
+	readonly vaga: number;
+	/** Do jogo do Golem. O programa principal lê a ponte daqui. */
+	readonly pastaDoCliente: string;
+	readonly jogadores = new Map<string, JogadorDeRede>();
+	corpo!: CorpoMcpFabric;
+	readonly #diario: WriteStream;
+	readonly #inicio = Date.now();
+	#servidor: ChildProcess | undefined;
+	#cliente: ChildProcess | undefined;
+	readonly #ouvintes = new Set<(linha: string) => void>();
+	/** Uma pergunta por vez: duas parecidas ao mesmo tempo ficariam com a mesma resposta. */
+	#perguntas: Promise<unknown> = Promise.resolve();
+
+	private constructor(vaga: number, diario: string) {
+		this.vaga = vaga;
+		this.pastaDoCliente = join(TESTE, `mundo${vaga}`);
+		this.#diario = createWriteStream(join(TESTE, "diarios", `${diario}.log`));
+	}
+
+	static async abrir(o: OpcoesDoMundo): Promise<MundoDeTeste> {
+		await mkdir(join(TESTE, "diarios"), { recursive: true });
+		const m = new MundoDeTeste(o.vaga, o.diario);
+		try {
+			await anotarVaga(o.vaga, o.diario, `${o.diario}.log`);
+			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades });
+			await writeFile(join(pasta, "config", "golem-guard.json"), JSON.stringify({
+				golems: [uuidOffline("Golem")], owners: o.donos.map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0,
+			}));
+			m.#servidor = await ligar(pasta, (l) => {
+				if (/WARN|ERROR|Unknown|Incorrect|RECUSADO|NEGADO|<--\[HERE\]/.test(l)) m.anotar(`servidor: ${l}`);
+				for (const ouvir of m.#ouvintes) ouvir(l);
+			});
+			const ponte = await prepararCliente(m.pastaDoCliente, 25620 + o.vaga, 8);
+			m.corpo = new CorpoMcpFabric(ponte);
+			m.#cliente = abrirClientes([`Mundo${o.vaga}`]);
+			for (const nome of o.jogadores) m.jogadores.set(nome, await JogadorDeRede.entrar(nome, 25600 + o.vaga));
+			m.comando(...o.jogadores.map((n) => `gamemode creative ${n}`), "gamerule players_sleeping_percentage 1");
+			await esperarNoMundo(ponte, "Golem", m.#cliente);
+			return m;
+		} catch (e) {
+			await m.fechar();
+			throw e;
+		}
+	}
+
+	/** Escreve no diário, com os segundos desde o começo. */
+	anotar(texto: string): void {
+		this.#diario.write(`${((Date.now() - this.#inicio) / 1000).toFixed(1).padStart(6)}  ${texto}\n`);
+	}
+
+	jogador(nome: string): JogadorDeRede {
+		return this.jogadores.get(nome) ?? (() => { throw new Error(`${nome} não está neste mundo`); })();
+	}
+
+	/** No console do servidor. */
+	comando(...cs: string[]): void {
+		for (const c of cs) this.#servidor!.stdin!.write(`${c}\n`);
+	}
+
+	/** Manda um comando e espera a linha da resposta. */
+	perguntar(comando: string, resposta: RegExp): Promise<RegExpExecArray> {
+		const vez = this.#perguntas.then(() => this.#perguntar(comando, resposta));
+		this.#perguntas = vez.catch(() => undefined);
+		return vez;
+	}
+
+	#perguntar(comando: string, resposta: RegExp): Promise<RegExpExecArray> {
+		return new Promise((ok, falha) => {
+			const acabar = () => { clearTimeout(prazo); this.#ouvintes.delete(ouvir); };
+			const prazo = setTimeout(() => { acabar(); falha(new Error(`o servidor não respondeu a "${comando}"`)); }, 10_000);
+			const ouvir = (linha: string) => {
+				const r = resposta.exec(linha);
+				if (r) { acabar(); ok(r); }
+			};
+			this.#ouvintes.add(ouvir);
+			this.comando(comando);
+		});
+	}
+
+	/** Quantos o jogador tem no inventário. Aceita etiqueta, como `#axes`. */
+	async quantos(jogador: string, item: string): Promise<number> {
+		const id = item.replace(/^(#?)/, "$1minecraft:");
+		const r = await this.perguntar(`clear ${jogador} ${id} 0`, new RegExp(`Found (\\d+) matching.*${jogador}|No items were found on player ${jogador}`));
+		return Number(r[1] ?? 0);
+	}
+
+	async posicao(jogador: string): Promise<{ x: number; y: number; z: number }> {
+		const r = await this.perguntar(`data get entity ${jogador} Pos`, new RegExp(`${jogador} has the following entity data: \\[(-?[\\d.]+)d, (-?[\\d.]+)d, (-?[\\d.]+)d\\]`));
+		return { x: Number(r[1]), y: Number(r[2]), z: Number(r[3]) };
+	}
+
+	/** Conta no placar do servidor, que o programa do Golem não tem como influenciar. */
+	async placar(jogador: string, criterio: string): Promise<number> {
+		const nome = criterio.replace(/\W/g, "_");
+		this.comando(`scoreboard objectives add ${nome} ${criterio}`, `scoreboard players add ${jogador} ${nome} 0`);
+		return Number((await this.perguntar(`scoreboard players get ${jogador} ${nome}`, new RegExp(`${jogador} has (-?\\d+) \\[`)))[1]);
+	}
+
+	async fechar(): Promise<void> {
+		for (const j of this.jogadores.values()) j.sair();
+		if (this.#cliente) fechar(this.#cliente);
+		await desligar(this.#servidor);
+		this.#diario.end();
+	}
 }

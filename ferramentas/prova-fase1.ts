@@ -27,10 +27,13 @@ const { values } = parseArgs({ options: {
 	minutos: { type: "string", default: "30" },
 	/** Começa ao anoitecer: o pior caso, sem ferramenta nenhuma e com monstros em volta. */
 	noite: { type: "boolean", default: false },
+	/** Primeira vaga, quando outra prova já usa as de baixo. */
+	vaga: { type: "string", default: "1" },
 } });
 const sementes = values.sementes.split(",");
 const prazo = Number(values.minutos) * 60_000;
 const VAGAS = 5;
+const PRIMEIRA = Number(values.vaga);
 const META = ["iron_pickaxe", "iron_axe", "iron_sword"];
 
 interface Resultado { semente: string; passou: boolean; minutos: number; mortes: number; tem: string[]; base: boolean; erro?: string }
@@ -81,12 +84,12 @@ for (let i = 0; i < sementes.length; i += VAGAS) {
 	let clientes: ChildProcess | undefined;
 	try {
 		await Promise.all(lote.map(async (semente, k) => {
-			const pasta = await prepararMundo(k + 1, semente);
+			const pasta = await prepararMundo(k + PRIMEIRA, semente);
 			servidores.push(await ligar(pasta, () => {}));
 		}));
-		const pontes = await Promise.all(lote.map((_, k) => prepararCliente(join(TESTE, `mundo${k + 1}`), 25620 + k + 1, 8)));
+		const pontes = await Promise.all(lote.map((_, k) => prepararCliente(join(TESTE, `mundo${k + PRIMEIRA}`), 25620 + k + PRIMEIRA, 8)));
 		console.log(`mundos ${lote.join(", ")} prontos; abrindo os clientes`);
-		clientes = abrirClientes(lote.map((_, k) => `Mundo${k + 1}`));
+		clientes = abrirClientes(lote.map((_, k) => `Mundo${k + PRIMEIRA}`));
 		// Cinco jogos carregando juntos ocupam o processador inteiro e podem derrubar a conexão: joga só depois.
 		const entradas = pontes.map((p) => esperarNoMundo(p, "Golem", clientes));
 		await Promise.allSettled(entradas);
@@ -96,7 +99,7 @@ for (let i = 0; i < sementes.length; i += VAGAS) {
 			try {
 				await entradas[k];
 				await esperarNoMundo(pontes[k]!, "Golem", clientes);
-				return await jogar(k + 1, semente, jogo, new CorpoMcpFabric(pontes[k]!));
+				return await jogar(k + PRIMEIRA, semente, jogo, new CorpoMcpFabric(pontes[k]!));
 			} catch (e) {
 				console.log(`semente ${semente}: ${(e as Error).message}`);
 				return { semente, passou: false, minutos: 0, mortes: 0, tem: [], base: false, erro: (e as Error).message };

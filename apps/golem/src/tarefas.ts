@@ -1,5 +1,5 @@
 import type { Tarefa } from "@golem/cerebro";
-import { cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, irAoLugar, procurar, tenho } from "@golem/habilidades";
+import { cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, Interrompida, irAoLugar, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import type { Andamento, Dono } from "./fila.ts";
@@ -23,6 +23,8 @@ export function descreverTarefa(t: Tarefa): string {
 	}
 }
 
+/** Uma dessas ele usa: quem pede quer outra, e não a dele. */
+const DE_USO = /_(pickaxe|axe|shovel|hoe|sword|spear|helmet|chestplate|leggings|boots|bed)$|^(shield|bow|crossbow|bucket|shears|fishing_rod|flint_and_steel)$/;
 const BIOMA = /plains|forest|taiga|desert|jungle|savanna|swamp|badlands|ocean|river|beach|peaks|slopes|grove|meadow|birch|tundra/;
 const tipoDe = (chave: string): Tipo =>
 	/_ore$|_log$|^(sugar_cane|pumpkin|melon|bamboo|clay|sweet_berry_bush)$/.test(chave) ? "recurso" : BIOMA.test(chave) ? "bioma"
@@ -41,7 +43,9 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 		case "obter": {
 			if (t.meta === undefined) {
 				const tem = (await tenho(ctx)).get(tarefa.item) ?? 0;
-				t.meta = tarefa.modo === "ter" ? tarefa.quantidade : tem + tarefa.quantidade;
+				// "Me traz 5 pães" vale com os que já estão na mochila; "pega 5" é a mais.
+				const doEstoque = tarefa.modo === "ter" || (tarefa.entregar && !DE_USO.test(tarefa.item));
+				t.meta = tarefa.quantidade + (doEstoque ? 0 : tem);
 				meios.salvar();
 			}
 			if (!t.entregando) {
@@ -92,17 +96,27 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 }
 
 async function levar(ctx: Contexto, t: Andamento, autor: Dono, item: string, quantidade: number | undefined, meios: Meios): Promise<Avanco> {
+	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
+	const tem = await conta();
+	if (t.levava !== undefined) t.feito = (t.feito ?? 0) + Math.max(0, t.levava - tem);
 	const falta = quantidade === undefined ? undefined : quantidade - (t.feito ?? 0);
-	if (falta !== undefined && falta <= 0) return "pronto";
+	if (falta !== undefined && falta <= 0) {
+		delete t.levava;
+		return "pronto";
+	}
+	t.levava = tem;
+	meios.salvar();
 	let foi: number;
 	try {
 		foi = await entregar(ctx, autor, item, falta);
 	} catch (e) {
+		if (e instanceof Falha || e instanceof Interrompida) delete t.levava;
 		// "Tudo o que tiver" acaba quando não sobra nada.
 		if (falta === undefined && t.feito && e instanceof Falha) return "pronto";
 		throw e;
 	}
 	t.feito = (t.feito ?? 0) + foi;
+	delete t.levava;
 	meios.salvar();
 	// Interrompido no meio, ele devolve o que já saiu: é aqui que a ordem de parar volta a valer.
 	await ctx.respirar(0);
