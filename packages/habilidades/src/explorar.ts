@@ -4,14 +4,33 @@ import { observar } from "./observar.ts";
 
 const CASA = 48;
 
+/** Onde cada madeira costuma crescer. */
+const MATAS: Readonly<Record<string, readonly string[]>> = {
+	cherry: ["cherry_grove"], birch: ["birch_forest", "old_growth_birch_forest", "forest"], oak: ["forest", "flower_forest", "wooded_badlands"],
+	spruce: ["taiga", "snowy_taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga", "grove", "windswept_forest"],
+	jungle: ["jungle", "sparse_jungle", "bamboo_jungle"], acacia: ["savanna", "savanna_plateau", "windswept_savanna"],
+	dark_oak: ["dark_forest"], pale_oak: ["pale_garden"], mangrove: ["mangrove_swamp"],
+};
+export const matasDe = (blocos: readonly string[]) => blocos.flatMap((b) => MATAS[/^(\w+)_log$/.exec(b)?.[1] ?? ""] ?? []);
+
 /** Anda até a região menos conhecida ao redor, preferindo seguir em frente, e memoriza o que vê. */
-export async function explorar(ctx: Contexto): Promise<void> {
+export async function explorar(ctx: Contexto, biomas: readonly string[] = []): Promise<void> {
 	const e = await ctx.corpo.estado();
 	const chave = `explorado:${e.dimensao}`;
 	const visitas = ctx.memoria.guardado<Record<string, number>>(chave) ?? {};
 	const rumo = ctx.memoria.guardado<number>("rumo") ?? Math.random() * Math.PI * 2;
 	const casa = (x: number, z: number) => `${Math.floor(x / CASA)},${Math.floor(z / CASA)}`;
 	visitas[casa(e.x, e.z)] = (visitas[casa(e.x, e.z)] ?? 0) + 1;
+
+	// Um pedaço ainda não visitado da mata certa vale mais que qualquer direção nova.
+	const [mata] = biomas.length === 0 ? [] : ctx.memoria.buscar({ tipo: "bioma", chaves: [...biomas], perto: e, limite: 1, aceitar: (l) => !visitas[casa(l.x, l.z)] && noPlano(l, e) < 400 });
+	if (mata) {
+		ctx.registrar(`procurando em ${mata.chave}, em ${texto(mata)}`);
+		visitas[casa(mata.x, mata.z)] = 1;
+		ctx.memoria.guardar(chave, visitas);
+		await irPara(ctx, mata, { alcance: 14, prazo: 60 + noPlano(mata, e) }).catch((f) => { if (!(f instanceof Falha)) throw f; });
+		if (noPlano(await ctx.corpo.estado(), e) > 10) return void await observar(ctx, 6);
+	}
 
 	const opcoes = Array.from({ length: 12 }, (_, i) => {
 		const a = (i * Math.PI) / 6;

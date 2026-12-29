@@ -4,7 +4,7 @@ import {
 } from "./contexto.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
-import { explorar } from "./explorar.ts";
+import { explorar, matasDe } from "./explorar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
@@ -188,7 +188,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 					ctx.registrar(x.message);
 				}
 			}
-			await explorar(ctx);
+			await explorar(ctx, matasDe(blocos));
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
 		}
