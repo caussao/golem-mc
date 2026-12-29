@@ -22,7 +22,6 @@ export * from "./folego.ts";
 export * from "./observar.ts";
 export * from "./passeios.ts";
 export * from "./protegidas.ts";
-export * from "./queda.ts";
 export * from "./vestir.ts";
 export * from "./sobreviver.ts";
 export * from "./terreno.ts";
