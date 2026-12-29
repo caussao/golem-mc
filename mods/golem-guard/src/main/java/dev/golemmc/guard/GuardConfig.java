@@ -11,8 +11,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-/** Conteúdo de {@code config/golem-guard.json}. */
-public record GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownSeconds, long tpCooldownSeconds) {
+/**
+ * Conteúdo de {@code config/golem-guard.json}.
+ *
+ * @param joinLanWithoutAccount só para o jogo do próprio Golem: ele entra sem conta em mundos da rede local.
+ *     No jogo de quem abre o mundo não muda nada.
+ */
+public record GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownSeconds, long tpCooldownSeconds, boolean joinLanWithoutAccount) {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final long DEFAULT_KILL = 30;
 	private static final long DEFAULT_TP = 10;
@@ -28,12 +33,17 @@ public record GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownS
 		}
 	}
 
+	public GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownSeconds, long tpCooldownSeconds) {
+		this(golems, owners, killCooldownSeconds, tpCooldownSeconds, false);
+	}
+
 	private static final class Raw {
 		List<String> golems = List.of();
 		/** Quem pode usar {@code /golem}. */
 		List<String> owners = List.of();
 		long killCooldownSeconds = DEFAULT_KILL;
 		long tpCooldownSeconds = DEFAULT_TP;
+		boolean joinLanWithoutAccount;
 	}
 
 	/**
@@ -49,7 +59,7 @@ public record GuardConfig(Set<UUID> golems, Set<UUID> owners, long killCooldownS
 			Raw raw = GSON.fromJson(Files.readString(file), Raw.class);
 			if (raw == null || raw.golems == null) throw new IllegalArgumentException("falta a lista \"golems\"");
 			if (raw.owners == null) throw new IllegalArgumentException("\"owners\" precisa ser uma lista; use [] se não houver donos");
-			return new GuardConfig(uuids(raw.golems), uuids(raw.owners), raw.killCooldownSeconds, raw.tpCooldownSeconds);
+			return new GuardConfig(uuids(raw.golems), uuids(raw.owners), raw.killCooldownSeconds, raw.tpCooldownSeconds, raw.joinLanWithoutAccount);
 		} catch (JsonParseException | IllegalArgumentException e) {
 			throw new IllegalStateException("[golem-guard] configuração inválida em " + file + ": " + e.getMessage(), e);
 		}

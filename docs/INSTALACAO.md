@@ -3,7 +3,7 @@
 Estado: fases 1 a 7 prontas; a 8, de instalação e acabamento, está em andamento. O Golem sobrevive, atende os donos em português, constrói, planta, tem vida própria e trabalha em equipe. As frases comuns são entendidas por código; as livres ("tô com fome, dá um jeito nisso") precisam da IA ligada.
 
 - [O jeito mais fácil](#o-jeito-mais-fácil): comece por aqui, para jogar com ele neste computador.
-- [Caminho guiado](#caminho-guiado): para jogar com amigos ou em outro servidor, com uma conta só dele.
+- [Caminho guiado](#caminho-guiado): para servidores da internet, com uma conta só dele.
 - [Jogar com ele](#jogar-com-ele): o que dizer, construir, ligar a IA.
 - [Manual completo](#manual-completo): os mesmos passos, feitos à mão.
 - [Para quem desenvolve](#para-quem-desenvolve)
@@ -13,15 +13,21 @@ Estado: fases 1 a 7 prontas; a 8, de instalação e acabamento, está em andamen
 Um programa com janela liga o mundo, o jogo do Golem e o Golem com um botão. Não precisa de outra conta de Minecraft. Você precisa do [Node.js 24+](https://nodejs.org) e do [JDK 25](https://adoptium.net).
 
 1. Na primeira vez, abra um terminal na pasta do projeto e rode `npm install` e depois `npm run atalho`. O **Golem.exe** aparece na área de trabalho.
-2. Dê dois cliques nele, diga o seu nome no Minecraft e aperte **Ligar tudo**. Leva uns 2 minutos; o jogo do Golem abre em uma janela pequena, que pode ficar minimizada.
-3. Com as três luzes verdes, abra o seu Minecraft **26.4.1** com aquele mesmo nome. Vá em **Multijogador**, **Conexão direta**, escreva `127.0.0.1` e entre.
+2. Dê dois cliques nele, diga o seu nome no Minecraft e aperte **Ligar tudo**. Leva uns 2 minutos. O jogo do Golem fica escondido: para ver o que ele vê, abra a aba **Câmeras**.
+3. Com todas as luzes verdes, abra o seu Minecraft **26.4.1** com aquele mesmo nome. Vá em **Multijogador**, **Conexão direta**, escreva `127.0.0.1` e entre.
 4. Diga `@golem vem aqui` no chat, ou peça pela janela do programa.
 
 **Desligar tudo** salva o mundo e fecha o que o programa abriu. Fechar só a janela não desliga nada: abra o Golem.exe de novo para voltar a ela.
 
-Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claude, outro serviço ou nenhuma) e acompanha tempo, tokens e gastos de cada chamada.
+Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claude, outro serviço ou nenhuma) e acompanha o tempo, os gastos e os tokens de cada chamada, separados em entrada, cache e saída.
 
-O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, siga o caminho guiado abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
+**Vários Golems.** Em **Quantos Golems**, escolha de 1 a 4. Eles jogam no mesmo mundo e um chefe divide o trabalho; dá para mudar o número com tudo ligado. Cada um abre um jogo só dele, com cerca de 1,3 GB de memória. Na conversa, escolha com quem falar: um deles, todos ou o chefe (`faz uma vila com 4 casas`). No chat do jogo, `@golem` é o primeiro, `@golem2` é o segundo, e `@todos` fala com todos.
+
+O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, use um mundo da rede, como está logo abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
+
+**Mundo aberto na rede (LAN).** Quem abre o mundo, na versão 26.4.1, aperta Esc e escolhe Abrir para LAN. No programa, escolha *Aberto na rede* e clique no mundo; se ele não aparecer, digite o endereço com a porta que o jogo mostrou no chat. O Golem não precisa de conta, e quem abriu o mundo não instala nada. A porta muda a cada vez, mas ele reconhece o mundo pelo nome e continua com a mesma memória. Sem o `golem-guard` no jogo de quem abriu, ele não usa `/tp` nem `/kill`: vem andando, e só até onde consegue ver ou lembrar de você. O keep inventory depende de quem abriu o mundo.
+
+Isto foi provado com os dois jogos neste computador. Entre dois computadores ainda não: o Firewall do Windows pode perguntar se o Node.js tem acesso à rede ou esconder o mundo da lista.
 
 Sem Windows, ou sem o atalho, `npm run programa` abre a mesma janela. Se algo falhar, os detalhes ficam em `data/programa.log`.
 

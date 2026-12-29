@@ -2,7 +2,7 @@
  * Cuida do servidor ou do jogo do Golem em um processo à parte. Se o programa cair, o canal com ele se
  * solta e este aqui ainda salva o mundo e fecha tudo, em vez de deixar um servidor perdido.
  *
- *   node guarda.ts servidor <pasta>      node guarda.ts jogo <pasta> <porta do mundo>
+ *   node guarda.ts servidor <pasta>      node guarda.ts jogo <pasta> <endereço do mundo> <nome do Golem>
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
@@ -17,8 +17,8 @@ export type Recado = { pronto: true } | { linha: string } | { erro: string };
 const PRAZO_PARA_SALVAR = 120_000;
 
 /** Como `abrirClientes` das provas, mas sem mostrar janelas pretas. O Gradle só entra na primeira vez, ou se algo mudou. */
-function abrirJogo(pasta: string, porta: number): ChildProcess {
-	const [pronto] = semGradle(["Casa"], { pasta, porta }) ?? [];
+function abrirJogo(pasta: string, endereco: string, nome: string): ChildProcess {
+	const [pronto] = semGradle(["Casa"], { pasta, endereco, nome }) ?? [];
 	if (pronto) {
 		// O javaw não abre um terminal. Esconder o java pelo Node esconderia também a janela do jogo.
 		return spawn(pronto.java.replace(/java\.exe$/, "javaw.exe"), pronto.opcoes, { cwd: pasta, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, SDL_WINDOW_ACTIVATE_WHEN_SHOWN: "0" } });
@@ -44,9 +44,9 @@ for (const s of [process.stdout, process.stderr]) s.on("error", () => undefined)
 // Ctrl+C no terminal chega a todos: quem decide a hora de fechar é o programa.
 process.on("SIGINT", () => undefined);
 
-const [oque, pasta, porta] = process.argv.slice(2);
+const [oque, pasta, endereco, nome] = process.argv.slice(2);
 try {
-	const p: ChildProcess = oque === "servidor" ? await ligar(pasta!, (linha) => avisar({ linha }), semEconomia) : abrirJogo(pasta!, Number(porta));
+	const p: ChildProcess = oque === "servidor" ? await ligar(pasta!, (linha) => avisar({ linha }), semEconomia) : abrirJogo(pasta!, endereco!, nome!);
 	const saiu = new Promise<void>((ok) => p.once("exit", () => ok()));
 	if (oque === "jogo") semEconomia(p.pid);
 	avisar({ pronto: true });

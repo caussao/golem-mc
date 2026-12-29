@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as esperar } from "node:timers/promises";
-import { montarAcoes } from "../src/acoes.ts";
+import { lerEndereco, montarAcoes, type Olhos } from "../src/acoes.ts";
 import { Casa, explicar } from "../src/casa.ts";
 import { abrirTela } from "../src/tela.ts";
 import { pastas } from "./ajuda.ts";
@@ -15,14 +15,23 @@ async function abrir(t: TestContext) {
 	const p = pastas(t);
 	const abertos: string[] = [];
 	const casa = new Casa(p);
-	const tela = await abrirTela(montarAcoes(casa, (url) => abertos.push(url), p.chave), 0);
+	const escondidas: boolean[] = [];
+	const olhos: Olhos = {
+		cameras: {
+			listar: async () => [{ id: "7", nome: "Golem", casa: true, titulo: "Golem", linha: "" }],
+			foto: async (id) => (id === "7" ? Buffer.from([0xff, 0xd8, 0xff]) : undefined),
+			esconder: (sim) => void escondidas.push(sim),
+		},
+		lan: { mundos: () => [{ nome: "Beto - Ilha", endereco: "192.168.0.9:50001", daqui: false }] },
+	};
+	const tela = await abrirTela(montarAcoes(casa, olhos, (url) => abertos.push(url), p.chave), 0);
 	t.after(() => tela.fechar());
 	const autorizado = { authorization: `Bearer ${tela.token}` };
 	const chamar = async (rota: string, corpo?: unknown, headers: Record<string, string> = autorizado) => {
 		const r = await fetch(tela.endereco + rota, corpo === undefined ? { headers } : { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(corpo) });
 		return { codigo: r.status, texto: await r.text() };
 	};
-	return { ...p, casa, tela, autorizado, chamar, abertos };
+	return { ...p, casa, tela, autorizado, chamar, abertos, escondidas };
 }
 
 /** `fetch` não deixa trocar o `Host`. */
@@ -32,7 +41,7 @@ const comHost = (endereco: string, headers: Record<string, string>, path = "/est
 
 test("recusa quem não tem o token, vem de outro site ou de outro nome", async (t) => {
 	const { tela, autorizado, chamar } = await abrir(t);
-	for (const rota of ["/estado", "/ia", "/gastos?de=golem&periodo=tudo", "/avisos"]) assert.equal((await chamar(rota, undefined, {})).codigo, 401, rota);
+	for (const rota of ["/estado", "/ia", "/cameras", "/camera?id=7&largura=300", "/lan", "/gastos?de=golem&periodo=tudo", "/avisos"]) assert.equal((await chamar(rota, undefined, {})).codigo, 401, rota);
 	assert.equal((await chamar("/ligar", {}, { authorization: "Bearer errado" })).codigo, 401);
 	assert.equal((await chamar("/estado", undefined, { ...autorizado, origin: "https://exemplo.com" })).codigo, 403);
 	assert.equal(await comHost(tela.endereco, { ...autorizado, host: "exemplo.com" }), 403);
@@ -91,11 +100,11 @@ test("a configuração feita à mão só é lida", async (t) => {
 
 test("cada janela aberta conta, e recebe o que o Golem diz", async (t) => {
 	const { tela, autorizado } = await abrir(t);
-	tela.avisar({ quando: 1, tipo: "fala", texto: "antes" });
+	tela.avisar({ quando: 1, tipo: "fala", texto: "antes", de: "Golem" });
 	const fim = new AbortController();
 	const r = await fetch(`${tela.endereco}/avisos`, { headers: autorizado, signal: fim.signal });
 	assert.equal(tela.janelas(), 1);
-	tela.avisar({ quando: 2, tipo: "diario", texto: "depois" });
+	tela.avisar({ quando: 2, tipo: "diario", texto: "depois", de: "Golem" });
 	const leitor = r.body!.pipeThrough(new TextDecoderStream()).getReader();
 	let tudo = "";
 	while (!tudo.includes("depois")) tudo += (await leitor.read()).value;
@@ -113,6 +122,32 @@ test("ligar sem nome explica o que falta, e os erros viram frases claras", async
 	assert.match(explicar("spawn C:\\java\\bin\\java ENOENT"), /Java 25/);
 	assert.match(explicar("o jogo fechou antes de entrar no mundo"), /jogo do Golem fechou/);
 	assert.equal(explicar("algo novo\nna pilha"), "Deu errado: algo novo");
+});
+
+test("as câmeras chegam como imagem, e quem não existe não derruba nada", async (t) => {
+	const { tela, autorizado, chamar, escondidas, casa } = await abrir(t);
+	const r = await fetch(`${tela.endereco}/camera?id=7&largura=300`, { headers: autorizado });
+	assert.deepEqual([r.headers.get("content-type"), (await r.arrayBuffer()).byteLength], ["image/jpeg", 3]);
+	assert.equal((await chamar("/camera?id=8&largura=300")).codigo, 400);
+	assert.match((await chamar("/cameras")).texto, /"casa":true/);
+	await chamar("/esconder", { sim: false });
+	assert.deepEqual([escondidas, casa.escolhas.esconder], [[false], false]);
+});
+
+test("escolhe quantos Golems e um mundo da rede, e volta para o de casa", async (t) => {
+	const { chamar, casa } = await abrir(t);
+	assert.match((await chamar("/lan")).texto, /Beto - Ilha/);
+	await chamar("/golems", { quantos: 3 });
+	const estado = JSON.parse((await chamar("/estado")).texto) as { golems: { nome: string }[]; chefe?: object };
+	assert.deepEqual([estado.golems.map((g) => g.nome), estado.chefe !== undefined], [["Golem", "Golem2", "Golem3"], true]);
+	for (const quantos of [0, 5, 1.5, "x"]) assert.equal((await chamar("/golems", { quantos })).codigo, 400);
+	await chamar("/lugar", { lan: { nome: "Beto - Ilha", endereco: "192.168.0.9:50001" } });
+	assert.deepEqual(casa.escolhas.lan, { nome: "Beto - Ilha", endereco: "192.168.0.9:50001" });
+	assert.equal((await chamar("/lugar", { lan: { nome: "x", endereco: "192.168.0.9:1 --outro" } })).codigo, 400);
+	await chamar("/lugar", {});
+	assert.deepEqual([casa.escolhas.lan, casa.escolhas.golems], [undefined, 3]);
+	for (const ruim of ["exemplo.com:25565", "1.2.3:4", "300.1.1.1:5", "1.1.1.1:0", "1.1.1.1:70000", "1.1.1.1", null]) assert.throws(() => lerEndereco(ruim), /endereço com a porta/);
+	assert.equal(lerEndereco(" 10.0.0.2:25565 "), "10.0.0.2:25565");
 });
 
 test("o painel abre em outra janela, e o segredo do Golem não passa pela tela", async (t) => {

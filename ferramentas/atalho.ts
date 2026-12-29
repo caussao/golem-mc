@@ -16,16 +16,23 @@ import { RAIZ } from "./servidor.ts";
 
 const MARCA = "Abre o programa do Golem";
 
-/** O rosto do painel, em 8 por 8. */
+/** O rosto do painel de câmeras, em 16 por 16. O ponto é transparente. */
 const CORES: Record<string, readonly [number, number, number]> = {
-	f: [0xcf, 0xc8, 0xbb], l: [0xdd, 0xd7, 0xcb], s: [0x8f, 0x87, 0x78], o: [0xb3, 0x37, 0x2b], n: [0xa9, 0x9f, 0x8e], v: [0x6d, 0x8b, 0x45],
+	a: [0xdd, 0xd5, 0xca], b: [0xc3, 0xb9, 0xad], c: [0xa1, 0x97, 0x8c], d: [0x7a, 0x71, 0x68], e: [0x6a, 0x5f, 0x56],
+	r: [0xc2, 0x28, 0x2d], W: [0xf2, 0xee, 0xe8], n: [0xc9, 0x9f, 0x84], N: [0xa5, 0x7b, 0x64], v: [0x4c, 0x7a, 0x2e], V: [0x74, 0xa8, 0x45],
 };
-const ROSTO = ["llllllvv", "fllffffv", "fssssssv", "foonnoof", "fffnnfff", "fffnnfff", "vffnnfff", "vvffffff"];
+const ROSTO = [
+	"..aaaaabbbbbbb..", ".aaaaabbbbbbbbc.", "aaaabbbbbbvbbbcc", "aaabbbbbbbvVbbcc",
+	"aabbbbbbbbbvbbcc", "aeeeeeeeeeeeeeec", "beeeeeeeeeeeeeec", "bbWrrbnnnnbrrWcc",
+	"bbWrrbnnnNbrrWcc", "bbbbbbnnnNbbbbcc", "vbbbbbnnnNbbbccc", "Vvbbbbnnnnbbbccd",
+	"bVbbbbNNNNbbcccd", "bbbbddddddddcccd", ".bbbbbccccccccd.", "..bbccccccccdd..",
+];
 
 export function rosto(lado: number): { largura: number; altura: number; pixels: Uint8Array } {
 	const pixels = new Uint8Array(lado * lado * 4);
 	for (let y = 0; y < lado; y++) for (let x = 0; x < lado; x++) {
-		pixels.set([...CORES[ROSTO[Math.floor(y * 8 / lado)]![Math.floor(x * 8 / lado)]!]!, 255], (y * lado + x) * 4);
+		const cor = CORES[ROSTO[Math.floor(y * 16 / lado)]![Math.floor(x * 16 / lado)]!];
+		if (cor) pixels.set([...cor, 255], (y * lado + x) * 4);
 	}
 	return { largura: lado, altura: lado, pixels };
 }

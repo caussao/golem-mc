@@ -2,6 +2,7 @@ package dev.golemmc.guard;
 
 import com.mojang.serialization.JsonOps;
 import java.io.IOException;
+import java.net.SocketAddress;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -14,6 +15,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -77,6 +79,20 @@ public final class GolemGuard implements ModInitializer {
 	public static boolean isGolem(UUID id) {
 		State s = state;
 		return s != null && s.config().golems().contains(id);
+	}
+
+	/** Este jogo é o do Golem, e o endereço é da rede local? Ver {@link LanLogin}. */
+	public static boolean joinsAsLan(SocketAddress address) {
+		State s = state;
+		return s != null && s.config().joinLanWithoutAccount() && LanLogin.isLocal(address);
+	}
+
+	/** Por que o jogo do Golem não entrou, com a chave da mensagem: ela não muda com o idioma. */
+	public static void logRefusal(Component reason) {
+		State s = state;
+		if (s == null || !s.config().joinLanWithoutAccount()) return;
+		String key = reason.getContents() instanceof TranslatableContents t ? t.getKey() : "";
+		LOGGER.warn("NÃO ENTROU [{}] {}", key, reason.getString().replaceAll("\\p{Cntrl}+", " "));
 	}
 
 	private static boolean isOwner(UUID id) {

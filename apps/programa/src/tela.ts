@@ -1,21 +1,21 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import type { Aviso } from "../../golem/src/central.ts";
 import { conferirOrigem, criarToken, escutar, json, lerCorpo, lerPagina, mandarPagina, Recusa } from "../../golem/src/local.ts";
+import type { AvisoDe } from "./casa.ts";
 
 const MAX_CORPO = 8192;
 const MAX_JANELAS = 10;
 const HISTORICO = 300;
 const BATIDA_MS = 15_000;
 
-/** O que cada rota faz. Recebe o corpo do pedido (ou os parâmetros do endereço) e devolve o que a tela mostra. */
+/** O que cada rota faz. Recebe o corpo do pedido (ou os parâmetros do endereço) e devolve o que a tela mostra. Um `Buffer` é uma foto em JPEG. */
 export type Acoes = Record<`${"GET" | "POST"} /${string}`, (corpo: Record<string, unknown>) => unknown>;
 
 export interface Tela {
 	endereco: string;
 	token: string;
 	janelas(): number;
-	avisar(a: Aviso): void;
+	avisar(a: AvisoDe): void;
 	fechar(): Promise<void>;
 }
 
@@ -40,7 +40,9 @@ export async function abrirTela(acoes: Acoes, porta: number): Promise<Tela> {
 		const corpo = req.method === "POST" ? await lerCorpo(req, MAX_CORPO) : Object.fromEntries(url.searchParams);
 		if (typeof corpo !== "object" || corpo === null || Array.isArray(corpo)) throw new Recusa(400, "o pedido precisa ser um objeto");
 		try {
-			json(res, 200, await acao(corpo as Record<string, unknown>) ?? {});
+			const r = await acao(corpo as Record<string, unknown>) ?? {};
+			if (Buffer.isBuffer(r)) res.writeHead(200, { "content-type": "image/jpeg", "content-length": r.length }).end(r);
+			else json(res, 200, r);
 		} catch (e) {
 			// São erros já escritos para a pessoa, como "o endereço precisa ser https".
 			throw new Recusa(400, (e as Error).message);

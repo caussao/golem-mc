@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { lerConfigIA } from "@golem/cerebro";
-import { type Escolhas, escreverConfig, iaDoGolem, lerEscolhas, lerIA, montarConfig, nomeValido, quemFez } from "../src/configuracao.ts";
+import { type Escolhas, escreverConfig, escreverEquipe, iaDoGolem, lerEscolhas, lerIA, montarConfig, nomeValido, quemFez } from "../src/configuracao.ts";
 import { pastas, RAIZ } from "./ajuda.ts";
 
 const servico = { endereco: "https://exemplo.com/v1", modelo: "um-modelo", preco: { entrada: 1, saida: 2 } };
-const ana = (ia: Escolhas["ia"] = { escolha: "desligada" }) => ({ dono: "Ana", modo: "ajudante" as const, ia });
+const ana = (ia: Escolhas["ia"] = { escolha: "desligada" }) => ({ dono: "Ana", modo: "ajudante" as const, golems: 1, esconder: true, ia });
 
 test("nomes que o jogo aceita", () => {
 	for (const n of ["Ana", "caussao", "a_1", "x".repeat(16)]) assert.ok(nomeValido(n), n);
@@ -23,6 +23,23 @@ test("a configuração aponta para o mundo da casa e dá o dono certo", (t) => {
 	assert.deepEqual([c.golem, c.guard, c.donos.map((d) => (d as { nome: string }).nome)], ["Golem", true, ["Ana"]]);
 	assert.match((c.donos[0] as { uuid: string }).uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-3[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 	assert.equal(lerConfigIA(c.ia).ligada, false);
+});
+
+test("vários Golems têm pasta e nome próprios, e o mesmo quadro e chefe", (t) => {
+	const p = pastas(t);
+	const e = { ...ana(), golems: 3 };
+	const de = (i: number) => montarConfig(p, e, p.chave, i) as Record<string, unknown>;
+	const todos = [0, 1, 2].map(de);
+	assert.deepEqual(todos.map((c) => c.golem), ["Golem", "Golem2", "Golem3"]);
+	assert.deepEqual(todos.map((c) => c.soPeloNome), [undefined, true, true]);
+	for (const campo of ["pasta", "ponte"]) assert.equal(new Set(todos.map((c) => c[campo])).size, 3, campo);
+	for (const campo of ["equipe", "chefe"]) assert.equal(new Set(todos.map((c) => c[campo])).size, 1, campo);
+	assert.equal((montarConfig(p, ana(), p.chave) as Record<string, unknown>).equipe, undefined);
+	assert.notEqual(de(0).equipe, (montarConfig(p, { ...e, lan: { nome: "Ilha", endereco: "1.1.1.1:1" } }, p.chave) as Record<string, unknown>).equipe);
+	escreverEquipe(p, e, p.chave);
+	const chefe = JSON.parse(readFileSync(join(p.dados, "chefe", "chefe.json"), "utf8")) as { golems: string[] };
+	assert.deepEqual(chefe.golems.map((g) => resolve(RAIZ, g)), [p.dados, join(p.dados, "golem2"), join(p.dados, "golem3")].map((x) => join(x, "porta.json")));
+	assert.ok(existsSync(join(p.dados, "golem3", "golem.json")));
 });
 
 test("cada escolha de IA vira uma configuração que o Golem aceita", () => {

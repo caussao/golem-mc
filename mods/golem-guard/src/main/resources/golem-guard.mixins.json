@@ -3,6 +3,7 @@
 	"package": "dev.golemmc.guard.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": ["ServerCommonPacketListenerImplMixin", "ServerGamePacketListenerImplMixin", "ServerPlayerMixin"],
+	"client": ["ClientHandshakePacketListenerImplMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

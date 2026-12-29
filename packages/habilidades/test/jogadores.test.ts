@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Corpo, Pilha } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { ContextoVivo, Interrompida } from "../src/contexto.ts";
-import { chegarPerto, entregar, ondeMirar, paraEntregar, proximoGesto, seguir } from "../src/jogadores.ts";
+import { chegarPerto, entregar, ondeMirar, paraEntregar, proximoGesto, seguir, verJogador } from "../src/jogadores.ts";
 
 const ANA = { nome: "Ana", uuid: "AAAA" };
 
@@ -50,6 +50,16 @@ function mundo(pilhas: Pilha[], distancia = 3) {
 	const ctx = new ContextoVivo({ corpo, memoria, jogo: undefined as never, registrar: () => {} });
 	return { ctx, m, memoria, pilhas };
 }
+
+test("acha pelo nome quem está na configuração com outro UUID, e não confunde com outra pessoa", async () => {
+	const gente = [{ uuid: "real-bia", tipo: "player", nome: "Bia" }, { uuid: "real-caio", tipo: "player", nome: "Caio" }];
+	let leituras = 0;
+	const corpo = { entidades: async () => gente, nomesAVista: async () => { leituras++; return gente; } } as unknown as Corpo;
+	assert.equal((await verJogador(corpo, { nome: "Bia", uuid: "errado-bia" }, 64))?.uuid, "real-bia");
+	assert.equal((await verJogador(corpo, { nome: "Bia", uuid: "errado-bia" }, 64))?.uuid, "real-bia");
+	assert.equal(leituras, 1, "depois de achar, não lê os nomes de novo");
+	assert.equal(await verJogador(corpo, { nome: "Duda", uuid: "errado-duda" }, 64), undefined);
+});
 
 test("entrega a quantidade exata, partindo a pilha em vez de jogar um por um", async () => {
 	for (const n of [1, 5, 37, 63, 64, 100]) {

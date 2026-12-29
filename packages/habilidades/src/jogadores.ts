@@ -1,4 +1,4 @@
-import type { Entidade, Pilha, Pos } from "@golem/corpo";
+import type { Corpo, Entidade, Pilha, Pos } from "@golem/corpo";
 import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano, SemSaida, texto } from "./contexto.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { espacoNaJanela } from "./fabricar.ts";
@@ -17,8 +17,23 @@ const ENTRE_TPS = 4_000;
 const ultimaVista = new Map<string, Pos & { dimensao: string; quando: number }>();
 const LEMBRAR_MS = 10 * 60_000;
 
+/** O UUID que o jogo mostra para quem está na configuração com outro, por não ter sido visto quando o Golem entrou na LAN. */
+const uuidVisto = new Map<string, string>();
+
+/** Acha pelo UUID; se ele não aparece, pelo nome escrito sobre a cabeça. Serve só para saber onde a pessoa está. */
+export async function verJogador(corpo: Corpo, j: Jogador, alcance: number): Promise<Entidade | undefined> {
+	const id = j.uuid.toLowerCase();
+	const vistos = await corpo.entidades(alcance, ["player"]);
+	const pelo = (uuid: string | undefined) => vistos.find((p) => p.uuid.toLowerCase() === uuid);
+	const alvo = pelo(id) ?? pelo(uuidVisto.get(id));
+	if (alvo || vistos.length === 0) return alvo;
+	const real = (await corpo.nomesAVista(alcance)).find((p) => p.tipo === "player" && p.nome === j.nome)?.uuid.toLowerCase();
+	if (real) uuidVisto.set(id, real);
+	return pelo(real);
+}
+
 async function acharJogador(ctx: Contexto, j: Jogador): Promise<Entidade | undefined> {
-	const alvo = (await ctx.corpo.entidades(64, ["player"])).find((p) => p.uuid.toLowerCase() === j.uuid.toLowerCase());
+	const alvo = await verJogador(ctx.corpo, j, 64);
 	if (alvo && !podeTp(ctx)) ultimaVista.set(j.uuid.toLowerCase(), { x: alvo.x, y: alvo.y, z: alvo.z, dimensao: (await ctx.corpo.estado()).dimensao, quando: Date.now() });
 	return alvo;
 }

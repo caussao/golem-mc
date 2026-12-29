@@ -1,19 +1,35 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ConfigIA, lerConfigIA, lerUso } from "@golem/cerebro";
-import { chamarPorta } from "../../golem/src/cliente.ts";
 import type { ArquivoDaPorta } from "../../golem/src/porta.ts";
+import type { Camera } from "./cameras.ts";
 import { type Casa, mudarModo } from "./casa.ts";
 import { CHAVE, escreverConfig, type IA, iaDoGolem, lerIA, nomeValido, salvarEscolhas } from "./configuracao.ts";
-import { arquivosDeUso, type De, gastos, type Periodo } from "./gastos.ts";
+import { type De, gastos, type Periodo, usoDeCada } from "./gastos.ts";
 import { acesso, guardarChave, temChave, testar } from "./ia.ts";
 import type { Acoes } from "./tela.ts";
+
+export interface MundoNaLan { nome: string; endereco: string; daqui: boolean }
+/** Os olhos do programa: os jogos abertos aqui e os mundos abertos na rede. */
+export interface Olhos {
+	cameras: { listar(): Promise<Camera[]>; foto(id: string, largura: number): Promise<Buffer | undefined>; esconder(sim: boolean): void };
+	lan: { mundos(): MundoNaLan[] };
+}
+
+/** Um IPv4 com a porta. Vai para a linha de comando do jogo: nada além disso passa. */
+export function lerEndereco(texto: unknown): string {
+	const [, ip, porta] = /^\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$/.exec(String(texto)) ?? [];
+	if (!ip || ip.split(".").some((n) => Number(n) > 255) || Number(porta) < 1 || Number(porta) > 65535) throw new Error("escreva o endereço com a porta, como 192.168.0.10:54321");
+	return `${ip.split(".").map(Number).join(".")}:${Number(porta)}`;
+}
 
 const valoresDe = ({ modelos, esforco, prazos, tetos }: ConfigIA) => ({ modelos, esforco, prazos, tetos });
 
 /** O que a janela pode pedir. `abrir` mostra um endereço em outra janela; `chave` só muda nos testes. */
-export function montarAcoes(casa: Casa, abrir: (url: string) => void, chave = CHAVE): Acoes {
+export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: string) => void, chave = CHAVE): Acoes {
 	const { dados } = casa.pastas;
+	const texto = (v: unknown) => (typeof v === "string" ? v : undefined);
+	const olhar = () => { if (casa.propria) cameras.esconder(casa.escolhas.esconder); };
 	const salvarIA = (ia: IA) => {
 		if (!casa.propria) throw new Error("o seu data/golem.json foi escrito à mão, e eu não mexo nele: mude o campo \"ia\" lá");
 		const e = { ...casa.escolhas, ia };
@@ -28,8 +44,8 @@ export function montarAcoes(casa: Casa, abrir: (url: string) => void, chave = CH
 	};
 	return {
 		"GET /estado": async () => {
-			const { dono, ia } = casa.escolhas;
-			return { ...await casa.estado(), dono, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
+			const { dono, ia, esconder } = casa.escolhas;
+			return { ...await casa.estado(), dono, esconder, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
 		},
 		"POST /dono": ({ nome }) => {
 			if (!nomeValido(nome)) throw new Error("o nome do Minecraft tem de 3 a 16 letras, números ou _, e não pode ser Golem");
@@ -41,19 +57,49 @@ export function montarAcoes(casa: Casa, abrir: (url: string) => void, chave = CH
 			casa.aceitarEula();
 		},
 		// Ligar leva minutos: a tela acompanha pelas luzes.
-		"POST /ligar": () => { casa.ligar().catch((e) => console.error(e)); },
+		"POST /ligar": () => {
+			const e = casa.escolhas;
+			// A porta muda cada vez que alguém abre o mundo para a rede; o nome, não.
+			const agora = e.lan && lan.mundos().find((m) => m.nome === e.lan!.nome);
+			if (agora && agora.endereco !== e.lan!.endereco) salvarEscolhas(dados, { ...e, lan: { nome: agora.nome, endereco: agora.endereco } });
+			olhar();
+			casa.ligar().catch((erro) => console.error(erro));
+		},
+		"POST /golems": ({ quantos }) => {
+			olhar();
+			casa.mudarQuantos(Number(quantos)).catch((e) => console.error(e));
+		},
+		"GET /lan": () => ({ mundos: lan.mundos() }),
+		"POST /lugar": ({ lan: novo }) => {
+			if (casa.ocupada) throw new Error("desligue tudo antes de trocar de mundo");
+			const { lan: _, ...e } = casa.escolhas;
+			if (novo === undefined) return salvarEscolhas(dados, e);
+			const { nome, endereco } = novo as { nome?: unknown; endereco?: unknown };
+			const certo = lerEndereco(endereco);
+			salvarEscolhas(dados, { ...e, lan: { nome: texto(nome)?.trim().slice(0, 80) || certo, endereco: certo } });
+		},
+		"POST /esconder": ({ sim }) => {
+			salvarEscolhas(dados, { ...casa.escolhas, esconder: sim === true });
+			cameras.esconder(sim === true);
+		},
+		"GET /cameras": async () => ({ cameras: (await cameras.listar()).filter((c) => !c.casa || c.endereco === undefined || c.endereco === casa.endereco) }),
+		"GET /camera": async ({ id, largura }) => {
+			const foto = await cameras.foto(texto(id) ?? "", Number(largura));
+			if (!foto) throw new Error("sem imagem agora");
+			return foto;
+		},
 		"POST /desligar": () => { casa.desligar().catch((e) => console.error(e)); },
 		"POST /religar": () => { casa.religarGolem().catch((e) => console.error(e)); },
 		"POST /modo": async ({ modo }) => {
 			if (modo !== "autonomo" && modo !== "ajudante") throw new Error("o modo é autônomo ou ajudante");
 			await mudarModo(casa, modo);
 		},
-		"POST /pedir": async ({ frase }) => {
+		"POST /pedir": async ({ frase, para }) => {
 			if (typeof frase !== "string" || !frase.trim()) throw new Error("escreva o pedido");
-			return chamarPorta(casa.arquivoDaPorta, "POST /pedir", { frase }, 60_000);
+			return { respostas: await casa.pedir(frase, texto(para) ?? casa.nomes[0]) };
 		},
-		"POST /painel": () => {
-			const { endereco, token } = JSON.parse(readFileSync(casa.arquivoDaPorta, "utf8")) as ArquivoDaPorta;
+		"POST /painel": ({ de }) => {
+			const { endereco, token } = JSON.parse(readFileSync(casa.portaDe(texto(de) ?? casa.nomes[0]!), "utf8")) as ArquivoDaPorta;
 			abrir(`${endereco}/#${token}`);
 		},
 		"GET /ia": () => {
@@ -82,7 +128,11 @@ export function montarAcoes(casa: Casa, abrir: (url: string) => void, chave = CH
 		"POST /ia/chave": ({ chave: nova }) => guardarChave(nova, chave),
 		"POST /ia/testar": ({ ia }) => testar(casa.propria ? iaDoGolem(lerIA(ia), chave).config : iaDaPessoa(), { dados, jar: casa.jar }),
 		// Sem as frases do botão Testar, que não são do Golem.
-		"GET /decisoes": () => ({ ultimas: lerUso(arquivosDeUso("golem", casa.pastas)[0]!).slice(-12).reverse() }),
+		"GET /decisoes": ({ de }) => {
+			const nome = texto(de) ?? casa.nomes[0];
+			const arquivo = usoDeCada(dados).find(([n]) => n === nome)?.[1];
+			return { ultimas: arquivo ? lerUso(arquivo).slice(-12).reverse() : [] };
+		},
 		"GET /gastos": ({ de, periodo }) => {
 			if ((de !== "golem" && de !== "testes") || !["hoje", "semana", "tudo"].includes(periodo as string)) throw new Error("período desconhecido");
 			return gastos(de as De, periodo as Periodo, casa.pastas);

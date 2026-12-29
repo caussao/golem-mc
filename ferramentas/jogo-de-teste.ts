@@ -61,7 +61,7 @@ function maisNovo(pasta: string): number {
 }
 
 /** O que o Gradle já deixou pronto. `undefined`: algo falta ou mudou, e ele precisa rodar de novo. */
-export function semGradle(nomes: readonly string[], casa?: { porta: number; pasta: string }): { java: string; opcoes: string[]; pasta: string }[] | undefined {
+export function semGradle(nomes: readonly string[], casa?: { endereco: string; pasta: string; nome: string }): { java: string; opcoes: string[]; pasta: string }[] | undefined {
 	const mods = join(RAIZ, "mods");
 	const daqui = join(mods, "cliente-dev");
 	const java = join(process.env.JAVA_HOME ?? "", "bin", process.platform === "win32" ? "java.exe" : "java");
@@ -70,11 +70,11 @@ export function semGradle(nomes: readonly string[], casa?: { porta: number; past
 	if (!process.env.JAVA_HOME || ![java, config, ...argumentos].every((f) => existsSync(f))) return undefined;
 	if (maisNovo(join(daqui, "src")) > Math.max(maisNovo(join(daqui, "build/classes")), maisNovo(join(daqui, "build/resources"))) || statSync(join(mods, "gradle.properties")).mtimeMs > Math.min(...argumentos.map((a) => statSync(a).mtimeMs))) return undefined;
 	return nomes.map((nome, i) => {
-		const [jogador, porta] = casa ? ["Golem", casa.porta] : quemE(nome);
+		const [jogador, porta] = quemE(nome);
 		const pasta = casa?.pasta ?? join(TESTE, nome.toLowerCase());
 		return { java, pasta, opcoes: [`-Dfabric.dli.config=${config}`, "-Dfabric.dli.env=client", "-Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient", `@${argumentos[i]}`,
 			"-XX:StackShadowPages=32", "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-Xmx2G", "-Dfile.encoding=UTF-8", "net.fabricmc.devlaunchinjector.Main",
-			"--username", jogador, "--width", "640", "--height", "360", "--quickPlayMultiplayer", `127.0.0.1:${porta}`] };
+			"--username", casa?.nome ?? jogador, "--width", "640", "--height", "360", "--quickPlayMultiplayer", casa?.endereco ?? `127.0.0.1:${porta}`] };
 	});
 }
 

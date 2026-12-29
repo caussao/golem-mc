@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { arquivoDeUso, type Chamada, lerUso } from "@golem/cerebro";
+import { MAX_GOLEMS, nomesDosGolems, pastaDoChefe, pastaDoGolem } from "./configuracao.ts";
 
 export type De = "golem" | "testes";
 export type Periodo = "hoje" | "semana" | "tudo";
@@ -12,6 +13,7 @@ export interface Linha {
 	falhas: number;
 	mediana: number;
 	pior: number;
+	/** Tudo o que entrou, com o que veio do cache. */
 	entrada: number;
 	cache: number;
 	saida: number;
@@ -19,6 +21,8 @@ export interface Linha {
 	valor: number;
 }
 export interface Resumo { linhas: Linha[]; total: Linha; ultimas: Chamada[] }
+/** `quem`: o total de cada Golem, com o nome em `papel`. Só quem usou a IA. */
+export type Gastos = Resumo & { quem: Linha[] };
 
 const ULTIMAS = 60;
 
@@ -51,12 +55,22 @@ export function resumir(chamadas: readonly Chamada[]): Resumo {
 /** O teste da tela guarda o gasto à parte: o arquivo do Golem é regravado por ele enquanto está ligado. */
 export const GASTO_DO_TESTE = "teste-ia.json";
 
+/** Onde cada um anota o que gastou. O chefe também usa a IA, para as frases que não entendeu. */
+export const usoDeCada = (dados: string): [nome: string, arquivo: string][] => [
+	...nomesDosGolems(MAX_GOLEMS).map((n, i): [string, string] => [n, arquivoDeUso(join(pastaDoGolem(dados, i), "gasto.json"))]),
+	["Chefe", arquivoDeUso(join(pastaDoChefe(dados), "gasto.json"))], ["Botão Testar", arquivoDeUso(join(dados, GASTO_DO_TESTE))],
+];
+
 export function arquivosDeUso(de: De, { dados, raiz }: { dados: string; raiz: string }): string[] {
-	if (de === "golem") return ["gasto.json", GASTO_DO_TESTE].map((f) => arquivoDeUso(join(dados, f)));
+	if (de === "golem") return usoDeCada(dados).map(([, arquivo]) => arquivo);
 	// Cada prova guarda o dela. As da IA de mentira não dizem nada sobre tempo nem tokens.
 	return ["diarios", "vida"].map((p) => join(raiz, "run", "teste", p)).filter((p) => existsSync(p))
 		.flatMap((p) => readdirSync(p).filter((f) => f.endsWith("-uso.jsonl") && !f.includes("mentira")).map((f) => join(p, f)));
 }
 
-export const gastos = (de: De, periodo: Periodo, onde: { dados: string; raiz: string }): Resumo =>
-	resumir(arquivosDeUso(de, onde).flatMap((a) => lerUso(a, desdeQuando(periodo))));
+export function gastos(de: De, periodo: Periodo, onde: { dados: string; raiz: string }): Gastos {
+	const desde = desdeQuando(periodo);
+	if (de === "testes") return { ...resumir(arquivosDeUso(de, onde).flatMap((a) => lerUso(a, desde))), quem: [] };
+	const cada = usoDeCada(onde.dados).map(([nome, arquivo]) => [nome, lerUso(arquivo, desde)] as const);
+	return { ...resumir(cada.flatMap(([, cs]) => cs)), quem: cada.filter(([, cs]) => cs.length > 0).map(([nome, cs]) => juntar(nome, "", cs)) };
+}

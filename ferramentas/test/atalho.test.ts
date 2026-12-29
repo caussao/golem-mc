@@ -19,8 +19,8 @@ test("o ícone traz cada tamanho no lugar que o índice diz", () => {
 		fim += i.readUInt32LE(e + 8);
 	}
 	assert.equal(i.length, fim);
-	// Olhos de papoula.
-	assert.deepEqual([...rosto(8).pixels.subarray((3 * 8 + 1) * 4, (3 * 8 + 1) * 4 + 4)], [0xb3, 0x37, 0x2b, 255]);
+	const ponto = (x: number, y: number) => [...rosto(16).pixels.subarray((y * 16 + x) * 4, (y * 16 + x) * 4 + 4)];
+	assert.deepEqual([ponto(3, 7), ponto(0, 0)], [[0xc2, 0x28, 0x2d, 255], [0, 0, 0, 0]]);
 });
 
 test("um Golem.exe de outra pessoa não é trocado; o daqui, sim", { skip: process.platform !== "win32" }, (t) => {

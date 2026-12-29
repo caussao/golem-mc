@@ -1,6 +1,7 @@
 package dev.golemmc.guard;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,12 @@ class GuardConfigTest {
 		UUID id = UUID.randomUUID();
 		assertEquals(new GuardConfig(Set.of(id), Set.of(), 5, 7),
 				load("{\"golems\":[\"" + id + "\"],\"killCooldownSeconds\":5,\"tpCooldownSeconds\":7}"));
+	}
+
+	@Test
+	void entrarSemContaVemDesligado() throws IOException {
+		assertFalse(load("{\"golems\":[]}").joinLanWithoutAccount());
+		assertTrue(load("{\"golems\":[],\"joinLanWithoutAccount\":true}").joinLanWithoutAccount());
 	}
 
 	@Test

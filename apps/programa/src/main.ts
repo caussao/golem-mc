@@ -13,9 +13,11 @@ import { parseArgs } from "node:util";
 import { chamarPorta, SemContato } from "../../golem/src/cliente.ts";
 import { travar } from "../../golem/src/trava.ts";
 import { montarAcoes } from "./acoes.ts";
+import { Cameras } from "./cameras.ts";
 import { Casa } from "./casa.ts";
 import { gravar } from "./configuracao.ts";
 import { abrirJanela } from "./janela.ts";
+import { OuvinteDaLan } from "./lan.ts";
 import { abrirTela } from "./tela.ts";
 
 const RAIZ = join(import.meta.dirname, "../../..");
@@ -51,10 +53,12 @@ if (!soltar) {
 process.env.PATH = [process.env.PATH, dirname(process.execPath), join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter);
 
 const casa = new Casa({ raiz: RAIZ, dados, casa: resolve(values.casa) });
+const cameras = new Cameras({ raiz: RAIZ });
+const lan = new OuvinteDaLan();
 const perfil = join(dados, "janela");
 const abrir = (url: string) => abrirJanela(url, perfil);
 const mostrar = () => abrir(`${tela.endereco}/#${tela.token}`);
-const tela = await abrirTela({ ...montarAcoes(casa, abrir), "POST /janela": () => mostrar() }, PORTA);
+const tela = await abrirTela({ ...montarAcoes(casa, { cameras, lan }, abrir), "POST /janela": () => mostrar() }, PORTA);
 casa.avisos((a) => tela.avisar(a));
 gravar(arquivo, JSON.stringify({ endereco: tela.endereco, token: tela.token }));
 
@@ -62,7 +66,9 @@ let saindo = false;
 async function sair(): Promise<void> {
 	if (saindo) return;
 	saindo = true;
+	lan.fechar();
 	await casa.desligar();
+	await cameras.fechar();
 	rmSync(arquivo, { force: true });
 	await tela.fechar();
 	soltar!();

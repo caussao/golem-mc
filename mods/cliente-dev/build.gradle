@@ -20,8 +20,8 @@ loom {
 		(1..9).each { clientes["Mundo${it}"] = ['Golem', 25600 + it] }
 		// Fase 6: três Golems no mesmo mundo.
 		(1..3).each { clientes["Mundo${9 + it}"] = ["Golem${it}", 25610] }
-		// O mundo que `npm run programa` liga. A porta e a pasta vêm dele.
-		clientes.Casa = ['Golem', providers.gradleProperty('casaPorta').getOrElse('25565')]
+		// Os Golems que `npm run programa` liga. O nome, o endereço e a pasta de cada um vêm dele.
+		clientes.Casa = [providers.gradleProperty('casaNome').getOrElse('Golem'), 25565]
 		def pastas = [Casa: providers.gradleProperty('casaPasta').getOrElse('../../run/casa/jogo')]
 		clientes.each { nome, dados ->
 			create("cliente${nome}") {
@@ -31,7 +31,7 @@ loom {
 				runDir((pastas[nome] ?: "../../run/teste/${nome.toLowerCase()}").toString())
 				vmArg '-Xmx2G'
 				programArgs '--username', dados[0].toString(), '--width', '640', '--height', '360',
-						'--quickPlayMultiplayer', "127.0.0.1:${dados[1]}"
+						'--quickPlayMultiplayer', nome == 'Casa' ? providers.gradleProperty('casaEndereco').getOrElse('127.0.0.1:25565') : "127.0.0.1:${dados[1]}".toString()
 			}
 		}
 	}

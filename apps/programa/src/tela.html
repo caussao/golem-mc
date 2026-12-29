@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>Golem</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23cfc8bb' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23b3372b' d='M1 3h2v1H1zM5 3h2v1H5z'/%3E%3Cpath fill='%23a99f8e' d='M3 4h2v3H3z'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23DDD5CA' d='M2 0h5v1h-5zM1 1h5v1h-5zM0 2h4v1h-4zM0 3h3v1h-3zM0 4h2v1h-2zM0 5h1v1h-1z'/%3E%3Cpath fill='%23C3B9AD' d='M7 0h7v1h-7zM6 1h8v1h-8zM4 2h6v1h-6zM11 2h3v1h-3zM3 3h7v1h-7zM12 3h2v1h-2zM2 4h9v1h-9zM12 4h2v1h-2zM0 6h1v1h-1zM0 7h2v1h-2zM5 7h1v1h-1zM10 7h1v1h-1zM0 8h2v1h-2zM5 8h1v1h-1zM10 8h1v1h-1zM0 9h6v1h-6zM10 9h4v1h-4zM1 10h5v1h-5zM10 10h3v1h-3zM2 11h4v1h-4zM10 11h3v1h-3zM0 12h1v1h-1zM2 12h4v1h-4zM10 12h2v1h-2zM0 13h4v1h-4zM1 14h5v1h-5zM2 15h2v1h-2z'/%3E%3Cpath fill='%23A1978C' d='M14 1h1v1h-1zM14 2h2v1h-2zM14 3h2v1h-2zM14 4h2v1h-2zM15 5h1v1h-1zM15 6h1v1h-1zM14 7h2v1h-2zM14 8h2v1h-2zM14 9h2v1h-2zM13 10h3v1h-3zM13 11h2v1h-2zM12 12h3v1h-3zM12 13h3v1h-3zM6 14h8v1h-8zM4 15h8v1h-8z'/%3E%3Cpath fill='%234C7A2E' d='M10 2h1v1h-1zM10 3h1v1h-1zM11 4h1v1h-1zM0 10h1v1h-1zM1 11h1v1h-1z'/%3E%3Cpath fill='%2374A845' d='M11 3h1v1h-1zM0 11h1v1h-1zM1 12h1v1h-1z'/%3E%3Cpath fill='%236A5F56' d='M1 5h14v1h-14zM1 6h14v1h-14z'/%3E%3Cpath fill='%23F2EEE8' d='M2 7h1v1h-1zM13 7h1v1h-1zM2 8h1v1h-1zM13 8h1v1h-1z'/%3E%3Cpath fill='%23C2282D' d='M3 7h2v1h-2zM11 7h2v1h-2zM3 8h2v1h-2zM11 8h2v1h-2z'/%3E%3Cpath fill='%23C99F84' d='M6 7h4v1h-4zM6 8h3v1h-3zM6 9h3v1h-3zM6 10h3v1h-3zM6 11h4v1h-4z'/%3E%3Cpath fill='%23A57B64' d='M9 8h1v1h-1zM9 9h1v1h-1zM9 10h1v1h-1zM6 12h4v1h-4z'/%3E%3Cpath fill='%237A7168' d='M15 11h1v1h-1zM15 12h1v1h-1zM4 13h8v1h-8zM15 13h1v1h-1zM14 14h1v1h-1zM12 15h2v1h-2z'/%3E%3C/svg%3E">
 <style>
 /* As cores saem do golem de ferro: ferro claro, trepadeira e a papoula que ele oferece. */
 :root {
@@ -51,7 +51,7 @@ ul, ol { list-style: none; padding: 0; }
 
 .topo { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--placa); border-bottom: 3px solid var(--sombra); }
 .rosto { width: 3.75rem; height: 3.75rem; display: block; }
-.rosto .olho { fill: var(--papoula); }
+.rosto .olho { fill: #c2282d; }
 .parado .rosto .olho { fill: #857c6c; }
 h1 { font-size: 1rem; }
 #atividade { font-size: 1.35rem; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -158,7 +158,28 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 #chamadas summary { cursor: pointer; display: grid; grid-template-columns: 7.5rem 8.5rem minmax(0, 1fr) auto; gap: .3rem .9rem; list-style: none; }
 #chamadas summary > .pergunta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #chamadas details[open] .pergunta { white-space: normal; }
+#chamadas .pergunta small { display: block; font-size: .875rem; }
 #chamadas pre { font: .875rem/1.4 Consolas, ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fresta); padding: .5rem .7rem; margin: .5rem 0; max-height: 16rem; overflow-y: auto; }
+main:has(> #cameras:not([hidden])) { max-width: none; }
+#quadros { display: grid; gap: 1rem; align-items: start; }
+.quadro { display: grid; gap: .5rem; align-content: start; min-width: 0; padding: .7rem; }
+.quadro.grande { grid-column: 1 / -1; order: -1; }
+.quadro header { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+.quadro h2 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quadro .luz { margin: 0; }
+.visor { display: grid; place-items: center; width: min(100%, calc((100dvh - 26rem) * 16 / 9)); min-width: min(100%, 20rem); margin-inline: auto; aspect-ratio: 16 / 9; padding: 0; border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: #14160f; color: #d9d6cd; overflow: hidden; cursor: zoom-in; }
+.visor > * { grid-area: 1 / 1; }
+.visor canvas { width: 100%; height: 100%; object-fit: contain; }
+.visor span { padding: 1rem; text-align: center; }
+.grande .visor { cursor: zoom-out; }
+.quadro .fazendo { min-height: 2.9em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.quadro .barras { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: .5rem; align-items: center; font-size: .875rem; color: var(--apagada); }
+.legenda { margin-top: .6rem; }
+#qual-golem { margin-bottom: .8rem; }
+.marcar { display: flex; gap: .7rem; align-items: start; margin-top: .8rem; cursor: pointer; }
+.marcar input { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; accent-color: #3f6b2c; }
+.placa > h2:not(:first-child) { margin-top: 1.2rem; }
+#falar.varios { grid-template-columns: auto minmax(0, 1fr) auto; }
 #entrada { max-width: 34rem; margin: 12vh auto; }
 
 @media (max-width: 56rem) {
@@ -170,6 +191,8 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 	.rosto { width: 2.75rem; height: 2.75rem; }
 	#atividade { font-size: 1.1rem; }
 	#parar { position: fixed; inset: auto .7rem max(.7rem, env(safe-area-inset-bottom)); width: auto; z-index: 3; box-shadow: 0 0 0 .7rem var(--fundo); }
+	#falar.varios { grid-template-columns: minmax(0, 1fr) auto; }
+	#falar.varios #para { grid-column: 1 / -1; }
 	#chamadas summary { grid-template-columns: 1fr auto; }
 	#chamadas summary > .pergunta { grid-column: 1 / -1; grid-row: 2; }
 }
@@ -183,13 +206,18 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 
 <div id="programa" hidden>
 	<header class="topo">
-		<svg class="rosto" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
-			<path fill="#cfc8bb" d="M0 0h8v8H0z"/>
-			<path fill="#ddd7cb" d="M0 0h8v1H0zM1 1h2v1H1z"/>
-			<path fill="#8f8778" d="M1 2h6v1H1z"/>
-			<path class="olho" d="M1 3h2v1H1zM5 3h2v1H5z"/>
-			<path fill="#a99f8e" d="M3 3h2v4H3z"/>
-			<path fill="#6d8b45" d="M7 0h1v3H7zM6 0h1v1H6zM0 6h1v2H0zM1 7h1v1H1z"/>
+		<svg class="rosto" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+			<path fill="#ddd5ca" d="M2 0h5v1h-5zM1 1h5v1h-5zM0 2h4v1h-4zM0 3h3v1h-3zM0 4h2v1h-2zM0 5h1v1h-1z"/>
+			<path fill="#c3b9ad" d="M7 0h7v1h-7zM6 1h8v1h-8zM4 2h6v1h-6zM11 2h3v1h-3zM3 3h7v1h-7zM12 3h2v1h-2zM2 4h9v1h-9zM12 4h2v1h-2zM0 6h1v1h-1zM0 7h2v1h-2zM5 7h1v1h-1zM10 7h1v1h-1zM0 8h2v1h-2zM5 8h1v1h-1zM10 8h1v1h-1zM0 9h6v1h-6zM10 9h4v1h-4zM1 10h5v1h-5zM10 10h3v1h-3zM2 11h4v1h-4zM10 11h3v1h-3zM0 12h1v1h-1zM2 12h4v1h-4zM10 12h2v1h-2zM0 13h4v1h-4zM1 14h5v1h-5zM2 15h2v1h-2z"/>
+			<path fill="#a1978c" d="M14 1h1v1h-1zM14 2h2v1h-2zM14 3h2v1h-2zM14 4h2v1h-2zM15 5h1v1h-1zM15 6h1v1h-1zM14 7h2v1h-2zM14 8h2v1h-2zM14 9h2v1h-2zM13 10h3v1h-3zM13 11h2v1h-2zM12 12h3v1h-3zM12 13h3v1h-3zM6 14h8v1h-8zM4 15h8v1h-8z"/>
+			<path fill="#4c7a2e" d="M10 2h1v1h-1zM10 3h1v1h-1zM11 4h1v1h-1zM0 10h1v1h-1zM1 11h1v1h-1z"/>
+			<path fill="#74a845" d="M11 3h1v1h-1zM0 11h1v1h-1zM1 12h1v1h-1z"/>
+			<path fill="#6a5f56" d="M1 5h14v1h-14zM1 6h14v1h-14z"/>
+			<path fill="#f2eee8" d="M2 7h1v1h-1zM13 7h1v1h-1zM2 8h1v1h-1zM13 8h1v1h-1z"/>
+			<path class="olho" d="M3 7h2v1h-2zM11 7h2v1h-2zM3 8h2v1h-2zM11 8h2v1h-2z"/>
+			<path fill="#c99f84" d="M6 7h4v1h-4zM6 8h3v1h-3zM6 9h3v1h-3zM6 10h3v1h-3zM6 11h4v1h-4z"/>
+			<path fill="#a57b64" d="M9 8h1v1h-1zM9 9h1v1h-1zM9 10h1v1h-1zM6 12h4v1h-4z"/>
+			<path fill="#7a7168" d="M15 11h1v1h-1zM15 12h1v1h-1zM4 13h8v1h-8zM15 13h1v1h-1zM14 14h1v1h-1zM12 15h2v1h-2z"/>
 		</svg>
 		<div>
 			<h1>Golem</h1>
@@ -200,6 +228,7 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 	<p id="aviso" role="alert" hidden></p>
 	<nav aria-label="Partes do programa">
 		<button type="button" class="botao" data-aba="inicio">Início</button>
+		<button type="button" class="botao" data-aba="cameras">Câmeras</button>
 		<button type="button" class="botao" data-aba="tarefas">Tarefas</button>
 		<button type="button" class="botao" data-aba="ia">IA</button>
 		<button type="button" class="botao" data-aba="gastos">Gastos</button>
@@ -225,6 +254,30 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 					<h2 id="t-java">Falta o Java 25</h2>
 					<p>O jogo do Golem precisa dele. Baixe em <a href="https://adoptium.net/temurin/releases/?version=25" target="_blank" rel="noreferrer">adoptium.net</a> (JDK 25 para Windows), instale e abra este programa de novo.</p>
 				</section>
+				<section id="caixa-lugar" class="placa" aria-labelledby="t-lugar" hidden>
+					<h2 id="t-lugar">Em que mundo</h2>
+					<div class="fila" role="group" aria-labelledby="t-lugar">
+						<button type="button" class="botao" data-lugar="casa">Neste computador</button>
+						<button type="button" class="botao" data-lugar="lan">Aberto na rede</button>
+					</div>
+					<div id="na-rede" hidden>
+						<p class="apagada legenda">Quem abriu o mundo aperta Esc e escolhe <b>Abrir para LAN</b>. Ele aparece aqui sozinho em alguns segundos.</p>
+						<ul id="mundos" class="linhas"></ul>
+						<form id="lan-mao" class="fila">
+							<input id="lan-endereco" class="campo" aria-label="Endereço do mundo, com a porta" placeholder="Não apareceu? 192.168.0.10:54321" autocomplete="off" spellcheck="false" maxlength="30">
+							<button class="botao">Usar</button>
+						</form>
+					</div>
+					<h2 id="t-quantos">Quantos Golems</h2>
+					<div class="fila" role="group" aria-labelledby="t-quantos">
+						<button type="button" class="botao" data-quantos="1">1</button>
+						<button type="button" class="botao" data-quantos="2">2</button>
+						<button type="button" class="botao" data-quantos="3">3</button>
+						<button type="button" class="botao" data-quantos="4">4</button>
+					</div>
+					<p id="quantos-texto" class="apagada legenda"></p>
+					<label class="marcar"><input id="esconder" type="checkbox"><span>Esconder as janelas dos jogos<small class="apagada"> (você vê tudo na aba Câmeras)</small></span></label>
+				</section>
 				<section class="placa" aria-label="Ligar e desligar">
 					<button id="ligar" type="button" class="botao principal">Ligar tudo</button>
 					<ul id="luzes" class="linhas"></ul>
@@ -239,7 +292,7 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 						<li>Entre e fale no chat: <code>@golem vem aqui</code></li>
 					</ol>
 					<p id="jogadores" class="bom" hidden></p>
-					<p class="apagada">Este mundo só existe neste computador, e fica guardado quando você desliga. Para jogar com amigos ou em outro servidor, o Golem precisa de uma conta própria do Minecraft: veja <code>docs/INSTALACAO.md</code>.</p>
+					<p class="apagada">Este mundo só existe neste computador, e fica guardado quando você desliga. Para jogar com amigos, abram um mundo para a LAN e escolham <b>Aberto na rede</b> aqui em cima. Só servidores da internet que conferem contas pedem uma conta própria para o Golem.</p>
 				</section>
 			</div>
 			<div class="coluna">
@@ -247,6 +300,7 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 					<h2 id="t-conversa">Conversa</h2>
 					<ol id="conversa" class="rolagem" role="log" tabindex="0" aria-labelledby="t-conversa"><li class="vazia">Com o Golem ligado, peça algo aqui embaixo. É o mesmo que falar no chat do jogo.</li></ol>
 					<form id="falar">
+						<select id="para" class="campo" aria-label="Para quem" hidden></select>
 						<label class="so-leitor" for="frase">Pedido para o Golem</label>
 						<input id="frase" class="campo" autocomplete="off" maxlength="500" enterkeyhint="send" placeholder="pega 6 ferros">
 						<button id="pedir" class="botao">Pedir</button>
@@ -268,11 +322,23 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 			</div>
 		</div>
 
+		<div id="cameras" class="aba larga" hidden>
+			<div class="fila">
+				<div class="fila" role="group" aria-label="Quais câmeras">
+					<button type="button" class="botao" data-quais="golems">Golems</button>
+					<button type="button" class="botao" data-quais="testes">Testes</button>
+				</div>
+				<p id="cameras-nota" class="apagada"></p>
+			</div>
+			<div id="quadros"></div>
+		</div>
+
 		<div id="tarefas" class="aba" hidden>
 			<div class="coluna">
 				<section class="placa" aria-labelledby="t-agora">
 					<h2 id="t-agora">Agora</h2>
-					<p id="sem-golem" class="apagada">O Golem está desligado. Ligue na aba Início.</p>
+					<div id="qual-golem" class="fila" role="group" aria-label="Qual Golem" hidden></div>
+					<p id="sem-golem" class="apagada legenda">Está desligado. Ligue na aba Início.</p>
 					<div id="com-golem" hidden>
 						<p class="medida"><span>Vida</span><meter id="vida" max="20" low="8" high="8" optimum="20" aria-label="Vida"></meter><span id="vida-texto"></span></p>
 						<p class="medida"><span>Fome</span><meter id="fome" max="20" low="8" high="8" optimum="20" aria-label="Fome"></meter><span id="fome-texto"></span></p>
@@ -376,10 +442,15 @@ td meter { width: 6rem; margin: .35rem 0 0 auto; }
 			</section>
 			<section id="caixa-resumo" class="placa" aria-label="Resumo">
 				<div id="numeros" class="numeros"></div>
+				<div id="caixa-quem" class="tabela" tabindex="0" role="region" aria-label="Por Golem"><table>
+					<thead><tr><th scope="col">Quem</th><th scope="col">Chamadas</th><th scope="col">Entrada</th><th scope="col">Cache</th><th scope="col">Saída</th><th scope="col">Valor (US$)</th></tr></thead>
+					<tbody id="quem"></tbody>
+				</table></div>
 				<div class="tabela" tabindex="0" role="region" aria-label="Por tipo de trabalho"><table>
-					<thead><tr><th scope="col">Trabalho</th><th scope="col">Chamadas</th><th scope="col">Tempo comum</th><th scope="col">Pior tempo</th><th scope="col">Tokens que entraram</th><th scope="col">Tokens que saíram</th><th scope="col">Valor (US$)</th></tr></thead>
+					<thead><tr><th scope="col">Trabalho</th><th scope="col">Chamadas</th><th scope="col">Tempo comum</th><th scope="col">Pior tempo</th><th scope="col">Entrada</th><th scope="col">Cache</th><th scope="col">Saída</th><th scope="col">Valor (US$)</th></tr></thead>
 					<tbody id="linhas"></tbody>
 				</table></div>
+				<p class="apagada legenda"><b>Entrada</b> são os tokens que a IA leu do zero. <b>Cache</b> são os que ela já tinha lido antes e reaproveitou: custam bem menos. <b>Saída</b> são os que ela escreveu, com o que pensou.</p>
 			</section>
 			<section class="placa" aria-labelledby="t-chamadas">
 				<h2 id="t-chamadas">Últimas chamadas</h2>
@@ -406,6 +477,9 @@ const legivel = (s) => s.replaceAll("_", " ");
 const numero = (n, casas = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
 const dolar = (n) => numero(n, n > 0 && n < 1 ? 4 : 2);
 const segundos = (ms) => ms ? `${numero(ms / 1000, ms < 10000 ? 1 : 0)} s` : "sem dados";
+/** `entrada` vem com o que saiu do cache; na tela, cada um é um número. */
+const nova = (c) => Math.max(0, c.entrada - c.cache);
+const tokens = (c) => `entrada ${numero(nova(c))}, cache ${numero(c.cache)}, saída ${numero(c.saida)}`;
 const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const LUGARES = { overworld: "superfície", the_nether: "Nether", the_end: "The End" };
 const PAPEIS = {
@@ -462,6 +536,11 @@ function aoClicar(botao, fazer) {
 	});
 }
 
+function lampada(estado) {
+	const luz = novo("span", undefined, `luz ${estado}`);
+	luz.setAttribute("aria-hidden", "true");
+	return luz;
+}
 const vistos = {};
 /** Só redesenha o que mudou: trocar a lista inteira a cada consulta tiraria o foco dos botões. */
 function seMudou(nome, valor, fazer) {
@@ -481,35 +560,66 @@ function irPara(nome) {
 	if (nome === "ia") abrirIA();
 	if (nome === "gastos") abrirGastos();
 	if (nome === "tarefas") verDecisoes();
+	if (nome === "cameras") verCameras();
 }
 for (const b of todos("[data-aba]")) b.addEventListener("click", () => irPara(b.dataset.aba));
 for (const b of todos("[data-ir]")) b.addEventListener("click", () => irPara(b.dataset.ir));
 
 /* Início */
-const PECAS = [["mundo", "Mundo"], ["jogo", "Jogo do Golem"], ["golem", "Golem"]];
+/** Um Golem tem duas peças, o jogo e ele: na tela é uma luz só, a do que falta ou deu errado. */
+const luzDe = ({ jogo, golem }) => jogo.estado === "erro" || (jogo.estado === "ligando" && golem.estado === "desligado") ? jogo : golem;
+const QUANTOS = ["", "Um só, com a sua conversa e a sua fila.", "Dois dividem o trabalho, e um chefe organiza.", "Três dividem o trabalho, e um chefe organiza.", "Quatro dividem o trabalho, e um chefe organiza."];
 const ESTADOS = { desligado: "desligado", ligando: "abrindo", ligado: "ligado", fora: "ligado", erro: "com problema" };
 let estado;
 let trocandoNome = false;
+/** O Golem mostrado em Tarefas. */
+let alvo;
+const fazendo = (r) => r.pausado ? "Parado. O trabalho está guardado." : maiuscula(r.atividade);
 function desenhar(e) {
 	estado = e;
-	const { luzes, retrato: r, dono } = e;
-	const golem = luzes.golem.estado;
-	const ligado = Object.values(luzes).some((l) => l.estado === "ligado");
-	const tudo = e.propria ? Object.values(luzes).every((l) => l.estado === "ligado" || l.estado === "fora") : golem === "ligado" || golem === "fora";
+	const { golems, dono } = e;
+	const varios = golems.length > 1;
+	const nomes = golems.map((g) => g.nome);
+	if (!nomes.includes(alvo)) alvo = nomes[0];
+	const r = golems.find((g) => g.nome === alvo).retrato;
+	const acordados = golems.filter((g) => g.retrato);
+	const golem = golems[0].golem.estado;
+	const linhas = [...(e.propria ? [["Mundo", e.mundo]] : []), ...golems.map((g) => [g.nome, luzDe(g)]), ...(e.chefe ? [["Chefe", e.chefe]] : [])];
+	const ligado = linhas.some(([, l]) => l.estado === "ligado") || golems.some((g) => g.jogo.estado === "ligado");
+	const tudo = linhas.every(([, l]) => l.estado === "ligado" || l.estado === "fora");
+	const erro = linhas.some(([, l]) => l.estado === "erro");
+	const parados = acordados.filter((g) => g.retrato.pausado).length;
 
-	const atividade = e.mudando === "desligando" ? "Desligando e salvando o mundo…" : e.mudando === "ligando" ? "Ligando…" : r ? (r.pausado ? "Parado. O trabalho está guardado." : maiuscula(r.atividade)) : golem === "erro" || ligado ? "Precisa de atenção" : "Desligado";
+	const atividade = e.mudando === "desligando" ? "Desligando e salvando o mundo…" : e.mudando === "ligando" ? "Ligando…" : !acordados.length ? (erro || ligado ? "Precisa de atenção" : "Desligado")
+		: !varios ? fazendo(r) : parados === acordados.length ? "Todos parados. O trabalho está guardado." : `${acordados.length - parados} de ${golems.length} Golems trabalhando`;
 	if ($("atividade").textContent !== atividade) $("atividade").textContent = atividade;
 	document.title = `Golem: ${atividade}`;
-	document.body.classList.toggle("parado", !r || r.pausado);
-	$("parar").hidden = !r;
-	$("parar").textContent = r?.pausado ? "Continuar" : "PARAR";
-	$("parar").classList.toggle("continuar", !!r?.pausado);
+	const todosParados = parados === acordados.length;
+	document.body.classList.toggle("parado", todosParados);
+	$("parar").hidden = !acordados.length;
+	$("parar").textContent = todosParados ? "Continuar" : varios ? "PARAR TODOS" : "PARAR";
+	$("parar").classList.toggle("continuar", todosParados);
 
 	$("caixa-dono").hidden = !e.propria || (!!dono && !trocandoNome);
 	$("dono-voltar").hidden = !dono;
-	$("caixa-eula").hidden = !e.propria || !dono || e.eula;
+	$("caixa-eula").hidden = !e.propria || !dono || e.eula || !!e.lan;
 	$("caixa-java").hidden = !e.propria || e.java;
-	$("caixa-entrar").hidden = !e.propria || !dono;
+	$("caixa-lugar").hidden = !e.propria || !dono;
+	const naRede = !!e.lan || escolhendoRede;
+	$("caixa-entrar").hidden = !e.propria || !dono || naRede;
+	for (const b of todos("[data-lugar]")) {
+		b.setAttribute("aria-pressed", (b.dataset.lugar === "lan") === naRede);
+		b.disabled = ligado || !!e.mudando;
+	}
+	$("na-rede").hidden = !naRede;
+	$("lan-mao").hidden = ligado || !!e.mudando;
+	for (const b of todos("[data-quantos]")) {
+		b.setAttribute("aria-pressed", Number(b.dataset.quantos) === golems.length);
+		b.disabled = !!e.mudando;
+	}
+	$("quantos-texto").textContent = `${QUANTOS[golems.length]} Cada um abre um jogo só dele, que usa cerca de 1,3 GB de memória.`;
+	$("esconder").checked = e.esconder;
+	desenharMundos();
 	$("caixa-sem-ia").hidden = e.comIA;
 	$("entrar-nome").textContent = dono ?? "";
 	$("trocar-nome").hidden = ligado || !!e.mudando;
@@ -517,28 +627,40 @@ function desenhar(e) {
 	$("jogadores").hidden = !e.jogadores.length;
 	$("jogadores").textContent = e.jogadores.includes(dono) ? "Você está no mundo." : `Entrou ${e.jogadores.join(", ")}, mas o Golem só obedece a ${dono}. Confira o nome.`;
 
-	const podeDesligar = ligado && (tudo || golem !== "erro") && !PECAS.some(([p]) => luzes[p].estado === "erro");
+	const podeDesligar = ligado && !erro;
 	const botao = $("ligar");
 	botao.textContent = e.mudando === "desligando" ? "Desligando…" : e.mudando === "ligando" ? "Cancelar" : podeDesligar ? "Desligar tudo" : golem === "fora" ? "Já está ligado" : "Ligar tudo";
 	botao.classList.toggle("principal", !podeDesligar && !e.mudando);
 	botao.dataset.acao = e.mudando === "ligando" || podeDesligar ? "/desligar" : "/ligar";
-	if (!botao.dataset.clicado) botao.disabled = e.mudando === "desligando" || (golem === "fora" && !podeDesligar) || (e.propria && !(dono && e.eula && e.java));
+	if (!botao.dataset.clicado) botao.disabled = e.mudando === "desligando" || (golem === "fora" && !podeDesligar) || (e.propria && !(dono && (e.eula || e.lan) && e.java)) || (escolhendoRede && !e.lan);
 	$("ligar-nota").textContent = !e.propria ? "Você configurou o servidor e a conta do Golem à mão. Abra os dois antes; aqui só liga o Golem."
-		: !dono ? "Primeiro, diga o seu nome aqui em cima." : !e.eula ? "Falta aceitar o contrato do Minecraft, aqui em cima." : ligado ? "Pode fechar esta janela: ele continua. Para voltar, abra o Golem de novo." : e.mudando ? "Leva uns 2 minutos." : "";
-	seMudou("luzes", [luzes, e.propria], () => {
-		$("luzes").replaceChildren(...PECAS.filter(([p]) => e.propria || p === "golem").map(([p, nome]) => {
+		: !dono ? "Primeiro, diga o seu nome aqui em cima." : escolhendoRede && !e.lan ? "Falta escolher o mundo, aqui em cima." : !e.eula && !e.lan ? "Falta aceitar o contrato do Minecraft, aqui em cima." : ligado ? "Pode fechar esta janela: ele continua. Para voltar, abra o Golem de novo." : e.mudando ? "Leva uns 2 minutos." : "";
+	seMudou("luzes", linhas, () => {
+		$("luzes").replaceChildren(...linhas.map(([nome, l]) => {
 			const li = novo("li");
 			const texto = novo("div", undefined, "texto");
-			texto.append(novo("b", nome), ` ${ESTADOS[luzes[p].estado]}`);
-			if (luzes[p].texto) texto.append(novo("small", luzes[p].texto, luzes[p].estado === "erro" ? "erro-texto" : ""));
-			const luz = novo("span", undefined, `luz ${luzes[p].estado}`);
-			luz.setAttribute("aria-hidden", "true");
-			li.append(luz, texto);
+			texto.append(novo("b", nome), ` ${ESTADOS[l.estado]}`);
+			if (l.texto) texto.append(novo("small", maiuscula(l.texto), l.estado === "erro" ? "erro-texto" : ""));
+			li.append(lampada(l.estado), texto);
 			return li;
 		}));
 	});
 
-	$("frase").disabled = $("pedir").disabled = !r;
+	seMudou("nomes", nomes, () => {
+		$("para").replaceChildren(...[...nomes, ...(varios ? ["Todos", "Chefe"] : [])].map((n) => novo("option", n)));
+		$("para").hidden = $("qual-golem").hidden = !varios;
+		$("falar").classList.toggle("varios", varios);
+		$("qual-golem").replaceChildren(...nomes.map((n) => {
+			const b = novo("button", n, "botao");
+			b.type = "button";
+			b.addEventListener("click", () => { alvo = n; desenhar(estado); verDecisoes(); });
+			return b;
+		}));
+	});
+	for (const b of $("qual-golem").children) b.setAttribute("aria-pressed", b.textContent === alvo);
+	for (const li of $("diario").children) li.hidden = varios && li.dataset.de !== undefined && li.dataset.de !== alvo;
+	desenharQuadros();
+	$("frase").disabled = $("pedir").disabled = !acordados.length;
 	for (const b of todos("[data-modo]")) b.setAttribute("aria-pressed", b.dataset.modo === e.modo);
 	$("modo-texto").textContent = e.modo === "autonomo" ? "Cuida da própria vida: junta comida, faz ferramentas, melhora a base." : "Espera parado até alguém pedir algo.";
 	$("ia-religar").hidden = golem !== "ligado" || !precisaReligar;
@@ -551,7 +673,7 @@ function desenhar(e) {
 			$(m).value = r.corpo?.[m] ?? 0;
 			$(`${m}-texto`).textContent = r.corpo ? `${numero(r.corpo[m], Number.isInteger(r.corpo[m]) ? 0 : 1)} de 20` : "não sei";
 		}
-		$("fazendo").textContent = atividade;
+		$("fazendo").textContent = fazendo(r);
 		$("lugar").textContent = r.corpo ? `${[r.corpo.x, r.corpo.y, r.corpo.z].map(Math.floor).join(", ")} (${LUGARES[r.corpo.dimensao] ?? legivel(r.corpo.dimensao)})` : "não sei";
 		$("mortes").textContent = r.mortes;
 	}
@@ -565,7 +687,7 @@ function desenhar(e) {
 			const cancelar = novo("button", "Cancelar", "botao");
 			cancelar.type = "button";
 			cancelar.setAttribute("aria-label", `Cancelar o pedido ${t.id}: ${t.texto}`);
-			aoClicar(cancelar, () => falar(`cancela ${t.id}`));
+			aoClicar(cancelar, () => falar(`cancela ${t.id}`, alvo));
 			li.append(texto, cancelar);
 			return li;
 		}));
@@ -601,12 +723,191 @@ $("trocar-nome").addEventListener("click", () => {
 });
 $("dono-voltar").addEventListener("click", () => { trocandoNome = false; desenhar(estado); });
 aoClicar($("eula"), () => chamar("/eula", { aceito: true }));
-aoClicar($("painel"), () => chamar("/painel", {}));
+aoClicar($("painel"), () => chamar("/painel", { de: alvo }));
 $("copiar").addEventListener("click", async () => {
 	await navigator.clipboard.writeText(estado.endereco).then(() => { $("copiar").textContent = "Copiado"; }, () => avisar("Não consegui copiar. Escreva o endereço à mão."));
 	setTimeout(() => { $("copiar").textContent = "Copiar"; }, 2000);
 });
 for (const b of todos("[data-modo]")) aoClicar(b, () => chamar("/modo", { modo: b.dataset.modo }));
+
+/* Em que mundo, e quantos */
+let escolhendoRede = false;
+let mundos = [];
+const parecido = (a, b) => a && b && (a.nome === b.nome || a.endereco === b.endereco);
+function desenharMundos() {
+	const { lan } = estado;
+	const preso = todos("[data-lugar]")[0].disabled;
+	// O escolhido fica na lista mesmo quando ninguém o anuncia agora.
+	const lista = [...mundos, ...(lan && !mundos.some((m) => parecido(m, lan)) ? [{ ...lan, sumido: true }] : [])];
+	seMudou("mundos", [lista, lan, preso], () => {
+		$("mundos").replaceChildren(...lista.map((m) => {
+			const li = novo("li");
+			const texto = novo("span", m.nome, "texto");
+			texto.append(novo("small", m.sumido ? `${m.endereco}. Não está anunciado na rede agora.` : `${m.endereco}${m.daqui ? ", neste computador" : ""}`));
+			const escolhido = parecido(m, lan);
+			const b = novo("button", escolhido ? "Escolhido" : "Escolher", "botao");
+			b.type = "button";
+			b.disabled = preso;
+			b.setAttribute("aria-pressed", !!escolhido);
+			b.setAttribute("aria-label", `${b.textContent}: ${m.nome}`);
+			b.addEventListener("click", () => irParaMundo({ nome: m.nome, endereco: m.endereco }));
+			li.append(texto, b);
+			return li;
+		}));
+		if (!lista.length) $("mundos").append(novo("li", "Procurando mundos abertos na rede…", "apagada"));
+	});
+}
+async function irParaMundo(lan) {
+	try {
+		await chamar("/lugar", { lan });
+		escolhendoRede = !!lan;
+	} catch (e) { avisar(explicar(e)); }
+	atualizar();
+}
+async function verMundos() {
+	if (!token || document.hidden || aba !== "inicio" || $("na-rede").hidden) return;
+	mundos = (await chamar("/lan").catch(() => ({ mundos: [] }))).mundos;
+	desenharMundos();
+}
+for (const b of todos("[data-lugar]")) b.addEventListener("click", async () => {
+	escolhendoRede = b.dataset.lugar === "lan";
+	if (!escolhendoRede && estado.lan) return irParaMundo(undefined);
+	desenhar(estado);
+	verMundos();
+});
+$("lan-mao").addEventListener("submit", (ev) => {
+	ev.preventDefault();
+	const endereco = $("lan-endereco").value.trim();
+	if (endereco) irParaMundo({ endereco }).then(() => { if (estado?.lan) $("lan-endereco").value = ""; });
+});
+for (const b of todos("[data-quantos]")) b.addEventListener("click", async () => {
+	try { await chamar("/golems", { quantos: Number(b.dataset.quantos) }); } catch (e) { avisar(explicar(e)); }
+	atualizar();
+});
+$("esconder").addEventListener("change", async () => {
+	try { await chamar("/esconder", { sim: $("esconder").checked }); } catch (e) { avisar(explicar(e)); }
+	atualizar();
+});
+
+/* Câmeras */
+let quais = "golems";
+/** Ausente até a primeira resposta, que demora alguns segundos. */
+let cameras;
+let grande;
+/** Por nome: o cartão, o desenho e a janela que ele filma. */
+const quadros = new Map();
+function criarQuadro(nome) {
+	const caixa = novo("section", undefined, "placa quadro");
+	caixa.setAttribute("aria-label", `Câmera: ${nome}`);
+	const q = { nome, caixa, vez: 0, topo: novo("header"), titulo: novo("h2", nome), luz: lampada("desligado"), visor: novo("button", undefined, "visor"), tela: novo("canvas"), sem: novo("span", "Sem imagem"), fazendo: novo("p", "", "fazendo") };
+	q.tela.hidden = true;
+	q.visor.type = "button";
+	q.visor.append(q.tela, q.sem);
+	q.visor.addEventListener("click", () => { grande = grande === nome ? undefined : nome; desenharQuadros(); });
+	q.topo.append(q.luz, q.titulo);
+	caixa.append(q.topo, q.visor, q.fazendo);
+	if (quais === "golems") {
+		const barras = novo("div", undefined, "barras");
+		for (const m of ["vida", "fome"]) {
+			q[m] = novo("meter");
+			Object.assign(q[m], { max: 20, low: 8, high: 8, optimum: 20 });
+			q[m].setAttribute("aria-label", `${maiuscula(m)} de ${nome}`);
+			barras.append(novo("span", maiuscula(m)), q[m]);
+		}
+		const falarCom = novo("button", "Falar", "botao");
+		falarCom.type = "button";
+		falarCom.addEventListener("click", () => { irPara("inicio"); $("para").value = nome; $("frase").focus(); });
+		q.pausa = novo("button", "Parar", "botao");
+		q.pausa.type = "button";
+		aoClicar(q.pausa, () => falar(q.pausa.textContent === "Parar" ? "para" : "continua", nome));
+		q.topo.append(falarCom, q.pausa);
+		caixa.append(barras);
+	}
+	return q;
+}
+/** Tantas colunas quantas deixam as imagens maiores sem precisar rolar a tela. */
+function arrumar() {
+	const n = quadros.size;
+	const [W, H] = [$("quadros").clientWidth, innerHeight - $("quadros").getBoundingClientRect().top - scrollY - 16];
+	let colunas = Math.max(1, Math.min(n, Math.floor((W + 16) / 360)));
+	for (let c = 1; c <= colunas; c++) {
+		const altura = (W - 16 * (c - 1)) / c * 9 / 16 + (quais === "golems" ? 160 : 125);
+		const filas = Math.ceil(n / c);
+		if (filas * altura + 16 * (filas - 1) <= H) { colunas = c; break; }
+	}
+	$("quadros").style.gridTemplateColumns = `repeat(${colunas}, minmax(0, 1fr))`;
+}
+addEventListener("resize", () => { if (aba === "cameras") arrumar(); });
+function desenharQuadros() {
+	if (aba !== "cameras" || !estado) return;
+	for (const b of todos("[data-quais]")) b.setAttribute("aria-pressed", b.dataset.quais === quais);
+	const lista = quais === "golems" ? estado.golems.map((g) => ({ nome: g.nome, g, camera: g.jogo.estado === "desligado" ? undefined : cameras?.find((c) => c.casa && c.nome === g.nome) })) : (cameras ?? []).filter((c) => !c.casa).map((camera) => ({ nome: camera.nome, camera }));
+	if (!lista.some((l) => l.nome === grande)) grande = undefined;
+	seMudou("quadros", [quais, lista.map((l) => l.nome)], () => {
+		for (const nome of [...quadros.keys()]) if (!lista.some((l) => l.nome === nome) || quadros.get(nome).tipo !== quais) quadros.delete(nome);
+		for (const { nome } of lista) if (!quadros.has(nome)) quadros.set(nome, Object.assign(criarQuadro(nome), { tipo: quais }));
+		$("quadros").replaceChildren(...lista.map((l) => quadros.get(l.nome).caixa));
+	});
+	for (const { nome, g, camera } of lista) {
+		const q = quadros.get(nome);
+		q.id = camera?.id;
+		q.caixa.classList.toggle("grande", grande === nome);
+		q.visor.setAttribute("aria-label", `${grande === nome ? "Diminuir" : "Ampliar"} a câmera de ${nome}`);
+		if (!camera) { q.tela.hidden = true; q.sem.hidden = false; }
+		const luz = g ? luzDe(g) : { estado: "ligado" };
+		q.luz.className = `luz ${luz.estado}`;
+		if (g) {
+			q.sem.textContent = luz.estado === "desligado" ? "Desligado" : luz.estado === "ligando" ? "Abrindo o jogo…" : "Sem imagem";
+			q.fazendo.textContent = g.retrato ? fazendo(g.retrato) : maiuscula(luz.texto || "Ligue na aba Início.");
+			for (const m of ["vida", "fome"]) q[m].value = g.retrato?.corpo?.[m] ?? 0;
+			q.pausa.hidden = !g.retrato;
+			if (!q.pausa.disabled) q.pausa.textContent = g.retrato?.pausado ? "Continuar" : "Parar";
+		} else {
+			q.titulo.textContent = camera.titulo;
+			q.fazendo.textContent = camera.linha;
+		}
+	}
+	arrumar();
+	$("cameras-nota").textContent = !cameras ? "Procurando as câmeras…" : lista.length ? "Clique em uma imagem para ampliar." : "Nenhuma prova rodando agora. Aqui aparecem os mundos de teste do desenvolvimento.";
+}
+async function verCameras() {
+	desenharQuadros();
+	try { cameras = (await chamar("/cameras")).cameras; } catch { return; }
+	desenharQuadros();
+}
+for (const b of todos("[data-quais]")) b.addEventListener("click", () => { quais = b.dataset.quais; desenharQuadros(); });
+/** Três destes se revezam: a câmera que espera há mais tempo vai primeiro, e a ampliada passa na frente. */
+async function filmar() {
+	for (;;) {
+		const agora = Date.now();
+		const espera = (q) => agora - q.vez - (q.nome === grande ? 80 : 300);
+		const q = aba === "cameras" && token && !document.hidden ? [...quadros.values()].filter((x) => x.id && !x.filmando && espera(x) > 0).sort((a, b) => espera(b) - espera(a))[0] : undefined;
+		if (!q) { await esperar(60); continue; }
+		q.filmando = true;
+		const { id } = q;
+		try {
+			const largura = Math.round(q.visor.clientWidth * Math.min(devicePixelRatio, 2)) || 480;
+			const r = await fetch(`/camera?id=${id}&largura=${largura}`, { headers: { authorization: `Bearer ${token}` } });
+			if (!r.ok) throw new Error("sem imagem");
+			const foto = await createImageBitmap(await r.blob());
+			if (q.id === id) {
+				if (q.tela.width !== foto.width || q.tela.height !== foto.height) Object.assign(q.tela, { width: foto.width, height: foto.height });
+				q.tela.getContext("2d").drawImage(foto, 0, 0);
+				q.tela.hidden = false;
+				q.sem.hidden = true;
+				q.falhas = 0;
+			}
+			foto.close();
+		} catch {
+			// Uma foto perdida não apaga a imagem; várias seguidas, sim.
+			q.falhas = (q.falhas ?? 0) + 1;
+			if (q.falhas > 3) { q.tela.hidden = true; q.sem.hidden = false; }
+			await esperar(400);
+		}
+		q.vez = Date.now();
+		q.filmando = false;
+	}
+}
 
 /* Conversa e diário */
 function juntar(lista, item) {
@@ -616,14 +917,15 @@ function juntar(lista, item) {
 	while (lista.children.length > 300) lista.firstChild.remove();
 	if (noFim) lista.scrollTop = lista.scrollHeight;
 }
-function dizer(texto, classe, quando = Date.now()) {
+function dizer(texto, classe, quando = Date.now(), quem = "") {
 	const li = novo("li", undefined, classe);
-	li.append(novo("span", texto), novo("time", hora(quando)));
+	li.append(novo("span", texto), novo("time", (estado?.golems.length > 1 && quem ? `${quem}, ` : "") + hora(quando)));
 	juntar($("conversa"), li);
 }
-async function falar(frase) {
+async function falar(frase, para) {
+	dizer(frase, "meu", undefined, para && `para ${para}`);
 	try {
-		dizer((await chamar("/pedir", { frase })).resposta);
+		for (const { de, resposta } of (await chamar("/pedir", { frase, para })).respostas) dizer(resposta, "", undefined, de);
 	} catch (e) {
 		dizer(explicar(e), "erro");
 	}
@@ -633,14 +935,11 @@ $("falar").addEventListener("submit", async (ev) => {
 	const frase = $("frase").value.trim();
 	if (!frase) return;
 	$("frase").value = "";
-	dizer(frase, "meu");
-	await falar(frase);
+	await falar(frase, $("para").value);
 	atualizar();
 });
 aoClicar($("parar"), async () => {
-	const frase = $("parar").classList.contains("continuar") ? "continua" : "para";
-	dizer(frase, "meu");
-	await falar(frase);
+	await falar($("parar").classList.contains("continuar") ? "continua" : "para", "Todos");
 });
 
 /** Esta conexão também diz ao programa que há uma janela aberta: sem nenhuma, e com tudo desligado, ele se encerra. */
@@ -661,9 +960,11 @@ async function ouvir() {
 					if (!id || !dados) continue;
 					ultimo = id;
 					const a = JSON.parse(dados);
-					if (a.tipo === "fala") dizer(a.texto, "", a.quando);
+					if (a.tipo === "fala") dizer(a.texto, "", a.quando, a.de);
 					else {
 						const li = novo("li");
+						li.dataset.de = a.de;
+						li.hidden = estado?.golems.length > 1 && a.de !== alvo;
 						li.append(novo("time", hora(a.quando)), novo("span", a.texto));
 						juntar($("diario"), li);
 					}
@@ -674,7 +975,7 @@ async function ouvir() {
 	}
 }
 async function verDecisoes() {
-	const { ultimas } = await chamar("/decisoes").catch(() => ({ ultimas: [] }));
+	const { ultimas } = await chamar(`/decisoes?de=${encodeURIComponent(alvo ?? "Golem")}`).catch(() => ({ ultimas: [] }));
 	seMudou("decisoes", ultimas, (lista) => {
 		$("decisoes").replaceChildren(...lista.map((c) => {
 			const li = novo("li");
@@ -817,7 +1118,7 @@ $("ia-salvar").addEventListener("click", async () => {
 	try {
 		await chamar("/ia", { ia: lerFormulario() });
 		mostrarAcesso(chamar("/ia/acesso"));
-		precisaReligar = estado?.luzes.golem.estado === "ligado";
+		precisaReligar = estado?.golems[0].golem.estado === "ligado";
 		resultado(precisaReligar ? "Salvo. Vale quando o Golem religar." : "Salvo.", "certo");
 	} catch (e) { resultado(erroDaIA(e), "errado"); }
 	atualizar();
@@ -829,7 +1130,7 @@ $("ia-testar").addEventListener("click", async () => {
 		const t = await chamar("/ia/testar", { ia: daIA.propria ? lerFormulario() : {} });
 		if (t.ok) {
 			const c = t.chamada;
-			resultado(`Funcionou. Entendeu “${t.frase}” em ${segundos(c.ms)}, com ${nomeDoModelo(c.modelo)}. Entraram ${numero(c.entrada)} tokens e saíram ${numero(c.saida)}: US$ ${dolar(c.valor)}${(daIA.tipo ?? escolha()) === "plano" ? " no preço de lista, que o plano não cobra" : ""}.`, "certo");
+			resultado(`Funcionou. Entendeu “${t.frase}” em ${segundos(c.ms)}, com ${nomeDoModelo(c.modelo)}. Tokens: ${tokens(c)}. US$ ${dolar(c.valor)}${(daIA.tipo ?? escolha()) === "plano" ? " no preço de lista, que o plano não cobra" : ""}.`, "certo");
 		} else resultado(t.motivo, "errado");
 	} catch (e) { resultado(erroDaIA(e), "errado"); }
 	$("ia-testar").disabled = false;
@@ -851,13 +1152,13 @@ async function abrirGastos() {
 	const pedido = `${de}/${periodo}`;
 	try { g = await chamar(`/gastos?de=${de}&periodo=${periodo}`); } catch (e) { return avisar(explicar(e)); }
 	if (pedido !== `${de}/${periodo}`) return;
-	const { total: t, linhas, ultimas } = g;
+	const { total: t, linhas, ultimas, quem } = g;
 	const bloco = (valor, nome) => {
 		const d = novo("div");
 		d.append(novo("b", valor), novo("span", nome, "apagada"));
 		return d;
 	};
-	$("numeros").replaceChildren(bloco(`US$ ${dolar(t.valor)}`, "em preço de lista"), bloco(numero(t.chamadas), t.chamadas === 1 ? "chamada" : "chamadas"), bloco(numero(t.falhas), t.falhas === 1 ? "falha" : "falhas"), bloco(numero(t.entrada + t.saida), "tokens no total"));
+	$("numeros").replaceChildren(bloco(`US$ ${dolar(t.valor)}`, "em preço de lista"), bloco(numero(t.chamadas), t.chamadas === 1 ? "chamada" : "chamadas"), bloco(numero(t.falhas), t.falhas === 1 ? "falha" : "falhas"), bloco(numero(nova(t)), "tokens de entrada"), bloco(numero(t.cache), "tokens do cache"), bloco(numero(t.saida), "tokens de saída"));
 	const maior = Math.max(...linhas.map((l) => l.valor), 0);
 	const cela = (valor, ...notas) => {
 		const c = novo("td", valor);
@@ -873,8 +1174,14 @@ async function abrirGastos() {
 		valor.append(barra);
 		tr.append(
 			cela(nomeDoPapel(l.papel), nomeDoModelo(l.modelo)), cela(numero(l.chamadas), l.falhas ? `${numero(l.falhas)} com falha` : ""), cela(segundos(l.mediana)), cela(segundos(l.pior)),
-			cela(numero(l.entrada), l.cache ? `${numero(100 * l.cache / l.entrada)}% do cache` : ""), cela(numero(l.saida), l.pensou ? `${numero(l.pensou)} pensando` : ""), valor,
+			cela(numero(nova(l))), cela(numero(l.cache), l.cache ? `${numero(100 * l.cache / l.entrada)}% do que leu` : ""), cela(numero(l.saida), l.pensou ? `${numero(l.pensou)} pensando` : ""), valor,
 		);
+		return tr;
+	}));
+	$("caixa-quem").hidden = quem.length < 2;
+	$("quem").replaceChildren(...quem.map((l) => {
+		const tr = novo("tr");
+		tr.append(cela(l.papel), cela(numero(l.chamadas), l.falhas ? `${numero(l.falhas)} com falha` : ""), cela(numero(nova(l))), cela(numero(l.cache)), cela(numero(l.saida)), cela(dolar(l.valor)));
 		return tr;
 	}));
 	$("caixa-resumo").hidden = t.chamadas === 0;
@@ -882,8 +1189,10 @@ async function abrirGastos() {
 		const d = novo("details");
 		const s = novo("summary");
 		const quando = new Date(c.quando).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-		s.append(novo("span", quando, "apagada"), novo("span", nomeDoPapel(c.papel)), novo("span", c.pergunta, "pergunta"), novo("span", c.fim === "ok" ? segundos(c.ms) : "falhou", c.fim === "ok" ? "" : "erro-texto"));
-		d.append(s, novo("p", `${nomeDoModelo(c.modelo)}. ${segundos(c.ms)}. Entraram ${numero(c.entrada)} tokens${c.cache ? ` (${numero(c.cache)} do cache)` : ""}, saíram ${numero(c.saida)}${c.pensou ? ` (${numero(c.pensou)} pensando)` : ""}. US$ ${dolar(c.valor)}.`, "apagada"));
+		const pergunta = novo("span", c.pergunta, "pergunta");
+		pergunta.append(novo("small", maiuscula(tokens(c)), "apagada"));
+		s.append(novo("span", quando, "apagada"), novo("span", nomeDoPapel(c.papel)), pergunta, novo("span", c.fim === "ok" ? segundos(c.ms) : "falhou", c.fim === "ok" ? "" : "erro-texto"));
+		d.append(s, novo("p", `${nomeDoModelo(c.modelo)}. ${segundos(c.ms)}. Tokens: ${tokens(c)}${c.pensou ? ` (${numero(c.pensou)} pensando)` : ""}. US$ ${dolar(c.valor)}.`, "apagada"));
 		if (c.fim !== "ok") d.append(novo("p", `Falhou: ${c.fim}`, "erro-texto"));
 		if (c.resposta) d.append(novo("pre", c.resposta));
 		return d;
@@ -904,6 +1213,9 @@ else {
 	ouvir();
 	setInterval(() => { if (token && !document.hidden) atualizar(); }, 2000);
 	setInterval(() => { if (token && !document.hidden && aba === "tarefas") verDecisoes(); }, 10000);
+	setInterval(() => { if (token && !document.hidden && aba === "cameras") verCameras(); }, 3000);
+	setInterval(verMundos, 2000);
+	for (let i = 0; i < 3; i++) filmar();
 }
 </script>
 </body>
