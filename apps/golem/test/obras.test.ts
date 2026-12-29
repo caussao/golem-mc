@@ -60,6 +60,18 @@ test("sem IA: projeta pelo estilo, ergue, avisa e lembra onde ficou", async () =
 	}, { obras });
 });
 
+test("sem nenhuma árvore na memória, olha em volta antes de escolher a madeira", async () => {
+	let madeira: string | undefined;
+	const { obras } = ferramentas({ completar: (p, m) => { madeira = m; return { estilo: "cabana", tamanho: "pequena", madeira: m!, parede: "planks", andares: 1, ...p }; } });
+	await comGerente("ajudante", 0, async (mundo, g) => {
+		const abeto = (x: number) => ({ x, y: 64, z: 3, id: "spruce_log", exposto: true });
+		mundo.trocar.varrer = () => ({ dimensao: "overworld", raio: 7, pedacos: [], pontos: [], achados: [abeto(3), abeto(9), { ...abeto(4), id: "oak_log" }] });
+		await g.pedir(ana, "faz uma cabana");
+		await ate(() => madeira !== undefined, "projetar");
+		assert.equal(madeira, "spruce");
+	}, { obras });
+});
+
 test("obra grande espera a palavra de quem pediu; os outros pedidos andam", async () => {
 	const { obras, anotado } = ferramentas();
 	const m = await comGerente("ajudante", 0, async (mundo, g) => {
@@ -226,10 +238,12 @@ test("cancelar no meio deixa a obra parada, e ela pode ser retomada pelo nome", 
 
 test("cancelar antes de começar esquece a obra e corta a IA", async () => {
 	const { obras } = ferramentas();
+	let chamada = false;
 	let cortada = false;
-	const { cerebro } = cerebroFalso(async () => [], undefined, (_, sinal) => new Promise((__, falha) => sinal!.addEventListener("abort", () => { cortada = true; falha(new SemIA("prazo")); })));
+	const { cerebro } = cerebroFalso(async () => [], undefined, (_, sinal) => new Promise((__, falha) => { chamada = true; sinal!.addEventListener("abort", () => { cortada = true; falha(new SemIA("prazo")); }); }));
 	await comGerente("ajudante", 100, async (_, g, memoria) => {
 		await g.pedir(ana, "faz uma cabana");
+		await ate(() => chamada, "a IA começar o projeto");
 		assert.equal(await g.pedir(ana, "cancela 1"), "cancelei #1.");
 		assert.equal((await g.retrato()).obras.length, 0);
 		assert.equal(memoria.guardado("obra:1"), null);

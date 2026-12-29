@@ -1,6 +1,6 @@
 # Como rodar
 
-Estado: fase 1. O Golem sobrevive, faz ferramentas, cava uma base, lembra dos lugares e atende pedidos simples, tudo em código, sem nenhum modelo de IA. Ele ainda **não** entende frases livres ("faz uma casa perto do rio"): isso começa na fase 2.
+Estado: fase 3. O Golem sobrevive, atende os donos em português e constrói casas a partir de uma frase. As frases comuns são entendidas por código; as livres ("faz uma casa perto do rio") precisam da IA ligada.
 
 ## O que precisa
 
@@ -58,7 +58,7 @@ Só quem está em `owners` pode usar o comando `/golem`. Sem a lista, ninguém u
 
 ## 3. O jogo do Golem
 
-Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e três mods: [Fabric API](https://modrinth.com/mod/fabric-api), [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0 e o `golem-cliente`, que o `./gradlew build` deixa em `mods/cliente-dev/build/libs`. Sem o `golem-cliente`, o jogo do Golem puxa o mouse do computador toda vez que ele abre um baú. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
+Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e três mods: [Fabric API](https://modrinth.com/mod/fabric-api), [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0 e o `golem-cliente`, que o `./gradlew build` deixa em `mods/cliente-dev/build/libs`. O `golem-cliente` faz três coisas: impede que o jogo do Golem puxe o mouse do computador ao abrir um baú, que ele fique até seis vezes mais lento depois de alguns minutos sem ninguém no teclado, e que o machado se gaste em folhas. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
 
 ```json
 {
@@ -129,12 +129,27 @@ No chat, comece com `@golem`. Com o `golem-guard`, `/golem` faz o mesmo sem apar
 | `@golem lembra daqui como mina velha`, `@golem vai pra mina velha` | Dá nome a um lugar e volta a ele |
 | `@golem onde tem ferro?`, `@golem procura uma vila` | Responde pela memória ou sai para procurar |
 | `@golem mata 3 vacas`, `@golem guarda as coisas`, `@golem vai dormir` | |
+| `@golem faz uma cabana pequena aqui`, `@golem constrói uma casa de pedra de dois andares` | Projeta, junta o material e constrói. Veja [Construir](#construir) |
+| `@golem termina a cabana`, `@golem conserta a casa` | Volta a uma obra parada, ou repõe os blocos que faltam |
 | `@golem para` e `@golem continua` | Para na hora; o trabalho fica guardado |
 | `@golem fila` e `@golem status` | Pedidos com o nome de quem pediu; o que ele está fazendo |
 | `@golem cancela` ou `@golem cancela 3` | Cancela os seus pedidos, ou um deles pelo número. O dono principal cancela o de qualquer um |
 | `@golem modo ajudante` | Troca de modo com o jogo aberto |
 
-Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Construir e plantar chegam nas próximas fases.
+Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Plantar chega na próxima fase.
+
+### Construir
+
+Diga o tipo e, se quiser, tamanho, material, andares e lugar. Tudo o que você não disser, ele escolhe.
+
+- **Tipos:** casa, cabana, casa de campo, casa de pedra, casa moderna, casa de arenito e torre.
+- **Tamanhos:** pequena, média ou grande.
+- **Material:** `de carvalho`, `de abeto`, `de bétula`; paredes `de tijolos`, `de tijolos de pedra`, `de troncos`. Sem isso, ele usa a madeira que mais viu por perto.
+- **Lugar:** perto de você, ou em um lugar com nome: `faz uma casa na mina velha`.
+
+As pequenas começam direto. As grandes esperam: ele avisa quando o projeto fica pronto, a prévia aparece no painel, e você responde `@golem pode construir` ou `@golem cancela 3`. Com vários projetos esperando, use o número: `@golem aprova 3`.
+
+**Construção de arquivo.** Ponha um arquivo `.schem` (o formato do WorldEdit) em `data/plantas` e peça pelo nome: `@golem constrói a planta celeiro`. Ele recusa, dizendo o motivo, quando o arquivo tem blocos que ele não sabe conseguir, blocos soltos no ar ou uma construção sem porta.
 
 ### Conversar sem abrir o jogo
 
@@ -173,6 +188,9 @@ Sem `ia` no arquivo, ou com `npm start -- --sem-ia`, nada é gasto. Quando um te
 | `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
 | `npm run prova:ordens` | Fase 2: 20 ordens pelo chat, tempo do `para`, queda no meio do trabalho e 10 minutos sem a API. Usa uma IA de mentira, que não gasta; `-- --ia real` usa a sua conta |
 | `npm run prova:donos` | Dois donos ao mesmo tempo, intrusos e 30 minutos parado no modo ajudante |
+| `npm run prova:casas` | Fase 3: cinco casas de estilos diferentes, uma frase para cada, do zero e com monstros. O servidor confere bloco por bloco. `-- --so pedra,torre` roda só algumas; as fotos ficam em `run/teste/casas` |
+| `npm run prova:obra` | Só a construção, com o material dado: `-- --semente 5 --so torre:media,cabana:grande` |
+| `npm run prova:arvore` | Corta madeira e confere que nenhuma árvore ficou pela metade e que o machado só se gastou em tronco |
 | `npm run prova:terminal` | O programa de verdade, comandado só pelo terminal e pelo painel |
 | `npm run prova:caminho` | Rotas curtas em terreno natural, medindo quanto tempo ele pula sem sair do lugar. `-- --morro` repete a encosta em que ele ficava preso |
 | `npm run prova:habilidades` | Entregar, seguir, viajar, caçar e guardar, com um segundo jogador de verdade |

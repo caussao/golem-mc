@@ -5,7 +5,7 @@ import {
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
-import { dentroDe, protegidas } from "./protegidas.ts";
+import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -203,13 +203,16 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt");
+	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
+	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
+		: (cruza(obras, e, b) ? 30 : 0) + (obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, 8)) ? 30 : 0));
 	for (const raio of [1, 3, 7]) {
 		const v = await ctx.corpo.varrer(raio, blocos, 200);
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
 		const casas = natural ? v.pontos.filter((p) => sinalDeCasa(p.id, p.recipiente) && !meus.has(chave(p))) : [];
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
-			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
+			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		const melhores = v.achados
 			.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10))
 			.map((b) => ({ b, c: custo(b) }))
