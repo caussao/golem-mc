@@ -47,8 +47,8 @@ export interface Contexto {
 export interface Comandos {
 	kill: boolean;
 	tp: boolean;
-	/** Ninguém sabe se este servidor aceita `/tp`: vale tentar quando um dono pedir, e o servidor diz. */
-	tentarTp?: boolean;
+	/** Servidor sem o golem-guard: ele pode recusar os comandos, e morrer ali pode custar o inventário. */
+	incerto?: boolean;
 }
 export const noModoJusto = (ctx: Pick<Contexto, "corpo">) => ctx.corpo.percepcao === "justo";
 

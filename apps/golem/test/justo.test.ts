@@ -78,19 +78,16 @@ test("sem /kill nem /tp: diz que só chega andando, e nenhum comando chega ao se
 	assert.ok(diario.some((l) => l.includes("/op não vale")));
 });
 
-test("sem saber se o servidor aceita /tp: tenta quando o dono pede, até em outro Golem, e desiste se ele recusar", async () => {
+test("num servidor sem guard: usa /tp até em outro Golem, e desiste se o servidor recusar", async () => {
 	const mundo = await comGerente("ajudante", 0, async (m, g) => {
-		await g.pedir(ana, "vem");
-		await new Promise((ok) => setTimeout(ok, 400));
-		assert.ok(!m.ditos.some((d) => d.startsWith("/")), "sem pedir tp, vai andando");
 		assert.equal(await g.pedir(ana, "dá um tp no Golem2"), "indo.");
 		for (let i = 0; i < 60 && !m.ditos.includes("/tp Golem2"); i++) await new Promise((ok) => setTimeout(ok, 100));
 		assert.ok(m.ditos.includes("/tp Golem2"), m.ditos.join("|"));
 		m.avisar("Unknown or incomplete command. See below for error");
 		await new Promise((ok) => setTimeout(ok, 1_500));
-		assert.equal(g.ctx.comandos?.tp, false);
+		assert.deepEqual([g.ctx.comandos?.tp, g.ctx.comandos?.kill], [false, true]);
 		assert.match(await g.pedir(ana, "tp 0 200 0"), /ainda não entendo/);
-	}, { comandos: { kill: false, tp: false, tentarTp: true } });
+	}, { comandos: { kill: true, tp: true, incerto: true } });
 	assert.deepEqual(mundo.ditos.filter((d) => d.startsWith("/")), ["/tp Golem2"]);
 });
 
@@ -98,7 +95,7 @@ test("nem com os comandos liberados sai outro além de /kill e /tp", async () =>
 	const m = mundoVazio();
 	const memoria = new Memoria(":memory:");
 	const c = new CorpoLimitado(m.corpo, { memoria, comandos: { kill: true, tp: true }, recusei: () => {} });
-	for (const t of ["/kill", "/tp Ana", "/kill @e", "/op Golem", "/gamemode creative", "/tp Ana 0 0 0", "/tp @p", "/tp 100", "/tp Golem2", "oi"]) await c.falar(t);
+	for (const t of ["/kill", "/tp Ana", "/kill @e", "/op Golem", "/gamemode creative", "/tp Ana 0 0 0", "/tp @p", "/tp 100", "/kill Ana", "/kill Golem2", "/tp Ana Beto", "/tp ~ ~ ~", "/tp 00000000-0000-3000-8000-000000000001", "/kill\n", "/minecraft:kill @a", "/tp Golem2", "oi"]) await c.falar(t);
 	assert.deepEqual(m.ditos, ["/kill", "/tp Ana", "/tp Golem2", "oi"]);
 	memoria.fechar();
 });
@@ -162,10 +159,10 @@ test("erro no arquivo de perfis diz onde está", () => {
 	assert.throws(() => lerPerfis("{"), /JSON válido/);
 });
 
-test("sem guard não há comandos, a não ser que o perfil diga", () => {
+test("os dois comandos valem com ou sem guard, a não ser que o perfil diga", () => {
 	assert.deepEqual(comandosDe(true), { kill: true, tp: true });
-	assert.deepEqual(comandosDe(false), { ...SEM, tentarTp: true });
-	assert.deepEqual(comandosDe(false, { comandos: { tp: true } }), { kill: false, tp: true });
+	assert.deepEqual(comandosDe(false), { kill: true, tp: true, incerto: true });
+	assert.deepEqual(comandosDe(false, { comandos: { kill: false } }), { kill: false, tp: true, incerto: true });
 	assert.deepEqual(comandosDe(true, { comandos: { kill: false } }), { kill: false, tp: true });
 });
 
@@ -186,5 +183,24 @@ test("parado demais e sem /kill, tenta sair cavando; com /kill, usa o comando", 
 		t.mock.restoreAll();
 		assert.ok(diario.includes(kill ? "sem outra saída: /kill" : "sem outra saída: cavando uma escada para cima"), diario.join("\n"));
 		assert.equal(mundo.ditos.includes("/kill"), kill);
+	}
+});
+
+test("onde a morte pode custar o inventário, cava antes; se já viu que não custa, usa o /kill", async (t) => {
+	for (const perde of [undefined, false]) {
+		const diario: string[] = [];
+		let salto = 0;
+		const real = Date.now;
+		t.mock.method(Date, "now", () => real() + salto);
+		await comGerente("autonomo", 0, async (m, g) => {
+			if (perde !== undefined) g.ctx.memoria.guardar("perde-tudo-ao-morrer", perde);
+			m.trocar.varrer = () => new Promise((ok) => setTimeout(() => ok({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), 40));
+			for (let i = 0; i < 90 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
+				salto += 6_000;
+				await dormir(250);
+			}
+		}, { registrar: (l) => void diario.push(l), comandos: { kill: true, tp: true, incerto: true } });
+		t.mock.restoreAll();
+		assert.equal(diario.find((l) => l.startsWith("sem outra saída")), perde === false ? "sem outra saída: /kill" : "sem outra saída: cavando uma escada para cima");
 	}
 });

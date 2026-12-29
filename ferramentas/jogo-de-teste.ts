@@ -2,7 +2,7 @@
 import { type ChildProcess, spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, readdirSync, statSync, type WriteStream } from "node:fs";
-import { copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { readdir, copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
@@ -300,6 +300,8 @@ export interface OpcoesDoMundo {
 	propriedades?: Record<string, string>;
 	/** Segue no mundo da última vez, em vez de criar outro. */
 	continuar?: boolean;
+	/** Como um mundo aberto na LAN: sem o golem-guard. */
+	semGuard?: boolean;
 	/** Nome do arquivo em `run/teste/diarios`, sem o final. Aparece também no painel de câmeras. */
 	diario: string;
 }
@@ -346,6 +348,7 @@ export class MundoDeTeste {
 				m.pastas.set(nome, join(TESTE, `mundo${o.vaga + i}`));
 			}
 			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades }, golems, o.continuar);
+			if (o.semGuard) for (const f of await readdir(join(pasta, "mods"))) if (f.startsWith("golem-guard-")) await rm(join(pasta, "mods", f));
 			await writeFile(join(pasta, "config", "golem-guard.json"), JSON.stringify({
 				golems: golems.map(uuidOffline), owners: o.donos.map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0,
 			}));

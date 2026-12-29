@@ -71,6 +71,8 @@ const OBRAS_NO_PAINEL = 8;
 
 /** Não diz nada sobre a tarefa: foi interrompida, ou o jogo está fora do ar. */
 const passageiro = (e: unknown) => e instanceof Interrompida || (e instanceof ErroDaPonte && e.codigo === "inacessivel");
+/** O que se viu na última morte deste mundo: se renasceu sem nada. */
+const PERDE_TUDO = "perde-tudo-ao-morrer";
 const motivoDe = (e: unknown) => (e instanceof Morreu ? "morri no caminho" : (e as Error).message);
 
 export interface OpcoesGerente {
@@ -146,7 +148,9 @@ export class Gerente implements Central {
 	readonly #aPedidoDe = new Map<string, { dono: Dono; via: Via }>();
 	/** Quem pediu `/tp` com todas as letras: nada de ir andando se der. */
 	readonly #comTp = new Set<string>();
-	#testandoTp = false;
+	readonly #limites: CorpoLimitado;
+	#cavouEm = 0;
+	#tinhaAoMorrer = false;
 
 	#atividade = "começando";
 	#adiar = new Map<string, number>();
@@ -178,7 +182,8 @@ export class Gerente implements Central {
 		};
 		this.#visao = new CorpoJusto(o.corpo, o.aoVer ? { aoVer: o.aoVer } : {});
 		const comandos = o.comandos ?? { kill: true, tp: true };
-		this.ctx = new ContextoVivo({ corpo: new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar }), memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
+		this.#limites = new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar });
+		this.ctx = new ContextoVivo({ corpo: this.#limites, memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
@@ -272,7 +277,7 @@ export class Gerente implements Central {
 		while (!this.#encerrar) {
 			try {
 				for (const f of await this.ctx.corpo.ouvir()) {
-					if (this.#testandoTp && f.sistema) this.#lerRespostaDoTp(f.texto);
+					if (f.sistema) this.#lerRecusa(f.texto);
 					if (f.sistema && f.texto.startsWith(`${this.#nome} `) && CAUSA.test(f.texto)) this.#ultimoAviso = { texto: f.texto, quando: Date.now() };
 					const dono = this.#quem(f);
 					if (dono) this.#atenderNoChat(dono, f.texto);
@@ -348,11 +353,15 @@ export class Gerente implements Central {
 
 	/** O último recurso, com um intervalo mínimo entre um uso e outro. */
 	async #recomecar(): Promise<boolean> {
-		if (!this.ctx.comandos?.kill) {
-			// Sem o comando, a saída é a de qualquer jogador: abrir uma escada até sair.
+		const { comandos, memoria } = this.ctx;
+		// Onde morrer pode custar o inventário, o comando fica para quando nem cavar resolver.
+		const caro = comandos?.incerto && memoria.guardado<boolean>(PERDE_TUDO) !== false && Date.now() - this.#cavouEm > 5 * 60_000;
+		if (!comandos?.kill || caro) {
+			// A saída é a de qualquer jogador: abrir uma escada até sair.
 			this.#marco.alarmes = 0;
+			this.#cavouEm = Date.now();
 			this.ctx.registrar("sem outra saída: cavando uma escada para cima");
-			return subirCavando(this.ctx);
+			if (await subirCavando(this.ctx) || !comandos?.kill) return true;
 		}
 		if (Date.now() - this.#ultimoKill < 300_000) return false;
 		this.#ultimoKill = Date.now();
@@ -582,9 +591,7 @@ export class Gerente implements Central {
 				return "continuando.";
 			case "vem": {
 				const comTp = PEDE_TP.test(frase);
-				const comandos = this.ctx.comandos;
-				if (comTp && comandos && !comandos.tp && comandos.tentarTp) comandos.tp = this.#testandoTp = true;
-				const tp = comTp && comandos?.tp !== false;
+				const tp = comTp && this.ctx.comandos?.tp !== false;
 				const alvo = await this.#alvoDe(ordem.quem, dono, via, tp);
 				if (!alvo) return `não vejo ninguém chamado ${ordem.quem} por perto.`;
 				if (tp) this.#comTp.add(alvo.uuid);
@@ -853,6 +860,7 @@ export class Gerente implements Central {
 		const { corpo, memoria, registrar } = this.ctx;
 		this.#mortes++;
 		this.#morto = true;
+		this.#tinhaAoMorrer = this.#marco.itens !== "";
 		const e = (await corpo.estado().catch(() => undefined)) ?? this.#visto;
 		if (!e) return;
 		const vistos = await corpo.entidades(12, ["hostile"]).catch(() => []);
@@ -875,18 +883,24 @@ export class Gerente implements Central {
 		await new Promise((ok) => setTimeout(ok, 1000));
 		await corpo.renascer().catch(() => undefined);
 		const e = await corpo.estado().catch(() => undefined);
-		if (e && e.vida > 0) this.#morto = false;
+		if (!e || e.vida <= 0) return;
+		this.#morto = false;
+		const itens = this.#tinhaAoMorrer ? await corpo.inventario().catch(() => undefined) : undefined;
+		if (itens) this.ctx.memoria.guardar(PERDE_TUDO, itens.length === 0);
 	}
 
-	/** O servidor respondeu ao primeiro `/tp` deste mundo: aceita, ou nem conhece o comando para quem não é operador. */
-	#lerRespostaDoTp(texto: string): void {
-		if (/^Unknown or incomplete command/.test(texto)) {
-			this.#testandoTp = false;
-			if (this.ctx.comandos) this.ctx.comandos.tp = false;
+	/** Para quem não pode usar um comando, o servidor diz que não o conhece: não adianta insistir. */
+	#lerRecusa(texto: string): void {
+		const { comandos } = this.ctx;
+		const { ultimo } = this.#limites;
+		if (!comandos || !ultimo || Date.now() - ultimo.quando > 5_000 || !comandos[ultimo.qual] || !/^Unknown or incomplete command/.test(texto)) return;
+		comandos[ultimo.qual] = false;
+		this.ctx.registrar(`este mundo recusou /${ultimo.qual}`);
+		if (ultimo.qual === "tp") {
 			const [quem] = this.#chamados;
 			const pedido = quem && this.#aPedidoDe.get(quem.uuid);
 			if (quem) void this.#dizer(pedido?.dono ?? quem, "este mundo não me deixa usar /tp, então vou andando. Quem abriu o mundo é que pode liberar os comandos.", pedido?.via ?? "terminal").catch(() => undefined);
-		} else if (/^Teleported /.test(texto)) this.#testandoTp = false;
+		}
 	}
 
 	/** Quem está à vista com este nome, ou com um que comece assim. */

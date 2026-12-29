@@ -9,6 +9,8 @@ export class CorpoLimitado extends CorpoEnvolto {
 	readonly #memoria: Pick<Contexto, "memoria">;
 	readonly #comandos: Comandos;
 	readonly #recusei: (o: string) => void;
+	/** O último comando que saiu: a recusa do servidor não diz de qual é. */
+	ultimo: { qual: "kill" | "tp"; quando: number } | undefined;
 
 	constructor(dentro: Corpo, o: { memoria: Contexto["memoria"]; comandos: Comandos; recusei: (o: string) => void }) {
 		super(dentro);
@@ -19,8 +21,12 @@ export class CorpoLimitado extends CorpoEnvolto {
 
 	override async falar(texto: string): Promise<void> {
 		if (!texto.startsWith("/")) return this.dentro.falar(texto);
-		// O `/tp` é só até alguém, jogador ou outro Golem: coordenadas e `@a` não passam.
-		if ((texto === "/kill" && this.#comandos.kill) || (/^\/tp (?!\d+$)\w{1,16}$/.test(texto) && this.#comandos.tp)) return this.dentro.falar(texto);
+		// `/kill` sem alvo só vale para quem digita. `/tp` com um nome só vai até jogadores, e os outros Golems são: coordenadas e `@a` não passam.
+		const qual = texto === "/kill" ? "kill" : /^\/tp (?!\d+$)\w{1,16}$/.test(texto) ? "tp" : undefined;
+		if (qual && this.#comandos[qual]) {
+			this.ultimo = { qual, quando: Date.now() };
+			return this.dentro.falar(texto);
+		}
 		this.#recusei(`o comando ${texto.split(" ")[0]} não vale neste servidor`);
 	}
 

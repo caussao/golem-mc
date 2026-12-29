@@ -27,7 +27,7 @@ Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claud
 
 O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, use um mundo da rede, como está logo abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
 
-**Mundo aberto na rede (LAN).** Quem abre o mundo, na versão 26.4.1, aperta Esc e escolhe Abrir para LAN. No programa, escolha *Na rede* e clique no mundo; se ele não aparecer, digite o endereço com a porta que o jogo mostrou no chat. O Golem não precisa de conta, e quem abriu o mundo não instala nada. A porta muda a cada vez, mas ele reconhece o mundo pelo nome e continua com a mesma memória. Sem o `golem-guard` no jogo de quem abriu, ele não usa `/tp` nem `/kill`: vem andando, e só até onde consegue ver ou lembrar de você. O keep inventory depende de quem abriu o mundo.
+**Mundo aberto na rede (LAN).** Quem abre o mundo, na versão 26.4.1, aperta Esc e escolhe Abrir para LAN. No programa, escolha *Na rede* e clique no mundo; se ele não aparecer, digite o endereço com a porta que o jogo mostrou no chat. O Golem não precisa de conta, e quem abriu o mundo não instala nada. A porta muda a cada vez, mas ele reconhece o mundo pelo nome e continua com a mesma memória. Se quem abriu liberou os comandos, ele usa `/tp` até jogadores e outros Golems e `/kill` só nele mesmo; o próprio código dele barra o resto. Se o mundo recusar, vem andando, e só até onde consegue ver ou lembrar de você. O keep inventory depende de quem abriu o mundo.
 
 Isto foi provado com os dois jogos neste computador. Entre dois computadores ainda não: o Firewall do Windows pode perguntar se o Node.js tem acesso à rede ou esconder o mundo da lista.
 
@@ -187,12 +187,12 @@ Ao ligar, o Golem mostra `Mundo: ...`. Esse nome é a chave do perfil. Ele não 
 | `donos` | Quem manda nele ali. O primeiro é o principal |
 | `percepcao` | `"justo"` ou `"total"` |
 | `guard` | `true` só se o servidor tem o `golem-guard` |
-| `comandos` | Se ele pode usar `/kill` e `/tp`. Sem este campo, acompanha o `guard` |
+| `comandos` | Se ele pode usar `/kill` e `/tp`. Sem este campo, pode os dois |
 | `areas` | Onde ele não quebra, não põe e não abre nada. Dois cantos: `[x, z]` vale do fundo ao céu, e `[x, y, z]` limita a altura. Só mudam no arquivo |
 
 Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma proteção não falha em silêncio.
 
-**Sem o `golem-guard` no servidor**, ele joga sem `/kill` e só tenta `/tp` se você pedir com todas as letras, porque alguns mundos aceitam. No mais, vai até você andando, avisa se não souber onde você está e, se ficar preso, abre uma escada para cima. Não dê OP a ele para contornar isso. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
+**Sem o `golem-guard` no servidor**, quem limita os comandos é o código do Golem: só saem `/kill`, sem alvo, e `/tp` seguido de um nome. Se o servidor recusar um deles, ele desiste daquele: vai até você andando e, se ficar preso, abre uma escada para cima. Como ali a morte pode custar os itens, ele cava antes de usar o `/kill`, até ver que o mundo guarda o inventário. Não dê OP a ele para contornar uma recusa. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
 
 ### Construir
 
