@@ -84,6 +84,8 @@ async function umaCasa(casa: string, vaga: number): Promise<void> {
 		await esperar(5_000);
 		m.comando("clear Golem", "execute at Golem positioned ~4 ~ ~ positioned over motion_blocking_no_leaves run tp Ana ~ ~ ~");
 		if (values.dado) m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
+		// O placar só conta o que acontece depois de criado.
+		await m.placar("Golem", "deathCount").catch(() => 0);
 		await esperar(2_000);
 		const memoria = new Memoria(":memory:");
 		const gerente = new Gerente({ corpo: m.corpo, memoria, jogo, donos: [ana], modo: "ajudante", registrar: (t) => m.anotar(t) });

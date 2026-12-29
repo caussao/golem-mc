@@ -4,8 +4,8 @@ import {
 } from "./contexto.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
-import { aguardarTrajeto, irPara } from "./mover.ts";
-import { cruza, dentroDe, protegidas } from "./protegidas.ts";
+import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
+import { type Caixa, cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -95,7 +95,7 @@ export async function conhecerArvore(ctx: Contexto, tronco: Pos, blocos: readonl
 }
 
 /** Vai até onde a mão alcança. Do pé da árvore se alcança o sexto tronco: não precisa subir nela. */
-async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos): Promise<void> {
+async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, prazo: number): Promise<void> {
 	const acima = bloco.y - Math.floor(e.y);
 	if (TRONCO.test(bloco.id) && acima >= 2 && acima <= 5) {
 		try {
@@ -105,7 +105,7 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos): 
 		}
 		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
 	}
-	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo: 150 });
+	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo });
 }
 
 /** O minério mais perto entre os que sobraram do veio e que a ferramenta atual consegue aproveitar. */
@@ -162,7 +162,8 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 		if (distancia(olhos(e), centro(bloco)) > ALCANCE) {
 			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? (arvore ? "resto da árvore" : "resto do veio") : `faltam ${falta} ${item}`})`);
 			try {
-				await chegarPerto(ctx, bloco, e);
+				// O que passa do pedido só vale a pena se for rápido.
+				await chegarPerto(ctx, bloco, e, completo ? 30 : 150);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (!(x instanceof Falha)) throw x;
@@ -199,7 +200,17 @@ export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: rea
 	return new Set(blocos.filter((_, i) => lados.slice(i * LADOS.length, (i + 1) * LADOS.length).some((l) => l.id === "water")).map(chave));
 }
 
-async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>): Promise<(Pos & { id: string }) | undefined> {
+/** Sai de perto da obra, em linha reta a partir do meio dela. A varredura só traz os blocos mais próximos. */
+async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> {
+	const meio = { x: (obra.min.x + obra.max.x + 1) / 2, z: (obra.min.z + obra.max.z + 1) / 2 };
+	const d = Math.max(0.1, noPlano(e, { ...meio, y: 0 }));
+	const longe = Math.max(obra.max.x - obra.min.x, obra.max.z - obra.min.z) / 2 + 16;
+	const la = { x: meio.x + ((e.x - meio.x) / d) * longe, z: meio.z + ((e.z - meio.z) / d) * longe };
+	ctx.registrar("o que há aqui está embaixo da obra: vou procurar mais longe");
+	await irPara(ctx, { ...la, y: alturaEm(obra.dimensao, la) ?? e.y }, { alcance: 5, prazo: 40 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+}
+
+async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt");
@@ -222,7 +233,12 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		for (const x of melhores) if (naAgua.has(chave(x.b))) x.c += 60;
 		const melhor = melhores.sort((x, y) => x.c - y.c)[0];
 		// Se o melhor está longe, uma varredura maior pode achar algo mais barato.
-		if (melhor && (melhor.c < raio * 16 || raio === 7)) return melhor.b;
+		if (melhor && (melhor.c < raio * 16 || raio === 7)) {
+			const perto = afastar && foraDeMao(melhor.b) > 0 ? [...obras].sort((x, y) => distancia(x.min, e) - distancia(y.min, e))[0] : undefined;
+			if (!perto) return melhor.b;
+			await afastarDaObra(ctx, perto, e);
+			return escolherBloco(ctx, blocos, pular, false);
+		}
 		if (raio === 7) for (const a of v.achados) evitarLugar(ctx, a.id, a);
 	}
 	return undefined;
