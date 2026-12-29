@@ -41,6 +41,7 @@ export const FONTES: readonly Fonte[] = [
 	bloco("sugar_cane", ["sugar_cane"], 1),
 	bloco("bamboo", ["bamboo"], 1),
 	bloco("cactus", ["cactus"], 1),
+	bloco("wheat_seeds", ["short_grass", "tall_grass", "fern", "large_fern"], 5),
 	bloco("pumpkin", ["pumpkin"], 2),
 	bloco("melon_slice", ["melon"], 1),
 	bloco("sweet_berries", ["sweet_berry_bush"], 1),

@@ -1,4 +1,7 @@
 export * from "./canteiro.ts";
+export * from "./cercas.ts";
+export * from "./lavoura.ts";
+export * from "./rebanho.ts";
 export * from "./contexto.ts";
 export * from "./executar.ts";
 export * from "./explorar.ts";
@@ -13,6 +16,7 @@ export * from "./mover.ts";
 export * from "./observar.ts";
 export * from "./passeios.ts";
 export * from "./protegidas.ts";
+export * from "./vestir.ts";
 export * from "./sobreviver.ts";
 export * from "./terreno.ts";
 export * from "./toca.ts";

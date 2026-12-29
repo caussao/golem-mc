@@ -1,6 +1,6 @@
 import type { Ordem, Tarefa } from "@golem/cerebro";
 import type { Estilo, PedidoDeObra, Tamanho } from "@golem/construcao";
-import { acharMadeira } from "./nomes.ts";
+import { acharBicho, acharMadeira } from "./nomes.ts";
 
 /** O que só se sabe fora da frase: um "ok" sozinho não diz nada, e "na mina velha" pode não ser um lugar. */
 export interface Contexto {
@@ -11,8 +11,11 @@ export interface Contexto {
 }
 
 const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha";
+const LAVOURA = "plantacao|plantacaozinha|horta|fazenda|fazendinha|roca|lavoura";
+const CURRAL = "cercado|cercadinho|curral|galinheiro|chiqueiro|criacao";
+const CAMPO = `${LAVOURA}|${CURRAL}`;
 /** Palavras com que uma obra pronta é chamada. */
-export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|obra|construcao)\\b`);
+export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|${CAMPO}|obra|construcao)\\b`);
 const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
 	casa: {}, casinha: { tamanho: "pequena" }, casarao: { tamanho: "grande" }, mansao: { tamanho: "grande" }, sobrado: { andares: 2 },
 	cabana: { estilo: "cabana" }, cabaninha: { estilo: "cabana", tamanho: "pequena" }, chale: { estilo: "cabana" },
@@ -41,6 +44,61 @@ const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|precis
 const PLANTA = new RegExp(`^(?:me )?(?:${FAZER}|quero)(?: ${PRA_MIM})? (?:[ao] )?(?:planta|arquivo|schem|schematic) (?:d[aeo] )?(.+?)(?: schem)?(?: aqui(?: perto)?)?$`);
 const REPARA = /^(?:conserta|conserte|consertar|repara|repare|reparar|arruma|arrume|arrumar|restaura|restaure|restaurar|termina|termine|terminar|acaba|acabe|continua|continue) (?:[ao]|(?:a )?minha|ess[ae]|est[ae]|aquel[ae]) (.+)$/;
 
+const FAZ_CAMPO = new RegExp(`^(?:me )?(?:(?:${FAZER}|cria|crie|criar|planta|plante)|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]) ((?:pequen[ao]|grande) )?(${CAMPO})(?: (.+))?$`);
+const PLANTA_TRIGO = /^(?:planta|plante|plantar|cultiva|cultive|cultivar)(?: (?:um pouco de|uns|umas|o|mais))? trigos?(?: (.+))?$/;
+const CRIA = /^(?:cria|crie|criar|quero criar|comeca a criar)(?: (?:uma?s|algumas?|alguns|as|os))? ([a-z]+)(?: (.+))?$/;
+const COLHE = new RegExp(`^(?:(?:colhe|colha|colher|replanta|replante|rega|regue)(?: (?:o|a|os|as|todo o))? (?:trigos?|${LAVOURA})|(?:cuida|cuide|cuidar) d[ao] (?:trigo|${LAVOURA}))(?: (?:pra|para) (?:mim|gente))?$`);
+const ALIMENTA = new RegExp(`^(?:alimenta|alimente|alimentar|cuida d|cuide d|cuidar d|da comida pr?a|da comida para) ?[oa]s? (bichos|animais|bichinhos|${CURRAL}|[a-z]+)$`);
+const DE_CASA: Readonly<Record<string, string>> = { galinheiro: "chicken", chiqueiro: "pig" };
+
+/** Plantações, cercados e o cuidado com eles. `null`: é sobre isso, mas tem algo que só a IA entende. */
+function lerCampo(f: string): Ordem[] | null | undefined {
+	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
+	if (COLHE.test(f)) return tarefa({ tipo: "cuidar", de: "plantacao" });
+	const quem = ALIMENTA.exec(f)?.[1];
+	if (quem && (/^(?:bichos|animais|bichinhos)$/.test(quem) || new RegExp(`^(?:${CURRAL})$`).test(quem) || criavel(quem))) return tarefa({ tipo: "cuidar", de: "cercado" });
+	const pedido: PedidoDeObra = {};
+	let resto = "";
+	let m = FAZ_CAMPO.exec(f);
+	if (m) {
+		const palavra = m[2]!;
+		pedido.campo = new RegExp(`^(?:${LAVOURA})$`).test(palavra) ? "plantacao" : "cercado";
+		if (DE_CASA[palavra]) pedido.bicho = DE_CASA[palavra];
+		if (/inh[ao]$/.test(palavra)) pedido.tamanho = "pequena";
+		resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();
+	} else if ((m = PLANTA_TRIGO.exec(f))) {
+		pedido.campo = "plantacao";
+		resto = m[1] ?? "";
+	} else if ((m = CRIA.exec(f)) && criavel(m[1]!)) {
+		pedido.campo = "cercado";
+		pedido.bicho = criavel(m[1]!)!;
+		resto = m[2] ?? "";
+	} else return undefined;
+	while (resto) {
+		const antes = resto;
+		resto = resto.replace(new RegExp(`^(?:aqui(?: perto)?|por aqui|perto (?:daqui|de mim)|${PRA_MIM})(?= |$)`), "").trim();
+		for (const [r, t] of TAMANHO) if (r.test(resto)) {
+			pedido.tamanho = t;
+			resto = resto.replace(r, "").trim();
+		}
+		if (pedido.campo === "plantacao") resto = resto.replace(/^(?:de|com|pra|para) trigo(?= |$)/, "").trim();
+		else {
+			const b = /^(?:de|com|pra|para|pras|pros)(?: (?:as|os|umas|uns|criar))? ([a-z]+)(?= |$)/.exec(resto);
+			const id = b && criavel(b[1]!);
+			if (id && (pedido.bicho === undefined || pedido.bicho === id)) {
+				pedido.bicho = id;
+				resto = resto.slice(b[0].length).trim();
+			}
+		}
+		if (resto === antes) return null;
+	}
+	return tarefa({ tipo: "construir", pedido });
+}
+const criavel = (nome: string): string | undefined => {
+	const id = acharBicho(nome);
+	return id && /^(?:cow|sheep|chicken|pig)$/.test(id) ? id : undefined;
+};
+
 /** `undefined`: não é frase de obra, ou tem algo que só a IA entende. */
 export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) => string, nomeLivre: (nome: string) => boolean): Ordem[] | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
@@ -49,6 +107,8 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 		if (/^(?:obra|construcao)$/.test(reparo)) return tarefa({ tipo: "reparar" });
 		return nomeLivre(reparo) ? tarefa({ tipo: "reparar", nome: comoEscrito(reparo) }) : undefined;
 	}
+	const campo = lerCampo(f);
+	if (campo !== undefined) return campo ?? undefined;
 	const planta = PLANTA.exec(f)?.[1];
 	if (planta) return tarefa({ tipo: "construir", pedido: { arquivo: comoEscrito(planta) } });
 	const m = PEDE.exec(f);

@@ -158,8 +158,9 @@ export const nomeDaMadeira = (id: string): string => MADEIRAS[id as keyof typeof
 const ESTILOS: Readonly<Record<Estilo, string>> = { cabana: "cabana", campo: "casa de campo", pedra: "casa de pedra", moderna: "casa moderna", torre: "torre", deserto: "casa do deserto" };
 const PAREDES: Readonly<Record<string, string>> = { log: "troncos", cobblestone: "pedra", stone_bricks: "tijolos de pedra", bricks: "tijolos", sandstone: "arenito" };
 /** Como a obra é chamada depois: "cabana de carvalho". Sempre no feminino. */
-export function nomeDaObra({ estilo, madeira, parede, arquivo }: PedidoDeObra): string {
+export function nomeDaObra({ estilo, madeira, parede, arquivo, campo, bicho }: PedidoDeObra): string {
 	if (arquivo) return arquivo;
+	if (campo) return campo === "plantacao" ? "plantação" : `cercado${bicho ? ` de ${nomeEmPortugues(bicho, 2)}` : ""}`;
 	const material = madeira ? nomeDaMadeira(madeira) : parede && PAREDES[parede];
 	return `${estilo ? ESTILOS[estilo] : "casa"}${material ? ` de ${material}` : ""}`;
 }

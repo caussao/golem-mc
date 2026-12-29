@@ -1,0 +1,187 @@
+import type { Entidade, Pos } from "@golem/corpo";
+import { abrirPorteira, type Cerca, cercado, cercaDe, cercas, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
+import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, texto } from "./contexto.ts";
+import { espacoSemDesgaste, segurar, tenho } from "./inventario.ts";
+import type { Campo } from "./lavoura.ts";
+import { abater, apanhar } from "./minerar.ts";
+import { irPara, pontosDePassagem } from "./mover.ts";
+import type { MeiosDaObra } from "./obra.ts";
+import { emCercado, procurar } from "./passeios.ts";
+
+type Avanco = "pronto" | "andou" | "esperando";
+
+/** O que cada bicho segue e come para ter filhote. */
+export const ISCAS: Readonly<Record<string, readonly string[]>> = {
+	cow: ["wheat"], sheep: ["wheat"], chicken: ["wheat_seeds", "beetroot_seeds", "melon_seeds", "pumpkin_seeds"], pig: ["carrot", "potato", "beetroot"],
+};
+const CASAL = 2;
+/** Com mais que isto, os que sobram viram comida. */
+const LOTACAO = 10;
+const CRESCE_MS = 21 * 60_000;
+const VOLTAR_MS = 6 * 60_000;
+
+const nomes: Readonly<Record<string, string>> = { wheat: "trigo", wheat_seeds: "sementes", carrot: "cenoura" };
+
+async function iscaNaMao(ctx: Contexto, bicho: string): Promise<string | undefined> {
+	const tem = await tenho(ctx);
+	const isca = ISCAS[bicho]!.find((i) => (tem.get(i) ?? 0) > 0);
+	if (isca) await segurar(ctx, isca);
+	return isca;
+}
+
+const doCercado = async (ctx: Contexto, c: Cerca, bicho: string): Promise<Entidade[]> =>
+	(await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && cercado(c, x));
+
+/** Traz bichos soltos até o cercado, dá comida para terem filhotes e abate o que passar da lotação. */
+export async function cuidarDoRebanho(ctx: Contexto, o: Campo, meios: MeiosDaObra): Promise<Avanco> {
+	const bicho = o.pedido.bicho ?? "cow";
+	const cerca = cercaDe(o);
+	lembrarCerca(ctx, cerca);
+	if (!ISCAS[bicho]) throw new Falha(`ainda não sei criar ${bicho}`);
+	if (noPlano(await ctx.corpo.estado(), cerca.fora) > 40) await irPara(ctx, cerca.fora, { alcance: 3 });
+	const tem = await tenho(ctx);
+	if (!ISCAS[bicho].some((i) => (tem.get(i) ?? 0) >= CASAL)) {
+		if (bicho !== "chicken") throw new Falha(`preciso de ${nomes[ISCAS[bicho][0]!] ?? ISCAS[bicho][0]} para atrair e alimentar os bichos: uma plantação resolve`);
+		const r = await meios.avancar([{ tipo: "ter", item: "wheat_seeds", quantidade: 6 }]);
+		if (r !== "pronto") return r;
+	}
+	let dentro = await doCercado(ctx, cerca, bicho);
+	const conhecidos = o.bichos ??= {};
+	if (dentro.length < CASAL) {
+		const trouxe = await trazer(ctx, cerca, bicho);
+		for (const b of trouxe) conhecidos[b.uuid] = 0;
+		meios.salvar();
+		return "andou";
+	}
+	for (const b of dentro) conhecidos[b.uuid] ??= Date.now();
+	for (const u of Object.keys(conhecidos)) if (!dentro.some((b) => b.uuid === u)) delete conhecidos[u];
+	const adultos = (bs: readonly Entidade[]) => bs.filter((b) => Date.now() - (conhecidos[b.uuid] ?? Infinity) > CRESCE_MS);
+
+	if (!cercado(cerca, await ctx.corpo.estado())) await passarPorteira(ctx, cerca, "entrar");
+	let filhos = 0;
+	for (const b of adultos(dentro).slice(0, LOTACAO)) {
+		const isca = await iscaNaMao(ctx, bicho);
+		if (!isca) break;
+		if (await alimentar(ctx, b, isca)) filhos++;
+	}
+	// Só depois de alimentar: assim o rebanho nunca encolhe abaixo do que se repõe.
+	dentro = await doCercado(ctx, cerca, bicho);
+	const demais = adultos(dentro).slice(0, Math.max(0, dentro.length - LOTACAO));
+	for (const b of demais) {
+		await abater(ctx, b, true);
+		await apanhar(ctx, undefined, 6);
+		delete conhecidos[b.uuid];
+	}
+	const mao = espacoSemDesgaste(await ctx.corpo.inventario());
+	if (mao !== undefined) await ctx.corpo.selecionar(mao);
+	await passarPorteira(ctx, cerca, "sair");
+	ctx.registrar(`cercado: ${dentro.length} ${bicho}, alimentei ${filhos}${demais.length > 0 ? `, abati ${demais.length}` : ""}`);
+	o.proxima = Date.now() + VOLTAR_MS;
+	meios.salvar();
+	return "pronto";
+}
+
+async function alimentar(ctx: Contexto, b: Entidade, isca: string): Promise<boolean> {
+	const antes = (await tenho(ctx)).get(isca) ?? 0;
+	for (let i = 0; i < 6; i++) {
+		const agora = (await ctx.corpo.entidades(24, ["passive"])).find((x) => x.uuid === b.uuid);
+		if (!agora) return false;
+		if (agora.distancia <= 2.8) {
+			await ctx.corpo.usarNaEntidade(b.uuid);
+			// Quem já comeu há pouco recusa: não adianta insistir.
+			return esperarAte(ctx, 500, async () => ((await tenho(ctx)).get(isca) ?? 0) < antes);
+		}
+		await ctx.corpo.ir(agora, { alcance: 1.8, cavar: false, empilhar: false, correr: false, segundos: 6 });
+		for (let k = 0; k < 10 && (await ctx.corpo.navegacao()).ativa; k++) await ctx.respirar(150);
+		await ctx.corpo.parar();
+	}
+	return false;
+}
+
+/** Acha um bicho solto, faz com que o siga e entra com ele no cercado. Devolve os que ficaram lá dentro. */
+async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entidade[]> {
+	const { dimensao } = await ctx.corpo.estado();
+	const meus = cercas(ctx, dimensao);
+	const soltos = (await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && !meus.some((c) => cercado(c, x)));
+	let alvo: Entidade | undefined;
+	for (const s of soltos.slice(0, 6)) if (!(await emCercado(ctx, s))) { alvo = s; break; }
+	if (!alvo) {
+		const l = await procurar(ctx, [bicho], "mob");
+		await irPara(ctx, l, { alcance: 12 });
+		if (!(await ctx.corpo.entidades(56, ["passive"])).some((x) => x.tipo === bicho)) ctx.memoria.esgotar(l.id);
+		return [];
+	}
+	ctx.registrar(`atraindo ${bicho} de ${texto(alvo)}`);
+	await irPara(ctx, alvo, { alcance: 3, prazo: 60 });
+	if (!(await iscaNaMao(ctx, bicho))) throw new Falha("acabou a comida para atrair os bichos");
+	if (!(await conduzir(ctx, alvo, mais(cerca.fora, 0.5, 0, 0.5), bicho))) return doCercado(ctx, cerca, bicho);
+	// Entra até o fundo, para sobrar lugar atrás dele, e espera quem vem junto.
+	const rumo = { x: Math.sign(cerca.dentro.x - cerca.fora.x), z: Math.sign(cerca.dentro.z - cerca.fora.z) };
+	const antes = (await doCercado(ctx, cerca, bicho)).length;
+	for (let i = 0; i < 3; i++) {
+		await iscaNaMao(ctx, bicho);
+		await abrirPorteira(ctx, cerca);
+		await pisar(ctx, cerca.dentro);
+		await pisar(ctx, mais(cerca.dentro, rumo.x * 4, 0, rumo.z * 4));
+		if (await esperarAte(ctx, 7_000, async () => (await doCercado(ctx, cerca, bicho)).length > antes)) break;
+		// Ficou preso na cerca: volta para buscar.
+		await pisar(ctx, cerca.fora);
+		await ctx.respirar(1_500);
+	}
+	// Guarda a comida ainda no fundo: com ela na mão, eles o seguiriam de volta para fora.
+	const mao = espacoSemDesgaste(await ctx.corpo.inventario());
+	if (mao !== undefined) await ctx.corpo.selecionar(mao);
+	await passarPorteira(ctx, cerca, "sair");
+	const ficaram = await doCercado(ctx, cerca, bicho);
+	ctx.registrar(`${ficaram.length} ${bicho} no cercado`);
+	return ficaram;
+}
+
+/** Anda até `destino` devagar o bastante para o bicho acompanhar. */
+async function conduzir(ctx: Contexto, alvo: Entidade, destino: Pos, bicho: string): Promise<boolean> {
+	const onde = async () => (await ctx.corpo.entidades(40, ["passive"])).find((x) => x.uuid === alvo.uuid);
+	let falhas = 0;
+	for (const fim = Date.now() + 240_000; Date.now() < fim;) {
+		const e = await ctx.corpo.estado();
+		if (distancia(e, destino) < 1.6) return true;
+		const b = await onde();
+		if (!b || falhas > 6) return false;
+		if (!(await iscaNaMao(ctx, bicho))) return false;
+		if (b.distancia > 5) {
+			await ctx.corpo.parar();
+			// Ele vem sozinho quando vê a comida; se não vier, é preciso voltar.
+			if (!(await esperarAte(ctx, 4_000, async () => ((await onde())?.distancia ?? 99) < 3.6))) {
+				falhas++;
+				await irPara(ctx, b, { alcance: 2, prazo: 30 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+				await iscaNaMao(ctx, bicho);
+			}
+			continue;
+		}
+		let partiu = false;
+		for (const c of pontosDePassagem(e, destino, 0.8, falhas)) {
+			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
+			if (await ctx.corpo.ir(c.p, { alcance: c.alcance, cavar: false, empilhar: false, correr: false, segundos: 30 })) {
+				partiu = true;
+				break;
+			}
+		}
+		if (!partiu) {
+			falhas++;
+			await ctx.respirar(500);
+			continue;
+		}
+		let de = e;
+		for (let desde = Date.now(); (await ctx.corpo.navegacao()).ativa;) {
+			if (await ctx.respirar(150)) break;
+			const agora = await ctx.corpo.estado();
+			if (distancia(agora, de) > 0.5) [de, desde] = [agora, Date.now()];
+			else if (Date.now() - desde > 4_000) {
+				falhas++;
+				break;
+			}
+			if (((await onde())?.distancia ?? 99) > 5) break;
+		}
+		await ctx.corpo.parar();
+	}
+	return false;
+}

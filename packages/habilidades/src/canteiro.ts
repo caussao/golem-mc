@@ -18,6 +18,8 @@ const REAGE = /_door$|trapdoor$|_gate$|_bed$|button$|chest$|barrel$|furnace$|smo
 /** O bloco novo entra no lugar destes sem quebrar nada. */
 const SUBSTITUI = /^(short_grass|tall_grass|grass|fern|large_fern|dead_bush|water|lava|vine|glow_lichen|snow|fire|seagrass|tall_seagrass|leaf_litter|bush|short_dry_grass|tall_dry_grass|hanging_roots)$/;
 const PERIGO = /^(lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder_snow|cobweb|wither_rose|pointed_dripstone|campfire|soul_campfire)$/;
+/** O que ele mesmo semeou não é mato. */
+const PLANTADO = /^(wheat|carrots|potatoes|beetroots)$/;
 const ABRE = /_door$|_gate$/;
 const SOBE = /^ladder$|vine/;
 /** Entram depois das paredes e do telhado, já sem andaime no caminho. */
@@ -146,7 +148,7 @@ export class Canteiro {
 	#certo(i: number, quer: Estado | null): boolean {
 		const b = this.#mundo[i];
 		if (!b) return false;
-		if (quer === null) return b.ar;
+		if (quer === null) return b.ar || PLANTADO.test(b.id);
 		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9;
 		return !b.ar && confere(quer, b.estado);
 	}

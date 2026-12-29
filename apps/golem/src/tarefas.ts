@@ -20,7 +20,8 @@ export function descreverTarefa(t: Tarefa): string {
 		case "guardar": return "guardar as coisas no baú";
 		case "dormir": return "dormir";
 		case "vir": return "voltar até você";
-		case "construir": return `construir uma ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
+		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
+		case "construir": return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 	}
 }
@@ -38,6 +39,8 @@ export interface Meios {
 	salvar(): void;
 	/** O próximo pedaço da construção. Só existe para pedido de dono. */
 	obra?(): Promise<Avanco>;
+	/** Um pouco do serviço numa plantação ou num cercado que já existe. */
+	cuidar?(de: "plantacao" | "cercado"): Promise<Avanco>;
 }
 
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
@@ -96,6 +99,9 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			if (!autor) throw new Falha("não há até quem voltar");
 			await chegarPerto(ctx, autor);
 			return "pronto";
+		case "cuidar":
+			if (!meios.cuidar) throw new Falha("não tenho plantação nem cercado");
+			return meios.cuidar(tarefa.de);
 		case "construir":
 		case "reparar":
 			if (!meios.obra) throw new Falha("só construo quando um dono pede");
