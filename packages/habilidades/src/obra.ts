@@ -31,7 +31,10 @@ const ACEITAVEL = 0.98;
 const EMPILHA_UM = /_bed$|_boat$|^(cake|water_bucket|lava_bucket)$/;
 
 /** A lã depende de achar ovelhas. Depois disso a casa é entregue sem a cama, e não o contrário. */
-const PRAZO_DA_CAMA_MS = 6 * 60_000;
+const PRAZO_DA_CAMA_MS = 4 * 60_000;
+/** Quem não achou ovelha não procura de novo a cada casa. */
+const SEM_OVELHAS_MS = 20 * 60_000;
+const semOvelhasAte = new WeakMap<object, number>();
 const eCama = (item: string) => item.endsWith("_bed");
 const camas = new WeakMap<Obra, { desde: number; desistiu?: boolean }>();
 
@@ -133,7 +136,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 	const soCama = lote?.length === 1 && lote[0]!.tipo === "ter" && eCama(lote[0]!.item);
 	if (soCama && !camas.has(obra)) camas.set(obra, { desde: Date.now() });
 	const cama = camas.get(obra);
-	if (soCama && cama && !cama.desistiu && Date.now() - cama.desde > PRAZO_DA_CAMA_MS) {
+	if (soCama && cama && !cama.desistiu && (Date.now() - cama.desde > PRAZO_DA_CAMA_MS || Date.now() < (semOvelhasAte.get(ctx.memoria) ?? 0))) {
+		if (Date.now() - cama.desde > PRAZO_DA_CAMA_MS) semOvelhasAte.set(ctx.memoria, Date.now() + SEM_OVELHAS_MS);
 		cama.desistiu = true;
 		lotes.delete(obra);
 		ctx.registrar("sem ovelhas por perto: a casa fica pronta sem a cama");

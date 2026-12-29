@@ -85,7 +85,9 @@ export async function fazerToca(ctx: Contexto): Promise<Pos> {
 
 export async function fecharToca(ctx: Contexto, c: Pos): Promise<void> {
 	for (let volta = 0; volta < 3; volta++) {
-		const abertas = (await ctx.corpo.blocos(CASCA.map((d) => mais(c, d.x, d.y, d.z)))).filter((b) => !temBloco(b));
+		const abertas = (await ctx.corpo.blocos(CASCA.map((d) => mais(c, d.x, d.y, d.z))))
+			// Um baú ou uma laje no lugar da parede também fecha a passagem.
+			.filter((b) => !temBloco(b) && !(b.carregado && !b.ar && b.altura > 0.4));
 		if (abertas.length === 0) return;
 		for (const b of abertas) {
 			const itens = contar(await ctx.corpo.inventario());

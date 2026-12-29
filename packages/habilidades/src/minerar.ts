@@ -361,13 +361,17 @@ async function irAoLembrado(ctx: Contexto, blocos: readonly string[], pular: Set
 
 /** Procurar bicho novo por perto sai mais barato que atravessar o mapa atrás de um lembrado. */
 const LONGE_DEMAIS = 250;
+/** Depois disso, sem pegar nada, devolve o controle: pode haver coisa melhor a fazer. */
+const TURNO_DA_CACA_MS = 100_000;
 
 /** Caça até conseguir `quantidade` a mais do item. */
 export async function cacar(ctx: Contexto, item: string, quantidade: number, mobs: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
+	let fim = Date.now() + TURNO_DA_CACA_MS;
 	await arrumarBarra(ctx);
 	for (;;) {
+		if (Date.now() > fim) return;
 		const falta = alvoTotal - ((await tenho(ctx)).get(item) ?? 0);
 		// Em equipe há mais camas por fazer: com o rebanho ali na frente, leva a lã da próxima também.
 		if (falta <= (ctx.equipe && item.endsWith("_wool") ? -3 : 0)) return;
@@ -380,8 +384,10 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			continue;
 		}
 		if (presa) {
-			if (await abater(ctx, presa)) ctx.procura.vezes = 0;
-			else pular.add(presa.uuid);
+			if (await abater(ctx, presa)) {
+				ctx.procura.vezes = 0;
+				fim = Date.now() + TURNO_DA_CACA_MS;
+			} else pular.add(presa.uuid);
 			await apanhar(ctx, item, 8);
 			continue;
 		}
