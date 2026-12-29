@@ -33,6 +33,11 @@ test("comida em uma fornalha longe não conta, e o trigo do baú vira pão", asy
 	assert.ok(!(await nomes()).includes("pão"));
 	memoria.guardar("meus", ["3,64,3"]);
 	memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", x: 3, y: 64, z: 3, dados: { dono: "golem", itens: { wheat: 12 } } });
-	assert.ok((await nomes()).includes("pão"));
+	bife(130);
+	// Com trigo guardado, o pão vem antes de sair para caçar, com qualquer fome.
+	for (const fome of [4, 10, 18]) {
+		estado.fome = fome;
+		assert.ok((await nomes()).indexOf("pão") < (await nomes()).indexOf("comida"), `fome ${fome}`);
+	}
 	memoria.fechar();
 });

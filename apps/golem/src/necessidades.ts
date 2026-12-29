@@ -56,7 +56,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	// Guarda um pouco de trigo para os bichos do cercado, se não estiver faltando para ele.
 	const nosBaus = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < 100).reduce((s, b) => s + (itensDoBau(b).get("wheat") ?? 0), 0);
 	const trigo = n("wheat") + nosBaus - (comida < 12 ? 0 : 6);
-	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? 74 : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
+	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? (e.fome < 8 ? 96 : 77) : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
 
 	if (nivel("pickaxe") < 1) lista.push({ nome: "picareta de pedra", nota: 80, fazer: ter("stone_pickaxe") });
 	else if (nivel("sword") < 1) lista.push({ nome: "espada de pedra", nota: 79, fazer: ter("stone_sword") });
