@@ -52,6 +52,10 @@ const chaveEvitar = (id: string, p: { x: number; z: number }) => `${id}:${Math.f
 export const evitarLugar = (ctx: Contexto, id: string, p: { x: number; z: number }) => { ctx.evitar.set(chaveEvitar(id, p), Date.now() + EVITAR_MS); };
 /** Onde ele morreu tentando chegar, ou não chegou de jeito nenhum: buscar outro sai mais barato que insistir. */
 export const lugarRuim = (ctx: Contexto, id: string, p: { x: number; z: number }) => { ctx.evitar.set(chaveEvitar(`ruim ${id}`, p), Date.now() + 9 * EVITAR_MS); };
+/** Esquece os lugares marcados como ruins nos últimos `ms`: o que não dava para alcançar de um buraco pode dar de fora dele. */
+export function esquecerRuins(ctx: Pick<Contexto, "evitar">, ms: number, agora = Date.now()): void {
+	for (const [chave, ate] of ctx.evitar) if (chave.startsWith("ruim ") && ate - 9 * EVITAR_MS >= agora - ms) ctx.evitar.delete(chave);
+}
 export const eRuim = (ctx: Contexto, id: string, p: { x: number; z: number }) => (ctx.evitar.get(chaveEvitar(`ruim ${id}`, p)) ?? 0) > Date.now();
 /**
  * Ele não mergulha, então o que está embaixo de mar, rio ou lago não conta como fonte.

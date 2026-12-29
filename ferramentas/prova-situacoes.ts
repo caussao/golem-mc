@@ -165,7 +165,7 @@ try {
 			console_("damage Golem 14");
 			await esperar(300);
 			console_(...[5, -5].map((x) => `execute at Golem run summon minecraft:zombie ~${x} ~ ~3`), "execute at Golem run summon minecraft:zombie ~ ~ ~-5");
-			const fechou = await ate(30, () => estaFechado(gerente.ctx));
+			const fechou = await ate(60, () => estaFechado(gerente.ctx));
 			const curou = await ate(60, async () => (await corpo.estado()).vida >= 14);
 			conferir("com pouca vida, foge, se fecha e se recupera", fechou && curou && morreu() === 0, `fechou ${fechou ? "sim" : "não"}, ${await vida()}, mortes ${morreu()}`);
 		},

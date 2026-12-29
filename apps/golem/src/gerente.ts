@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperarAbrigado, esperarAte, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
@@ -307,7 +307,7 @@ export class Gerente implements Central {
 		const [e, tem] = await Promise.all([corpo.estado(), tenho(this.ctx)]);
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
 		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
-		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE
+		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
 			const andou = distancia(e, this.#marco) > 6;
@@ -350,6 +350,9 @@ export class Gerente implements Central {
 		this.#ultimoKill = Date.now();
 		this.#marco.alarmes = 0;
 		this.ctx.registrar("sem outra saída: /kill");
+		// O que ele não alcançava estava fora do buraco em que ficou preso. O mais antigo fica: pode ser onde ele morreu.
+		esquecerBecos(this.ctx);
+		esquecerRuins(this.ctx, 10 * 60_000);
 		await this.ctx.corpo.falar("/kill");
 		await esperarAte(this.ctx, 3000, async () => false);
 		return true;

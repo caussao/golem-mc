@@ -152,6 +152,9 @@ const MAX_BECOS = 5;
 /** Perto, a falha é de porta ou de degrau, não do caminho. */
 const LONGE = 24;
 
+/** Depois de sair de onde estava preso, os caminhos que falharam lá de dentro voltam a valer. */
+export const esquecerBecos = (ctx: Pick<Contexto, "corpo">): void => void becos.delete(ctx.corpo);
+
 const becosAte = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos) => (becos.get(ctx.corpo) ?? [])
 	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64);
 
