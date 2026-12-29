@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<title>Golem</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23cfc8bb' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23b3372b' d='M1 3h2v1H1zM5 3h2v1H5z'/%3E%3Cpath fill='%23a99f8e' d='M3 4h2v3H3z'/%3E%3C/svg%3E">
+<style>
+/* As cores saem do golem de ferro: ferro claro, trepadeira e a papoula que ele oferece. */
+:root {
+	--fundo: light-dark(#d9d6cd, #1d1f1e);
+	--placa: light-dark(#efede6, #2a2d2b);
+	--fresta: light-dark(#c9c5b9, #191b1a);
+	--luz: light-dark(#ffffff, #414642);
+	--sombra: light-dark(#aba698, #101211);
+	--tinta: light-dark(#24261f, #e6e4db);
+	--apagada: light-dark(#4a4b42, #a5a79d);
+	--papoula: #b3372b;
+	--papoula-luz: #d8604f;
+	--papoula-sombra: #751f17;
+	--folha: light-dark(#3f6b2c, #8dba6f);
+	--ouro: light-dark(#8f6410, #dfae4a);
+	--vida: light-dark(#b3372b, #e2604f);
+	--fome: light-dark(#94602a, #cf9250);
+	--vazio: light-dark(#b9b4a6, #474b47);
+	color-scheme: light dark;
+	font: 16px/1.45 Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { background: var(--fundo); color: var(--tinta); min-height: 100dvh; display: flow-root; }
+h1, h2 { font-weight: 600; line-height: 1.2; }
+h2 { font-size: 1.05rem; margin-bottom: .6rem; }
+button, input, select { font: inherit; color: inherit; border-radius: 0; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ouro); outline-offset: 2px; }
+ul, ol { list-style: none; padding: 0; }
+.apagada { color: var(--apagada); }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Relevo de bloco: luz em cima e à esquerda, sombra embaixo e à direita. */
+.placa, .botao { border: 3px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); }
+.placa { padding: .9rem 1rem 1rem; min-width: 0; }
+.botao { padding: .35rem .8rem; min-height: 2.75rem; }
+.botao:hover { background: var(--fresta); }
+.botao:active, .botao[aria-pressed="true"] { border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); }
+.botao[aria-pressed="true"] { font-weight: 600; }
+.campo { border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .35rem .6rem; min-height: 2.75rem; min-width: 0; }
+
+.topo { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--placa); border-bottom: 3px solid var(--sombra); }
+.rosto { width: 3.75rem; height: 3.75rem; display: block; }
+.rosto .olho { fill: var(--papoula); }
+.parado .rosto .olho { fill: #857c6c; }
+h1 { font-size: 1rem; }
+#atividade { font-size: 1.35rem; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#parar { min-width: 13rem; padding: .7rem 1.6rem; border: 4px solid; border-color: var(--papoula-luz) var(--papoula-sombra) var(--papoula-sombra) var(--papoula-luz); background: var(--papoula); color: #fff; font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+#parar:hover { background: #a02e23; }
+#parar:active { border-color: var(--papoula-sombra) var(--papoula-luz) var(--papoula-luz) var(--papoula-sombra); }
+#parar.continuar { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; }
+#parar.continuar:hover { background: #365d26; }
+
+a { color: inherit; }
+p + p, .linhas + p { margin-top: .5rem; }
+p + form, p + dl, .fila + p, dl + p { margin-top: .6rem; }
+.principal { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; color: #fff; font-weight: 700; }
+.principal:hover { background: #365d26; }
+.botao:disabled, #parar:disabled { opacity: .55; cursor: default; }
+#aviso { padding: .6rem max(1rem, calc((100vw - 82rem) / 2)); background: var(--ouro); color: light-dark(#fff, #1d1f1e); font-weight: 600; }
+
+/* As abas ficam presas à barra de cima, como as do inventário do jogo. */
+nav { display: flex; flex-wrap: wrap; gap: .3rem; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)) 0; }
+nav .botao { padding-inline: 1.3rem; }
+main { padding: 1rem; max-width: 84rem; margin: 0 auto; }
+.aba { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.aba.larga { grid-template-columns: minmax(0, 1fr); }
+.coluna { display: grid; gap: 1rem; min-width: 0; }
+.fila { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.fila:has(> .fila) { column-gap: 1.6rem; }
+.fila > .campo { flex: 1 1 12rem; }
+
+#ligar { width: 100%; font-size: 1.6rem; padding: .8rem 1rem; line-height: 1.2; }
+#luzes { margin-top: .9rem; }
+#luzes li { align-items: start; }
+.luz { flex: none; width: 1.15rem; height: 1.15rem; margin-top: .2rem; border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--vazio); }
+.luz.ligado, .luz.fora { background: light-dark(#5b9a3c, #8dcf62); }
+.luz.ligando { background: var(--ouro); animation: pisca 1s steps(2, jump-none) infinite; }
+.luz.erro { background: var(--papoula); }
+@keyframes pisca { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .luz.ligando { animation: none; } }
+.erro-texto { color: var(--vida); }
+.bom { color: var(--folha); font-weight: 600; }
+
+.passos { list-style: decimal; padding-left: 1.5rem; }
+.passos li { padding: .25rem 0; }
+code { padding: .1rem .4rem; background: var(--fresta); font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem 1rem; }
+dt { color: var(--apagada); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.linhas li { display: flex; align-items: center; gap: .7rem; padding: .45rem 0; border-top: 2px solid var(--fresta); }
+.linhas li:first-child { border-top: 0; }
+.linhas .texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.linhas small { display: block; color: var(--apagada); font-size: .875rem; }
+.linhas .atual { color: var(--folha); font-weight: 600; }
+meter { display: block; width: 100%; height: .8rem; appearance: none; border: 0; background: none; }
+meter::-webkit-meter-inner-element { display: block; height: 100%; }
+meter::-webkit-meter-bar { height: 100%; border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); border-radius: 0; background: var(--fresta); }
+meter::-webkit-meter-optimum-value { background: var(--folha); border-radius: 0; }
+meter::-webkit-meter-suboptimum-value { background: var(--ouro); border-radius: 0; }
+.medida { display: grid; grid-template-columns: 3rem minmax(0, 12rem) auto; gap: .7rem; align-items: center; }
+
+.rolagem { overflow-y: auto; overscroll-behavior: contain; }
+#conversa { height: clamp(12rem, 40dvh, 26rem); display: flex; flex-direction: column; gap: .55rem; padding: .2rem .4rem .6rem 0; }
+#conversa li { align-self: start; max-width: 88%; padding: .4rem .7rem; overflow-wrap: anywhere; background: var(--fresta); border-left: 4px solid var(--folha); }
+#conversa li:first-child { margin-top: auto; }
+#conversa .meu { align-self: end; background: none; border: 2px solid var(--sombra); border-right: 4px solid var(--ouro); }
+#conversa .erro { border-left-color: var(--papoula); }
+#conversa time { display: block; font-size: .8rem; color: var(--apagada); }
+#conversa .vazia, #diario .vazia { background: none; border: 0; padding: 0; color: var(--apagada); display: block; }
+#falar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; margin-top: .6rem; }
+#diario { max-height: 34rem; font-size: .925rem; }
+#diario li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: .6rem; padding: .15rem 0; overflow-wrap: anywhere; }
+#diario time { color: var(--apagada); }
+
+.opcao { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .2rem .8rem; padding: .7rem 0; border-top: 2px solid var(--fresta); cursor: pointer; }
+.opcao:first-of-type { border-top: 0; }
+.opcao input { width: 1.3rem; height: 1.3rem; margin-top: .1rem; accent-color: #3f6b2c; }
+.opcao b { font-weight: 600; }
+.opcao span { grid-column: 2; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+.grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .7rem; }
+.grade label, .rotulo { display: grid; gap: .2rem; align-content: end; }
+.miuda { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+.grade .inteiro { grid-column: 1 / -1; }
+.papel { padding: .8rem 0; border-top: 2px solid var(--fresta); }
+.papel:first-of-type { border-top: 0; padding-top: 0; }
+.papel p { margin: 0 0 .5rem; }
+legend { float: left; width: 100%; font-weight: 600; padding: 0; }
+legend + * { clear: both; }
+#ia-resultado { margin-top: .7rem; padding: .6rem .8rem; background: var(--fresta); border-left: 4px solid var(--ouro); overflow-wrap: anywhere; }
+#ia-resultado.certo { border-left-color: var(--folha); }
+#ia-resultado.errado { border-left-color: var(--papoula); }
+
+.tabela { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: right; padding: .4rem .6rem; white-space: nowrap; border-top: 2px solid var(--fresta); vertical-align: top; }
+th { font-weight: 400; color: var(--apagada); border-top: 0; vertical-align: bottom; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+td small { display: block; color: var(--apagada); font-size: .875rem; }
+tfoot td { font-weight: 600; border-top-width: 3px; }
+td meter { width: 6rem; margin: .35rem 0 0 auto; }
+.numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem 1.4rem; margin-bottom: 1rem; }
+.numeros b { display: block; font-size: 1.5rem; line-height: 1.2; }
+#chamadas details { border-top: 2px solid var(--fresta); padding: .45rem 0; }
+#chamadas details:first-child { border-top: 0; }
+#chamadas summary { cursor: pointer; display: grid; grid-template-columns: 7.5rem 8.5rem minmax(0, 1fr) auto; gap: .3rem .9rem; list-style: none; }
+#chamadas summary > .pergunta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chamadas details[open] .pergunta { white-space: normal; }
+#chamadas pre { font: .875rem/1.4 Consolas, ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fresta); padding: .5rem .7rem; margin: .5rem 0; max-height: 16rem; overflow-y: auto; }
+#entrada { max-width: 34rem; margin: 12vh auto; }
+
+@media (max-width: 56rem) {
+	.aba { grid-template-columns: minmax(0, 1fr); }
+	main { padding: .7rem; padding-bottom: 6.5rem; }
+	nav { padding: .7rem .7rem 0; }
+	nav .botao { flex: 1; padding-inline: .5rem; }
+	.topo { grid-template-columns: auto minmax(0, 1fr); padding: .6rem .8rem; gap: .8rem; }
+	.rosto { width: 2.75rem; height: 2.75rem; }
+	#atividade { font-size: 1.1rem; }
+	#parar { position: fixed; inset: auto .7rem max(.7rem, env(safe-area-inset-bottom)); width: auto; z-index: 3; box-shadow: 0 0 0 .7rem var(--fundo); }
+	#chamadas summary { grid-template-columns: 1fr auto; }
+	#chamadas summary > .pergunta { grid-column: 1 / -1; grid-row: 2; }
+}
+</style>
+</head>
+<body>
+<section id="entrada" class="placa" hidden>
+	<h1>Esta janela não vale mais</h1>
+	<p>Feche-a e abra o Golem de novo, com dois cliques no ícone dele.</p>
+</section>
+
+<div id="programa" hidden>
+	<header class="topo">
+		<svg class="rosto" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+			<path fill="#cfc8bb" d="M0 0h8v8H0z"/>
+			<path fill="#ddd7cb" d="M0 0h8v1H0zM1 1h2v1H1z"/>
+			<path fill="#8f8778" d="M1 2h6v1H1z"/>
+			<path class="olho" d="M1 3h2v1H1zM5 3h2v1H5z"/>
+			<path fill="#a99f8e" d="M3 3h2v4H3z"/>
+			<path fill="#6d8b45" d="M7 0h1v3H7zM6 0h1v1H6zM0 6h1v2H0zM1 7h1v1H1z"/>
+		</svg>
+		<div>
+			<h1>Golem</h1>
+			<p id="atividade">Um momento…</p>
+		</div>
+		<button id="parar" type="button" hidden>PARAR</button>
+	</header>
+	<p id="aviso" role="alert" hidden></p>
+	<nav aria-label="Partes do programa">
+		<button type="button" class="botao" data-aba="inicio">Início</button>
+		<button type="button" class="botao" data-aba="tarefas">Tarefas</button>
+		<button type="button" class="botao" data-aba="ia">IA</button>
+		<button type="button" class="botao" data-aba="gastos">Gastos</button>
+	</nav>
+	<main>
+		<div id="inicio" class="aba" hidden>
+			<div class="coluna">
+				<section id="caixa-dono" class="placa" aria-labelledby="t-dono" hidden>
+					<h2 id="t-dono">Qual é o seu nome no Minecraft?</h2>
+					<p class="apagada">Escreva igual ao do jogo, com as mesmas maiúsculas. O Golem só obedece a esse nome.</p>
+					<form id="dono" class="fila">
+						<input id="nome" class="campo" aria-labelledby="t-dono" maxlength="16" autocomplete="off" spellcheck="false" required>
+						<button class="botao principal">Guardar</button>
+						<button id="dono-voltar" type="button" class="botao" hidden>Voltar</button>
+					</form>
+				</section>
+				<section id="caixa-eula" class="placa" aria-labelledby="t-eula" hidden>
+					<h2 id="t-eula">O contrato do Minecraft</h2>
+					<p>Para abrir um mundo neste computador, a Mojang pede que você leia e aceite o <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">contrato de uso do Minecraft</a>.</p>
+					<p><button id="eula" type="button" class="botao">Li e aceito</button></p>
+				</section>
+				<section id="caixa-java" class="placa" aria-labelledby="t-java" hidden>
+					<h2 id="t-java">Falta o Java 25</h2>
+					<p>O jogo do Golem precisa dele. Baixe em <a href="https://adoptium.net/temurin/releases/?version=25" target="_blank" rel="noreferrer">adoptium.net</a> (JDK 25 para Windows), instale e abra este programa de novo.</p>
+				</section>
+				<section class="placa" aria-label="Ligar e desligar">
+					<button id="ligar" type="button" class="botao principal">Ligar tudo</button>
+					<ul id="luzes" class="linhas"></ul>
+					<p id="ligar-nota" class="apagada"></p>
+				</section>
+				<section id="caixa-entrar" class="placa" aria-labelledby="t-entrar">
+					<h2 id="t-entrar">Como você entra no mundo</h2>
+					<ol class="passos">
+						<li>Abra o Minecraft <b>26.4.1</b> com o nome <b id="entrar-nome"></b>. <button id="trocar-nome" type="button" class="botao">Trocar o nome</button></li>
+						<li>Clique em <b>Multijogador</b> e depois em <b>Conexão direta</b>.</li>
+						<li>No endereço, escreva <code id="endereco"></code> <button id="copiar" type="button" class="botao">Copiar</button></li>
+						<li>Entre e fale no chat: <code>@golem vem aqui</code></li>
+					</ol>
+					<p id="jogadores" class="bom" hidden></p>
+					<p class="apagada">Este mundo só existe neste computador, e fica guardado quando você desliga. Para jogar com amigos ou em outro servidor, o Golem precisa de uma conta própria do Minecraft: veja <code>docs/INSTALACAO.md</code>.</p>
+				</section>
+			</div>
+			<div class="coluna">
+				<section class="placa" aria-labelledby="t-conversa">
+					<h2 id="t-conversa">Conversa</h2>
+					<ol id="conversa" class="rolagem" role="log" tabindex="0" aria-labelledby="t-conversa"><li class="vazia">Com o Golem ligado, peça algo aqui embaixo. É o mesmo que falar no chat do jogo.</li></ol>
+					<form id="falar">
+						<label class="so-leitor" for="frase">Pedido para o Golem</label>
+						<input id="frase" class="campo" autocomplete="off" maxlength="500" enterkeyhint="send" placeholder="pega 6 ferros">
+						<button id="pedir" class="botao">Pedir</button>
+					</form>
+				</section>
+				<section class="placa" aria-labelledby="t-modo">
+					<h2 id="t-modo">O que ele faz sem pedidos</h2>
+					<div class="fila" role="group" aria-labelledby="t-modo">
+						<button type="button" class="botao" data-modo="ajudante">Ajudante</button>
+						<button type="button" class="botao" data-modo="autonomo">Autônomo</button>
+					</div>
+					<p id="modo-texto" class="apagada"></p>
+				</section>
+				<section id="caixa-sem-ia" class="placa" aria-labelledby="t-sem-ia" hidden>
+					<h2 id="t-sem-ia">A IA está desligada</h2>
+					<p>Ele só entende frases simples, como “pega 6 ferros”. Com a IA, entende do seu jeito e desenha construções.</p>
+					<p><button type="button" class="botao" data-ir="ia">Escolher a IA</button></p>
+				</section>
+			</div>
+		</div>
+
+		<div id="tarefas" class="aba" hidden>
+			<div class="coluna">
+				<section class="placa" aria-labelledby="t-agora">
+					<h2 id="t-agora">Agora</h2>
+					<p id="sem-golem" class="apagada">O Golem está desligado. Ligue na aba Início.</p>
+					<div id="com-golem" hidden>
+						<p class="medida"><span>Vida</span><meter id="vida" max="20" low="8" high="8" optimum="20" aria-label="Vida"></meter><span id="vida-texto"></span></p>
+						<p class="medida"><span>Fome</span><meter id="fome" max="20" low="8" high="8" optimum="20" aria-label="Fome"></meter><span id="fome-texto"></span></p>
+						<dl>
+							<dt>Fazendo</dt><dd id="fazendo"></dd>
+							<dt>Lugar</dt><dd id="lugar"></dd>
+							<dt>Mortes</dt><dd id="mortes"></dd>
+						</dl>
+						<p><button id="painel" type="button" class="botao">Ver inventário e obras</button></p>
+					</div>
+				</section>
+				<section class="placa" aria-labelledby="t-fila">
+					<h2 id="t-fila">Fila de pedidos</h2>
+					<ol id="fila" class="linhas"></ol>
+				</section>
+				<section class="placa" aria-labelledby="t-decisoes">
+					<h2 id="t-decisoes">Últimas decisões da IA</h2>
+					<ul id="decisoes" class="linhas"></ul>
+				</section>
+			</div>
+			<div class="coluna">
+				<section class="placa" aria-labelledby="t-diario">
+					<h2 id="t-diario">Diário</h2>
+					<ol id="diario" class="rolagem" tabindex="0" aria-labelledby="t-diario"><li class="vazia">Ainda sem registros.</li></ol>
+				</section>
+			</div>
+		</div>
+
+		<div id="ia" class="aba" hidden>
+			<div class="coluna">
+				<section id="ia-pessoa" class="placa" aria-labelledby="t-ia-pessoa" hidden>
+					<h2 id="t-ia-pessoa">A IA foi configurada à mão</h2>
+					<p id="ia-pessoa-texto"></p>
+					<p class="apagada">Ela está em <code>data/golem.json</code>, e este programa não mexe nesse arquivo.</p>
+				</section>
+				<section id="ia-escolha" class="placa" aria-labelledby="t-qual">
+					<h2 id="t-qual">Qual IA ele usa</h2>
+					<div role="radiogroup" aria-labelledby="t-qual">
+						<label class="opcao"><input type="radio" name="escolha" value="plano"><b>Meu plano da Claude</b><span class="apagada">Usa o plano que você já paga, pelo Claude Code instalado aqui. Não cobra nada a mais, mas gasta do limite do plano.</span><span id="estado-plano">Conferindo…</span></label>
+						<label class="opcao"><input type="radio" name="escolha" value="servico"><b>Outro serviço</b><span class="apagada">DeepSeek e parecidos. Você paga ao serviço pelo que usar.</span><span id="estado-servico">Conferindo…</span></label>
+						<label class="opcao"><input type="radio" name="escolha" value="desligada"><b>Desligada</b><span class="apagada">Não gasta nada. Ele entende só frases simples.</span></label>
+					</div>
+				</section>
+				<section id="caixa-servico" class="placa" aria-labelledby="t-servico" hidden>
+					<h2 id="t-servico">Dados do serviço</h2>
+					<div class="grade">
+						<label class="inteiro">Endereço <input id="s-endereco" class="campo" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false"></label>
+						<label class="inteiro">Modelo <input id="s-modelo" class="campo" autocomplete="off" spellcheck="false"></label>
+						<label>Preço de 1 milhão de tokens que entram (US$) <input id="s-entrada" class="campo" type="number" min="0" step="any"></label>
+						<label>Preço de 1 milhão de tokens que saem (US$) <input id="s-saida" class="campo" type="number" min="0" step="any"></label>
+					</div>
+					<p class="apagada">Os preços estão na página do serviço. Sem eles, os limites de gasto não funcionam.</p>
+					<form id="chave-form" class="rotulo">
+						<label for="chave">Chave de acesso</label>
+						<div class="fila">
+							<input id="chave" class="campo" type="password" autocomplete="off" spellcheck="false">
+							<button class="botao">Guardar a chave</button>
+						</div>
+					</form>
+					<p id="chave-estado" class="apagada"></p>
+				</section>
+				<section class="placa" id="ia-acoes-caixa" aria-label="Salvar e testar">
+					<div class="fila">
+						<button id="ia-salvar" type="button" class="botao principal">Salvar</button>
+						<button id="ia-testar" type="button" class="botao">Testar com uma frase</button>
+						<button id="ia-religar" type="button" class="botao" hidden>Religar o Golem para valer</button>
+					</div>
+					<p id="ia-resultado" role="status" hidden></p>
+				</section>
+			</div>
+			<section id="ia-ajustes" class="placa" aria-labelledby="t-ajustes">
+				<h2 id="t-ajustes">Ajustes</h2>
+				<div id="papeis"></div>
+				<fieldset class="papel">
+					<legend>Limites de gasto (US$)</legend>
+					<p class="apagada">Ao chegar no limite, a IA para e ele segue com as frases simples. No plano, a conta usa o preço de lista.</p>
+					<div class="grade miuda">
+						<label>Por hora <input id="t-hora" class="campo" type="number" min="0" step="any"></label>
+						<label>Por dia <input id="t-dia" class="campo" type="number" min="0" step="any"></label>
+						<label>Por dia, por conta própria <input id="t-vida" class="campo" type="number" min="0" step="any"></label>
+					</div>
+				</fieldset>
+			</section>
+		</div>
+
+		<div id="gastos" class="aba larga" hidden>
+			<section class="placa" aria-labelledby="t-gastos">
+				<h2 id="t-gastos">Gastos da IA</h2>
+				<div class="fila">
+					<div class="fila" role="group" aria-label="De quem">
+						<button type="button" class="botao" data-de="golem">Golem</button>
+						<button type="button" class="botao" data-de="testes">Testes</button>
+					</div>
+					<div class="fila" role="group" aria-label="Período">
+						<button type="button" class="botao" data-periodo="hoje">Hoje</button>
+						<button type="button" class="botao" data-periodo="semana">7 dias</button>
+						<button type="button" class="botao" data-periodo="tudo">Tudo</button>
+					</div>
+				</div>
+				<p id="gastos-nota" class="apagada"></p>
+			</section>
+			<section id="caixa-resumo" class="placa" aria-label="Resumo">
+				<div id="numeros" class="numeros"></div>
+				<div class="tabela" tabindex="0" role="region" aria-label="Por tipo de trabalho"><table>
+					<thead><tr><th scope="col">Trabalho</th><th scope="col">Chamadas</th><th scope="col">Tempo comum</th><th scope="col">Pior tempo</th><th scope="col">Tokens que entraram</th><th scope="col">Tokens que saíram</th><th scope="col">Valor (US$)</th></tr></thead>
+					<tbody id="linhas"></tbody>
+				</table></div>
+			</section>
+			<section class="placa" aria-labelledby="t-chamadas">
+				<h2 id="t-chamadas">Últimas chamadas</h2>
+				<div id="chamadas"></div>
+			</section>
+		</div>
+	</main>
+</div>
+
+<script>
+"use strict";
+// Nomes, falas e respostas vêm do jogo e da IA e não são confiáveis: aqui só se usa textContent.
+const $ = (id) => document.getElementById(id);
+const todos = (seletor) => document.querySelectorAll(seletor);
+const novo = (marca, texto, classe) => {
+	const e = document.createElement(marca);
+	if (texto !== undefined) e.textContent = texto;
+	if (classe) e.className = classe;
+	return e;
+};
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const hora = (t) => new Date(t).toLocaleTimeString("pt-BR");
+const legivel = (s) => s.replaceAll("_", " ");
+const numero = (n, casas = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+const dolar = (n) => numero(n, n > 0 && n < 1 ? 4 : 2);
+const segundos = (ms) => ms ? `${numero(ms / 1000, ms < 10000 ? 1 : 0)} s` : "sem dados";
+const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const LUGARES = { overworld: "superfície", the_nether: "Nether", the_end: "The End" };
+const PAPEIS = {
+	triagem: ["Entende frases", "Lê o que você diz. Precisa ser rápido."],
+	estrategista: ["Planeja", "Cuida das frases difíceis e decide a vida própria dele."],
+	arquiteto: ["Desenha obras", "Projeta casas e construções. Demora minutos."],
+};
+const MODELOS = { "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-6": "Sonnet 5.6", "claude-opus-5-5": "Opus 5.5", "claude-opus-5-6": "Opus 5.6" };
+const ESFORCOS = { low: "Baixo (rápido)", medium: "Médio", high: "Alto", xhigh: "Muito alto", max: "Máximo (lento)" };
+const nomeDoPapel = (p) => PAPEIS[p]?.[0] ?? p;
+const nomeDoModelo = (m) => MODELOS[m] ?? m;
+
+/* O token chega no fragmento, que o navegador nunca envia, e some da barra de endereço. */
+let token = "";
+function lerToken() {
+	const doLink = location.hash.slice(1);
+	if (doLink) history.replaceState(null, "", location.pathname);
+	if (/^[\w-]+$/.test(doLink)) sessionStorage.setItem("token", doLink);
+	token = sessionStorage.getItem("token") ?? "";
+}
+function trancar() {
+	token = "";
+	sessionStorage.removeItem("token");
+	document.title = "Golem";
+	$("entrada").hidden = false;
+	$("programa").hidden = true;
+}
+async function chamar(rota, corpo) {
+	const usado = token;
+	const r = await fetch(rota, {
+		method: corpo ? "POST" : "GET", headers: { authorization: `Bearer ${usado}`, ...(corpo ? { "content-type": "application/json" } : {}) },
+		...(corpo ? { body: JSON.stringify(corpo) } : {}),
+	});
+	const lido = await r.json().catch(() => ({}));
+	if (r.ok) return lido;
+	if (r.status === 401 && usado === token) trancar();
+	throw Object.assign(new Error(lido.erro ?? `erro ${r.status}`), { recusado: true });
+}
+const explicar = (e) => e.recusado ? `${maiuscula(e.message)}.`.replace(/\.\.$/, ".") : "O programa do Golem foi fechado. Abra-o de novo.";
+let sumir;
+function avisar(texto) {
+	$("aviso").textContent = texto;
+	$("aviso").hidden = false;
+	clearTimeout(sumir);
+	sumir = setTimeout(() => { $("aviso").hidden = true; }, 8000);
+}
+/** Um clique que fala com o programa: o botão espera, e o erro aparece no alto. */
+function aoClicar(botao, fazer) {
+	botao.addEventListener("click", async () => {
+		botao.disabled = true;
+		try { await fazer(); } catch (e) { avisar(explicar(e)); }
+		botao.disabled = false;
+		atualizar();
+	});
+}
+
+const vistos = {};
+/** Só redesenha o que mudou: trocar a lista inteira a cada consulta tiraria o foco dos botões. */
+function seMudou(nome, valor, fazer) {
+	const agora = JSON.stringify(valor) ?? "";
+	if (vistos[nome] === agora) return;
+	vistos[nome] = agora;
+	fazer(valor);
+}
+
+/* Abas */
+let aba = "inicio";
+function irPara(nome) {
+	aba = nome;
+	for (const a of todos(".aba")) a.hidden = a.id !== nome;
+	for (const b of todos("[data-aba]")) b.setAttribute("aria-pressed", b.dataset.aba === nome);
+	scrollTo(0, 0);
+	if (nome === "ia") abrirIA();
+	if (nome === "gastos") abrirGastos();
+	if (nome === "tarefas") verDecisoes();
+}
+for (const b of todos("[data-aba]")) b.addEventListener("click", () => irPara(b.dataset.aba));
+for (const b of todos("[data-ir]")) b.addEventListener("click", () => irPara(b.dataset.ir));
+
+/* Início */
+const PECAS = [["mundo", "Mundo"], ["jogo", "Jogo do Golem"], ["golem", "Golem"]];
+const ESTADOS = { desligado: "desligado", ligando: "abrindo", ligado: "ligado", fora: "ligado", erro: "com problema" };
+let estado;
+let trocandoNome = false;
+function desenhar(e) {
+	estado = e;
+	const { luzes, retrato: r, dono } = e;
+	const golem = luzes.golem.estado;
+	const ligado = Object.values(luzes).some((l) => l.estado === "ligado");
+	const tudo = e.propria ? Object.values(luzes).every((l) => l.estado === "ligado" || l.estado === "fora") : golem === "ligado" || golem === "fora";
+
+	const atividade = e.mudando === "desligando" ? "Desligando e salvando o mundo…" : e.mudando === "ligando" ? "Ligando…" : r ? (r.pausado ? "Parado. O trabalho está guardado." : maiuscula(r.atividade)) : golem === "erro" || ligado ? "Precisa de atenção" : "Desligado";
+	if ($("atividade").textContent !== atividade) $("atividade").textContent = atividade;
+	document.title = `Golem: ${atividade}`;
+	document.body.classList.toggle("parado", !r || r.pausado);
+	$("parar").hidden = !r;
+	$("parar").textContent = r?.pausado ? "Continuar" : "PARAR";
+	$("parar").classList.toggle("continuar", !!r?.pausado);
+
+	$("caixa-dono").hidden = !e.propria || (!!dono && !trocandoNome);
+	$("dono-voltar").hidden = !dono;
+	$("caixa-eula").hidden = !e.propria || !dono || e.eula;
+	$("caixa-java").hidden = !e.propria || e.java;
+	$("caixa-entrar").hidden = !e.propria || !dono;
+	$("caixa-sem-ia").hidden = e.comIA;
+	$("entrar-nome").textContent = dono ?? "";
+	$("trocar-nome").hidden = ligado || !!e.mudando;
+	$("endereco").textContent = e.endereco;
+	$("jogadores").hidden = !e.jogadores.length;
+	$("jogadores").textContent = e.jogadores.includes(dono) ? "Você está no mundo." : `Entrou ${e.jogadores.join(", ")}, mas o Golem só obedece a ${dono}. Confira o nome.`;
+
+	const podeDesligar = ligado && (tudo || golem !== "erro") && !PECAS.some(([p]) => luzes[p].estado === "erro");
+	const botao = $("ligar");
+	botao.textContent = e.mudando === "desligando" ? "Desligando…" : e.mudando === "ligando" ? "Cancelar" : podeDesligar ? "Desligar tudo" : golem === "fora" ? "Já está ligado" : "Ligar tudo";
+	botao.classList.toggle("principal", !podeDesligar && !e.mudando);
+	botao.dataset.acao = e.mudando === "ligando" || podeDesligar ? "/desligar" : "/ligar";
+	if (!botao.dataset.clicado) botao.disabled = e.mudando === "desligando" || (golem === "fora" && !podeDesligar) || (e.propria && !(dono && e.eula && e.java));
+	$("ligar-nota").textContent = !e.propria ? "Você configurou o servidor e a conta do Golem à mão. Abra os dois antes; aqui só liga o Golem."
+		: !dono ? "Primeiro, diga o seu nome aqui em cima." : !e.eula ? "Falta aceitar o contrato do Minecraft, aqui em cima." : ligado ? "Pode fechar esta janela: ele continua. Para voltar, abra o Golem de novo." : e.mudando ? "Leva uns 2 minutos." : "";
+	seMudou("luzes", [luzes, e.propria], () => {
+		$("luzes").replaceChildren(...PECAS.filter(([p]) => e.propria || p === "golem").map(([p, nome]) => {
+			const li = novo("li");
+			const texto = novo("div", undefined, "texto");
+			texto.append(novo("b", nome), ` ${ESTADOS[luzes[p].estado]}`);
+			if (luzes[p].texto) texto.append(novo("small", luzes[p].texto, luzes[p].estado === "erro" ? "erro-texto" : ""));
+			const luz = novo("span", undefined, `luz ${luzes[p].estado}`);
+			luz.setAttribute("aria-hidden", "true");
+			li.append(luz, texto);
+			return li;
+		}));
+	});
+
+	$("frase").disabled = $("pedir").disabled = !r;
+	for (const b of todos("[data-modo]")) b.setAttribute("aria-pressed", b.dataset.modo === e.modo);
+	$("modo-texto").textContent = e.modo === "autonomo" ? "Cuida da própria vida: junta comida, faz ferramentas, melhora a base." : "Espera parado até alguém pedir algo.";
+	$("ia-religar").hidden = golem !== "ligado" || !precisaReligar;
+
+	/* Tarefas */
+	$("sem-golem").hidden = !!r;
+	$("com-golem").hidden = !r;
+	if (r) {
+		for (const m of ["vida", "fome"]) {
+			$(m).value = r.corpo?.[m] ?? 0;
+			$(`${m}-texto`).textContent = r.corpo ? `${numero(r.corpo[m], Number.isInteger(r.corpo[m]) ? 0 : 1)} de 20` : "não sei";
+		}
+		$("fazendo").textContent = atividade;
+		$("lugar").textContent = r.corpo ? `${[r.corpo.x, r.corpo.y, r.corpo.z].map(Math.floor).join(", ")} (${LUGARES[r.corpo.dimensao] ?? legivel(r.corpo.dimensao)})` : "não sei";
+		$("mortes").textContent = r.mortes;
+	}
+	seMudou("fila", r?.fila ?? [], (fila) => {
+		$("fila").replaceChildren(...fila.map((t) => {
+			const li = novo("li");
+			const texto = novo("span", t.texto, "texto");
+			const quem = novo("small", `#${t.id}, de ${t.autor}`);
+			if (t.atual) quem.append(" · ", novo("span", "fazendo agora", "atual"));
+			texto.append(quem);
+			const cancelar = novo("button", "Cancelar", "botao");
+			cancelar.type = "button";
+			cancelar.setAttribute("aria-label", `Cancelar o pedido ${t.id}: ${t.texto}`);
+			aoClicar(cancelar, () => falar(`cancela ${t.id}`));
+			li.append(texto, cancelar);
+			return li;
+		}));
+		if (!fila.length) $("fila").append(novo("li", "Nenhum pedido agora.", "apagada"));
+	});
+}
+let consulta;
+function atualizar() {
+	return consulta ??= chamar("/estado").then(desenhar, (e) => { if (token) avisar(explicar(e)); }).finally(() => { consulta = undefined; });
+}
+
+$("ligar").addEventListener("click", async () => {
+	const b = $("ligar");
+	b.dataset.clicado = "sim";
+	b.disabled = true;
+	try { await chamar(b.dataset.acao, {}); } catch (e) { avisar(explicar(e)); }
+	delete b.dataset.clicado;
+	await atualizar();
+});
+$("dono").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	try {
+		await chamar("/dono", { nome: $("nome").value.trim() });
+		trocandoNome = false;
+	} catch (e) { avisar(explicar(e)); }
+	atualizar();
+});
+$("trocar-nome").addEventListener("click", () => {
+	trocandoNome = true;
+	$("nome").value = estado.dono;
+	desenhar(estado);
+	$("nome").focus();
+});
+$("dono-voltar").addEventListener("click", () => { trocandoNome = false; desenhar(estado); });
+aoClicar($("eula"), () => chamar("/eula", { aceito: true }));
+aoClicar($("painel"), () => chamar("/painel", {}));
+$("copiar").addEventListener("click", async () => {
+	await navigator.clipboard.writeText(estado.endereco).then(() => { $("copiar").textContent = "Copiado"; }, () => avisar("Não consegui copiar. Escreva o endereço à mão."));
+	setTimeout(() => { $("copiar").textContent = "Copiar"; }, 2000);
+});
+for (const b of todos("[data-modo]")) aoClicar(b, () => chamar("/modo", { modo: b.dataset.modo }));
+
+/* Conversa e diário */
+function juntar(lista, item) {
+	lista.querySelector(".vazia")?.remove();
+	const noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 40;
+	lista.append(item);
+	while (lista.children.length > 300) lista.firstChild.remove();
+	if (noFim) lista.scrollTop = lista.scrollHeight;
+}
+function dizer(texto, classe, quando = Date.now()) {
+	const li = novo("li", undefined, classe);
+	li.append(novo("span", texto), novo("time", hora(quando)));
+	juntar($("conversa"), li);
+}
+async function falar(frase) {
+	try {
+		dizer((await chamar("/pedir", { frase })).resposta);
+	} catch (e) {
+		dizer(explicar(e), "erro");
+	}
+}
+$("falar").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	const frase = $("frase").value.trim();
+	if (!frase) return;
+	$("frase").value = "";
+	dizer(frase, "meu");
+	await falar(frase);
+	atualizar();
+});
+aoClicar($("parar"), async () => {
+	const frase = $("parar").classList.contains("continuar") ? "continua" : "para";
+	dizer(frase, "meu");
+	await falar(frase);
+});
+
+/** Esta conexão também diz ao programa que há uma janela aberta: sem nenhuma, e com tudo desligado, ele se encerra. */
+async function ouvir() {
+	let ultimo = "";
+	while (token) {
+		try {
+			const r = await fetch("/avisos", { headers: { authorization: `Bearer ${token}`, ...(ultimo ? { "last-event-id": ultimo } : {}) } });
+			if (r.status === 401) return trancar();
+			const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
+			let resto = "";
+			for (let p = await leitor.read(); !p.done; p = await leitor.read()) {
+				const blocos = (resto + p.value).split("\n\n");
+				resto = blocos.pop();
+				for (const b of blocos) {
+					const id = /^id: (.*)$/m.exec(b)?.[1];
+					const dados = /^data: (.*)$/m.exec(b)?.[1];
+					if (!id || !dados) continue;
+					ultimo = id;
+					const a = JSON.parse(dados);
+					if (a.tipo === "fala") dizer(a.texto, "", a.quando);
+					else {
+						const li = novo("li");
+						li.append(novo("time", hora(a.quando)), novo("span", a.texto));
+						juntar($("diario"), li);
+					}
+				}
+			}
+		} catch { /* tenta de novo */ }
+		await esperar(1500);
+	}
+}
+async function verDecisoes() {
+	const { ultimas } = await chamar("/decisoes").catch(() => ({ ultimas: [] }));
+	seMudou("decisoes", ultimas, (lista) => {
+		$("decisoes").replaceChildren(...lista.map((c) => {
+			const li = novo("li");
+			const texto = novo("span", c.pergunta || nomeDoPapel(c.papel), "texto");
+			texto.append(novo("small", `${hora(c.quando)} · ${segundos(c.ms)} · ${c.fim === "ok" ? contar(c.resposta) : `falhou: ${c.fim}`}`));
+			li.append(texto);
+			return li;
+		}));
+		if (!lista.length) $("decisoes").append(novo("li", "A IA ainda não foi usada.", "apagada"));
+	});
+}
+/** A resposta vem em JSON. Aqui vai só o que a pessoa quer saber; o texto inteiro fica em Gastos. */
+function contar(resposta) {
+	const encurtar = (t) => t.length > 220 ? `${t.slice(0, 220)}…` : t;
+	try {
+		const r = JSON.parse(resposta);
+		const ordem = (o) => {
+			const t = o.tarefa ?? o;
+			return [t.tipo, t.quantidade, t.item ?? t.nome ?? t.texto ?? t.modo].filter((v) => v !== undefined).map(String).map(legivel).join(" ");
+		};
+		const texto = r.motivo ?? (r.ordens?.length ? r.ordens.map(ordem).join("; ") : r.complexa ? "passou para quem planeja" : r.nome);
+		return typeof texto === "string" ? encurtar(texto) : encurtar(resposta);
+	} catch {
+		return encurtar(resposta);
+	}
+}
+
+/* IA */
+let precisaReligar = false;
+let daIA;
+function opcoes(select, lista, valor) {
+	select.replaceChildren(...Object.entries(valor in lista ? lista : { ...lista, [valor]: valor }).map(([v, nome]) => {
+		const o = novo("option", nome);
+		o.value = v;
+		return o;
+	}));
+	select.value = valor;
+}
+for (const [papel, [nome, explicacao]] of Object.entries(PAPEIS)) {
+	const caixa = novo("fieldset", undefined, "papel");
+	const grade = novo("div", undefined, "grade miuda");
+	const campo = (rotulo, marca, id) => {
+		const l = novo("label", `${rotulo} `);
+		const c = novo(marca, undefined, "campo");
+		c.id = `${id}-${papel}`;
+		l.append(c);
+		grade.append(l);
+		return c;
+	};
+	campo("Modelo", "select", "modelo");
+	campo("Quanto ele pensa", "select", "esforco");
+	const prazo = campo("Tempo máximo (s)", "input", "prazo");
+	Object.assign(prazo, { type: "number", min: 1, max: 600 });
+	caixa.append(novo("legend", nome), novo("p", explicacao, "apagada"), grade);
+	$("papeis").append(caixa);
+}
+const escolha = () => document.querySelector("[name=escolha]:checked")?.value ?? "desligada";
+function mostrarEscolha() {
+	const e = escolha();
+	$("caixa-servico").hidden = e !== "servico";
+	$("ia-ajustes").hidden = e === "desligada";
+	$("ia-testar").hidden = e === "desligada";
+	for (const p of Object.keys(PAPEIS)) $(`modelo-${p}`).parentElement.hidden = e !== "plano";
+}
+for (const r of todos("[name=escolha]")) r.addEventListener("change", () => { $("ia-resultado").hidden = true; mostrarEscolha(); });
+const acesso = (alvo, { ok, motivo }) => {
+	alvo.textContent = ok ? "Pronto para usar." : `${maiuscula(motivo)}.`;
+	alvo.className = ok ? "bom" : motivo.startsWith("falta") ? "apagada" : "erro-texto";
+};
+/** Perguntar leva alguns segundos: o resto da tela não espera. */
+function mostrarAcesso(estados) {
+	estados.then(({ plano, servico }) => {
+		acesso($("estado-plano"), plano);
+		acesso($("estado-servico"), servico);
+	}, () => { for (const alvo of ["estado-plano", "estado-servico"]) $(alvo).textContent = "Não consegui conferir agora."; });
+}
+async function abrirIA() {
+	try { daIA = await chamar("/ia"); } catch (e) { return avisar(explicar(e)); }
+	const estados = chamar("/ia/acesso");
+	for (const id of ["ia-escolha", "ia-ajustes"]) $(id).hidden = !daIA.propria;
+	$("ia-salvar").hidden = !daIA.propria;
+	$("ia-pessoa").hidden = daIA.propria;
+	if (!daIA.propria) {
+		const { modelos } = daIA.valores;
+		const { api } = await estados.catch(() => ({ api: { ok: false, motivo: "não consegui conferir" } }));
+		$("ia-pessoa-texto").textContent = !daIA.ligada ? "Ela está desligada." : `${{ plano: "Usa o plano da Claude", servico: "Usa outro serviço", api: "Usa a API da Claude" }[daIA.tipo]}, com ${[...new Set(Object.values(modelos).map(nomeDoModelo))].join(", ")}. ${api.ok ? "O acesso funciona." : `Não está funcionando: ${api.motivo}.`}`;
+		$("ia-testar").hidden = !daIA.ligada;
+		return;
+	}
+	const { ia, valores, chave } = daIA;
+	document.querySelector(`[name=escolha][value=${ia.escolha}]`).checked = true;
+	mostrarAcesso(estados);
+	$("s-endereco").value = ia.servico?.endereco ?? "";
+	$("s-modelo").value = ia.servico?.modelo ?? "";
+	$("s-entrada").value = ia.servico?.preco.entrada ?? "";
+	$("s-saida").value = ia.servico?.preco.saida ?? "";
+	mostrarChave(chave);
+	for (const p of Object.keys(PAPEIS)) {
+		opcoes($(`modelo-${p}`), MODELOS, valores.modelos[p]);
+		opcoes($(`esforco-${p}`), ESFORCOS, valores.esforco[p]);
+		$(`prazo-${p}`).value = valores.prazos[p];
+	}
+	$("t-hora").value = valores.tetos.hora;
+	$("t-dia").value = valores.tetos.dia;
+	$("t-vida").value = valores.tetos.vidaPropriaDia;
+	mostrarEscolha();
+}
+function mostrarChave(ha) {
+	$("chave-estado").textContent = ha ? "Há uma chave guardada neste computador. Escreva outra só se quiser trocar." : "Nenhuma chave guardada. Ela fica só neste computador e não aparece mais aqui.";
+}
+$("chave-form").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	const chave = $("chave").value;
+	$("chave").value = "";
+	try {
+		await chamar("/ia/chave", { chave });
+		mostrarChave(true);
+		mostrarAcesso(chamar("/ia/acesso"));
+	} catch (e) { avisar(explicar(e)); }
+});
+function lerFormulario() {
+	const valor = (id) => $(id).value.trim() === "" ? undefined : Number($(id).value);
+	const porPapel = (id, ler) => Object.fromEntries(Object.keys(PAPEIS).map((p) => [p, ler(`${id}-${p}`)]));
+	const servico = { endereco: $("s-endereco").value.trim(), modelo: $("s-modelo").value.trim(), preco: { entrada: valor("s-entrada"), saida: valor("s-saida") } };
+	return {
+		escolha: escolha(), ...(escolha() === "servico" || servico.endereco ? { servico } : {}),
+		modelos: porPapel("modelo", (id) => $(id).value), esforco: porPapel("esforco", (id) => $(id).value), prazos: porPapel("prazo", valor),
+		tetos: { hora: valor("t-hora"), dia: valor("t-dia"), vidaPropriaDia: valor("t-vida") },
+	};
+}
+function resultado(texto, classe = "") {
+	$("ia-resultado").textContent = texto;
+	$("ia-resultado").className = classe;
+	$("ia-resultado").hidden = false;
+}
+/** O erro do arquivo fala em nomes de campos; na tela eles têm outro nome. */
+const CAMPOS = [[/"ia\.servico\.endereco"/, "O endereço"], [/"ia\.servico\.modelo"/, "O modelo"], [/"ia\.servico\.preco"/, "O preço"], [/"ia\.tetos\.\w+"/, "Cada limite de gasto"], [/"ia\.prazos\.\w+"/, "O tempo máximo"], [/ Está undefined| Está null/, ""], ["\"entrada\" e \"saida\"", "entrada e saída"]];
+const erroDaIA = (e) => maiuscula(CAMPOS.reduce((t, [de, para]) => t.replace(de, para), explicar(e)));
+$("ia-salvar").addEventListener("click", async () => {
+	try {
+		await chamar("/ia", { ia: lerFormulario() });
+		mostrarAcesso(chamar("/ia/acesso"));
+		precisaReligar = estado?.luzes.golem.estado === "ligado";
+		resultado(precisaReligar ? "Salvo. Vale quando o Golem religar." : "Salvo.", "certo");
+	} catch (e) { resultado(erroDaIA(e), "errado"); }
+	atualizar();
+});
+$("ia-testar").addEventListener("click", async () => {
+	$("ia-testar").disabled = true;
+	resultado("Mandando uma frase de verdade…");
+	try {
+		const t = await chamar("/ia/testar", { ia: daIA.propria ? lerFormulario() : {} });
+		if (t.ok) {
+			const c = t.chamada;
+			resultado(`Funcionou. Entendeu “${t.frase}” em ${segundos(c.ms)}, com ${nomeDoModelo(c.modelo)}. Entraram ${numero(c.entrada)} tokens e saíram ${numero(c.saida)}: US$ ${dolar(c.valor)}${(daIA.tipo ?? escolha()) === "plano" ? " no preço de lista, que o plano não cobra" : ""}.`, "certo");
+		} else resultado(t.motivo, "errado");
+	} catch (e) { resultado(erroDaIA(e), "errado"); }
+	$("ia-testar").disabled = false;
+});
+aoClicar($("ia-religar"), async () => {
+	await chamar("/religar", {});
+	precisaReligar = false;
+	resultado("O Golem está religando com a IA nova. O mundo continua aberto.", "certo");
+});
+
+/* Gastos */
+let de = "golem";
+let periodo = "hoje";
+async function abrirGastos() {
+	for (const b of todos("[data-de]")) b.setAttribute("aria-pressed", b.dataset.de === de);
+	for (const b of todos("[data-periodo]")) b.setAttribute("aria-pressed", b.dataset.periodo === periodo);
+	$("gastos-nota").textContent = `${de === "testes" ? "São as provas feitas durante o desenvolvimento. " : ""}O valor é o preço de lista da Claude ou o do seu serviço. No plano da Claude, nada disso é cobrado à parte: conta no limite do plano.`;
+	let g;
+	const pedido = `${de}/${periodo}`;
+	try { g = await chamar(`/gastos?de=${de}&periodo=${periodo}`); } catch (e) { return avisar(explicar(e)); }
+	if (pedido !== `${de}/${periodo}`) return;
+	const { total: t, linhas, ultimas } = g;
+	const bloco = (valor, nome) => {
+		const d = novo("div");
+		d.append(novo("b", valor), novo("span", nome, "apagada"));
+		return d;
+	};
+	$("numeros").replaceChildren(bloco(`US$ ${dolar(t.valor)}`, "em preço de lista"), bloco(numero(t.chamadas), t.chamadas === 1 ? "chamada" : "chamadas"), bloco(numero(t.falhas), t.falhas === 1 ? "falha" : "falhas"), bloco(numero(t.entrada + t.saida), "tokens no total"));
+	const maior = Math.max(...linhas.map((l) => l.valor), 0);
+	const cela = (valor, ...notas) => {
+		const c = novo("td", valor);
+		for (const n of notas) if (n) c.append(novo("small", n));
+		return c;
+	};
+	$("linhas").replaceChildren(...linhas.map((l) => {
+		const tr = novo("tr");
+		const valor = cela(dolar(l.valor));
+		const barra = novo("meter");
+		Object.assign(barra, { max: maior || 1, value: l.valor });
+		barra.setAttribute("aria-hidden", "true");
+		valor.append(barra);
+		tr.append(
+			cela(nomeDoPapel(l.papel), nomeDoModelo(l.modelo)), cela(numero(l.chamadas), l.falhas ? `${numero(l.falhas)} com falha` : ""), cela(segundos(l.mediana)), cela(segundos(l.pior)),
+			cela(numero(l.entrada), l.cache ? `${numero(100 * l.cache / l.entrada)}% do cache` : ""), cela(numero(l.saida), l.pensou ? `${numero(l.pensou)} pensando` : ""), valor,
+		);
+		return tr;
+	}));
+	$("caixa-resumo").hidden = t.chamadas === 0;
+	$("chamadas").replaceChildren(...ultimas.map((c) => {
+		const d = novo("details");
+		const s = novo("summary");
+		const quando = new Date(c.quando).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+		s.append(novo("span", quando, "apagada"), novo("span", nomeDoPapel(c.papel)), novo("span", c.pergunta, "pergunta"), novo("span", c.fim === "ok" ? segundos(c.ms) : "falhou", c.fim === "ok" ? "" : "erro-texto"));
+		d.append(s, novo("p", `${nomeDoModelo(c.modelo)}. ${segundos(c.ms)}. Entraram ${numero(c.entrada)} tokens${c.cache ? ` (${numero(c.cache)} do cache)` : ""}, saíram ${numero(c.saida)}${c.pensou ? ` (${numero(c.pensou)} pensando)` : ""}. US$ ${dolar(c.valor)}.`, "apagada"));
+		if (c.fim !== "ok") d.append(novo("p", `Falhou: ${c.fim}`, "erro-texto"));
+		if (c.resposta) d.append(novo("pre", c.resposta));
+		return d;
+	}));
+	if (!ultimas.length) $("chamadas").append(novo("p", "Nenhuma chamada neste período.", "apagada"));
+}
+for (const b of todos("[data-de]")) b.addEventListener("click", () => { de = b.dataset.de; abrirGastos(); });
+for (const b of todos("[data-periodo]")) b.addEventListener("click", () => { periodo = b.dataset.periodo; abrirGastos(); });
+
+// Um endereço novo na mesma janela traz outro token.
+addEventListener("hashchange", () => location.reload());
+lerToken();
+if (!token) trancar();
+else {
+	$("programa").hidden = false;
+	irPara("inicio");
+	atualizar();
+	ouvir();
+	setInterval(() => { if (token && !document.hidden) atualizar(); }, 2000);
+	setInterval(() => { if (token && !document.hidden && aba === "tarefas") verDecisoes(); }, 10000);
+}
+</script>
+</body>
+</html>

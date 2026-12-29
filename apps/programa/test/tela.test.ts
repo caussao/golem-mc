@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as esperar } from "node:timers/promises";
+import { montarAcoes } from "../src/acoes.ts";
+import { Casa, explicar } from "../src/casa.ts";
+import { abrirTela } from "../src/tela.ts";
+import { pastas } from "./ajuda.ts";
+
+const CHAVE = "sk-segredo-que-nao-pode-voltar";
+
+async function abrir(t: TestContext) {
+	const p = pastas(t);
+	const abertos: string[] = [];
+	const casa = new Casa(p);
+	const tela = await abrirTela(montarAcoes(casa, (url) => abertos.push(url), p.chave), 0);
+	t.after(() => tela.fechar());
+	const autorizado = { authorization: `Bearer ${tela.token}` };
+	const chamar = async (rota: string, corpo?: unknown, headers: Record<string, string> = autorizado) => {
+		const r = await fetch(tela.endereco + rota, corpo === undefined ? { headers } : { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(corpo) });
+		return { codigo: r.status, texto: await r.text() };
+	};
+	return { ...p, casa, tela, autorizado, chamar, abertos };
+}
+
+/** `fetch` não deixa trocar o `Host`. */
+const comHost = (endereco: string, headers: Record<string, string>, path = "/estado") => new Promise<number>((ok, falhou) => {
+	request(`${endereco}${path}`, { headers }, (r) => { r.resume(); ok(r.statusCode!); }).on("error", falhou).end();
+});
+
+test("recusa quem não tem o token, vem de outro site ou de outro nome", async (t) => {
+	const { tela, autorizado, chamar } = await abrir(t);
+	for (const rota of ["/estado", "/ia", "/gastos?de=golem&periodo=tudo", "/avisos"]) assert.equal((await chamar(rota, undefined, {})).codigo, 401, rota);
+	assert.equal((await chamar("/ligar", {}, { authorization: "Bearer errado" })).codigo, 401);
+	assert.equal((await chamar("/estado", undefined, { ...autorizado, origin: "https://exemplo.com" })).codigo, 403);
+	assert.equal(await comHost(tela.endereco, { ...autorizado, host: "exemplo.com" }), 403);
+	assert.equal(await comHost(tela.endereco, { host: "exemplo.com" }, "/"), 403);
+	for (const rota of ["/nada", "/constructor", "/ligar"]) assert.equal((await chamar(rota)).codigo, 404, rota);
+	const semTipo = await fetch(`${tela.endereco}/ligar`, { method: "POST", headers: autorizado, body: "{}" });
+	assert.equal(semTipo.status, 415);
+	assert.equal((await chamar("/dono", { nome: "x".repeat(9000) })).codigo, 413);
+	assert.equal((await chamar("/dono", ["Ana"])).codigo, 400);
+});
+
+test("a página só roda o que é dela", async (t) => {
+	const { tela } = await abrir(t);
+	const r = await fetch(tela.endereco);
+	const politica = r.headers.get("content-security-policy")!;
+	assert.match(politica, /default-src 'none'; script-src 'sha256-[^']+'; style-src 'sha256-[^']+'/);
+	assert.match(politica, /require-trusted-types-for 'script'/);
+	const html = await r.text();
+	assert.ok(!html.includes(tela.token));
+	assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML| style="| on\w+="/);
+});
+
+test("a chave entra e nunca volta", async (t) => {
+	const { chamar, chave, dados } = await abrir(t);
+	assert.match((await chamar("/ia")).texto, /"chave":false/);
+	for (const ruim of ["", "curta", `${CHAVE} com espaço`, `${CHAVE}\noutra`, 12345678, null]) {
+		const r = await chamar("/ia/chave", { chave: ruim });
+		assert.equal(r.codigo, 400);
+		assert.ok(!r.texto.includes(CHAVE));
+	}
+	assert.equal((await chamar("/ia/chave", { chave: ` ${CHAVE}\n` })).codigo, 200);
+	assert.equal(readFileSync(chave, "utf8"), `${CHAVE}\n`);
+	const servico = { endereco: "http://127.0.0.1:9", modelo: "m", preco: { entrada: 1, saida: 1 } };
+	const ia = { escolha: "servico", servico };
+	const respostas = [
+		await chamar("/dono", { nome: "Ana" }), await chamar("/ia", { ia: { ...ia, chave: CHAVE } }), await chamar("/ia"), await chamar("/ia/acesso"), await chamar("/ia/testar", { ia }), await chamar("/estado"),
+	];
+	for (const r of respostas) assert.ok(!r.texto.includes(CHAVE), r.texto);
+	assert.match(respostas[2]!.texto, /"chave":true/);
+	assert.match(respostas[4]!.texto, /"ok":false/);
+	for (const f of ["programa.json", "golem.json"]) assert.ok(!readFileSync(join(dados, f), "utf8").includes(CHAVE), f);
+});
+
+test("a configuração feita à mão só é lida", async (t) => {
+	const { chamar, dados, casa } = await abrir(t);
+	mkdirSync(dados, { recursive: true });
+	const texto = JSON.stringify({ ponte: "x", golem: "G", donos: [], ia: { ligada: false, tetos: { dia: 3 } } });
+	writeFileSync(join(dados, "golem.json"), texto);
+	assert.equal(casa.propria, false);
+	assert.match((await chamar("/ia", { ia: { escolha: "plano" } })).texto, /à mão/);
+	const lida = JSON.parse((await chamar("/ia")).texto);
+	assert.deepEqual([lida.propria, lida.ligada, lida.valores.tetos.dia], [false, false, 3]);
+	assert.equal(JSON.parse((await chamar("/estado")).texto).propria, false);
+	assert.equal(readFileSync(join(dados, "golem.json"), "utf8"), texto);
+});
+
+test("cada janela aberta conta, e recebe o que o Golem diz", async (t) => {
+	const { tela, autorizado } = await abrir(t);
+	tela.avisar({ quando: 1, tipo: "fala", texto: "antes" });
+	const fim = new AbortController();
+	const r = await fetch(`${tela.endereco}/avisos`, { headers: autorizado, signal: fim.signal });
+	assert.equal(tela.janelas(), 1);
+	tela.avisar({ quando: 2, tipo: "diario", texto: "depois" });
+	const leitor = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+	let tudo = "";
+	while (!tudo.includes("depois")) tudo += (await leitor.read()).value;
+	assert.match(tudo, /id: 1\ndata: .*antes.*\n\nid: 2\ndata: .*depois/);
+	fim.abort();
+	for (let i = 0; tela.janelas() > 0 && i < 100; i++) await esperar(20);
+	assert.equal(tela.janelas(), 0);
+});
+
+test("ligar sem nome explica o que falta, e os erros viram frases claras", async (t) => {
+	const { casa, chamar } = await abrir(t);
+	await assert.rejects(casa.ligar(), /falta o seu nome/);
+	assert.match((await chamar("/dono", { nome: "Golem" })).texto, /não pode ser Golem/);
+	assert.match((await chamar("/pedir", { frase: "oi" })).texto, /desligado/);
+	assert.match(explicar("spawn C:\\java\\bin\\java ENOENT"), /Java 25/);
+	assert.match(explicar("o jogo fechou antes de entrar no mundo"), /jogo do Golem fechou/);
+	assert.equal(explicar("algo novo\nna pilha"), "Deu errado: algo novo");
+});
+
+test("o painel abre em outra janela, e o segredo do Golem não passa pela tela", async (t) => {
+	const { chamar, dados, abertos } = await abrir(t);
+	mkdirSync(dados, { recursive: true });
+	writeFileSync(join(dados, "porta.json"), JSON.stringify({ endereco: "http://127.0.0.1:9", token: "segredo-do-golem" }));
+	const r = await chamar("/painel", {});
+	assert.deepEqual([r.codigo, r.texto, abertos], [200, "{}", ["http://127.0.0.1:9/#segredo-do-golem"]]);
+	assert.ok(!(await chamar("/estado")).texto.includes("segredo-do-golem"));
+});

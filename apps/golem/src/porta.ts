@@ -1,11 +1,10 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import type { Vista } from "@golem/construcao";
 import type { Aviso, Central, Retrato } from "./central.ts";
 import { lerTarefa, TarefaRecusada } from "./equipe.ts";
+import { conferirOrigem, criarToken, escutar, json, lerCorpo, lerPagina, mandarPagina, Recusa } from "./local.ts";
 
 const PORTA = 25680;
 const MAX_CORPO = 4096;
@@ -24,25 +23,14 @@ export interface ArquivoDaPorta { endereco: string; token: string }
 
 const PREVIA = /^GET \/obras\/(\d{1,9})\/(nordeste|sudeste|sudoeste|noroeste|planta)\.png$/;
 
-class Recusa extends Error {
-	readonly codigo: number;
-	constructor(codigo: number, motivo: string) {
-		super(motivo);
-		this.codigo = codigo;
-	}
-}
-
-const resumo = (s: string) => createHash("sha256").update(s).digest();
-
 /**
  * Porta local do terminal e do painel. Só este computador chega nela, mas isso não basta: qualquer
  * site aberto no navegador consegue mandar pedidos para 127.0.0.1. Por isso o token, e a conferência
  * de `Host` (contra domínios que apontam para cá) e de `Origin`.
  */
 export async function abrirPorta(central: Central, opcoes: { arquivo: string; porta?: number }): Promise<{ endereco: string; fechar(): Promise<void> }> {
-	const token = randomBytes(32).toString("base64url");
-	const esperado = resumo(`Bearer ${token}`);
-	const painel = await lerPainel();
+	const { token, conferir } = criarToken();
+	const painel = await lerPagina(join(import.meta.dirname, "painel.html"));
 	const ouvintes = new Set<ServerResponse>();
 	const historico: { id: number; aviso: Aviso }[] = [];
 	let proximo = 1;
@@ -59,21 +47,11 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 	servidor.maxConnections = 100;
 
 	async function atender(req: IncomingMessage, res: ServerResponse): Promise<void> {
-		res.setHeader("cache-control", "no-store");
-		res.setHeader("x-content-type-options", "nosniff");
-		res.setHeader("referrer-policy", "no-referrer");
-		res.setHeader("cross-origin-resource-policy", "same-origin");
-		if (`http://${req.headers.host}` !== endereco) throw new Recusa(403, "endereço recusado");
-		if (req.headers.origin !== undefined && req.headers.origin !== endereco) throw new Recusa(403, "origem recusada");
+		conferirOrigem(req, res, endereco);
 
 		const rota = `${req.method} ${req.url}`;
-		if (rota === "GET /") {
-			res.setHeader("content-security-policy", painel.politica);
-			res.setHeader("cross-origin-opener-policy", "same-origin");
-			res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(painel.html);
-			return;
-		}
-		if (!timingSafeEqual(resumo(req.headers.authorization ?? ""), esperado)) throw new Recusa(401, "token ausente ou errado");
+		if (rota === "GET /") return mandarPagina(res, painel);
+		conferir(req);
 		const previa = PREVIA.exec(rota);
 		if (previa) {
 			const png = central.previa(Number(previa[1]), previa[2] as Vista);
@@ -88,7 +66,7 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 			case "GET /avisos":
 				return ouvir(req, res);
 			case "POST /pedir": {
-				const { dono, frase } = conferirPedido(central, await lerCorpo(req));
+				const { dono, frase } = conferirPedido(central, await lerCorpo(req, MAX_CORPO));
 				// Vazia quando o programa fecha enquanto a IA ainda lia a frase.
 				const resposta = await central.pedir(dono, frase) || "deixei esse pedido de lado.";
 				// Quem perguntar daqui em diante já vê o efeito do pedido.
@@ -185,56 +163,9 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 	};
 }
 
-async function escutar(servidor: Server, porta: number): Promise<number> {
-	const tentar = (p: number) => new Promise<number>((ok, falhou) => {
-		servidor.once("error", falhou);
-		servidor.listen(p, "127.0.0.1", () => {
-			servidor.off("error", falhou);
-			ok((servidor.address() as AddressInfo).port);
-		});
-	});
-	try {
-		return await tentar(porta);
-	} catch (e) {
-		// O Windows reserva faixas de portas e responde EACCES nelas.
-		if (!["EADDRINUSE", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-		return tentar(0);
-	}
-}
-
-/** O navegador só roda o script e o estilo que estão no arquivo, reconhecidos pelo resumo de cada um. */
-async function lerPainel(): Promise<{ html: string; politica: string }> {
-	// O navegador troca CRLF por LF antes de calcular o resumo.
-	const html = (await readFile(join(import.meta.dirname, "painel.html"), "utf8")).replaceAll("\r\n", "\n");
-	const permitir = (marca: string) => [...html.matchAll(new RegExp(`<${marca}>(.*?)</${marca}>`, "gs"))].map((m) => `'sha256-${resumo(m[1]!).toString("base64")}'`).join(" ");
-	return {
-		html,
-		politica: [
-			"default-src 'none'", `script-src ${permitir("script")}`, `style-src ${permitir("style")}`, "connect-src 'self'", "img-src data: blob:",
-			"base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'",
-		].join("; "),
-	};
-}
-
 function daEquipe(central: Central): NonNullable<Central["equipe"]> {
 	if (!central.equipe) throw new Recusa(404, "não aceito tarefas de equipe");
 	return central.equipe;
-}
-
-async function lerCorpo(req: IncomingMessage, maximo = MAX_CORPO): Promise<unknown> {
-	if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) throw new Recusa(415, "o pedido precisa ser application/json");
-	const partes: Buffer[] = [];
-	let tamanho = 0;
-	for await (const parte of req as AsyncIterable<Buffer>) {
-		tamanho += parte.length;
-		if (tamanho <= maximo) partes.push(parte);
-	}
-	if (tamanho > maximo) throw new Recusa(413, "pedido grande demais");
-	try {
-		return JSON.parse(Buffer.concat(partes).toString("utf8"));
-	} catch {
-		throw new Recusa(400, "o pedido não é um JSON válido");
-	}
 }
 
 function conferirPedido(central: Central, corpo: unknown) {
@@ -253,7 +184,3 @@ function comPrazo<T>(promessa: Promise<T>): Promise<T> {
 }
 
 const evento = (id: number, aviso: Aviso) => `id: ${id}\ndata: ${JSON.stringify(aviso)}\n\n`;
-
-function json(res: ServerResponse, codigo: number, corpo: unknown): void {
-	res.writeHead(codigo, { "content-type": "application/json; charset=utf-8" }).end(JSON.stringify(corpo));
-}

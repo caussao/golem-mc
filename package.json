@@ -8,6 +8,8 @@
 	"scripts": {
 		"tipos": "tsc",
 		"test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"ferramentas/test/**/*.test.ts\"",
+		"programa": "node ferramentas/porteiro.cjs apps/programa/src/main.ts",
+		"atalho": "node ferramentas/porteiro.cjs ferramentas/atalho.ts",
 		"instalar": "node ferramentas/porteiro.cjs ferramentas/instalar.ts",
 		"conferir": "node ferramentas/porteiro.cjs ferramentas/conferir.ts",
 		"start": "node apps/golem/src/main.ts",

@@ -1,0 +1,167 @@
+/**
+ * Põe o Golem.exe na área de trabalho: um abridor pequeno, com o rosto do golem, que liga o programa sem janela preta.
+ *
+ *   npm run atalho                     na área de trabalho
+ *   npm run atalho -- --em pasta       em outra pasta
+ *
+ * Usa o compilador que já vem no Windows. O .exe guarda o endereço desta pasta: se ela mudar de lugar, rode de novo.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { paraPng } from "@golem/construcao";
+import { RAIZ } from "./servidor.ts";
+
+const MARCA = "Abre o programa do Golem";
+
+/** O rosto do painel, em 8 por 8. */
+const CORES: Record<string, readonly [number, number, number]> = {
+	f: [0xcf, 0xc8, 0xbb], l: [0xdd, 0xd7, 0xcb], s: [0x8f, 0x87, 0x78], o: [0xb3, 0x37, 0x2b], n: [0xa9, 0x9f, 0x8e], v: [0x6d, 0x8b, 0x45],
+};
+const ROSTO = ["llllllvv", "fllffffv", "fssssssv", "foonnoof", "fffnnfff", "fffnnfff", "vffnnfff", "vvffffff"];
+
+export function rosto(lado: number): { largura: number; altura: number; pixels: Uint8Array } {
+	const pixels = new Uint8Array(lado * lado * 4);
+	for (let y = 0; y < lado; y++) for (let x = 0; x < lado; x++) {
+		pixels.set([...CORES[ROSTO[Math.floor(y * 8 / lado)]![Math.floor(x * 8 / lado)]!]!, 255], (y * lado + x) * 4);
+	}
+	return { largura: lado, altura: lado, pixels };
+}
+
+/** Os tamanhos pequenos vão em BMP, que todo lugar do Windows lê; o grande, em PNG, como o formato pede. */
+function imagem(lado: number): Buffer {
+	const i = rosto(lado);
+	if (lado >= 256) return paraPng(i);
+	const cabeca = Buffer.alloc(40);
+	cabeca.writeUInt32LE(40, 0);
+	cabeca.writeInt32LE(lado, 4);
+	// A altura conta também a máscara.
+	cabeca.writeInt32LE(lado * 2, 8);
+	cabeca.writeUInt16LE(1, 12);
+	cabeca.writeUInt16LE(32, 14);
+	const cor = Buffer.alloc(lado * lado * 4);
+	for (let y = 0; y < lado; y++) for (let x = 0; x < lado; x++) {
+		const [r, g, b, a] = i.pixels.subarray((y * lado + x) * 4);
+		cor.set([b!, g!, r!, a!], ((lado - 1 - y) * lado + x) * 4);
+	}
+	return Buffer.concat([cabeca, cor, Buffer.alloc(Math.ceil(lado / 32) * 4 * lado)]);
+}
+
+export function icone(lados: readonly number[] = [16, 24, 32, 48, 64, 256]): Buffer {
+	const imagens = lados.map(imagem);
+	const cabeca = Buffer.alloc(6 + 16 * lados.length);
+	cabeca.writeUInt16LE(1, 2);
+	cabeca.writeUInt16LE(lados.length, 4);
+	let onde = cabeca.length;
+	for (const [n, dados] of imagens.entries()) {
+		const e = 6 + 16 * n;
+		// Zero quer dizer 256.
+		cabeca[e] = cabeca[e + 1] = lados[n]! % 256;
+		cabeca.writeUInt16LE(1, e + 4);
+		cabeca.writeUInt16LE(32, e + 6);
+		cabeca.writeUInt32LE(dados.length, e + 8);
+		cabeca.writeUInt32LE(onde, e + 12);
+		onde += dados.length;
+	}
+	return Buffer.concat([cabeca, ...imagens]);
+}
+
+const literal = (t: string) => `@"${t.replaceAll('"', '""')}"`;
+
+const codigo = (raiz: string, node: string) => `using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Golem")]
+[assembly: AssemblyProduct("Golem")]
+[assembly: AssemblyDescription("${MARCA}")]
+
+static class Abridor
+{
+    const string Raiz = ${literal(raiz)};
+    const string NodeDaqui = ${literal(node)};
+
+    static string AcharNode()
+    {
+        if (File.Exists(NodeDaqui)) return NodeDaqui;
+        string lugares = Environment.GetEnvironmentVariable("PATH") + ";" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs")
+            + ";" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\\nodejs");
+        foreach (string p in lugares.Split(';'))
+        {
+            try { string n = Path.Combine(p.Trim(' ', '"'), "node.exe"); if (p.Trim() != "" && File.Exists(n)) return n; } catch (ArgumentException) { }
+        }
+        return null;
+    }
+
+    static int Falhar(string texto)
+    {
+        MessageBox.Show(texto, "Golem", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return 1;
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        string porteiro = Path.Combine(Raiz, @"ferramentas\\porteiro.cjs");
+        if (!File.Exists(porteiro)) return Falhar("Não achei a pasta do Golem:\\n" + Raiz + "\\n\\nSe ela mudou de lugar, abra um terminal na pasta nova e rode:\\nnpm run atalho");
+        string node = AcharNode();
+        if (node == null) return Falhar("Falta instalar o Node.js.\\n\\nBaixe em https://nodejs.org, instale e abra o Golem de novo.");
+        string motivo = Path.Combine(Path.GetTempPath(), "golem-erro-" + Process.GetCurrentProcess().Id + ".txt");
+        ProcessStartInfo i = new ProcessStartInfo(node, "\\"" + porteiro + "\\" apps\\\\programa\\\\src\\\\main.ts" + (args.Length == 0 ? "" : " \\"" + string.Join("\\" \\"", args) + "\\""));
+        i.WorkingDirectory = Raiz;
+        i.UseShellExecute = false;
+        i.CreateNoWindow = true;
+        i.EnvironmentVariables["GOLEM_ERRO"] = motivo;
+        using (Process p = Process.Start(i))
+        {
+            // Quem não consegue abrir para logo no começo. Depois disso, quem conversa com a pessoa é a janela.
+            if (!p.WaitForExit(15000) || p.ExitCode == 0) return 0;
+            string texto = File.Exists(motivo) ? File.ReadAllText(motivo) : "O programa do Golem fechou logo ao abrir.";
+            try { File.Delete(motivo); } catch (IOException) { }
+            return Falhar(texto);
+        }
+    }
+}
+`;
+
+function compilador(): string {
+	const base = join(process.env.WINDIR ?? "C:\\Windows", "Microsoft.NET", "Framework64");
+	const versao = existsSync(base) ? readdirSync(base).filter((v) => v.startsWith("v4") && existsSync(join(base, v, "csc.exe"))).at(-1) : undefined;
+	if (!versao) throw new Error("não achei o compilador do .NET Framework neste Windows. Use npm run programa");
+	return join(base, versao, "csc.exe");
+}
+
+export function compilar(destino: string, raiz = RAIZ, node = process.execPath): void {
+	// Um Golem.exe que não é deste programa não pode ser trocado.
+	if (existsSync(destino) && !readFileSync(destino).includes(Buffer.from(MARCA, "utf16le"))) throw new Error(`já existe outro programa em ${destino}`);
+	const pasta = mkdtempSync(join(tmpdir(), "golem-atalho-"));
+	try {
+		const fonte = join(pasta, "Golem.cs"), ico = join(pasta, "golem.ico"), manifesto = join(pasta, "Golem.manifest");
+		// O compilador antigo só entende UTF-8 com a marca no começo.
+		writeFileSync(fonte, `\uFEFF${codigo(raiz, node)}`);
+		writeFileSync(ico, icone());
+		writeFileSync(manifesto, `<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application></assembly>`);
+		execFileSync(compilador(), ["/nologo", "/target:winexe", "/optimize+", `/out:${destino}`, `/win32icon:${ico}`, `/win32manifest:${manifesto}`, "/r:System.Windows.Forms.dll", fonte], { encoding: "utf8", windowsHide: true });
+	} catch (e) {
+		const { stdout } = e as { stdout?: string };
+		throw new Error(stdout?.trim() || (e as Error).message);
+	} finally {
+		rmSync(pasta, { recursive: true, force: true });
+	}
+}
+
+// Pelo porteiro, `import.meta.main` não vale: ele importa este arquivo.
+if (import.meta.main || process.argv[1] === import.meta.filename) {
+	if (process.platform !== "win32") throw new Error("o Golem.exe é só para o Windows. Use npm run programa");
+	const { values } = parseArgs({ options: { em: { type: "string" } } });
+	const pasta = values.em ? resolve(values.em) : execFileSync("powershell", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"], { encoding: "utf8", windowsHide: true }).trim();
+	const destino = join(pasta, "Golem.exe");
+	compilar(destino);
+	console.log(`Pronto: ${destino}\nDois cliques abrem o Golem.`);
+}

@@ -28,6 +28,7 @@ import { abrirPorta } from "./porta.ts";
 import { travar } from "./trava.ts";
 
 const RAIZ = join(import.meta.dirname, "../../..");
+const comPrograma = process.connected === true;
 const { values } = parseArgs({ options: {
 	modo: { type: "string" }, percepcao: { type: "string" }, perfil: { type: "string" },
 	config: { type: "string", default: join(RAIZ, "data", "golem.json") }, perfis: { type: "string", default: join(RAIZ, "data", "perfis.json") },
@@ -102,6 +103,12 @@ const gerente = new Gerente({
 const arquivoDaPorta = join(PASTA, "porta.json");
 const porta = await abrirPorta(gerente, { arquivo: arquivoDaPorta, ...(config.porta === undefined ? {} : { porta: config.porta }) });
 process.once("SIGINT", () => gerente.encerrar());
+if (comPrograma) {
+	// No Windows não dá para mandar um SIGINT: o programa que abriu este Golem o encerra soltando o canal.
+	process.once("disconnect", () => gerente.encerrar());
+	process.channel?.unref();
+	if (!process.connected) gerente.encerrar();
+}
 console.log(`${config.golem} no modo ${gerente.modo}, ${gerente.percepcao === "justo" ? "sem raio-X" : "com raio-X"}. Ctrl+C encerra; a fila e a memória ficam salvas.\nPara conversar sem abrir o jogo: npm run conversar${config.pasta === undefined ? "" : ` -- --arquivo "${arquivoDaPorta}"`}`);
 console.log(`Mundo: ${mundo}. ${perfil ? `Perfil: ${perfil.nome ?? mundo}, ${perfil.areas?.length ?? 0} áreas protegidas.` : "Sem perfil: vale o golem.json. Para criar um, use este nome em data/perfis.json."}`);
 if (quadro) console.log("Em equipe: divide reservas, memória e estoque com os outros Golems deste mundo.");

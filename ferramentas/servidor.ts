@@ -85,7 +85,7 @@ async function eulaAceito(pasta: string): Promise<boolean> {
 }
 
 /** Liga o servidor e resolve quando ele estiver pronto, já com as regras do Golem aplicadas. */
-export async function ligar(pasta: string, aoReceber: (linha: string) => void): Promise<ChildProcess> {
+export async function ligar(pasta: string, aoReceber: (linha: string) => void, aoAbrir?: (pid: number | undefined) => void): Promise<ChildProcess> {
 	if (!(await eulaAceito(pasta))) {
 		throw new Error(`Leia https://aka.ms/MinecraftEULA e, se aceitar, crie ${join(pasta, "eula.txt")} com a linha eula=true`);
 	}
@@ -93,7 +93,9 @@ export async function ligar(pasta: string, aoReceber: (linha: string) => void): 
 	const servidor = spawn(java, ["-Xms1G", "-Xmx4G", "-jar", "fabric-server.jar", "nogui"], {
 		cwd: pasta,
 		stdio: ["pipe", "pipe", "inherit"],
+		windowsHide: true,
 	});
+	aoAbrir?.(servidor.pid);
 	await new Promise<void>((ok, falha) => {
 		servidor.once("error", falha);
 		servidor.once("exit", (codigo) => falha(new Error(`o servidor fechou antes de ficar pronto (código ${codigo})`)));

@@ -23,6 +23,8 @@ npm install
 npm run instalar
 ```
 
+Para jogar só neste computador, `npm run atalho` põe um **Golem.exe** na área de trabalho que [liga tudo com um botão](docs/INSTALACAO.md#o-jeito-mais-fácil), sem outra conta de Minecraft.
+
 O assistente explica cada passo em linguagem simples e pede permissão antes de mexer no jogo. Depois, `npm run conferir` diz o que está funcionando e, no Windows, dois cliques em `Golem.cmd` ligam o Golem.
 
 - [Instalação passo a passo, o que dizer a ele e manual completo](docs/INSTALACAO.md)

@@ -1,11 +1,29 @@
 # Instalar e rodar o Golem
 
-Estado: fase 3. O Golem sobrevive, atende os donos em português e constrói casas a partir de uma frase. As frases comuns são entendidas por código; as livres ("faz uma casa perto do rio") precisam da IA ligada.
+Estado: fases 1 a 7 prontas; a 8, de instalação e acabamento, está em andamento. O Golem sobrevive, atende os donos em português, constrói, planta, tem vida própria e trabalha em equipe. As frases comuns são entendidas por código; as livres ("tô com fome, dá um jeito nisso") precisam da IA ligada.
 
-- [Caminho guiado](#caminho-guiado): comece por aqui.
+- [O jeito mais fácil](#o-jeito-mais-fácil): comece por aqui, para jogar com ele neste computador.
+- [Caminho guiado](#caminho-guiado): para jogar com amigos ou em outro servidor, com uma conta só dele.
 - [Jogar com ele](#jogar-com-ele): o que dizer, construir, ligar a IA.
 - [Manual completo](#manual-completo): os mesmos passos, feitos à mão.
 - [Para quem desenvolve](#para-quem-desenvolve)
+
+## O jeito mais fácil
+
+Um programa com janela liga o mundo, o jogo do Golem e o Golem com um botão. Não precisa de outra conta de Minecraft. Você precisa do [Node.js 24+](https://nodejs.org) e do [JDK 25](https://adoptium.net).
+
+1. Na primeira vez, abra um terminal na pasta do projeto e rode `npm install` e depois `npm run atalho`. O **Golem.exe** aparece na área de trabalho.
+2. Dê dois cliques nele, diga o seu nome no Minecraft e aperte **Ligar tudo**. Leva uns 2 minutos; o jogo do Golem abre em uma janela pequena, que pode ficar minimizada.
+3. Com as três luzes verdes, abra o seu Minecraft **26.4.1** com aquele mesmo nome. Vá em **Multijogador**, **Conexão direta**, escreva `127.0.0.1` e entre.
+4. Diga `@golem vem aqui` no chat, ou peça pela janela do programa.
+
+**Desligar tudo** salva o mundo e fecha o que o programa abriu. Fechar só a janela não desliga nada: abra o Golem.exe de novo para voltar a ela.
+
+Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claude, outro serviço ou nenhuma) e acompanha tempo, tokens e gastos de cada chamada.
+
+O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, siga o caminho guiado abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
+
+Sem Windows, ou sem o atalho, `npm run programa` abre a mesma janela. Se algo falhar, os detalhes ficam em `data/programa.log`.
 
 ## Caminho guiado
 

@@ -20,12 +20,15 @@ loom {
 		(1..9).each { clientes["Mundo${it}"] = ['Golem', 25600 + it] }
 		// Fase 6: três Golems no mesmo mundo.
 		(1..3).each { clientes["Mundo${9 + it}"] = ["Golem${it}", 25610] }
+		// O mundo que `npm run programa` liga. A porta e a pasta vêm dele.
+		clientes.Casa = ['Golem', providers.gradleProperty('casaPorta').getOrElse('25565')]
+		def pastas = [Casa: providers.gradleProperty('casaPasta').getOrElse('../../run/casa/jogo')]
 		clientes.each { nome, dados ->
 			create("cliente${nome}") {
 				client()
 				// A janela abre sem tirar o foco do que a pessoa está fazendo.
 				environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
-				runDir "../../run/teste/${nome.toLowerCase()}"
+				runDir((pastas[nome] ?: "../../run/teste/${nome.toLowerCase()}").toString())
 				vmArg '-Xmx2G'
 				programArgs '--username', dados[0].toString(), '--width', '640', '--height', '360',
 						'--quickPlayMultiplayer', "127.0.0.1:${dados[1]}"
