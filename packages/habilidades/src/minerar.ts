@@ -243,6 +243,11 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				continue;
 			}
 		}
+		if ((await ctx.corpo.blocos([bloco], true))[0]?.soltaItem === false) {
+			// A picareta quebrou no meio do serviço: com a mão, a pedra não rende nada. O planejador faz outra.
+			ctx.registrar(`sem ferramenta que sirva para ${bloco.id}`);
+			return;
+		}
 		if (!(await seguroQuebrar(ctx, bloco)) || !(await quebrar(ctx, bloco))) {
 			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}`);
 			pular.add(chave(bloco));
@@ -354,6 +359,9 @@ async function irAoLembrado(ctx: Contexto, blocos: readonly string[], pular: Set
 	}
 }
 
+/** Procurar bicho novo por perto sai mais barato que atravessar o mapa atrás de um lembrado. */
+const LONGE_DEMAIS = 250;
+
 /** Caça até conseguir `quantidade` a mais do item. */
 export async function cacar(ctx: Contexto, item: string, quantidade: number, mobs: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
@@ -374,7 +382,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			await apanhar(ctx, item, 8);
 			continue;
 		}
-		const [l] = ctx.memoria.buscar({ tipo: "mob", chaves: mobs, perto: e, limite: 1, aceitar: (x) => noPlano(x, e) > 40 && !pular.has(`lugar${x.id}`) });
+		const [l] = ctx.memoria.buscar({ tipo: "mob", chaves: mobs, perto: e, limite: 1, aceitar: (x) => noPlano(x, e) > 40 && noPlano(x, e) < LONGE_DEMAIS && !pular.has(`lugar${x.id}`) });
 		if (l && l.confianca > 0.1) {
 			pular.add(`lugar${l.id}`);
 			ctx.registrar(`lembro de ${l.chave} em ${texto(l)}`);
