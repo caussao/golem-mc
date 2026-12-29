@@ -308,7 +308,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	for (;;) {
 		if (((await tenho(ctx)).get(item) ?? 0) >= alvoTotal) return;
 		const e = await ctx.corpo.estado();
-		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x) && !intocavel(ctx, e.dimensao, x));
 		if (presa) {
 			if (await abater(ctx, presa)) ctx.procura.vezes = 0;
 			else pular.add(presa.uuid);
@@ -341,9 +341,11 @@ export async function abater(ctx: Contexto, presa: Entidade, semEspada = false):
 	const arma = melhorArma(semEspada ? pilhas.filter((p) => p.espaco < 9 && !p.item.endsWith("_sword")) : pilhas);
 	const espera = arma?.item.endsWith("_axe") ? 1150 : 640;
 	let aproximou = false;
+	let bateu = false;
 	for (let fim = Date.now() + 45_000; Date.now() < fim; ) {
 		const agora = (await ctx.corpo.entidades(56)).find((x) => x.uuid === presa.uuid);
-		if (!agora) return true;
+		// Sem raio-X, sumir também é passar para trás de um morro: só conta como morto se ele chegou a acertar.
+		if (!agora) return bateu || !noModoJusto(ctx);
 		if (agora.distancia > 2.8) {
 			if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8, cavar: agora.distancia > 6 }))) {
 				// De longe, com morro no meio, o caminho direto falha: chega perto por etapas e tenta mais uma vez.
@@ -366,7 +368,7 @@ export async function abater(ctx: Contexto, presa: Entidade, semEspada = false):
 		if (arma) await ctx.corpo.selecionar(arma.espaco < 9 ? arma.espaco : BARRA.espada);
 		else if (semEspada) await ctx.corpo.selecionar(espacoSemDesgaste(pilhas) ?? BARRA.comida);
 		await ctx.corpo.olhar({ x: agora.x, y: agora.y + 0.6, z: agora.z });
-		await ctx.corpo.atacar(agora.uuid);
+		bateu = await ctx.corpo.atacar(agora.uuid) || bateu;
 		await ctx.respirar(espera);
 	}
 	return false;

@@ -1,6 +1,6 @@
 import type { Entidade, Pos } from "@golem/corpo";
 import { abrirPorteira, type Cerca, cercado, cercaDe, cercas, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
-import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, texto } from "./contexto.ts";
+import { type Contexto, distancia, esperarAte, Falha, mais, noModoJusto, noPlano, texto } from "./contexto.ts";
 import { espacoSemDesgaste, segurar, tenho } from "./inventario.ts";
 import type { Campo } from "./lavoura.ts";
 import { abater, apanhar } from "./minerar.ts";
@@ -38,7 +38,9 @@ export async function cuidarDoRebanho(ctx: Contexto, o: Campo, meios: MeiosDaObr
 	const cerca = cercaDe(o);
 	lembrarCerca(ctx, cerca);
 	if (!ISCAS[bicho]) throw new Falha(`ainda não sei criar ${bicho}`);
-	if (noPlano(await ctx.corpo.estado(), cerca.fora) > 40) await irPara(ctx, cerca.fora, { alcance: 3 });
+	// Sem raio-X, só ao lado da cerca dá para contar quantos há: de longe pareceria vazio.
+	const e = await ctx.corpo.estado();
+	if (!cercado(cerca, e) && noPlano(e, cerca.fora) > (noModoJusto(ctx) ? 6 : 40)) await irPara(ctx, cerca.fora, { alcance: 3 });
 	const tem = await tenho(ctx);
 	if (!ISCAS[bicho].some((i) => (tem.get(i) ?? 0) >= CASAL)) {
 		if (bicho !== "chicken") throw new Falha(`preciso de ${nomes[ISCAS[bicho][0]!] ?? ISCAS[bicho][0]} para atrair e alimentar os bichos: uma plantação resolve`);

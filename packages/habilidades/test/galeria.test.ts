@@ -4,9 +4,9 @@ import { type Bloco, type Corpo, CorpoJusto, type Entidade, type Estado, type Op
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { type Contexto, Falha, SemSaida } from "../src/contexto.ts";
-import { daParaGarimpar, garimpar } from "../src/galeria.ts";
+import { daParaGarimpar, garimpar, subirCavando } from "../src/galeria.ts";
 import { coletar } from "../src/minerar.ts";
-import { proibir } from "../src/protegidas.ts";
+import { protegerDoPerfil } from "../src/protegidas.ts";
 
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
 const VAZIO = /^(air|water|lava|torch)$/;
@@ -133,6 +133,7 @@ class Mina {
 			teclas: async (t) => {
 				if (!t.frente) return;
 				const para = { x: Math.floor(this.olhar.x) + 0.5, y: this.eu.y, z: Math.floor(this.olhar.z) + 0.5 };
+				if (t.pular && !this.#passa(para) && this.#passa({ ...this.eu, y: this.eu.y + 2 })) para.y++;
 				if (this.#passa(para) && this.#passa({ ...para, y: para.y + 1 })) { this.eu = para; this.#cair(); }
 			},
 			quebrar: async (p) => this.#quebrar(p),
@@ -252,7 +253,7 @@ test("com pouca vida não insiste", async () => {
 
 test("não entra em área proibida", async () => {
 	const m = new Mina();
-	proibir(m.memoria, [{ dimensao: "overworld", min: { x: 6, y: -64, z: -9999 }, max: { x: 9999, y: 320, z: 9999 } }, { dimensao: "overworld", min: { x: -9999, y: -64, z: 14 }, max: { x: 5, y: 320, z: 9999 } }]);
+	protegerDoPerfil(m.memoria, [{ dono: "Ana", dimensao: "overworld", min: { x: 6, y: -64, z: -9999 }, max: { x: 9999, y: 320, z: 9999 } }, { dono: "Ana", dimensao: "overworld", min: { x: -9999, y: -64, z: 14 }, max: { x: 5, y: 320, z: 9999 } }]);
 	// Dez blocos de folga é onde ele começa; daí em diante cada passo confere.
 	m.eu = { x: -20.5, y: 64, z: -10.5 };
 	await garimpar(m.contexto(), FERRO, new Set(), 3_000).catch((x) => assert.ok(x instanceof SemSaida));
@@ -272,4 +273,25 @@ test("continua a mesma galeria na visita seguinte", async () => {
 	assert.ok(m.diario.filter((l) => l.startsWith("desço") || l.startsWith("continuo")).length === 2);
 	assert.ok(Math.hypot(m.cavou[antes]!.onde.x - parou.x, m.cavou[antes]!.onde.z - parou.z) < 10);
 	m.memoria.fechar();
+});
+
+test("preso no fundo e sem /kill, abre uma escada para cima", async () => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 20, z: 0.5 };
+	m.por("air", 0, 20, 0);
+	m.por("air", 0, 21, 0);
+	m.itens = [];
+	assert.equal(await subirCavando(m.contexto(), 12), true);
+	assert.equal(m.eu.y, 32);
+	m.semCavarParaBaixo();
+	// Com lava dos dois lados de cima, não abre e diz que não deu.
+	const l = new Mina();
+	l.eu = { x: 0.5, y: 20, z: 0.5 };
+	l.por("air", 0, 20, 0);
+	l.por("air", 0, 21, 0);
+	l.camada("lava", 23);
+	assert.equal(await subirCavando(l.contexto(), 12), false);
+	assert.equal(l.cavou.length, 0);
+	m.memoria.fechar();
+	l.memoria.fechar();
 });

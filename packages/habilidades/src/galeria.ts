@@ -197,6 +197,40 @@ async function sair(ctx: Contexto, g: Galeria): Promise<void> {
 	for (const p of [...g.trilha].reverse()) await irPara(ctx, centro(p), { alcance: 1.2, prazo: 60, cavar: false }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 }
 
+/**
+ * Preso, sem `/kill`: abre uma escada para cima, com a ferramenta que tiver ou com a mão. Devolve se subiu.
+ * Cada degrau tira três blocos: o teto de onde está e os dois do lugar para onde vai.
+ */
+export async function subirCavando(ctx: Contexto, degraus = 12): Promise<boolean> {
+	const { corpo } = ctx;
+	const inicio = pes(await corpo.estado());
+	let rumo = 0;
+	for (let i = 0; i < degraus; i++) {
+		const p = pes(await corpo.estado());
+		// Já vê o céu por cima e tem para onde andar: o navegador faz o resto.
+		const chao = alturaEm((await corpo.estado()).dimensao, p);
+		if (i > 0 && chao !== undefined && p.y >= chao) break;
+		let subiu = false;
+		for (let giro = 0; giro < 4 && !subiu; giro++) {
+			const [dx, dz] = RUMOS[(rumo + giro) % 4]!;
+			const para = mais(p, dx, 1, dz);
+			if (!(await abrir(ctx, [mais(p, 0, 2, 0), mais(para, 0, 1, 0), para])) || !(await firmar(ctx, mais(para, 0, -1, 0)))) continue;
+			const meio = centro(para);
+			await corpo.olhar({ ...meio, y: para.y + 1.6 });
+			await corpo.teclas({ frente: true, pular: true });
+			try {
+				await esperarAte(ctx, 1500, async () => noPlano(await corpo.estado(), meio) < 0.3);
+			} finally {
+				await corpo.teclas({});
+			}
+			subiu = await esperarAte(ctx, 800, () => estaEm(ctx, para));
+			if (subiu) rumo = (rumo + giro) % 4;
+		}
+		if (!subiu) break;
+	}
+	return distancia(pes(await corpo.estado()), inicio) >= 3;
+}
+
 /** Um bom lugar para começar: longe da base, das obras e da água. */
 async function entrada(ctx: Contexto): Promise<Pos> {
 	for (let i = 0; ; i++) {
