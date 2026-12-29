@@ -6,6 +6,7 @@ import { noMeuCercado } from "./cercas.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
+import { emCercado } from "./passeios.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
@@ -239,7 +240,9 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
-		const servem = v.achados.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10));
+		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
+		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
+		const servem = v.achados.filter((b) => !enterrado(b) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
@@ -286,6 +289,11 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		if (((await tenho(ctx)).get(item) ?? 0) >= alvoTotal) return;
 		const e = await ctx.corpo.estado();
 		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
+			// Bicho de alguém: não é caça.
+			pular.add(presa.uuid);
+			continue;
+		}
 		if (presa) {
 			if (await abater(ctx, presa)) ctx.procura.vezes = 0;
 			else pular.add(presa.uuid);

@@ -227,6 +227,7 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 		const caidos = alvo ? (await nochao()).filter((x) => distancia(x, alvo) > 4) : [];
 		chegou = Math.max(0, antes - await conta() - somar(caidos));
 		const caiu = caidos.length > 0;
+		if (caiu && alvo) ctx.registrar(`joguei de ${texto(await corpo.estado())} para ${texto(alvo)}, que está a ${alvo.distancia.toFixed(1)}; caiu em ${caidos.map(texto).join(" e ")}`);
 		if (caiu && viagem < 2) {
 			ctx.registrar(`${item} caiu longe de ${jogador.nome}; vou buscar`);
 			const jaTinha = chegou;
