@@ -24,6 +24,15 @@ export function uuidOffline(nome: string): string {
 	return h.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
+/**
+ * Gráficos leves: ninguém joga nesta janela, só assiste. Medido em três pares de jogos simultâneos: andando, 20% menos
+ * processador e 81% menos placa de vídeo. `maxFps` fica em 60: com 30, cada pedido do Golem espera o dobro.
+ */
+const GRAFICOS_LEVES = [
+	"enableVsync:false", 'renderClouds:"false"', "particles:2", "entityShadows:false", "ao:false", "mipmapLevels:0", "biomeBlendRadius:0",
+	"chunkSectionFadeInTime:0.0", "menuBackgroundBlurriness:0",
+];
+
 export async function prepararCliente(pasta: string, porta: number, visao = 6): Promise<Ponte> {
 	await mkdir(join(pasta, "mods"), { recursive: true });
 	await mkdir(join(pasta, "config"), { recursive: true });
@@ -44,6 +53,7 @@ export async function prepararCliente(pasta: string, porta: number, visao = 6): 
 	await writeFile(join(pasta, "options.txt"), [
 		"onboardAccessibility:false", "skipMultiplayerWarning:true", "joinedFirstServer:true", "tutorialStep:none",
 		"pauseOnLostFocus:false", "narrator:0", `renderDistance:${visao}`, "simulationDistance:5", "maxFps:60", "soundCategory_master:0.0",
+		...GRAFICOS_LEVES,
 	].join("\n"));
 	return new Ponte(`http://127.0.0.1:${porta}`, token);
 }
