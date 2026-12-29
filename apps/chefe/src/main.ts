@@ -59,6 +59,8 @@ const porta = await abrirPorta(chefe, { arquivo: arquivoDaPorta, porta: config.p
 
 const fim = Promise.withResolvers<void>();
 process.once("SIGINT", () => fim.resolve());
+// Aberto pelo programa, é assim que ele pede para encerrar; e, se o programa cair, o chefe não fica sozinho.
+if (process.connected) process.once("disconnect", () => fim.resolve());
 console.log(`Chefe ligado, com ${config.golems.length} Golem(s) na lista. Escreva "ajuda" para ver o que pedir; Ctrl+C encerra, e o plano fica salvo.`);
 console.log(comIA ? `IA ligada só para ler frases: até US$ ${ia.tetos.hora} por hora e US$ ${ia.tetos.dia} por dia.` : "IA desligada: ele entende as frases da ajuda.");
 

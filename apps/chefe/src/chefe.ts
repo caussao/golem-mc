@@ -218,6 +218,9 @@ export class Chefe implements Central {
 			this.#caidos.add(c.id);
 			for (const e of dele) this.#devolver(e, "o Golem caiu", false);
 		}
+		// A equipe diminuiu enquanto o chefe estava desligado. As reservas de quem saiu também precisam vencer.
+		if (agora - this.#inicio <= this.#prazos.caiu) return;
+		for (const e of this.#estado.entregas.filter((x) => !this.#contatos.some((c) => c.id === x.golem))) this.#devolver(e, `${this.#nome(e.golem)} saiu da equipe`, false);
 	}
 
 	/** A tarefa volta para a fila. O lote continua começado: quem pegar segue do ponto em que parou. */

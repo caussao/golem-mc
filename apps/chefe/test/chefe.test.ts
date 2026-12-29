@@ -123,6 +123,23 @@ test("três Golems fazem a vila inteira: nunca dois na mesma obra nem em obras q
 	assert.ok(golems.every((g) => g.historico.filter((t) => t.tipo === "erguer").length >= 2), "todos trabalharam");
 });
 
+test("a equipe diminuiu: a obra de quem saiu passa a quem ficou, depois de a reserva vencer", async () => {
+	const m = await comVila(["G1", "G2"]);
+	const antes = obrasEmCurso([m.golems[1]!])[0];
+	m.golems.pop();
+	const chefe = m.novo();
+	await m.passar(chefe);
+	assert.equal(chefe.entregas.length, 2);
+	await m.passar(chefe, CAIU + 1);
+	assert.deepEqual(chefe.entregas.map((e) => e.golem), [m.golems[0]!.id]);
+	for (let i = 0; i < 80 && chefe.fase !== "pronta"; i++) {
+		if (m.golems[0]!.atual) m.golems[0]!.acabar();
+		await m.passar(chefe);
+	}
+	assert.equal(chefe.fase, "pronta");
+	assert.ok(m.golems[0]!.historico.some((t) => t.tipo === "erguer" && t.obra.chave === antes));
+});
+
 test("quem cai perde a tarefa; outro continua do ponto em que parou; o que volta larga a antiga", async () => {
 	const { golems, chefe, passar, ditos } = await comVila(["G1", "G2"]);
 	const [g1, g2] = golems as [GolemDeMentira, GolemDeMentira];
