@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, validar, type Vila, VilaInviavel,
 } from "../src/index.ts";
 
@@ -68,6 +68,69 @@ test("bosque e armazém entram no plano com porta para a rua, e o estoque passa 
 	const outro = acrescentar(v, r, { campo: "bosque", tamanho: "media" });
 	assert.equal(outro.tipo, "bosque");
 	conferirPlano(v, r);
+});
+
+test("as camas de quem ergue a vila ficam em chão plano, fora dos lotes e separadas", () => {
+	for (const chao of [() => 64, morro]) {
+		const r = relevo(raioDaVila(8), chao);
+		const v = planejarVila(pedido(), r);
+		const camas = lugaresDasCamas(v, r, 8);
+		assert.equal(camas.length, 8);
+		for (const [i, c] of camas.entries()) {
+			for (const [dx, dz] of [[0, 0], [0, -1], [1, 0], [1, -1]] as const) assert.equal(colunaEm(r, c.x + dx, c.z + dz)!.y, c.y - 1);
+			for (const l of v.lotes) assert.ok(c.x + 1 < l.area.x || c.x > l.area.x + l.area.largura || c.z < l.area.z || c.z - 1 > l.area.z + l.area.fundo, l.nome);
+			for (const o of camas.slice(i + 1)) assert.ok(Math.abs(o.x - c.x) >= 4 || Math.abs(o.z - c.z) >= 4);
+		}
+	}
+});
+
+test("a mina tem lote na rua, e o que ela pode cavar não passa embaixo de casa, rua nem praça", () => {
+	const dentro = (c: { x: number; z: number; largura: number; fundo: number }, x: number, z: number) => x >= c.x && x < c.x + c.largura && z >= c.z && z < c.z + c.fundo;
+	for (const [n, chao] of [[1, () => 64], [2, morro], [4, () => 64], [6, morro], [8, () => 64]] as const) {
+		const r = relevo(raioDaVila(n + 5), chao);
+		const v = planejarVila({ ...pedido(Array.from({ length: n }, (_, i) => seis[i % 6]!)), uteis: [{ campo: "bosque" }, { modelo: "armazem" }, { campo: "mina" }] }, r);
+		conferirPlano(v, r);
+		const mina = v.lotes.find((l) => l.tipo === "mina")!;
+		assert.ok(mina, `${n} casas`);
+		assert.deepEqual([mina.nome, mina.pedido!.campo, mina.projeto!.estilo], ["mina", "mina", "rustico"]);
+		assert.ok(mina.projeto!.blocos.some((b) => idDe(b.estado) === "spruce_planks") && !mina.projeto!.blocos.some((b) => /oak/.test(b.estado)), "da madeira da vila");
+		const { projeto, origem, subsolo } = mina;
+		const porta = { x: origem!.x + projeto!.entrada.x, z: origem!.z + projeto!.entrada.z };
+		assert.ok(v.lotes.some((l) => (l.tipo === "rua" || l.tipo === "praca") && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => l.pisos![`${porta.x + x!},${porta.z + z!}`] !== undefined)), "a porta dá para a rua");
+		// A casa inteira, menos o caminho até a rua, fica em cima do que ela pode cavar.
+		const boca = projeto!.vazios.filter((p) => p.y === 1 && !projeto!.blocos.some((b) => b.y === 0 && b.x === p.x && b.z === p.z));
+		assert.equal(boca.length, 3);
+		for (const p of boca) assert.ok(subsolo!.some((c) => dentro(c, origem!.x + p.x, origem!.z + p.z)));
+		for (const l of v.lotes) if (l !== mina) for (let x = 0; x < l.area.largura; x++) for (let z = 0; z < l.area.fundo; z++) assert.ok(!subsolo!.some((c) => dentro(c, l.area.x + x, l.area.z + z)), `${l.nome} fica em cima da mina`);
+		// Para pedir depois também vale, e as novas casas respeitam a mina que já existe.
+		const [a, b] = [acrescentar(v, r, { estilo: "cabana" }), n <= 4 ? acrescentar(v, r, { campo: "mina" }) : undefined];
+		for (const l of [a, b]) if (l) assert.ok(!subsolo!.some((c) => c.x < l.area.x + l.area.largura && l.area.x < c.x + c.largura && c.z < l.area.z + l.area.fundo && l.area.z < c.z + c.fundo), l.nome);
+		conferirPlano(v, r);
+	}
+	const r = relevo(raioDaVila(7), () => 64);
+	const v = planejarVila({ ...pedido(), uteis: [{ campo: "mina" }] }, r);
+	mudarEstilo(v, r, { madeira: "birch" });
+	assert.ok(v.lotes.find((l) => l.tipo === "mina")!.projeto!.blocos.every((b) => !/spruce/.test(b.estado)), "a madeira nova chega às toras descascadas também");
+});
+
+test("cercados entram no plano com porteira para a rua, com ou sem bicho", () => {
+	for (const chao of [() => 64, morro]) {
+		const r = relevo(raioDaVila(11), chao);
+		const v = planejarVila({ ...pedido(), uteis: [{ campo: "cercado", bicho: "cow" }, { campo: "cercado" }, { campo: "bosque" }, { campo: "mina" }] }, r);
+		conferirPlano(v, r);
+		const currais = v.lotes.filter((l) => l.tipo === "cercado");
+		assert.deepEqual(currais.map((l) => [l.nome, l.pedido!.bicho, l.projeto!.tamanho.x]), [["cercado de vacas", "cow", 8], ["cercado", undefined, 8]]);
+		const mais = acrescentar(v, r, { campo: "cercado", bicho: "chicken", tamanho: "media" });
+		assert.deepEqual([mais.nome, mais.projeto!.tamanho.x], ["cercado de galinhas", 11]);
+		conferirPlano(v, r);
+		for (const { projeto, origem } of [...currais, mais]) {
+			const porta = { x: origem!.x + projeto!.entrada.x, z: origem!.z + projeto!.entrada.z };
+			assert.ok(v.lotes.some((l) => l.pisos?.[`${porta.x},${porta.z}`] !== undefined), "a porteira dá para a rua");
+			assert.ok(projeto!.blocos.some((b) => idDe(b.estado) === "spruce_fence_gate"), "da madeira da vila");
+		}
+		mudarEstilo(v, r, { madeira: "birch" });
+		assert.ok(currais.every((l) => l.projeto!.blocos.every((b) => !/spruce/.test(b.estado))));
+	}
 });
 
 test("suavizar nunca deixa degrau maior que um bloco", () => {

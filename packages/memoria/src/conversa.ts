@@ -91,6 +91,21 @@ export function despreferir(m: Memoria, texto: string): number {
 	return antes.length - ficam.length;
 }
 
+interface Dito { quando: number; quem: string; texto: string }
+const MAX_DITOS = 40;
+
+/** Guarda o que se disse. `quem`: o nome da pessoa, ou nada se foi ele mesmo. */
+export function anotarDito(m: Memoria, texto: string, quem = "", agora = Date.now()): void {
+	if (!texto.trim()) return;
+	m.guardar("conversa", [...m.guardado<Dito[]>("conversa") ?? [], { quando: agora, quem, texto: texto.trim().slice(0, 300) }].slice(-MAX_DITOS));
+}
+
+/** As últimas, da mais antiga para a mais nova: `há 5 min, Ana: faz uma casa`. */
+export function ultimosDitos(m: Memoria, quantos = 10, agora = Date.now()): string[] {
+	const ha = (ms: number) => { const min = Math.max(0, Math.round(ms / 60_000)); return min < 60 ? `há ${min} min` : min < 48 * 60 ? `há ${Math.round(min / 60)} h` : `há ${Math.round(min / 1440)} dias`; };
+	return (m.guardado<Dito[]>("conversa") ?? []).slice(-quantos).map((d) => `${ha(agora - d.quando)}, ${d.quem || "você"}: ${d.texto}`);
+}
+
 interface Licao { assunto: string; licao: string; vezes: number }
 const lerLicoes = (m: Memoria) => m.guardado<Licao[]>("licoes") ?? [];
 

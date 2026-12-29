@@ -5,6 +5,9 @@ import type { Lugar, Memoria, Tipo } from "./memoria.ts";
 
 /** Quanto uma reserva dura sem que o dono dê sinal de vida. */
 export const VIDA_DA_RESERVA = 45_000;
+/** Uma posição mais velha que isto já não diz onde ele está. */
+const POSICAO_VALE = 20_000;
+export interface Colega { nome: string; dimensao: string; x: number; y: number; z: number }
 /** O que vale para todos. Fornada, cama e o que alguém batizou são de cada um. */
 const COMUNS: readonly Tipo[] = ["recurso", "bioma", "estrutura", "estacao", "mob", "perigo", "bau"];
 const POR_VEZ = 500;
@@ -38,6 +41,7 @@ export class Quadro {
 				tipo TEXT NOT NULL, chave TEXT NOT NULL, dimensao TEXT NOT NULL, celula TEXT NOT NULL, ultimo INTEGER NOT NULL, corpo TEXT NOT NULL,
 				UNIQUE (dimensao, tipo, chave, celula)
 			);
+			CREATE TABLE IF NOT EXISTS golem (nome TEXT PRIMARY KEY, dimensao TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, quando INTEGER NOT NULL) WITHOUT ROWID;
 			CREATE TABLE IF NOT EXISTS caixa (texto TEXT PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 		`);
 	}
@@ -75,6 +79,17 @@ export class Quadro {
 	renovar(): void {
 		const agora = this.#agora();
 		this.#sql("UPDATE reserva SET ate = ? WHERE de = ? AND ate >= ?").run(agora + this.#vida, this.nome, agora);
+	}
+
+	/** Conta aos outros onde estou. */
+	estou({ dimensao, x, y, z }: Omit<Colega, "nome">): void {
+		this.#sql("INSERT OR REPLACE INTO golem VALUES (?, ?, ?, ?, ?, ?)").run(this.nome, dimensao, x, y, z, this.#agora());
+	}
+
+	/** Onde estão os outros que deram sinal há pouco. */
+	colegas(): Colega[] {
+		return this.#sql("SELECT nome, dimensao, x, y, z FROM golem WHERE nome <> ? AND quando >= ?").all(this.nome, this.#agora() - POSICAO_VALE)
+			.map((l) => ({ nome: String(l.nome), dimensao: String(l.dimensao), x: Number(l.x), y: Number(l.y), z: Number(l.z) }));
 	}
 
 	/** Com quem está cada coisa que é de outro. */

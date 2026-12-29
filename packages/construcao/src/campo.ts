@@ -15,11 +15,13 @@ export const lugaresDasArvores = (largura: number, fundo: number): { x: number; 
 	return fila(fundo).flatMap((z) => fila(largura).map((x) => ({ x, z })));
 };
 
-const DE_DENTRO: Readonly<Record<TipoDeCampo, typeof PLANTACAO | typeof CERCADO | typeof BOSQUE>> = { plantacao: PLANTACAO, cercado: CERCADO, bosque: BOSQUE };
-const NOMES: Readonly<Record<TipoDeCampo, string>> = { plantacao: "plantação", cercado: "cercado", bosque: "bosque" };
+/** Os que são terra com cerca em volta. A mina tem casa. */
+type Cercado = Exclude<TipoDeCampo, "mina">;
+const DE_DENTRO: Readonly<Record<Cercado, typeof PLANTACAO | typeof CERCADO | typeof BOSQUE>> = { plantacao: PLANTACAO, cercado: CERCADO, bosque: BOSQUE };
+const NOMES: Readonly<Record<Cercado, string>> = { plantacao: "plantação", cercado: "cercado", bosque: "bosque" };
 
 /** Terra cercada, com porteira ao norte e tochas nos cantos. Arar, molhar, plantar e trazer os bichos vem depois. */
-export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira = "oak" }: PedidoDeObra): Projeto {
+export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira = "oak" }: PedidoDeObra & { campo?: Cercado }): Projeto {
 	const [largura, fundo] = DE_DENTRO[campo][tamanho];
 	const X = largura + 2;
 	const Z = fundo + 2;

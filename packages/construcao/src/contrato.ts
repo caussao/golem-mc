@@ -37,8 +37,8 @@ export type Tamanho = (typeof TAMANHOS)[number];
 export const MODELOS = ["lenhador", "pastor", "fazenda", "chale", "celeiro", "estalagem", "armazem"] as const;
 export type Modelo = (typeof MODELOS)[number];
 
-/** Terra cercada: `plantacao` dá comida, `cercado` cria bichos e `bosque` dá madeira. */
-export const TIPOS_DE_CAMPO = ["plantacao", "cercado", "bosque"] as const;
+/** Lugar de trabalho, de que ele cuida depois de pronto: `plantacao` dá comida, `cercado` cria bichos, `bosque` dá madeira e `mina`, com casa em cima, dá minério. */
+export const TIPOS_DE_CAMPO = ["plantacao", "cercado", "bosque", "mina"] as const;
 export type TipoDeCampo = (typeof TIPOS_DE_CAMPO)[number];
 
 /** Onde a obra fica: `agua`, na beira de lago, rio ou mar; `alto`, no topo de um morro. */
@@ -57,7 +57,7 @@ export interface PedidoDeObra {
 	lugar?: Lugar;
 	/** Qual das casas rústicas. Cada uma tem o seu tamanho, os seus andares e as suas paredes. */
 	modelo?: Modelo;
-	/** Terra cercada em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
+	/** Lugar de trabalho em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
 	campo?: TipoDeCampo;
 	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */
 	bicho?: string;

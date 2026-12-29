@@ -5,6 +5,7 @@ export * from "./desenho.ts";
 export * from "./estados.ts";
 export * from "./luz.ts";
 export * from "./materiais.ts";
+export * from "./mina.ts";
 export * from "./planta.ts";
 export * from "./relevo.ts";
 export { type Luxos, LUXOS, TODO_LUXO } from "./rustico.ts";

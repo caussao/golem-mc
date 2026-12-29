@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
-	acharLugar, aprender, confianca, despreferir, esquecerMarcado, licoes, marcados, marcar, Memoria, preferencias, preferir,
+	acharLugar, anotarDito, aprender, ultimosDitos, confianca, despreferir, esquecerMarcado, licoes, marcados, marcar, Memoria, preferencias, preferir,
 } from "../src/memoria.ts";
 
 const aqui = { x: 0, y: 64, z: 0, dimensao: "overworld" };
@@ -177,4 +177,16 @@ test("achar lugar em menos de 10 ms com 100 mil registros", () => {
 		console.log(`p95 de "${termo}": ${p95.toFixed(2)} ms`);
 		assert.ok(p95 < 10, `p95 de ${p95.toFixed(1)} ms para ${termo}`);
 	}
+});
+
+test("a conversa guarda as últimas, com quem disse e há quanto tempo", () => {
+	const m = new Memoria(":memory:");
+	const agora = 10_000_000_000;
+	assert.deepEqual(ultimosDitos(m), []);
+	for (let i = 0; i < 60; i++) anotarDito(m, `frase ${i}`, "Ana", agora - 3 * 3_600_000);
+	anotarDito(m, "faço sim", "", agora - 5 * 60_000);
+	anotarDito(m, "  ", "Ana", agora);
+	assert.deepEqual(ultimosDitos(m, 2, agora), ["há 3 h, Ana: frase 59", "há 5 min, você: faço sim"]);
+	assert.equal(ultimosDitos(m, 100, agora).length, 40);
+	m.fechar();
 });

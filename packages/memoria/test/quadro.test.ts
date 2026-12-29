@@ -97,3 +97,12 @@ test("caixas das construções valem para todos", () => comDois((a, b) => {
 	b.decidir([casa], true);
 	assert.deepEqual(a.caixas([]), { valem: [casa], retiradas: [] });
 }));
+
+test("cada um sabe onde estão os outros, enquanto derem sinal", () => comDois((a, b, relogio) => {
+	assert.deepEqual(a.colegas(), []);
+	b.estou({ dimensao: "overworld", x: -3550.5, y: 90, z: 580.5 });
+	a.estou({ dimensao: "overworld", x: 0, y: 64, z: 0 });
+	assert.deepEqual(a.colegas(), [{ nome: "Beto", dimensao: "overworld", x: -3550.5, y: 90, z: 580.5 }]);
+	relogio.agora += 21_000;
+	assert.deepEqual(a.colegas(), [], "quem sumiu pode estar em qualquer lugar");
+}));
