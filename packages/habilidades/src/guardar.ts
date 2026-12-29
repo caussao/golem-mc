@@ -29,9 +29,22 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>):
 		marcarMeu(ctx, onde, false);
 		throw new Falha("o baú não está mais lá");
 	}
-	await ctx.corpo.fechar();
-	await ctx.corpo.abrir(onde);
-	if (!(await esperarAte(ctx, 2500, async () => (await ctx.corpo.janela()).aberta))) throw new Falha("o baú não abriu");
+	let abriu = false;
+	// Um golpe, a fome ou outro reflexo fecha a janela no meio: a segunda vez costuma dar certo.
+	for (let vez = 0; vez < 3 && !abriu; vez++) {
+		if (vez > 0) {
+			await ctx.respirar(400);
+			await irPara(ctx, centro(onde), { alcance: 2.4, prazo: 20 });
+		}
+		await ctx.corpo.fechar();
+		await ctx.corpo.olhar(centro(onde));
+		await ctx.corpo.abrir(onde);
+		abriu = await esperarAte(ctx, 2500, async () => (await ctx.corpo.janela()).aberta);
+	}
+	if (!abriu) {
+		const [acima] = await ctx.corpo.blocos([{ ...onde, y: onde.y + 1 }]);
+		throw new Falha(`o baú não abriu${acima && !acima.ar ? `: há ${acima.id} em cima dele` : ""}`);
+	}
 	await ctx.respirar(150);
 	try {
 		return await fazer();

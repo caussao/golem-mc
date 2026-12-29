@@ -4,14 +4,14 @@ import { COMIDAS, Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
-import { irAoSeco, colocar, marcarMeu, planosPerto, recolher, RUMOS } from "./fabricar.ts";
+import { irAoSeco, colocar, marcarMeu, planosPerto, recolher, reservadoNaBase, RUMOS } from "./fabricar.ts";
 import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
 import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
-import { DE_ALGUEM, irPara } from "./mover.ts";
+import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
 import { observar } from "./observar.ts";
-import { dormirNaCama, eNoite } from "./sobreviver.ts";
+import { acertarRelogio, dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
 
 const NOMES_DE_DIMENSAO: Readonly<Record<string, string>> = { overworld: "mundo normal", the_nether: "Nether", the_end: "End" };
@@ -276,6 +276,11 @@ async function conseguirBau(ctx: Contexto): Promise<void> {
 
 /** Chão firme, dois blocos livres para a tampa abrir e nenhum baú ao lado, que se juntaria a este. */
 async function lugarParaBau(ctx: Contexto): Promise<Pos> {
+	const e = await ctx.corpo.estado();
+	const base = ctx.memoria.guardado<(Pos & { dimensao: string }) | null>("base");
+	const naBase = base && base.dimensao === e.dimensao && base.y === pes(e).y && noPlano(centro(base), e) < 2;
+	// Do meio da sala os lados livres são sempre os mesmos, e o corpo não fica no lugar do baú.
+	if (naBase) await centralizar(ctx, base);
 	const p = pes(await ctx.corpo.estado());
 	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] as const;
 	for (const cavar of [false, true]) {
@@ -283,7 +288,7 @@ async function lugarParaBau(ctx: Contexto): Promise<Pos> {
 			const onde = mais(p, x, 0, z);
 			const [aqui, acima, chao, ...emVolta] = await ctx.corpo.blocos([onde, mais(onde, 0, 1, 0), mais(onde, 0, -1, 0),
 				mais(onde, 1, 0, 0), mais(onde, -1, 0, 0), mais(onde, 0, 0, 1), mais(onde, 0, 0, -1)]);
-			if (!temBloco(chao) || emVolta.some((b) => b.id.endsWith("chest"))) continue;
+			if (!temBloco(chao) || /torch|lantern/.test(aqui!.id) || reservadoNaBase(ctx, e.dimensao, onde) || emVolta.some((b) => b.id.endsWith("chest"))) continue;
 			const fechados = [acima!, aqui!].filter((b) => b.altura > 0 || /water|lava/.test(b.id));
 			if (fechados.length === 0) return onde;
 			if (!cavar || fechados.some((b) => b.altura === 0 || b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id))) continue;
@@ -335,6 +340,7 @@ export async function dormirAgora(ctx: Contexto): Promise<void> {
 	const { memoria } = ctx;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== "overworld") throw new Falha(`cama explode no ${nomeDaDimensao(e.dimensao)}: só durmo no mundo normal`);
+	await acertarRelogio(ctx, true);
 	const camas = estacoes(ctx, e.dimensao).filter((l) => l.chave === "bed").sort((a, b) => distancia(a, e) - distancia(b, e));
 	// A conta da hora erra se outra pessoa dormiu ou se mexeram no relógio: com cama ao lado, vale tentar.
 	if (eNoite(ctx) === false && !(camas[0] && distancia(camas[0], e) < 24)) throw new Falha("ainda é de dia: só dá para dormir à noite");

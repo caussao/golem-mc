@@ -231,6 +231,65 @@ export async function subirCavando(ctx: Contexto, degraus = 12): Promise<boolean
 	return distancia(pes(await corpo.estado()), inicio) >= 3;
 }
 
+/**
+ * Desce em escada na direção de `ate`, com a mesma cautela da galeria: nunca abre parede com lava ou água atrás.
+ * Serve quando o navegador não acha por onde cavar. Devolve se desceu.
+ */
+export async function descerCavando(ctx: Contexto, ate: Pos, degraus = 16): Promise<boolean> {
+	const inicio = pes(await ctx.corpo.estado());
+	let p = inicio;
+	const escada = await ondeDescer(ctx, p, ate);
+	if (!escada) {
+		ctx.registrar(`embaixo de ${texto(p)} é tudo oco ou molhado: não abro escada aqui`);
+		return false;
+	}
+	let rumo = escada.rumo;
+	for (let i = 0; i < escada.antes; i++) {
+		const foi = await passoFirme(ctx, p, escada.lado, false);
+		if (!foi) return false;
+		p = foi;
+	}
+	for (let i = 0; i < degraus && p.y > ate.y; i++) {
+		const [dx, dz] = [ate.x - p.x, ate.z - p.z];
+		const paraLa = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3;
+		// No começo vale o rumo que ele conferiu. Quase em cima do destino tanto faz: segue reto e volta depois.
+		const melhor = i < DEGRAUS_VISTOS || Math.hypot(dx, dz) < 10 ? rumo : paraLa;
+		let foi: Pos | undefined;
+		for (const r of [melhor, melhor + 1, melhor + 3, melhor + 2]) if ((foi = await passoFirme(ctx, p, r % 4, true))) { rumo = r % 4; break; }
+		if (!foi) break;
+		p = foi;
+	}
+	return inicio.y - pes(await ctx.corpo.estado()).y >= 3;
+}
+
+const DEGRAUS_VISTOS = 8;
+/** De que lado, e depois de quantos passos na horizontal, há uma escada inteira de chão firme: o teto de uma caverna não serve. */
+async function ondeDescer(ctx: Contexto, p: Pos, ate: Pos): Promise<{ lado: number; antes: number; rumo: number } | undefined> {
+	const perto = [0, 1, 2, 3].sort((a, b) => noPlano(mais(p, RUMOS[a]![0] * 8, 0, RUMOS[a]![1] * 8), ate) - noPlano(mais(p, RUMOS[b]![0] * 8, 0, RUMOS[b]![1] * 8), ate));
+	for (const antes of [0, 3, 6, 9, 12]) for (const lado of antes === 0 ? [0] : perto) {
+		const de = mais(p, RUMOS[lado]![0] * antes, 0, RUMOS[lado]![1] * antes);
+		const chaoAte = Array.from({ length: antes }, (_, i) => mais(p, RUMOS[lado]![0] * (i + 1), -1, RUMOS[lado]![1] * (i + 1)));
+		for (const rumo of perto) {
+			const [dx, dz] = RUMOS[rumo]!;
+			const pisos = Array.from({ length: Math.min(DEGRAUS_VISTOS, Math.max(1, p.y - ate.y)) }, (_, i) => mais(de, dx * (i + 1), -(i + 2), dz * (i + 1)));
+			if ((await ctx.corpo.blocos([...chaoAte, ...pisos])).every(temBloco)) return { lado, antes, rumo };
+		}
+		await ctx.respirar(5);
+	}
+	return undefined;
+}
+
+/** Só abre o degrau que tem chão embaixo. Se ainda assim não deu para passar, fecha o buraco: o navegador cairia nele. */
+async function passoFirme(ctx: Contexto, de: Pos, rumo: number, desce: boolean): Promise<Pos | undefined> {
+	const [dx, dz] = RUMOS[rumo % 4]!;
+	const para = mais(de, dx, desce ? -1 : 0, dz);
+	const [antes, piso] = await ctx.corpo.blocos([para, mais(para, 0, -1, 0)]);
+	if (!temBloco(piso)) return undefined;
+	const foi = await passo(ctx, de, rumo, desce);
+	if (!foi && temBloco(antes) && !temBloco((await ctx.corpo.blocos([mais(para, 0, -1, 0)]))[0])) await firmar(ctx, para);
+	return foi;
+}
+
 /** Um bom lugar para começar: longe da base, das obras e da água. */
 async function entrada(ctx: Contexto): Promise<Pos> {
 	for (let i = 0; ; i++) {

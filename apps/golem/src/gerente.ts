@@ -1,12 +1,12 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
-import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
+import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, vestir,
+	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
-import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
+import { type Fonte, type Jogo, Planejador, type Passo, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { recadoAoChefe } from "./cliente.ts";
 import { anotar, contarODia, novosMarcos } from "./diario.ts";
@@ -27,6 +27,10 @@ const POLITICA: Politica = { reserva: new Map([["stone_pickaxe", 1], ["torch", 8
 /** Pedra e terra existem em todo lugar; não vale a pena registrar cada uma. */
 const COMUM = new Set(["cobblestone", "dirt"]);
 const MAX_FALHAS = 6;
+/** A que distância uma bancada ou fornalha ainda serve para o próximo passo. */
+const PERTO_DA_ESTACAO = 20;
+/** Fornalha que fica livre neste tempo dispensa fazer outra. */
+const FOGO_LOGO_MS = 45_000;
 /** A areia costuma ficar longe, e toda casa tem janela: uma viagem rende para as próximas. */
 const loteDaObra = (item: string) => (item === "sand" ? 24 : 1);
 
@@ -496,8 +500,8 @@ export class Gerente implements Central {
 		for (const lida of ordens) {
 			let o = lida;
 			// O que vale na hora sairia antes do trabalho pedido na mesma frase.
-			if (trabalhou && o.tipo === "vem") o = { tipo: "trabalho", tarefa: { tipo: "vir" } };
-			else if (trabalhou && ["para", "continua", "segue", "marcar", "cancela"].includes(o.tipo)) {
+			if (trabalhou && (o.tipo === "vem" || o.tipo === "segue")) o = { tipo: "trabalho", tarefa: { tipo: "vir", ...(o.tipo === "segue" ? { seguir: true } : {}) } };
+			else if (trabalhou && ["para", "continua", "marcar", "cancela"].includes(o.tipo)) {
 				respostas.push(`"${o.tipo}" você me pede quando eu terminar.`);
 				continue;
 			}
@@ -666,7 +670,7 @@ export class Gerente implements Central {
 	async #ondeEsta(dono: Dono) {
 		const { corpo } = this.ctx;
 		const e = await corpo.estado();
-		const autor = (await corpo.entidades(96, ["player"])).find((p) => p.uuid === dono.uuid);
+		const autor = await verJogador(corpo, dono, 96);
 		const { x, y, z } = autor ?? e;
 		return { autor, onde: { dimensao: e.dimensao, x, y, z } };
 	}
@@ -695,8 +699,10 @@ export class Gerente implements Central {
 	async #paraIA(): Promise<SituacaoIA> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
+		const porPerto: Record<string, number> = {};
+		for (const v of await ctx.corpo.entidades(24, ["passive", "hostile"]).catch(() => [])) porPerto[v.tipo] = (porPerto[v.tipo] ?? 0) + 1;
 		return {
-			modo: this.#modo, atividade: this.#pausado ? "parado" : this.#atividade, vida: Math.ceil(e.vida), fome: e.fome, dimensao: e.dimensao,
+			porPerto, modo: this.#modo, atividade: this.#pausado ? "parado" : this.#atividade, vida: Math.ceil(e.vida), fome: e.fome, dimensao: e.dimensao,
 			posicao: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) },
 			inventario: Object.fromEntries(await tenho(ctx)),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: this.#textoDaFila(t) })),
@@ -928,6 +934,7 @@ export class Gerente implements Central {
 				const como = obra ? ` ${this.#obras.concluir(obra)}` : "";
 				this.#tarefas.terminou(t);
 				await this.#dizer(t.autor, `pronto: ${t.texto}.${como}`, t.via);
+				if (t.tarefa.tipo === "vir" && t.tarefa.seguir) this.#seguindo = t.autor;
 			} else if (t.falhas > 0 || t.erros) {
 				t.falhas = 0;
 				delete t.erros;
@@ -1071,7 +1078,7 @@ export class Gerente implements Central {
 		const fazer = (pedido: PedidoDeObra, nome: string, nota: number) => {
 			lista.push({ nome, nota, fazer: { obra: async () => {
 				const o = this.#obras.propria(pedido, base);
-				const r = await this.#obras.avancar({ obra: o.id }, meios(nome));
+				const r = await this.#comLugar(o, () => this.#obras.avancar({ obra: o.id }, meios(nome)));
 				if (r === "pronto") {
 					this.#obras.concluir(o);
 					anotar(ctx.memoria, "obra", o.nome);
@@ -1094,6 +1101,39 @@ export class Gerente implements Central {
 		return lista;
 	}
 
+	/** Obra própria não tem lugar marcado: se não coube em volta da base, tenta os lugares planos que ele conhece. */
+	async #comLugar(o: ReturnType<Obras["propria"]>, avancar: () => Promise<Avanco>): Promise<Avanco> {
+		if (o.origem || !o.projeto) return avancar();
+		const { ctx } = this;
+		const lugares = [o.perto, ...lugaresPlanos(o.dimensao, o.perto)].filter((p) => (this.#adiar.get(`terreno ${texto(p)}`) ?? 0) < Date.now());
+		let falha = new Falha("não conheço por perto um lugar plano para a obra");
+		for (const p of lugares.slice(0, 3)) {
+			// De longe, o jogo dele nem carregou aquele chão.
+			if (noPlano(await ctx.corpo.estado(), p) > 40) {
+				try {
+					await irPara(ctx, { ...p, y: alturaEm(o.dimensao, p) ?? p.y }, { alcance: 14, prazo: 150 });
+				} catch (e) {
+					if (!(e instanceof Falha)) throw e;
+					this.#adiar.set(`terreno ${texto(p)}`, Date.now() + 600_000);
+					falha = e;
+					continue;
+				}
+			}
+			const antes = o.perto;
+			o.perto = p;
+			try {
+				return await avancar();
+			} catch (e) {
+				o.perto = antes;
+				if (!(e instanceof Falha) || o.origem) throw e;
+				this.#adiar.set(`terreno ${texto(p)}`, Date.now() + 1_800_000);
+				ctx.registrar(e.message);
+				falha = e;
+			}
+		}
+		throw falha;
+	}
+
 	/** Traz um pouco a mais do que sempre volta a faltar; o item pedido vem na quantidade exata. */
 	#avancar(pedido: Pedido, nome: string): Promise<Avanco> {
 		return this.#darPasso([pedido], nome, (item) => (item === pedido.item ? 1 : lote(item)));
@@ -1110,7 +1150,8 @@ export class Gerente implements Central {
 		for (const f of fogo) contando.set(f.item, (contando.get(f.item) ?? 0) + f.quantidade);
 		const agora = { ...s, inventario: contando };
 		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
-		const possiveis = fogo.length > 0 ? passos.filter((p) => primeiroPossivel([p], tem)) : passos;
+		const aqui = fogo.length > 0 ? await this.ctx.corpo.estado() : undefined;
+		const possiveis = aqui ? passos.filter((p) => primeiroPossivel([p], tem) && !this.#melhorEsperar(p, s, aqui)) : passos;
 		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(possiveis, tem) : possiveis[0];
 		if (!passo) return fogo.length > 0 ? "esperando" : "pronto";
 		this.#atividade = `${nome}: ${descrever(passo)}`;
@@ -1122,13 +1163,31 @@ export class Gerente implements Central {
 		return "andou";
 	}
 
+	/** A fornalha vai ficar livre logo, ou o passo leva para longe dela, onde ela pararia. */
+	#melhorEsperar(p: Passo, s: Situacao, e: Estado): boolean {
+		const { ctx } = this;
+		const [logo] = this.#fogoLogo(e);
+		if (!logo) return false;
+		if (p.tipo === "fundir") return !this.#estacaoLivre("furnace", e) && !s.inventario.get("furnace") && (s.noFogo?.get(p.receita.resultado) ?? 0) < p.vezes;
+		if (p.tipo !== "coletar") return false;
+		const [l] = ctx.memoria.buscar({ tipo: "recurso", chaves: p.blocos, perto: e, limite: 1 });
+		return l !== undefined && noPlano(l, logo.onde) > 60;
+	}
+
+	/** As fornadas aqui perto que ficam prontas em instantes. */
+	readonly #fogoLogo = (e: Pos & { dimensao: string }) =>
+		fornadas(this.ctx).filter((f) => f.faltaMs > 0 && f.faltaMs <= FOGO_LOGO_MS && f.dimensao === e.dimensao && distancia(f.onde, e) < PERTO_DA_ESTACAO);
+
+	readonly #estacaoLivre = (tipo: string, e: Pos & { dimensao: string }) =>
+		estacoes(this.ctx, e.dimensao).some((l) => l.chave === tipo && distancia(l, e) < PERTO_DA_ESTACAO && !fornadas(this.ctx).some((f) => mesmaFornalha(f.onde, l)));
+
 	async situacao(): Promise<Situacao> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
-		const perto = (tipo: string) => estacoes(ctx, e.dimensao).some((l) => l.chave === tipo && distancia(l, e) < 20 && !fornadas(ctx).some((f) => mesmaFornalha(f.onde, l)));
 		return {
 			inventario: await tenho(ctx),
-			estacoes: { mesa: perto("crafting_table"), fornalha: perto("furnace") },
+			// Uma que já vai ficar livre conta: fazer outra custa mais que a espera.
+			estacoes: { mesa: this.#estacaoLivre("crafting_table", e), fornalha: this.#estacaoLivre("furnace", e) || this.#fogoLogo(e).length > 0 },
 			noFogo: new Map(fornadas(ctx).map((f) => [f.item, vagasNoFogo(f, e)])),
 			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + distancia(l, e) / 3 })),
 			distancia: (f: Fonte) => {

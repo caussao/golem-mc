@@ -3,6 +3,7 @@ import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSai
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
+import { descerCavando } from "./galeria.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
@@ -109,7 +110,8 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 	const naSuperficie = (p: Pos) => { const s = alturaEm(e.dimensao, p); return s !== undefined && Math.abs(s - p.y) <= 9; };
 	const porCima = h > 12 && naSuperficie(e) && naSuperficie(destino);
 	const vertical = !porCima && Math.abs(dy) > 6 && Math.abs(dy) > h * 0.5;
-	const passo = vertical ? Math.max(5, Math.min(h, TRECHO_VERTICAL)) : Math.min(h * 0.7, TRECHO);
+	// Um bloco para o lado a cada bloco de altura: mais em pé que isso não é escada, e o navegador não acha como cavar.
+	const passo = vertical ? TRECHO_VERTICAL : Math.min(h * 0.7, TRECHO);
 	const voltas = tentativa % 2 === 0 ? [0, 35, -35, 75, -75] : [0, -50, 50, -110, 110, 180];
 	for (const fator of [1, 0.5]) {
 		for (const graus of voltas) {
@@ -158,6 +160,13 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
+		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
+			ctx.registrar(`desço cavando de ${texto(e)} até ${texto(destino)}`);
+			if (await descerCavando(ctx, destino)) {
+				falhas = 0;
+				continue;
+			}
+		}
 		if (await atravessarCercas(ctx, e, destino)) continue;
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);

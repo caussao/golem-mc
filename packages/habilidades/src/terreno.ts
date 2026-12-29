@@ -1,13 +1,15 @@
 import { type ColunaDoRelevo, colunaEm, girar, type Obra, type Projeto, type Relevo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { MARGEM } from "./canteiro.ts";
-import { type Contexto, Falha, texto } from "./contexto.ts";
-import { DE_ALGUEM } from "./mover.ts";
+import { type Contexto, Falha, noPlano, texto } from "./contexto.ts";
+import { alturaEm, DE_ALGUEM } from "./mover.ts";
 import { protegidas } from "./protegidas.ts";
 
 const RAIO = 22;
 const ACIMA = 12;
 const ABAIXO = 10;
+/** Nível do mar. O topo de um pedaço de mapa nesta altura costuma ser água. */
+const MAR = 62;
 const VEGETAL = /_log$|_wood$|_leaves$|_stem$|mushroom_block$|^bee_nest$|^(bamboo|sugar_cane|vine|cocoa|snow)$/;
 
 export type Coluna = ColunaDoRelevo;
@@ -104,11 +106,34 @@ export async function lerRelevo(ctx: Contexto, c: Pos, raio: number): Promise<Re
 	return mapa;
 }
 
+/** Os lugares já vistos que parecem mais planos em volta de `c`, os melhores primeiro e longe uns dos outros. */
+export function lugaresPlanos(dimensao: string, c: Pos, ate = 110, quantos = 6): Pos[] {
+	const [cx, cz, n] = [Math.floor(c.x / 16), Math.floor(c.z / 16), Math.ceil(ate / 16)];
+	const lugares: { p: Pos; nota: number }[] = [];
+	for (let dx = -n; dx <= n; dx++) for (let dz = -n; dz <= n; dz++) {
+		const em = (a: number, b: number) => alturaEm(dimensao, { x: (cx + dx + a) * 16, z: (cz + dz + b) * 16 });
+		const y = em(0, 0);
+		if (y === undefined || y <= MAR) continue;
+		const p = { x: (cx + dx) * 16 + 8, y, z: (cz + dz) * 16 + 8 };
+		const longe = noPlano(p, c);
+		const vizinhos = [em(1, 0), em(-1, 0), em(0, 1), em(0, -1)];
+		if (longe > ate || vizinhos.some((v) => v === undefined)) continue;
+		const desnivel = Math.max(...vizinhos.map((v) => Math.abs(v! - y)));
+		if (desnivel <= 8) lugares.push({ p, nota: desnivel * 12 + longe });
+	}
+	const saida: Pos[] = [];
+	for (const { p } of lugares.sort((a, b) => a.nota - b.nota)) if (saida.length < quantos && saida.every((s) => noPlano(s, p) >= 32)) saida.push(p);
+	return saida;
+}
+
 /** Acha onde a obra cabe perto de `perto`, já com a frente virada para lá. Lança `Falha` se não houver lugar. */
 export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Pos): Promise<Terreno> {
 	const { dimensao } = await ctx.corpo.estado();
 	const raio = RAIO + Math.ceil(Math.max(projeto.tamanho.x, projeto.tamanho.z) / 2);
-	const mapa = await lerRelevo(ctx, { x: Math.floor(perto.x), y: Math.floor(perto.y), z: Math.floor(perto.z) }, raio);
+	// A base dele fica debaixo da terra: a obra vai na superfície, em cima dela.
+	const topo = alturaEm(dimensao, perto);
+	const y = topo !== undefined && perto.y < topo - 6 ? topo : perto.y;
+	const mapa = await lerRelevo(ctx, { x: Math.floor(perto.x), y: Math.floor(y), z: Math.floor(perto.z) }, raio);
 	const outras = protegidas(ctx, dimensao);
 	const terreno = escolher(mapa, projeto, perto, (x, z) => outras.some((o) => x >= o.min.x - 3 && x <= o.max.x + 3 && z >= o.min.z - 3 && z <= o.max.z + 3));
 	if (!terreno) throw new Falha(`não achei perto de ${texto(perto)} um terreno seco e plano para ${projeto.tamanho.x}×${projeto.tamanho.z} blocos`);

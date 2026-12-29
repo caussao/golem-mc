@@ -5,7 +5,7 @@ import {
 } from "./contexto.ts";
 import { reservaDaEstacao } from "./equipe.ts";
 import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
-import { arrumarBarra, segurar, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
@@ -85,17 +85,26 @@ async function colocarPorAqui(ctx: Contexto, item: string): Promise<Pos | undefi
 		const la = await colocarAoLado(ctx, item, false);
 		if (la) return la;
 	}
-	return undefined;
+	// Sem nada seco por perto, vale a demora de cavar um nicho com água em volta.
+	return e.naAgua ? colocarAoLado(ctx, item, true) : undefined;
+}
+
+/** Na sala da base, o meio é onde ele fica de pé, e a cama precisa dos dois blocos do canto. */
+export function reservadoNaBase(ctx: Pick<Contexto, "memoria">, dimensao: string, p: Pos): boolean {
+	const b = ctx.memoria.guardado<(Pos & { dimensao: string }) | null>("base");
+	if (!b || b.dimensao !== dimensao || p.y !== b.y) return false;
+	return [[0, 0], [-1, 0], [-1, -1]].some(([x, z]) => p.x === b.x + x! && p.z === b.z + z!);
 }
 
 async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promise<Pos | undefined> {
-	const p = pes(await ctx.corpo.estado());
+	const e = await ctx.corpo.estado();
+	const p = pes(e);
 	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] as const;
 	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
 	const blocos = await ctx.corpo.blocos(celulas);
 	for (let i = 0; i < lados.length; i++) {
 		const onde = blocos[i * 2]!;
-		if (!temBloco(blocos[i * 2 + 1])) continue;
+		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde)) continue;
 		const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
 		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
 		if (await colocar(ctx, onde, item)) return onde;
@@ -151,6 +160,8 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
 	const antes = await conta();
+	// Com a mochila cheia, o que solta fica no chão.
+	if (antes === 0) await abrirEspaco(ctx, 1);
 	if (!(await quebrar(ctx, onde))) return;
 	marcarMeu(ctx, onde, false);
 	const { dimensao } = await ctx.corpo.estado();
@@ -158,7 +169,11 @@ export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<
 	const veio = async () => await conta() > antes;
 	// Quem mira o item ainda no ar vai para onde ele não está mais: espera cair e, se preciso, tenta de novo.
 	for (let i = 0; i < 3 && !(await esperarAte(ctx, 700, veio)); i++) await apanhar(ctx, item, 7);
-	if (!(await veio())) ctx.registrar(`deixei ${item} para trás em ${texto(onde)}`);
+	// O jogo às vezes desfaz a quebra: o bloco sumiu só na tela dele e voltou.
+	if (!(await veio()) && (await ctx.corpo.blocos([onde]))[0]?.id === item && await quebrar(ctx, onde)) {
+		for (let i = 0; i < 2 && !(await esperarAte(ctx, 700, veio)); i++) await apanhar(ctx, item, 7);
+	}
+	if (!(await veio())) ctx.registrar(`deixei ${item} para trás em ${texto(onde)}, com ${(await ctx.corpo.inventario()).length} de 36 espaços ocupados`);
 }
 
 /** Onde cada espaço do inventário aparece na janela aberta. */

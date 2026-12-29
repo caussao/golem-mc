@@ -119,9 +119,12 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 		const perto = noPlano(bau, e) < 200;
 		const ficar = new Map(FICAR);
 		for (const [item, m] of Object.entries(metas(ctx.memoria))) ficar.set(item, Math.max(ficar.get(item) ?? 0, m.quantidade));
+		// Sem cama posta, a lã e a própria cama ficam na mochila: no baú, ele as guardaria e buscaria sem parar.
+		const daCama = ctx.memoria.guardado("cama") ? /^$/ : /_(bed|wool)$/;
 		// O material da obra em andamento anda com ele: guardar seria buscar de novo em seguida.
-		const fica = (item: string) => (ferramenta(item) || ctx.separado?.has(item) ? Infinity : ficar.get(item) ?? 0);
-		if (perto && sobras(itens, fica).length > 2) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarTudo(c, fica) } });
+		const fica = (item: string) => (ferramenta(item) || daCama.test(item) || ctx.separado?.has(item) ? Infinity : ficar.get(item) ?? 0);
+		// Longe de casa, só volta quando a mochila está mesmo no fim: a viagem de ida e volta passa de um minuto.
+		if (perto && (espacos >= 32 || noPlano(bau, e) < 48) && sobras(itens, fica).length > 2) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarTudo(c, fica) } });
 	}
 	if (pedra) {
 		for (const [item, m] of Object.entries(metas(ctx.memoria))) {

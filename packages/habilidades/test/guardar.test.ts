@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Janela } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import { reservadoNaBase } from "../src/fabricar.ts";
+import { guardarNoBau } from "../src/guardar.ts";
+import { guardarTudo } from "../src/passeios.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+/** O baú só abre na vez marcada, e guarda qualquer pilha em que se clica. */
+function comBau(w: MundoFalso, abreNaVez: number) {
+	const memoria = new Memoria(":memory:");
+	const ctx = { ...w.contexto(), memoria };
+	const conta = { vezes: 0 };
+	let aberta = false;
+	ctx.corpo.fechar = async () => { aberta = false; };
+	ctx.corpo.abrir = async () => { aberta = ++conta.vezes >= abreNaVez; };
+	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
+	ctx.corpo.clicar = async (espaco: number) => {
+		const p = (await ctx.corpo.inventario()).find((x) => 27 + (x.espaco < 9 ? 27 + x.espaco : x.espaco - 9) === espaco);
+		if (p) w.dar([[p.item, -p.quantidade]]);
+		return ctx.corpo.janela();
+	};
+	// No mundo de papel as teclas não movem ninguém.
+	ctx.corpo.teclas = async (t) => { if (t.frente) w.eu = { x: Math.floor(w.mira.x) + 0.5, y: w.eu.y, z: Math.floor(w.mira.z) + 0.5 }; };
+	return { ctx, memoria, conta };
+}
+
+test("baú que não abre de primeira: tenta de novo, e diz o que há em cima se não abrir", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	w.mundo.set("2,64,0", "chest");
+	w.dar([["dirt", 40]]);
+	const a = comBau(w, 2);
+	await guardarNoBau(a.ctx, { x: 2, y: 64, z: 0 }, new Map(), () => false);
+	assert.deepEqual([a.conta.vezes, w.itens.get("dirt")], [2, 0]);
+	w.mundo.set("2,65,0", "stone");
+	const b = comBau(w, 99);
+	await assert.rejects(guardarNoBau(b.ctx, { x: 2, y: 64, z: 0 }, new Map(), () => false), /não abriu: há stone em cima/);
+	assert.equal(b.conta.vezes, 3);
+	a.memoria.fechar();
+	b.memoria.fechar();
+});
+
+test("na base mobiliada, o baú novo não vai para o meio, para o lugar da cama nem para cima da tocha", async () => {
+	// Sala 3×2×3 no subsolo com os móveis de sempre. Ele está ao lado do meio, como no diário.
+	const w = new MundoFalso({ x: 11.5, y: 50, z: 10.5 });
+	for (let x = 9; x <= 11; x++) for (const y of [50, 51]) for (let z = 9; z <= 11; z++) w.mundo.set(`${x},${y},${z}`, "air");
+	for (const [p, b] of [["11,50,11", "crafting_table"], ["11,50,9", "furnace"], ["9,50,11", "chest"], ["10,50,9", "torch"]] as const) w.mundo.set(p, b);
+	w.dar([["chest", 1], ["dirt", 64]]);
+	const { ctx, memoria } = comBau(w, 1);
+	memoria.guardar("base", { x: 10, y: 50, z: 10, dimensao: "overworld" });
+	await guardarTudo(ctx, () => 0);
+	const novos = [...w.mundo].filter(([p, b]) => b.startsWith("chest") && p !== "9,50,11").map(([p]) => p);
+	assert.deepEqual(novos, ["11,50,10"], ctx.diario.join("\n"));
+	const [x, y, z] = novos[0]!.split(",").map(Number) as [number, number, number];
+	assert.equal(reservadoNaBase(ctx, "overworld", { x, y, z }), false);
+	memoria.fechar();
+});

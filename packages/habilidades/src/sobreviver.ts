@@ -321,10 +321,10 @@ const ANOITECE_MS = 10.5 * 60_000;
 
 /**
  * Lê a hora do mundo, que o golem-cliente informa, no máximo uma vez por minuto. Sem ele, só se sabe a hora
- * contando a partir de quando acordou em uma cama.
+ * contando a partir de quando acordou em uma cama. `jaJa`: pergunta mesmo que tenha perguntado há pouco.
  */
-export async function acertarRelogio(ctx: Contexto): Promise<void> {
-	if (Date.now() - (relogios.get(ctx.memoria) ?? 0) < 60_000) return;
+export async function acertarRelogio(ctx: Contexto, jaJa = false): Promise<void> {
+	if (!jaJa && Date.now() - (relogios.get(ctx.memoria) ?? 0) < 60_000) return;
 	relogios.set(ctx.memoria, Date.now());
 	try {
 		const hora = await ctx.corpo.hora();
