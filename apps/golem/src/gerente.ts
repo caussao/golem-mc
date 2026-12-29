@@ -1,8 +1,8 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
+	acertarRelogio, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, passoDaNoite, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
@@ -1068,7 +1068,8 @@ export class Gerente implements Central {
 		for (const f of fogo) contando.set(f.item, (contando.get(f.item) ?? 0) + f.quantidade);
 		const agora = { ...s, inventario: contando };
 		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
-		const passo = fogo.length > 0 ? primeiroPossivel(passos, tem) : passos[0];
+		const possiveis = fogo.length > 0 ? passos.filter((p) => primeiroPossivel([p], tem)) : passos;
+		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(possiveis, tem) : possiveis[0];
 		if (!passo) return fogo.length > 0 ? "esperando" : "pronto";
 		this.#atividade = `${nome}: ${descrever(passo)}`;
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);

@@ -55,7 +55,12 @@ export async function fazerToca(ctx: Contexto): Promise<Pos> {
 		throw x;
 	}
 	for (const d of [...DENTRO].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z) || b.y - a.y)) {
-		if (!(await quebrar(ctx, mais(c, d.x, d.y, d.z)))) throw new Falha("não consegui cavar a base");
+		const alvo = mais(c, d.x, d.y, d.z);
+		if (await quebrar(ctx, alvo)) continue;
+		const [b] = await ctx.corpo.blocos([alvo], true);
+		// Da próxima vez ele escolhe outro lugar.
+		ctx.memoria.guardar("toca-em-obra", null);
+		throw new Falha(`não consegui cavar a base: ${b?.id} em ${texto(alvo)}, e estou em ${texto(await ctx.corpo.estado())}`);
 	}
 	await apanhar(ctx, undefined, 5);
 	await irPara(ctx, { ...centro(c), y: c.y }, { alcance: 0.6, prazo: 30 }).catch((x) => { if (!(x instanceof Falha)) throw x; });

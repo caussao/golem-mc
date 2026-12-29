@@ -52,3 +52,13 @@ export function primeiroPossivel(passos: readonly Passo[], tem: ReadonlyMap<stri
 		}
 	});
 }
+
+const SUBTERRANEO = /stone$|_ore$|^(?:deepslate|granite|diorite|andesite|tuff)$/;
+const CEU_ABERTO = /_(?:log|stem|leaves)$|sand$/;
+
+/** À noite e sem armadura, a pedra e o minério vêm antes da madeira e da caça: debaixo da terra há menos monstros. */
+export function passoDaNoite(passos: readonly Passo[], tem: ReadonlyMap<string, number>): Passo | undefined {
+	const [p] = passos;
+	if (!p || !(p.tipo === "cacar" || (p.tipo === "coletar" && p.blocos.some((b) => CEU_ABERTO.test(b) && !SUBTERRANEO.test(b))))) return p;
+	return passos.find((x) => x.tipo === "coletar" && x.blocos.every((b) => SUBTERRANEO.test(b)) && primeiroPossivel([x], tem)) ?? p;
+}

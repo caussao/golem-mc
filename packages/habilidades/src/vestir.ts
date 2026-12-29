@@ -34,3 +34,9 @@ export async function vestir(ctx: Contexto): Promise<boolean> {
 	}
 	return mudou;
 }
+
+/** Vestido de ferro ou melhor, da cabeça aos pés. */
+export async function armadurado(ctx: Contexto): Promise<boolean> {
+	const vestido = await ctx.corpo.vestido();
+	return ["helmet", "chestplate", "leggings", "boots"].every((peca) => vestido.some((x) => x?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(x)));
+}

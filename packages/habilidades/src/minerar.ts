@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noModoJusto, noPlano, olhos, SemSaida, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noModoJusto, noPlano, olhos, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
@@ -109,6 +109,17 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, p
 		}
 		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
 	}
+	if (TRONCO.test(bloco.id) && acima > 5 && acima <= 14) {
+		// O navegador não acha caminho pela copa: põe-se embaixo do galho e sobe reto.
+		try {
+			await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.6, prazo: 20 });
+			const p = pes(await ctx.corpo.estado());
+			if (await ctx.corpo.ir({ x: p.x + 0.5, y: bloco.y - 3, z: p.z + 0.5 }, { alcance: 0.8, segundos: 10 + acima * 2 })) await aguardarTrajeto(ctx, 10 + acima * 2);
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+		}
+		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
+	}
 	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo });
 }
 
@@ -205,7 +216,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
 				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
-				else if (semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
+				// Um galho alto fora do alcance não quer dizer que ele esteja preso.
+				else if (!(arvore && bloco.y - e.y > 5) && semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
 				if (!completo && ++falhas > 12) throw new SemSaida(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
