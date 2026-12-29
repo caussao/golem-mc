@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, SemIA } from "@golem/cerebro";
-import { colunaEm, type Relevo, seAtrapalham } from "@golem/construcao";
+import { colunaEm, MARGEM_DA_OBRA, type Relevo, seAtrapalham } from "@golem/construcao";
 import { Memoria } from "@golem/memoria";
+import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
 import type { Contato } from "../src/contato.ts";
@@ -264,6 +265,8 @@ test("sem obra livre, abastece o estoque; quando abre uma, larga e vai", async (
 	assert.ok(golems.filter((g) => g.atual?.tipo === "erguer").length >= 1);
 	assert.ok(golems.some((g) => g.historico.some((t) => t.tipo === "juntar")));
 });
+
+test("o plano reserva em volta de cada obra o mesmo que o canteiro usa", () => assert.equal(MARGEM_DA_OBRA, MARGEM));
 
 test("terreno ruim: diz por quê e aceita outro pedido", async () => {
 	const { golems: [g], chefe, passar, ditos } = montar(["G1"]);

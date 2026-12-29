@@ -1,3 +1,4 @@
+import { basename, dirname } from "node:path";
 import { type Cerebro, type Ordem, SemIA } from "@golem/cerebro";
 import {
 	acrescentar, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
@@ -168,7 +169,8 @@ export class Chefe implements Central {
 	}
 
 	#nome(id: string): string {
-		return this.#vistos.get(id)?.retrato.nome ?? `o Golem de ${id.replace(/^.*[\\/]data[\\/]/, "").replace(/[\\/]?porta\.json$/, "") || "data"}`;
+		// Quem nunca respondeu ainda não disse o nome: vale o da pasta dele.
+		return this.#vistos.get(id)?.retrato.nome ?? basename(dirname(id));
 	}
 
 	async #recolher(c: Contato): Promise<void> {
