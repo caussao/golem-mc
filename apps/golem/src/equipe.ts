@@ -1,0 +1,244 @@
+import { type BlocoDoProjeto, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { type Caixa, type Contexto, type Elos, itensDoBau, meusBaus, proteger } from "@golem/habilidades";
+import type { Dono, Fila, Trabalho } from "./fila.ts";
+import type { Obras } from "./obras.ts";
+
+/** Uma obra já desenhada e com lugar no mundo. `limpo` e `comecou` vêm de quem a largou no meio. */
+export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "limpo" | "comecou"> & {
+	/** A mesma para todos os Golems, de uma entrega para outra: é por ela que se reserva a obra. */
+	chave: string;
+};
+
+/** O que o chefe entrega a um Golem. `chave` identifica esta entrega: a mesma, de novo, não vira outro pedido. */
+export type TarefaDeEquipe = {
+	chave: string;
+	texto: string;
+	/** O que já está de pé ou subindo, e o terreno inteiro da vila. */
+	vila?: { obras: Caixa[]; terras: Caixa[] };
+} & (
+	| { tipo: "erguer"; obra: ObraDaEquipe }
+	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[] }
+	| { tipo: "olhar"; centro: Pos; raio: number }
+);
+/** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
+export const SABE = ["erguer", "juntar", "olhar"] as const;
+
+export interface EntregaDoGolem {
+	chave: string;
+	estado: "fazendo" | "pronto" | "falhou";
+	motivo?: string;
+	/** Cresce a cada passo que dá certo. Parado por muito tempo, ele travou. */
+	passos: number;
+	/** Só nas obras: o que outro precisa para continuar dali. */
+	obra?: { certos: number; total: number; limpo: boolean; comecou?: number };
+	/** Só em `olhar`, depois de pronto. */
+	relevo?: Relevo;
+}
+
+export interface RetratoDaEquipe {
+	nome: string;
+	sabe: readonly string[];
+	/** Sem pedido nenhum, nem do chefe nem dos donos, e sem ordem de parar. */
+	livre: boolean;
+	pausado: boolean;
+	atividade: string;
+	onde?: Pos & { dimensao: string };
+	entregas: EntregaDoGolem[];
+	/** O que há nos baús da equipe, até onde ele sabe. */
+	estoque: Record<string, number>;
+}
+
+/** O lado da equipe na porta local. */
+export interface PortaDaEquipe {
+	retrato(): Promise<RetratoDaEquipe>;
+	receber(tarefa: TarefaDeEquipe): void;
+	/** Larga a tarefa, ou esquece a que já terminou. */
+	soltar(chave: string): void;
+}
+
+type Registro = Omit<EntregaDoGolem, "relevo" | "obra"> & { trabalho: number; obra?: number };
+const NOME = "equipe";
+const relevoDe = (chave: string) => `equipe:relevo:${chave}`;
+const GUARDADAS = 20;
+
+/** As tarefas que vieram do chefe: entram na fila como as outras, e o andamento delas fica anotado para ele ler. */
+export class TarefasDaEquipe {
+	readonly #ctx: Contexto;
+	readonly #fila: Fila;
+	readonly #obras: Obras;
+	readonly #dono: Dono;
+	readonly #elos: Elos | undefined;
+	#registros: Registro[];
+
+	constructor(o: { ctx: Contexto; fila: Fila; obras: Obras; dono: Dono; elos: Elos | undefined }) {
+		this.#ctx = o.ctx;
+		this.#fila = o.fila;
+		this.#obras = o.obras;
+		this.#dono = o.dono;
+		this.#elos = o.elos;
+		this.#registros = o.ctx.memoria.guardado<Registro[]>(NOME) ?? [];
+		if (o.elos) o.elos.terras = o.ctx.memoria.guardado<Caixa[]>("terras") ?? [];
+	}
+
+	receber(t: TarefaDeEquipe): void {
+		if (this.#registros.some((r) => r.chave === t.chave)) return;
+		const { memoria } = this.#ctx;
+		if (t.vila) {
+			for (const c of t.vila.obras) proteger(this.#ctx, c);
+			memoria.guardar("terras", t.vila.terras);
+			if (this.#elos) this.#elos.terras = t.vila.terras;
+		}
+		const entrar = (tarefa: Trabalho["tarefa"]) => this.#fila.entrar(this.#dono, t.texto, tarefa, "terminal");
+		let trabalho: Trabalho;
+		if (t.tipo === "erguer") {
+			const obra = this.#obras.receber(this.#dono, t.obra);
+			trabalho = entrar({ tipo: "construir", pedido: {} });
+			trabalho.obra = obra.id;
+		} else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus } : { tipo: "olhar", centro: t.centro, raio: t.raio });
+		trabalho.equipe = t.chave;
+		this.#fila.salvar();
+		this.#registros.push({ chave: t.chave, estado: "fazendo", passos: 0, trabalho: trabalho.id, ...(trabalho.obra === undefined ? {} : { obra: trabalho.obra }) });
+		for (const r of this.#registros.splice(0, this.#registros.length - GUARDADAS)) memoria.guardar(relevoDe(r.chave), null);
+		this.#salvar();
+	}
+
+	/** Devolve o trabalho que saiu da fila, para quem o estiver fazendo parar. */
+	soltar(chave: string): Trabalho | undefined {
+		const t = this.#fila.itens.find((x) => x.equipe === chave);
+		if (t) {
+			this.#fila.sair(t.id);
+			this.#obras.parar(t.obra);
+		}
+		this.#registros = this.#registros.filter((r) => r.chave !== chave);
+		this.#ctx.memoria.guardar(relevoDe(chave), null);
+		this.#salvar();
+		return t;
+	}
+
+	andou(t: Trabalho): void {
+		const r = this.#de(t);
+		if (r) r.passos++;
+	}
+
+	/** Com `motivo`, não deu certo. */
+	terminou(t: Trabalho, motivo?: string): void {
+		const r = this.#de(t);
+		if (!r) return;
+		r.estado = motivo === undefined ? "pronto" : "falhou";
+		if (motivo !== undefined) r.motivo = motivo;
+		this.#salvar();
+	}
+
+	guardarRelevo(t: Trabalho, relevo: Relevo): void {
+		if (t.equipe !== undefined) this.#ctx.memoria.guardar(relevoDe(t.equipe), relevo);
+	}
+
+	entregas(): EntregaDoGolem[] {
+		return this.#registros.map(({ trabalho, obra: id, ...r }): EntregaDoGolem => {
+			// Um dono pode ter cancelado o pedido pela fila.
+			if (r.estado === "fazendo" && !this.#fila.itens.some((t) => t.id === trabalho)) r = { ...r, estado: "falhou", motivo: "cancelada por um dono" };
+			const o = this.#obras.achar(id);
+			const relevo = r.estado === "pronto" ? this.#ctx.memoria.guardado<Relevo | null>(relevoDe(r.chave)) : undefined;
+			return {
+				...r,
+				...(o ? { obra: { certos: o.certos ?? 0, total: o.total ?? o.projeto?.blocos.length ?? 0, limpo: o.limpo ?? false, ...(o.comecou ? { comecou: o.comecou } : {}) } } : {}),
+				...(relevo ? { relevo } : {}),
+			};
+		});
+	}
+
+	estoque(dimensao: string): Record<string, number> {
+		const soma: Record<string, number> = {};
+		for (const b of meusBaus(this.#ctx, dimensao)) for (const [i, n] of itensDoBau(b)) soma[i] = (soma[i] ?? 0) + n;
+		return soma;
+	}
+
+	#de(t: Trabalho): Registro | undefined {
+		return t.equipe === undefined ? undefined : this.#registros.find((r) => r.chave === t.equipe);
+	}
+	#salvar(): void {
+		this.#ctx.memoria.guardar(NOME, this.#registros);
+	}
+}
+
+// --- o que chega pela porta ------------------------------------------------------
+
+/** A tarefa não faz sentido. Nada dela é aproveitado. */
+export class TarefaRecusada extends Error {}
+const recusar = (motivo: string): never => { throw new TarefaRecusada(motivo); };
+const objeto = (x: unknown, nome: string): Record<string, unknown> => (typeof x === "object" && x !== null && !Array.isArray(x) ? x as Record<string, unknown> : recusar(`${nome} não é um objeto`));
+const lista = (x: unknown, nome: string, max: number): unknown[] => (Array.isArray(x) && x.length <= max ? x : recusar(`${nome} não é uma lista de até ${max}`));
+const palavra = (x: unknown, nome: string, max = 120): string => (typeof x === "string" && x.length > 0 && x.length <= max && !/\p{Cc}/u.test(x) ? x : recusar(`${nome} não é um texto de até ${max} letras`));
+const inteiro = (x: unknown, nome: string, min: number, max: number): number => (Number.isInteger(x) && (x as number) >= min && (x as number) <= max ? x as number : recusar(`${nome} não é um inteiro de ${min} a ${max}`));
+const ID = /^[a-z0-9_]+$/;
+const id = (x: unknown, nome: string) => { const p = palavra(x, nome, 64); return ID.test(p) ? p : recusar(`${nome} não é um id do jogo`); };
+
+const BORDA = 30_000_000;
+function lugar(x: unknown, nome: string, limite = BORDA): Pos {
+	const o = objeto(x, nome);
+	return { x: inteiro(o.x, `${nome}.x`, -limite, limite), y: inteiro(o.y, `${nome}.y`, -limite, limite), z: inteiro(o.z, `${nome}.z`, -limite, limite) };
+}
+const caixa = (x: unknown): Caixa => {
+	const o = objeto(x, "caixa");
+	return { dimensao: id(o.dimensao, "dimensão"), min: lugar(o.min, "min"), max: lugar(o.max, "max") };
+};
+
+/** O maior lado de uma obra da vila, e quantos blocos ela pode ter. */
+const LADO = 64;
+const BLOCOS = 20_000;
+
+function lerProjeto(x: unknown): Projeto {
+	const o = objeto(x, "projeto");
+	const tamanho = lugar(o.tamanho, "tamanho", 256);
+	if (Math.min(tamanho.x, tamanho.y, tamanho.z) < 1 || Math.max(tamanho.x, tamanho.z) > LADO) recusar(`o projeto precisa ter de 1 a ${LADO} blocos de lado`);
+	const dentro = (p: Pos) => p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < tamanho.x && p.y < tamanho.y && p.z < tamanho.z;
+	const blocos = lista(o.blocos, "blocos", BLOCOS).map((b): BlocoDoProjeto => {
+		const estado = palavra(objeto(b, "bloco").estado, "estado", 200);
+		const p = lugar(b, "bloco", 256);
+		if (!dentro(p)) recusar("há um bloco fora do tamanho do projeto");
+		try {
+			lerEstado(estado);
+			itemDe(estado);
+		} catch (e) {
+			recusar((e as Error).message);
+		}
+		return { ...p, estado };
+	});
+	if (blocos.length === 0) recusar("o projeto não tem blocos");
+	const entrada = objeto(o.entrada, "entrada");
+	const rumo = RUMOS.find((r) => r === entrada.rumo) ?? recusar("a entrada precisa de rumo");
+	return {
+		nome: palavra(o.nome, "nome do projeto"), estilo: palavra(o.estilo, "estilo"), tamanho, blocos,
+		vazios: lista(o.vazios, "vazios", BLOCOS * 2).map((v) => lugar(v, "vazio", 256)), entrada: { ...lugar(entrada, "entrada", 256), rumo },
+	};
+}
+
+function lerObra(x: unknown): ObraDaEquipe {
+	const o = objeto(x, "obra");
+	const chao = objeto(o.chao, "chão");
+	const largura = inteiro(chao.largura, "largura do chão", 1, LADO * 2);
+	const alturas = lista(chao.alturas, "alturas", LADO * LADO * 4).map((y) => inteiro(y, "altura", -4096, 4096));
+	if (alturas.length % largura !== 0) recusar("o chão não fecha um retângulo");
+	return {
+		chave: palavra(o.chave, "chave da obra", 64), nome: palavra(o.nome, "nome da obra"), dimensao: id(o.dimensao, "dimensão"), projeto: lerProjeto(o.projeto), origem: lugar(o.origem, "origem"),
+		alicerce: lista(o.alicerce, "alicerce", BLOCOS).map((a) => lugar(a, "alicerce", 256)), chao: { x: inteiro(chao.x, "chão.x", -BORDA, BORDA), z: inteiro(chao.z, "chão.z", -BORDA, BORDA), largura, alturas },
+		...(o.limpo === true ? { limpo: true } : {}), ...(typeof o.comecou === "number" && Number.isFinite(o.comecou) ? { comecou: o.comecou } : {}),
+	};
+}
+
+/** Confere cada campo: nada do que chega pela porta vai para a memória sem passar por aqui. */
+export function lerTarefa(x: unknown): TarefaDeEquipe {
+	const o = objeto(x, "tarefa");
+	const vila = o.vila === undefined ? undefined : objeto(o.vila, "vila");
+	const base = {
+		chave: palavra(o.chave, "chave", 64), texto: palavra(o.texto, "texto"),
+		...(vila ? { vila: { obras: lista(vila.obras, "obras da vila", 200).map(caixa), terras: lista(vila.terras, "terras", 200).map(caixa) } } : {}),
+	};
+	switch (o.tipo) {
+		case "erguer": return { ...base, tipo: "erguer", obra: lerObra(o.obra) };
+		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 32).map((b) => lugar(b, "baú")) };
+		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
+		default: return recusar("não sei fazer esse tipo de tarefa");
+	}
+}

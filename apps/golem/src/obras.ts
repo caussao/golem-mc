@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
 import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Contexto, distancia, escolherTerreno, Falha, type MeiosDaObra } from "@golem/habilidades";
+import { avancarObra, type Contexto, distancia, escolherTerreno, Falha, type MeiosDaObra, reservaDaObra } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
+import type { ObraDaEquipe } from "./equipe.ts";
 import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
 import { nomeDaObra, nomeEmPortugues } from "./nomes.ts";
@@ -19,8 +20,11 @@ export interface Ferramentas extends Oficina {
 }
 const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra };
 
-/** `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação. */
-export type ObraGuardada = Obra & { frase: string; avisada?: boolean };
+/**
+ * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
+ * `equipe`: é de uma vila, e só um Golem mexe nela por vez.
+ */
+export type ObraGuardada = Obra & { frase: string; avisada?: boolean; equipe?: string };
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
 type Onde = Pos & { dimensao: string };
 
@@ -120,6 +124,21 @@ export class Obras {
 		return o;
 	}
 
+	/** Uma obra da equipe, já com projeto e lugar. A que ele largou no meio é a mesma, e continua de onde parou. */
+	receber(autor: Dono, { chave, ...dados }: ObraDaEquipe): ObraGuardada {
+		const antes = this.lista.find((o) => o.equipe === chave);
+		const { limpo } = { limpo: antes?.limpo, ...dados };
+		const o: ObraGuardada = {
+			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: {}, frase: dados.nome, fase: "erguendo", desenho: "estilo",
+			perto: dados.origem, ...(limpo ? { limpo } : {}),
+		};
+		this.#itens.set(o.id, o);
+		this.#gravarLista();
+		this.#comecar(o);
+		this.salvar(o);
+		return o;
+	}
+
 	salvar(o: ObraGuardada): void {
 		// Cancelada enquanto ele trabalhava nela.
 		if (this.#itens.get(o.id) !== o) return;
@@ -186,6 +205,8 @@ export class Obras {
 			return "esperando";
 		}
 		const e = await this.#ctx.corpo.estado();
+		const { equipe } = this.#ctx;
+		if (o.equipe !== undefined && equipe && !equipe.pegar(reservaDaObra(o.equipe))) throw new ObraInviavel(`${o.nome} está com ${equipe.alheias().get(reservaDaObra(o.equipe)) ?? "outro Golem"}`);
 		if (e.dimensao !== o.dimensao) throw new Falha("a obra fica em outra dimensão, e ainda não sei trocar de dimensão");
 		if (!o.origem) {
 			const { projeto, origem, alicerce, chao } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto);
@@ -229,6 +250,7 @@ export class Obras {
 		o.terminou = Date.now();
 		this.salvar(o);
 		this.#lembrar(o);
+		this.#soltar(o);
 		const p = porcento(o);
 		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.`;
 	}
@@ -243,6 +265,7 @@ export class Obras {
 		this.#semAvanco.delete(o.id);
 		this.#avisando.delete(o.id);
 		this.#ctx.separado = undefined;
+		this.#soltar(o);
 		if (o.comecou === undefined) {
 			this.#itens.delete(o.id);
 			this.#gravado.delete(o.id);
@@ -299,6 +322,10 @@ export class Obras {
 	/** O programa vai fechar: os desenhos pela metade recomeçam na próxima vez. */
 	desistir(): void {
 		for (const c of this.#desenhando.values()) c.abort();
+	}
+
+	#soltar(o: ObraGuardada): void {
+		if (o.equipe !== undefined) this.#ctx.equipe?.soltar(reservaDaObra(o.equipe));
 	}
 
 	#gravarLista(): void {

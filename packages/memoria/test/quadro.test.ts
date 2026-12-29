@@ -39,6 +39,8 @@ test("soltar: só as minhas, e só as daquele tipo", () => comDois((a, b) => {
 	a.pegar("obra:1");
 	b.pegar("area:3");
 	a.soltar("area:");
+	assert.equal(b.alheias().size, 3, "o nome tem de ser inteiro: 1,64,1 não solta 1,64,10");
+	a.soltarTodas("area:");
 	assert.deepEqual([...b.alheias().keys()], ["obra:1"]);
 	assert.deepEqual([...a.alheias().keys()], ["area:3"]);
 }));

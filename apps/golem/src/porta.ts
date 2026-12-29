@@ -5,9 +5,12 @@ import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import type { Vista } from "@golem/construcao";
 import type { Aviso, Central, Retrato } from "./central.ts";
+import { lerTarefa, TarefaRecusada } from "./equipe.ts";
 
 const PORTA = 25680;
 const MAX_CORPO = 4096;
+/** Uma obra inteira, bloco a bloco. Só a rota da equipe aceita, e só depois de conferido o token. */
+const MAX_TAREFA = 4 * 1024 * 1024;
 /** Quantos avisos de cada tipo ficam guardados: o diário, que fala muito, não empurra a conversa para fora. */
 const HISTORICO = 50;
 const MAX_OUVINTES = 20;
@@ -91,6 +94,24 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 				// Quem perguntar daqui em diante já vê o efeito do pedido.
 				foto = undefined;
 				return json(res, 200, { resposta });
+			}
+			case "GET /equipe":
+				return json(res, 200, await comPrazo(daEquipe(central).retrato()));
+			case "POST /equipe": {
+				const equipe = daEquipe(central);
+				const { tarefa, soltar } = (await lerCorpo(req, MAX_TAREFA) ?? {}) as { tarefa?: unknown; soltar?: unknown };
+				if (typeof soltar === "string") equipe.soltar(soltar);
+				if (tarefa !== undefined) {
+					try {
+						equipe.receber(lerTarefa(tarefa));
+					} catch (e) {
+						if (e instanceof TarefaRecusada) throw new Recusa(400, e.message);
+						throw e;
+					}
+				}
+				if (typeof soltar !== "string" && tarefa === undefined) throw new Recusa(400, "falta a tarefa");
+				foto = undefined;
+				return json(res, 200, {});
 			}
 			default:
 				throw new Recusa(404, "não existe");
@@ -195,15 +216,20 @@ async function lerPainel(): Promise<{ html: string; politica: string }> {
 	};
 }
 
-async function lerCorpo(req: IncomingMessage): Promise<unknown> {
+function daEquipe(central: Central): NonNullable<Central["equipe"]> {
+	if (!central.equipe) throw new Recusa(404, "não aceito tarefas de equipe");
+	return central.equipe;
+}
+
+async function lerCorpo(req: IncomingMessage, maximo = MAX_CORPO): Promise<unknown> {
 	if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) throw new Recusa(415, "o pedido precisa ser application/json");
 	const partes: Buffer[] = [];
 	let tamanho = 0;
 	for await (const parte of req as AsyncIterable<Buffer>) {
 		tamanho += parte.length;
-		if (tamanho <= MAX_CORPO) partes.push(parte);
+		if (tamanho <= maximo) partes.push(parte);
 	}
-	if (tamanho > MAX_CORPO) throw new Recusa(413, "pedido grande demais");
+	if (tamanho > maximo) throw new Recusa(413, "pedido grande demais");
 	try {
 		return JSON.parse(Buffer.concat(partes).toString("utf8"));
 	} catch {

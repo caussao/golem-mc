@@ -125,7 +125,7 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 	try {
 		await minerar(ctx, item, quantidade, blocos);
 	} finally {
-		ctx.equipe?.soltar("area:");
+		ctx.equipe?.soltarTodas("area:");
 	}
 }
 

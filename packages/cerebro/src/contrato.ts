@@ -22,7 +22,11 @@ export type Tarefa =
 	| { tipo: "construir"; pedido: PedidoDeObra; onde?: string }
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
 	| { tipo: "reparar"; nome?: string }
-	| { tipo: "dormir" };
+	| { tipo: "dormir" }
+	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
+	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
+	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
+	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
 export type Ordem =

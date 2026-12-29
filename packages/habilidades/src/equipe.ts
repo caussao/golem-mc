@@ -7,8 +7,9 @@ import { type Caixa, proteger } from "./protegidas.ts";
 export interface ElosDaEquipe {
 	/** Reserva para mim, ou renova a minha. `false`: está com outro. */
 	pegar(chave: string): boolean;
+	soltar(chave: string): void;
 	/** Solta todas as minhas que começam assim. */
-	soltar(inicio: string): void;
+	soltarTodas(inicio: string): void;
 	/** O que está reservado por outros, e por quem. */
 	alheias(): ReadonlyMap<string, string>;
 	/** Terreno da vila, mesmo onde nada começou: não se tira material dali. */
@@ -49,7 +50,8 @@ export class Elos implements ElosDaEquipe {
 
 	get nome(): string { return this.#quadro.nome; }
 	pegar(chave: string): boolean { return this.#quadro.pegar(chave); }
-	soltar(inicio: string): void { this.#quadro.soltar(inicio); }
+	soltar(chave: string): void { this.#quadro.soltar(chave); }
+	soltarTodas(inicio: string): void { this.#quadro.soltarTodas(inicio); }
 	alheias(): ReadonlyMap<string, string> { return this.#quadro.alheias(); }
 
 	/** Dá sinal de vida e troca novidades com os outros. Pode ser chamada a toda hora. */

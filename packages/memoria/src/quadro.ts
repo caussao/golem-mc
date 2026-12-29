@@ -59,8 +59,13 @@ export class Quadro {
 		`).run(chave, this.nome, agora + VIDA_DA_RESERVA, agora).changes) > 0;
 	}
 
+	/** Solta a minha com este nome. */
+	soltar(chave: string): void {
+		this.#sql("DELETE FROM reserva WHERE de = ? AND chave = ?").run(this.nome, chave);
+	}
+
 	/** Solta todas as minhas que começam assim. */
-	soltar(inicio: string): void {
+	soltarTodas(inicio: string): void {
 		this.#sql("DELETE FROM reserva WHERE de = ? AND substr(chave, 1, ?) = ?").run(this.nome, inicio.length, inicio);
 	}
 

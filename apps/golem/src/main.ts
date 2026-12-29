@@ -5,6 +5,7 @@
  *   npm start -- --modo ajudante     só trabalha quando alguém pede
  *   npm start -- --modo autonomo     vida própria quando não há pedidos
  *   npm start -- --sem-ia            só as frases que o código entende; não gasta nada
+ *   npm start -- --config data/golem2.json   outro Golem, com a pasta dele
  */
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -12,8 +13,10 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CerebroClaude, lerConfigIA } from "@golem/cerebro";
 import { CorpoMcpFabric, Ponte } from "@golem/corpo";
-import { Memoria } from "@golem/memoria";
+import { Elos } from "@golem/habilidades";
+import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
+import { chamarPorta } from "./cliente.ts";
 import type { Dono } from "./fila.ts";
 import { Gerente } from "./gerente.ts";
 import type { Modo } from "./ordens.ts";
@@ -23,7 +26,16 @@ import { travar } from "./trava.ts";
 const RAIZ = join(import.meta.dirname, "../../..");
 const { values } = parseArgs({ options: { modo: { type: "string" }, config: { type: "string", default: join(RAIZ, "data", "golem.json") }, "sem-ia": { type: "boolean", default: false } } });
 
-interface Config { ponte: string; golem: string; donos: Dono[]; jogo?: string; guard?: boolean; ia?: unknown }
+interface Config {
+	ponte: string; golem: string; donos: Dono[]; jogo?: string; guard?: boolean; ia?: unknown;
+	/** Onde este Golem guarda memória, trava e porta. Cada um precisa da sua. */
+	pasta?: string;
+	porta?: number;
+	/** Pasta comum dos Golems que jogam no mesmo mundo: reservas, o que cada um viu e o estoque. */
+	equipe?: string;
+	/** Arquivo da porta do chefe, para levar a ele o que os donos pedirem pelo chat. */
+	chefe?: string;
+}
 
 function falhar(motivo: string): never {
 	console.error(motivo);
@@ -36,7 +48,8 @@ const config = JSON.parse(await readFile(values.config, "utf8")) as Config;
 if (!config.ponte || !config.golem || !Array.isArray(config.donos) || config.donos.length === 0) falhar(`${values.config} precisa de "ponte", "golem" e pelo menos um dono`);
 if (config.donos.some((d) => !d.nome || !/^[0-9a-f-]{36}$/i.test(d.uuid))) falhar("cada dono precisa de nome e uuid");
 
-const destravar = travar(join(RAIZ, "data", "golem.trava"));
+const PASTA = resolve(RAIZ, config.pasta ?? "data");
+const destravar = travar(join(PASTA, "golem.trava"));
 if (!destravar) falhar("Já há um Golem aberto nesta pasta. Feche o outro antes de abrir este.");
 
 const ponte = await Ponte.daConfiguracao(resolve(RAIZ, config.ponte));
@@ -48,26 +61,34 @@ if (config.guard !== true) {
 	corpo.ouvir = async () => (await ouvir()).filter((f) => f.uuid === undefined);
 }
 const jogo = await Jogo.doJar(resolve(RAIZ, config.jogo ?? "run/servidor/versions/26.4.1/server-26.4.1.jar"));
-const arquivoDaMemoria = join(RAIZ, "data", "mundos", `${await corpo.mundo()}.db`);
+const mundo = await corpo.mundo();
+const arquivoDaMemoria = join(PASTA, "mundos", `${mundo}.db`);
 const memoria = new Memoria(arquivoDaMemoria);
 await memoria.copiar(arquivoDaMemoria).catch((e) => console.error(`Não consegui fazer a cópia de segurança da memória: ${(e as Error).message}`));
 const registrar = (t: string) => console.log(`${new Date().toLocaleTimeString("pt-BR")}  ${t}`);
 const ia = lerConfigIA(config.ia);
 // Só com "ia" no arquivo: uma chave esquecida no ambiente não pode começar a gastar sozinha.
 const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
+const quadro = config.equipe === undefined ? undefined : new Quadro(join(resolve(RAIZ, config.equipe), `${mundo}.db`), config.golem);
+const portaDoChefe = config.chefe === undefined ? undefined : resolve(RAIZ, config.chefe);
 const gerente = new Gerente({
 	corpo, memoria, jogo, donos: config.donos, nome: config.golem, registrar, plantas: join(RAIZ, "data", "plantas"),
 	...(values.modo ? { modo: values.modo as Modo } : {}),
-	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(RAIZ, "data", "gasto.json"), registrar }) } : {}),
+	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(PASTA, "gasto.json"), registrar }) } : {}),
+	...(quadro ? { elos: new Elos(quadro) } : {}),
+	...(portaDoChefe ? { chefe: async (dono, frase) => (await chamarPorta<{ resposta: string }>(portaDoChefe, "POST /pedir", { dono: dono.nome, frase }, 60_000)).resposta } : {}),
 });
-const porta = await abrirPorta(gerente, { arquivo: join(RAIZ, "data", "porta.json") });
+const arquivoDaPorta = join(PASTA, "porta.json");
+const porta = await abrirPorta(gerente, { arquivo: arquivoDaPorta, ...(config.porta === undefined ? {} : { porta: config.porta }) });
 process.once("SIGINT", () => gerente.encerrar());
-console.log(`${config.golem} no modo ${gerente.modo}. Ctrl+C encerra; a fila e a memória ficam salvas.\nPara conversar sem abrir o jogo: npm run conversar`);
+console.log(`${config.golem} no modo ${gerente.modo}. Ctrl+C encerra; a fila e a memória ficam salvas.\nPara conversar sem abrir o jogo: npm run conversar${config.pasta === undefined ? "" : ` -- --arquivo "${arquivoDaPorta}"`}`);
+if (quadro) console.log("Em equipe: divide reservas, memória e estoque com os outros Golems deste mundo.");
 console.log(comIA ? `IA ligada: até US$ ${ia.tetos.hora} por hora e US$ ${ia.tetos.dia} por dia.` : "IA desligada: ele entende só as frases mais comuns. Para ligar, veja docs/INSTALACAO.md.");
 try {
 	await gerente.rodar();
 } finally {
 	await porta.fechar();
 	memoria.fechar();
+	quadro?.fechar();
 	destravar();
 }
