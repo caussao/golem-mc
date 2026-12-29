@@ -167,7 +167,7 @@ test("com o jogo de verdade, nunca desiste do que dá para conseguir, seja qual 
 	let s = 7;
 	const sorte = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 	const coisas = ["oak_log", "oak_planks", "stick", "cobblestone", "coal", "raw_iron", "iron_ingot", "copper_ingot", "raw_copper"];
-	for (let k = 0; k < 150; k++) {
+	for (let k = 0; k < 400; k++) {
 		const longe = new Map(FONTES.map((f) => [f, sorte() < 0.4 ? undefined : sorte() * (sorte() < 0.3 ? 5 : 300)]));
 		const inventario: Record<string, number> = {};
 		for (const i of coisas) if (sorte() < 0.2) inventario[i] = 1 + Math.floor(sorte() * 5);

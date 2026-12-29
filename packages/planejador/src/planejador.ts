@@ -181,8 +181,12 @@ class Busca {
 		const disponivel = this.#disponivel(item);
 		if (disponivel < n) {
 			this.#buscarNosBaus(item, n - disponivel);
-			const resta = n - this.#disponivel(item);
-			if (resta > 0) this.#produzir(item, resta, pilha);
+			// Fazer a ferramenta pode gastar parte do que já havia: confere de novo.
+			for (let i = 0; i < 3; i++) {
+				const resta = n - this.#disponivel(item);
+				if (resta <= 0) break;
+				this.#produzir(item, resta, pilha);
+			}
 		}
 		this.#livre.set(item, (this.#livre.get(item) ?? 0) - n);
 	}

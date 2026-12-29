@@ -24,6 +24,7 @@ export const FONTES: readonly Fonte[] = [
 	...MADEIRAS.map((m) => bloco(`${m}_log`, [`${m}_log`], 4)),
 	bloco("cobblestone", ["stone", "cobblestone"], 2, "pickaxe"),
 	bloco("cobbled_deepslate", ["deepslate"], 4, "pickaxe"),
+	bloco("andesite", ["andesite"], 2, "pickaxe"),
 	bloco("dirt", ["dirt", "grass_block"], 1.2),
 	bloco("sand", ["sand"], 1.2),
 	bloco("sandstone", ["sandstone"], 2.5, "pickaxe"),
