@@ -5,6 +5,7 @@ import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
 import { sairDaAgua } from "./folego.ts";
 import { descerCavando } from "./galeria.ts";
+import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
@@ -99,8 +100,14 @@ async function assentar(ctx: Contexto): Promise<Estado> {
 	return e;
 }
 
-/** Pontos de passagem até o destino: direto primeiro, depois abrindo em leque para contornar. */
-export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, alcance: number, tentativa: number): { p: Pos; alcance: number }[] {
+/** Os dois pontos têm terra por cima? Onde ele nunca viu a superfície, conta que não. */
+const porBaixoDaTerra = (dimensao: string, ps: readonly Pos[]) => ps.every((p) => { const s = alturaEm(dimensao, p); return s !== undefined && s - p.y > 8; });
+
+/**
+ * Pontos de passagem até o destino: direto primeiro, depois abrindo em leque para contornar.
+ * `porBaixo`: o desvio continua embaixo da terra em vez de subir para a superfície.
+ */
+export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, alcance: number, tentativa: number, porBaixo = false): { p: Pos; alcance: number }[] {
 	const h = noPlano(e, destino);
 	const dy = destino.y - e.y;
 	const saida: { p: Pos; alcance: number }[] = [];
@@ -126,7 +133,7 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 				y += Math.sign(dy) * Math.min(Math.abs(dy), TRECHO_VERTICAL * fator);
 			} else {
 				const chao = alturaEm(e.dimensao, { x, z });
-				y = chao !== undefined && (porCima || (Math.abs(chao - e.y) <= 24 && Math.abs(dy) < 30)) ? chao : e.y + dy * ((passo * fator) / Math.max(h, 1));
+				y = chao !== undefined && !porBaixo && (porCima || (Math.abs(chao - e.y) <= 24 && Math.abs(dy) < 30)) ? chao : e.y + dy * ((passo * fator) / Math.max(h, 1));
 			}
 			saida.push({ p: { x, y, z }, alcance: vertical ? 2.5 : 5 });
 		}
@@ -137,8 +144,62 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 /** Menos que o tempo da vigia: assim ele desiste sabendo de onde não conseguiu chegar. */
 const SEM_AVANCO_MS = 70_000;
 
-/** Vai até perto do destino, em trechos, refazendo o caminho quando algo muda. */
+/** Um destino a que ele não chegou, e onde parou. */
+interface Beco { dimensao: string; destino: Pos; onde: Pos; quando: number }
+const becos = new WeakMap<object, Beco[]>();
+const BECO_MS = 10 * 60_000;
+const MAX_BECOS = 5;
+/** Perto, a falha é de porta ou de degrau, não do caminho. */
+const LONGE = 24;
+
+const becosAte = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos) => (becos.get(ctx.corpo) ?? [])
+	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64);
+
+/**
+ * Por onde contornar na tentativa `vez`: recua, abre para um lado e só então avança.
+ * Um lado, depois o outro, depois os dois mais abertos. Sem recuar, ele não sairia de dentro de uma enseada.
+ */
+export function desvio(e: Pos & { dimensao: string }, destino: Pos, vez: number, porBaixo = false): Pos[] {
+	const h = Math.max(1, noPlano(e, destino));
+	const [dx, dz] = [(destino.x - e.x) / h, (destino.z - e.z) / h];
+	const lado = vez % 2 === 1 ? 1 : -1;
+	const [atras, abre] = vez <= 2 ? [20, 48] : [56, 80];
+	return ([[-atras, 0], [-atras, abre], [Math.min(h / 2, 32), abre]] as const).map(([frente, l]) => {
+		const p = { x: e.x + dx * frente - dz * l * lado, z: e.z + dz * frente + dx * l * lado };
+		return { ...p, y: porBaixo ? e.y : alturaEm(e.dimensao, p) ?? e.y };
+	});
+}
+
+/**
+ * Vai até perto do destino, em trechos, refazendo o caminho quando algo muda.
+ * O que não deu certo há pouco fica lembrado: a tentativa seguinte contorna, e depois de algumas ele desiste na hora.
+ */
 export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
+	const e = await ctx.corpo.estado();
+	const antes = becosAte(ctx, e, destino);
+	if (antes.length >= MAX_BECOS) throw new SemSaida(`já tentei ${antes.length} caminhos até ${texto(destino)} e nenhum chega lá`);
+	try {
+		const voltas = antes.length === 0 ? [] : desvio(e, destino, antes.length, porBaixoDaTerra(e.dimensao, [e, destino]) && await indefesoNoEscuro(ctx));
+		if (voltas.length > 0) ctx.registrar(`da outra vez não cheguei a ${texto(destino)}: contorno por ${voltas.map(texto).join(", ")}`);
+		try {
+			for (const p of voltas) await andarAte(ctx, p, { ...o, alcance: 10, prazo: 60 });
+		} catch (x) {
+			// Parou no meio do contorno, mas em outro lugar: dali o caminho direto pode servir.
+			if (!(x instanceof SemSaida) || noPlano(await ctx.corpo.estado(), e) < 24) throw x;
+		}
+		await andarAte(ctx, destino, o);
+		if (antes.length > 0) becos.set(ctx.corpo, becos.get(ctx.corpo)!.filter((b) => !antes.includes(b)));
+	} catch (x) {
+		const onde = await ctx.corpo.estado().catch(() => e);
+		if (x instanceof SemSaida && noPlano(onde, destino) > LONGE) {
+			const vivos = (becos.get(ctx.corpo) ?? []).filter((b) => Date.now() - b.quando < BECO_MS);
+			becos.set(ctx.corpo, [...vivos, { dimensao: onde.dimensao, destino: { ...destino }, onde: { x: onde.x, y: onde.y, z: onde.z }, quando: Date.now() }]);
+		}
+		throw x;
+	}
+}
+
+async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }): Promise<void> {
 	const alcance = o.alcance ?? 2;
 	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
@@ -162,6 +223,8 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
 		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
+			// Em cima da própria obra não se abre escada: a descida começa do lado de fora.
+			if (await sairDeCima(ctx, e, destino)) continue;
 			ctx.registrar(`desço cavando de ${texto(e)} até ${texto(destino)}`);
 			if (await descerCavando(ctx, destino)) {
 				falhas = 0;
@@ -176,7 +239,9 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);
 		let partiu = false;
-		for (const c of pontosDePassagem(e, destino, alcance, falhas)) {
+		// De uma mina para outra à noite, o contorno pela superfície é onde os monstros o acham.
+		const porBaixo = porBaixoDaTerra(e.dimensao, [e, destino]) && await indefesoNoEscuro(ctx);
+		for (const c of pontosDePassagem(e, destino, alcance, falhas, porBaixo)) {
 			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
 			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
 			const inteira = cruza(obras ??= protegidas(ctx, e.dimensao), e, c.p);
@@ -215,6 +280,24 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 			falhas++;
 		}
 	}
+}
+
+/** Está em uma obra dele, ou encostado nela? Anda até fora da folga em que não se cava. Devolve se saiu. */
+async function sairDeCima(ctx: Contexto, e: Estado, destino: Pos): Promise<boolean> {
+	const minhas = protegidas(ctx, e.dimensao).filter((c) => !c.dono);
+	const obra = minhas.find((c) => dentroDe(c, e, 3));
+	if (!obra) return false;
+	const { min, max } = obra;
+	// Longe o bastante para a escada, virada para a obra, já passar por baixo da folga.
+	const lados = [{ x: min.x - 11, z: e.z }, { x: max.x + 12, z: e.z }, { x: e.x, z: min.z - 11 }, { x: e.x, z: max.z + 12 }]
+		.map((p) => ({ ...p, y: alturaEm(e.dimensao, p) ?? e.y })).filter((p) => !minhas.some((c) => dentroDe(c, p, 3)))
+		.sort((a, b) => noPlano(a, e) + noPlano(a, destino) - noPlano(b, e) - noPlano(b, destino));
+	for (const p of lados) {
+		if (!(await ctx.corpo.ir(p, { alcance: 1.5, cavar: false, segundos: 30 }))) continue;
+		await aguardarTrajeto(ctx, 30);
+		if (!dentroDe(obra, await assentar(ctx), 3)) return true;
+	}
+	return false;
 }
 
 /** Acerta a posição no meio da célula, para o corpo não ocupar o lugar de um bloco vizinho. */

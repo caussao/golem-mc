@@ -33,7 +33,8 @@ export const FOME_NO_FIM = 3;
 export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
 	const itens = await tenho(ctx);
 	// A fornalha que está trabalhando volta com ele; não precisa de outra.
-	if (fornadas(ctx).some((f) => f.pus)) itens.set("furnace", (itens.get("furnace") ?? 0) + 1);
+	const semFornalhaNaMao = !itens.has("furnace");
+	if (fornadas(ctx).some((f) => f.pus && f.dimensao === e.dimensao && noPlano(f.onde, e) < 64)) itens.set("furnace", (itens.get("furnace") ?? 0) + 1);
 	const n = (item: string) => itens.get(item) ?? 0;
 	const soma = (final: string) => [...itens].reduce((s, [i, q]) => s + (i.endsWith(final) ? q : 0), 0);
 	const nivel = (peca: string) => Math.max(-1, ...[...itens.keys()].filter((i) => i.endsWith(`_${peca}`) && !(peca === "axe" && i.endsWith("_pickaxe"))).map((i) => NIVEL.indexOf(i.split("_")[0]!)));
@@ -56,9 +57,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const pedra = nivel("pickaxe") >= 1;
 	if (comida < 12 && (!aberto || e.fome <= FOME_NO_FIM)) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
 	// O que já está pronto em casa vem antes de caçar, e é tudo o que resta à noite.
-	const [guardada] = comida >= 12 || e.fome >= 18 ? [] : meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (aberto ? PERTO_NO_ESCURO : 60))
-		.flatMap((b) => [...itensDoBau(b)].filter(([i, q]) => q > 0 && (i === "bread" || Object.values(COZIDA).includes(i)))).sort((a, b) => b[1] - a[1]);
-	if (guardada) lista.push({ nome: "comida do baú", nota: e.fome < 15 ? 97 : 57, fazer: ter(guardada[0], n(guardada[0]) + Math.min(8, guardada[1])) });
+	const guardada = comida >= 12 || e.fome >= 18 ? undefined : comidaGuardada(ctx, e, itens, aberto);
+	if (guardada) lista.push({ nome: "comida do baú", nota: e.fome < 15 ? 97 : 57, fazer: { pedido: guardada } });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
@@ -93,7 +93,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 			const falta = (["crafting_table", "furnace", "chest"] as const).find((m) => n(m) === 0);
 			if (falta) lista.push({ nome: "móveis da base", nota: 51, fazer: ter(falta) });
 			else if (n("cobblestone") + n("dirt") < 24) lista.push({ nome: "pedra para a base", nota: 50.5, fazer: ter("cobblestone", 32) });
-			else lista.push({ nome: "base", nota: 50, fazer: { acao: async (c) => { await fazerToca(c); } } });
+			// A fornalha que está no fogo vem antes: sem ela, a base ficaria sem nenhuma, e ele faria outra depois.
+			else if (!semFornalhaNaMao) lista.push({ nome: "base", nota: 50, fazer: { acao: async (c) => { await fazerToca(c); } } });
 		}
 		if (soma("_log") < 8) lista.push({ nome: "madeira", nota: naRua(32), fazer: ter(madeiraPreferida(itens), n(madeiraPreferida(itens)) + 8 - soma("_log")) });
 		if (n("cobblestone") < 32) lista.push({ nome: "pedra", nota: 31, fazer: ter("cobblestone", 48) });
@@ -159,12 +160,24 @@ const FOME_NA_OBRA = 14;
 /** Abaixo disto a vida não volta sozinha: ferido, ele precisa comer antes de continuar andando por aí. */
 const FOME_QUE_CURA = 18;
 
-/** Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora. */
-export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
+/** A comida pronta que há nos baús dele por perto, como um pedido. */
+export function comidaGuardada(ctx: Contexto, e: Estado, itens: ReadonlyMap<string, number>, escuro: boolean): Pedido | undefined {
+	const [melhor] = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (escuro ? PERTO_NO_ESCURO : 60))
+		.flatMap((b) => [...itensDoBau(b)].filter(([i, q]) => q > 0 && (i === "bread" || Object.values(COZIDA).includes(i)))).sort((a, b) => b[1] - a[1]);
+	return melhor && { tipo: "ter", item: melhor[0], quantidade: (itens.get(melhor[0]) ?? 0) + Math.min(8, melhor[1]) };
+}
+
+/**
+ * Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora.
+ * No escuro e sem armadura ele não sai para caçar: com fome, continua a obra; ferido, espera o dia fechado.
+ */
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o: { escuro?: boolean; noite?: boolean; guardada?: Pedido | undefined } = {}): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
 	const ferido = e.vida <= e.vidaMaxima / 2 && e.fome < FOME_QUE_CURA;
 	if ((e.fome > FOME_NA_OBRA && !ferido) || pontosDeComida(itens) >= 8) return undefined;
 	const crua = Object.keys(COZIDA).find((c) => (itens.get(c) ?? 0) >= 2);
 	const pedra = [...itens.keys()].some((i) => i.endsWith("_pickaxe") && !i.startsWith("wooden_") && !i.startsWith("golden_"));
+	if (o.guardada) return { pedido: o.guardada };
+	if ((!crua || !pedra) && o.escuro && e.fome > FOME_NO_FIM) return ferido && o.noite ? { acao: esperarAbrigado } : undefined;
 	if (!crua || !pedra) return { acao: buscarComida };
 	const pronta = COZIDA[crua]!;
 	return { pedido: { tipo: "ter", item: pronta, quantidade: (itens.get(pronta) ?? 0) + itens.get(crua)! } };

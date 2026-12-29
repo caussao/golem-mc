@@ -74,7 +74,11 @@ export async function fazerToca(ctx: Contexto): Promise<Pos> {
 		if (!itens.get(item)) continue;
 		const onde = mais(c, ...(d as [number, number, number]));
 		if (item === "chest") await porBau(ctx, onde);
-		else if (await colocar(ctx, onde, item)) marcarMeu(ctx, onde, true);
+		else if (await colocar(ctx, onde, item)) {
+			marcarMeu(ctx, onde, true);
+			// Sem lembrar já, o passo seguinte faria outra bancada e outra fornalha ao lado destas.
+			if (item !== "torch") ctx.memoria.lembrar({ tipo: "estacao", chave: item, dimensao, ...onde });
+		}
 	}
 	await porCama(ctx, c);
 	ctx.memoria.lembrar({ tipo: "construcao", chave: "toca", dimensao, ...c, dados: { dono: "golem" } });
@@ -94,11 +98,27 @@ export async function fecharToca(ctx: Contexto, c: Pos): Promise<void> {
 			const itens = contar(await ctx.corpo.inventario());
 			const material = BLOCOS_COMUNS.find((m) => (itens.get(m) ?? 0) > 0);
 			if (!material) throw new Falha("sem blocos para fechar a base");
+			if (ocupo(await ctx.corpo.estado(), b)) await sairDoBuraco(ctx, c, b);
 			if (!(await colocar(ctx, b, material))) ctx.registrar(`parede ${chave(b)} não aceitou o bloco`);
 		}
 		await ctx.respirar(100);
 	}
 	if (!(await tocaFechada(ctx, c))) throw new Falha("a base ficou com buraco");
+}
+
+/** O corpo tem 0,6 de largura e 1,8 de altura: com ele ali, o jogo recusa o bloco. */
+const ocupo = (e: Pos, b: Pos) => Math.abs(b.x + 0.5 - e.x) < 0.8 && Math.abs(b.z + 0.5 - e.z) < 0.8 && b.y + 1 > e.y + 0.01 && b.y < e.y + 1.8;
+
+/** Quem entra cavando por baixo cai no buraco que abriu no piso: sobe para outro canto da sala antes de tapá-lo. */
+async function sairDoBuraco(ctx: Contexto, c: Pos, buraco: Pos): Promise<void> {
+	const piso = DENTRO.filter((d) => d.y === 0).map((d) => mais(c, d.x, 0, d.z)).filter((p) => p.x !== buraco.x || p.z !== buraco.z);
+	const blocos = await ctx.corpo.blocos(piso.flatMap((p) => [mais(p, 0, -1, 0), p, mais(p, 0, 1, 0)]));
+	const livres = piso.filter((_, i) => temBloco(blocos[3 * i]) && blocos.slice(3 * i + 1, 3 * i + 3).every((b) => b.altura === 0 && b.id !== "torch"));
+	for (const p of livres.sort((a, b) => noPlano(a, buraco) - noPlano(b, buraco)).slice(0, 3)) {
+		await irPara(ctx, centro(p), { alcance: 0.6, prazo: 15 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+		await centralizar(ctx, p);
+		if (!ocupo(await ctx.corpo.estado(), buraco)) return;
+	}
 }
 
 /** Volta para dentro da base e fecha a passagem. */

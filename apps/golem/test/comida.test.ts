@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Estado } from "@golem/corpo";
-import type { Contexto } from "@golem/habilidades";
+import { type Contexto, esperarAbrigado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { comidaParaObra, necessidades } from "../src/necessidades.ts";
 
@@ -40,4 +40,19 @@ test("comida em uma fornalha longe não conta, e o trigo do baú vira pão", asy
 		assert.ok((await nomes()).indexOf("pão") < (await nomes()).indexOf("comida"), `fome ${fome}`);
 	}
 	memoria.fechar();
+});
+
+test("na obra, no escuro e sem armadura: não sai para caçar, a não ser com a fome no fim", () => {
+	const nada = new Map<string, number>();
+	const escuro = { escuro: true, noite: true };
+	assert.equal(comidaParaObra(nada, corpo(20, 10), escuro), undefined, "com fome, a obra continua");
+	const ferido = comidaParaObra(nada, corpo(9, 10), escuro);
+	assert.ok(ferido && "acao" in ferido && ferido.acao === esperarAbrigado, "ferido, espera o dia fechado");
+	assert.equal(comidaParaObra(nada, corpo(9, 10), { escuro: true, noite: false }), undefined, "antes de escurecer, ainda trabalha");
+	const caca = comidaParaObra(nada, corpo(20, 10));
+	assert.ok(caca && "acao" in caca && caca.acao !== esperarAbrigado);
+	assert.deepEqual(comidaParaObra(nada, corpo(20, 3), escuro), caca, "com a fome no fim, caça mesmo assim");
+	const guardada = { tipo: "ter", item: "bread", quantidade: 4 } as const;
+	assert.deepEqual(comidaParaObra(nada, corpo(9, 10), { ...escuro, guardada }), { pedido: guardada }, "o que há no baú vem antes de tudo");
+	assert.ok(comidaParaObra(new Map([["beef", 2], ["stone_pickaxe", 1]]), corpo(9, 10), escuro), "carne na mão, assa ali mesmo");
 });

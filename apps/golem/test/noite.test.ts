@@ -89,6 +89,22 @@ test("no escuro, o que leva para longe ou para a superfície é arriscado; pedra
 	memoria.fechar();
 });
 
+test("quem foge no escuro larga o que fazia por conta própria; de dia, retoma", async () => {
+	for (const minutos of [12, 2]) {
+		const memoria = new Memoria(":memory:");
+		memoria.guardar("amanheceu", Date.now() - minutos * MIN);
+		const mundo = mundoVazio();
+		mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 6, fome: 3 };
+		mundo.fixos.entidades = [{ uuid: "z", tipo: "zombie", especie: "hostile", distancia: 3, x: 3, y: 64, z: 0.5, vida: 20 }];
+		mundo.fixos.blocos = [{ x: 0, y: 64, z: 0, id: "air", estado: "air", carregado: true, ar: true, altura: 0, dureza: 0 }];
+		const diario: string[] = [];
+		await comGerente("autonomo", 0, async () => { await ate(() => diario.some((l) => l.startsWith("fugi no escuro")), minutos === 12 ? 25_000 : 12_000); }, { corpo: mundo.corpo, memoria, registrar: (t) => diario.push(t) });
+		assert.ok(diario.some((l) => l.startsWith("recuando")), diario.join("\n"));
+		assert.equal(diario.some((l) => l.startsWith("fugi no escuro")), minutos === 12, diario.join("\n"));
+		memoria.fechar();
+	}
+});
+
 test("cama que sumiu é esquecida, para ele pôr outra; a que está lá, não", async () => {
 	for (const id of ["air", "white_bed"]) {
 		const memoria = new Memoria(":memory:");

@@ -22,6 +22,8 @@ export class Reflexos {
 	readonly #ignorar = new Map<string, number>();
 	/** Creepers de que já se afastou ainda longe: atrás de uma parede, eles o fariam fugir sem parar. */
 	readonly #evitados = new Map<string, number>();
+	/** Quantas vezes já fugiu com pouca vida. */
+	recuos = 0;
 	#semComerAte = 0;
 	#semAbrigoAte = 0;
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
@@ -126,6 +128,7 @@ export class Reflexos {
 
 	/** Com pouca vida: abre distância, fecha-se em blocos, come e se recupera. */
 	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
+		this.recuos++;
 		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
 		if (!(await estaFechado(this.#ctx))) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.

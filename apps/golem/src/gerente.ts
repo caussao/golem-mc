@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperarAbrigado, esperarAte, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
@@ -15,7 +15,7 @@ import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { ABRIGAR_SE, comidaParaObra, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
+import { ABRIGAR_SE, comidaGuardada, comidaParaObra, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
@@ -31,6 +31,10 @@ const MAX_FALHAS = 6;
 const PERTO_DA_ESTACAO = 20;
 /** Fornalha que fica livre neste tempo dispensa fazer outra. */
 const FOGO_LOGO_MS = 45_000;
+/** Mais longe que isto da fornalha que ele pôs no campo, ele espera: além de 64 blocos o fogo para, e haveria a volta. */
+const LONGE_DO_FOGO = 40;
+/** O que o leva embora sem passar pelo planejador. */
+const LEVA_LONGE = /^(?:comida|guardar|pôr a cama|curiosidade)$/;
 /** A areia costuma ficar longe, e toda casa tem janela: uma viagem rende para as próximas. */
 const loteDaObra = (item: string) => (item === "sand" ? 24 : 1);
 
@@ -53,6 +57,9 @@ const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo" | "percepcao">> = 
 const MAX_TROPECOS = 4;
 /** Uma obra leva até uma hora: tropeça mais, e a conta zera quando ela avança. */
 const MAX_NA_OBRA = 12;
+/** A noite do jogo dura sete minutos, mais o entardecer. */
+const NOITE_INTEIRA = 10 * 60_000;
+const IDA_E_VOLTA_DA_CACA = 200;
 /** Sem sair do lugar nem mexer no inventário por este tempo, com algo a fazer, ele está preso. */
 const PARADO_DEMAIS = 100_000;
 /** Quanto esperar antes de tentar de novo uma vontade que falhou. Dobra a cada falha seguida. */
@@ -144,6 +151,8 @@ export class Gerente implements Central {
 	#vigiei = 0;
 	#destravar = false;
 	readonly #repondo = new Set<string>();
+	/** Desde quando ele espera ferido, à noite, ao lado de uma obra. */
+	#noiteDaObra: number | undefined;
 	#preso = { x: 0, y: 0, z: 0, falhas: 0 };
 	#ultimoKill = 0;
 	#mortes = 0;
@@ -166,7 +175,17 @@ export class Gerente implements Central {
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
-		this.ctx.usarReflexo(new Reflexos(this.ctx).agir);
+		const reflexos = new Reflexos(this.ctx);
+		this.ctx.usarReflexo(async () => {
+			const antes = reflexos.recuos;
+			const mexeu = await reflexos.agir();
+			// Quem fugiu no escuro está em outro lugar e com pouca vida: retomar a mesma coleta é voltar aos monstros.
+			if (reflexos.recuos > antes && this.#vontade !== undefined && await indefesoNoEscuro(this.ctx)) {
+				this.ctx.registrar(`fugi no escuro: largo "${this.#vontade}" e penso de novo`);
+				this.ctx.interromper("fugiu no escuro");
+			}
+			return mexeu;
+		});
 		this.ctx.oportunidades = new Oportunidades(this.ctx, {
 			pode: () => this.#podeDesviar(),
 			// Quem tem criação ou plantação não precisa caçar o que passa.
@@ -747,8 +766,10 @@ export class Gerente implements Central {
 				return;
 			}
 			if (this.#destravar) return await this.#sairDaqui();
-			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now());
-			if (pronta && !(await this.#esperaClarear(pronta))) return await this.#buscar(pronta);
+			// Uma que ficou longe e espera o dia não segura a de casa.
+			for (const f of fornadas(ctx)) {
+				if (f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now() && !(await this.#esperaClarear(f))) return await this.#buscar(f);
+			}
 			// Pedido parado na fornalha dá a vez ao próximo.
 			const vistos = new Set<number>();
 			// Relê a fila a cada volta: um pedido pode sair, ou chegar, enquanto ele olha o anterior.
@@ -882,7 +903,8 @@ export class Gerente implements Central {
 
 	/** Com algo no fogo e nada mais a fazer, junta por perto o que sempre falta; só fica parado quando não há nada. */
 	async #esperarFogo(): Promise<void> {
-		const fogos = [...fornadas(this.ctx)].sort((a, b) => a.faltaMs - b.faltaMs);
+		const campo = this.#fogoDeCampo(await this.ctx.corpo.estado());
+		const fogos = [...fornadas(this.ctx)].sort((a, b) => Number(campo !== undefined && mesmaFornalha(b.onde, campo.onde)) - Number(campo !== undefined && mesmaFornalha(a.onde, campo.onde)) || a.faltaMs - b.faltaMs);
 		let fogo = fogos.shift();
 		while (fogo && await this.#esperaClarear(fogo)) fogo = fogos.shift();
 		if (!fogo) return void await this.ctx.respirar(400);
@@ -986,9 +1008,16 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const chave = "comida na obra";
 		if ((this.#adiar.get(chave) ?? 0) > Date.now()) return false;
-		const fazer = comidaParaObra(await tenho(ctx), await ctx.corpo.estado());
+		const e = await ctx.corpo.estado();
+		const itens = await tenho(ctx);
+		const noite = eNoite(ctx) === true;
+		if (!noite) this.#noiteDaObra = undefined;
+		// Uma noite que não acaba, como a de um mundo com o relógio parado, não pode segurar o pedido do dono.
+		const escuro = Date.now() - (this.#noiteDaObra ?? Date.now()) < NOITE_INTEIRA && !(await armadurado(ctx)) && (escurecendo(ctx) || horaDeVoltar(ctx, IDA_E_VOLTA_DA_CACA));
+		const fazer = comidaParaObra(itens, e, { escuro, noite, guardada: comidaGuardada(ctx, e, itens, escuro) });
 		if (!fazer) return false;
-		this.#atividade = `${nome}: buscando comida`;
+		if (noite) this.#noiteDaObra ??= Date.now();
+		this.#atividade = "acao" in fazer && fazer.acao === esperarAbrigado ? ABRIGAR_SE : `${nome}: buscando comida`;
 		try {
 			if ("pedido" in fazer) return await this.#avancar(fazer.pedido, `${nome}, comida`) === "andou";
 			await fazer.acao(ctx);
@@ -1008,7 +1037,7 @@ export class Gerente implements Central {
 		const p = projeto(memoria)!;
 		const passo: Andamento = p.passos[0]!;
 		// Só o que se junta passa por #darPasso, que escolhe o que dá para fazer no escuro.
-		if (/^(?:ir|cacar|explorar|guardar|cuidar)$/.test(passo.tarefa.tipo) && await indefesoNoEscuro(this.ctx)) return "esperando";
+		if (/^(?:ir|cacar|explorar|guardar|cuidar)$/.test(passo.tarefa.tipo) && (this.#fogoDeCampo(await this.ctx.corpo.estado()) || await indefesoNoEscuro(this.ctx))) return "esperando";
 		const salvar = () => memoria.guardar("projeto", p.passos.length > 0 ? p : null);
 		const pular = () => {
 			p.passos.shift();
@@ -1035,16 +1064,23 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const agora = Date.now();
 		await this.#conferirCama();
-		const lista = await necessidades(ctx, await ctx.corpo.estado());
+		const e = await ctx.corpo.estado();
+		const lista = await necessidades(ctx, e);
+		const campo = this.#fogoDeCampo(e);
+		const passaFome = e.fome <= FOME_NO_FIM && campo !== undefined && pontosDeComida(new Map([[campo.item, 1]])) === 0;
 		const meu = projeto(ctx.memoria);
 		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { obra: () => this.#tocarProjeto() } });
 		lista.push(...await this.#vontadesDeCampo());
 		lista.sort((a, b) => b.nota - a.nota);
 		const livres = lista.filter((x) => (this.#adiar.get(x.nome) ?? 0) < agora);
+		// Tudo falhou há pouco: tentar de novo sem respirar prenderia o programa, e nem os reflexos agiriam.
+		if (livres.length === 0) await ctx.respirar(400);
 		for (const n of livres.length > 0 ? livres : lista.slice(0, 1)) {
 			const [fogo] = fornadas(ctx);
 			// Passear não vale a pena com algo no fogo: longe dali a fornalha para.
 			if (fogo && n.nome === "curiosidade") return this.#esperarFogo();
+			// Ir embora com a carne no fogo é perder a carne, a fornalha e a caçada: são poucos segundos de espera.
+			if (campo && ((LEVA_LONGE.test(n.nome) && !(n.nome === "comida" && passaFome)) || ("obra" in n.fazer && !n.nome.startsWith("projeto ")))) continue;
 			this.#atividade = this.#vontade = n.nome;
 			try {
 				if ("pedido" in n.fazer) {
@@ -1175,7 +1211,7 @@ export class Gerente implements Central {
 		const agora = { ...s, inventario: contando };
 		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
 		const aqui = fogo.length > 0 ? await this.ctx.corpo.estado() : undefined;
-		const possiveis = aqui ? passos.filter((p) => primeiroPossivel([p], tem) && !this.#melhorEsperar(p, s, aqui)) : passos;
+		const possiveis = aqui ? passos.filter((p) => primeiroPossivel([p], tem) && !this.#melhorEsperar(p, passos, s, aqui)) : passos;
 		// No que faz por conta própria, o que é arriscado espera o dia; com a fome no fim, não.
 		const e = this.#vontade !== undefined && await indefesoNoEscuro(this.ctx) ? await this.ctx.corpo.estado() : undefined;
 		const seguros = e && e.fome > FOME_NO_FIM ? possiveis.filter((p) => !passoArriscado(this.ctx, p, e) && primeiroPossivel([p], tem)) : possiveis;
@@ -1185,20 +1221,52 @@ export class Gerente implements Central {
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
 		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.max(passo.quantidade, minimo(passo.item)) } : passo;
-		if (await this.ctx.oportunidades?.ver()) await this.ctx.oportunidades?.pegar();
+		if (await this.ctx.oportunidades?.ver()) {
+			await this.ctx.oportunidades?.pegar();
+			// O que pegou conta: o passo foi calculado antes, e o pedido pode já estar cumprido.
+			return "andou";
+		}
 		await executarPasso(this.ctx, viagem);
 		return "andou";
 	}
 
 	/** A fornalha vai ficar livre logo, ou o passo leva para longe dela, onde ela pararia. */
-	#melhorEsperar(p: Passo, s: Situacao, e: Estado): boolean {
+	#melhorEsperar(p: Passo, passos: readonly Passo[], s: Situacao, e: Estado): boolean {
 		const { ctx } = this;
+		const campo = this.#fogoDeCampo(e);
+		if (campo && this.#levaLonge(p, campo)) return true;
+		// Pouca coisa não justifica fazer outra fornalha, mesmo que a acesa demore.
+		if (p.tipo === "fabricar" && p.receita.resultado === "furnace") {
+			const fundir = passos.filter((x) => x.tipo === "fundir");
+			const acesas = fornadas(ctx).filter((f) => f.faltaMs > 0 && f.dimensao === e.dimensao && distancia(f.onde, e) < LONGE_DO_FOGO);
+			return acesas.length > 0 && fundir.length > 0 && fundir.reduce((n, x) => n + x.vezes, 0) <= CABE_EM_UMA && !acesas.some((f) => fundir.some((x) => x.receita.resultado === f.item));
+		}
+		// Sem fornalha na mão nem livre, o que falta fundir espera junto com a fornalha que não se fez.
+		if (p.tipo === "fundir" && !s.inventario.get("furnace") && passos.some((x) => x.tipo === "fabricar" && x.receita.resultado === "furnace" && this.#melhorEsperar(x, passos, s, e))) return true;
 		const [logo] = this.#fogoLogo(e);
 		if (!logo) return false;
 		if (p.tipo === "fundir") return !this.#estacaoLivre("furnace", e) && !s.inventario.get("furnace") && (s.noFogo?.get(p.receita.resultado) ?? 0) < p.vezes;
 		if (p.tipo !== "coletar") return false;
 		const [l] = ctx.memoria.buscar({ tipo: "recurso", chaves: p.blocos, perto: e, limite: 1 });
 		return l !== undefined && noPlano(l, logo.onde) > 60;
+	}
+
+	/** A fornalha acesa que ele pôs fora de casa e da qual ainda está perto. A da base espera: para lá ele volta de todo jeito. */
+	#fogoDeCampo(e: Pos & { dimensao: string }): ReturnType<typeof fornadas>[number] | undefined {
+		const base = this.ctx.memoria.guardado<(Pos & { dimensao: string }) | null>("base");
+		const emCasa = (p: Pos) => base?.dimensao === e.dimensao && noPlano(base, p) <= LONGE_DO_FOGO;
+		return fornadas(this.ctx).filter((f) => f.pus && f.faltaMs > 0 && f.dimensao === e.dimensao && noPlano(f.onde, e) < 64 && !emCasa(f.onde)).sort((a, b) => a.faltaMs - b.faltaMs)[0];
+	}
+
+	#levaLonge(p: Passo, fogo: Pick<ReturnType<typeof fornadas>[number], "onde" | "dimensao">): boolean {
+		if (p.tipo === "bau") {
+			const [x, y, z] = p.bau.split(",").map(Number) as [number, number, number];
+			return noPlano({ x, y, z }, fogo.onde) > LONGE_DO_FOGO;
+		}
+		if ((p.tipo !== "coletar" && p.tipo !== "cacar") || COMUM.has(p.item)) return false;
+		const [l] = this.ctx.memoria.buscar({ tipo: p.tipo === "cacar" ? "mob" : "recurso", chaves: p.tipo === "cacar" ? p.mobs : p.blocos, perto: { ...fogo.onde, dimensao: fogo.dimensao }, limite: 1, aceitar: (x) => serve(this.ctx, x) });
+		// Sem saber onde há, ele sairia explorando.
+		return l ? noPlano(l, fogo.onde) > LONGE_DO_FOGO : this.#vontade !== undefined;
 	}
 
 	/** As fornadas aqui perto que ficam prontas em instantes. */
@@ -1241,9 +1309,17 @@ export class Gerente implements Central {
 		this.#preso.falhas++;
 		if (this.#preso.falhas < 2) return;
 		this.#revisor?.adiantar("falhou");
-		ctx.registrar("parece que estou preso; tentando subir");
+		ctx.registrar("parece que estou preso; tentando sair");
 		ctx.memoria.lembrar({ tipo: "caminho", chave: "preso", dimensao: e.dimensao, x: e.x, y: e.y, z: e.z });
-		await irPara(ctx, { x: e.x + 6, y: e.y + 12, z: e.z + 6 }, { alcance: 6, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+		// A céu aberto, subir é empilhar uma torre e cair dela: primeiro tenta sair andando.
+		const coluna = await ctx.corpo.blocos(Array.from({ length: 12 }, (_, i) => ({ x: Math.floor(e.x), y: Math.floor(e.y) + 2 + i, z: Math.floor(e.z) })));
+		if (!coluna.some((b) => b.altura > 0)) {
+			for (const [dx, dz] of [[14, 6], [-14, -6], [6, -14], [-6, 14]] as const) {
+				if (distancia(await ctx.corpo.estado(), e) > 4) break;
+				await irPara(ctx, { x: e.x + dx, y: e.y, z: e.z + dz }, { alcance: 5, prazo: 12, empilhar: false }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+			}
+		}
+		if (distancia(await ctx.corpo.estado(), e) <= 4) await irPara(ctx, { x: e.x + 6, y: e.y + 12, z: e.z + 6 }, { alcance: 6, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 		// Se saiu do lugar, não estava preso: o motivo da falha era outro.
 		if (distancia(await ctx.corpo.estado(), e) > 4) this.#preso.falhas = 0;
 		else if (this.#preso.falhas >= 4 && await this.#recomecar()) this.#preso.falhas = 0;
