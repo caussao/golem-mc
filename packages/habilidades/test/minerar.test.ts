@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave } from "../src/contexto.ts";
-import { conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
+import { abater, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
 	const mapa = new Map(minerios.map(([x, y, z], i) => [chave({ x, y, z }), id(i)]));
@@ -38,4 +38,29 @@ test("areia no fundo do mar não conta; a da beira e a seca contam", async () =>
 	const corpo = { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: agua.has(chave(p)) ? "water" : "air" }) as Bloco) } as unknown as Corpo;
 	const areias = [{ x: 0, y: 60, z: 0 }, { x: 1, y: 60, z: 0 }, { x: 2, y: 63, z: 0 }];
 	assert.deepEqual((await semOsDoFundo({ corpo }, areias)).map((b) => b.x), [1, 2]);
+});
+
+test("bicho longe com o caminho direto fechado: chega mais perto antes de desistir", async () => {
+	const destinos: number[] = [];
+	let perto = false;
+	let vivo = true;
+	const corpo = {
+		inventario: async () => [],
+		entidades: async () => (vivo ? [{ uuid: "a", tipo: "sheep", x: 50, y: 64, z: 0, distancia: perto ? 2 : 50 }] : []),
+		estado: async () => ({ x: perto ? 48 : 0, y: 64, z: 0, dimensao: "overworld", noChao: true, naAgua: false, vida: 20 }),
+		blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: p.y < 64 ? "stone" : "air", ar: p.y >= 64, carregado: true, altura: p.y < 64 ? 1 : 0, dureza: 1 }) as Bloco),
+		ir: async (_: Pos, o: { alcance?: number }) => {
+			destinos.push(o.alcance ?? 0);
+			if (o.alcance === 1.8) return false;
+			perto = true;
+			return true;
+		},
+		navegacao: async () => ({ ativa: false, motivo: "reached" }),
+		parar: async () => {}, selecionar: async () => {}, olhar: async () => {}, teclas: async () => {},
+		atacar: async () => { vivo = false; return true; },
+	} as unknown as Corpo;
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo };
+	assert.equal(await abater(ctx, { uuid: "a", tipo: "sheep", x: 50, y: 64, z: 0, distancia: 50 } as never), true);
+	assert.ok(destinos[0] === 1.8 && destinos.length > 1, destinos.join());
 });

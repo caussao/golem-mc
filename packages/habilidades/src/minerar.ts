@@ -296,6 +296,8 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			pular.add(`lugar${l.id}`);
 			ctx.registrar(`lembro de ${l.chave} em ${texto(l)}`);
 			await irPara(ctx, l, { alcance: 16, prazo: 60 + l.distancia }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+			// Bicho anda. Se já não há nenhum ali, o lugar sai da lista até ver outro; senão ele voltaria sem parar.
+			if (noPlano(await ctx.corpo.estado(), l) < 40 && !(await ctx.corpo.entidades(56)).some((x) => mobs.includes(x.tipo))) ctx.memoria.esgotar(l.id);
 			continue;
 		}
 		ctx.procura = { item, vezes: ctx.procura.item === item ? ctx.procura.vezes + 1 : 1 };
@@ -314,11 +316,24 @@ export async function abater(ctx: Contexto, presa: Entidade, semEspada = false):
 	const pilhas = await ctx.corpo.inventario();
 	const arma = melhorArma(semEspada ? pilhas.filter((p) => p.espaco < 9 && !p.item.endsWith("_sword")) : pilhas);
 	const espera = arma?.item.endsWith("_axe") ? 1150 : 640;
-	for (const fim = Date.now() + 45_000; Date.now() < fim; ) {
+	let aproximou = false;
+	for (let fim = Date.now() + 45_000; Date.now() < fim; ) {
 		const agora = (await ctx.corpo.entidades(56)).find((x) => x.uuid === presa.uuid);
 		if (!agora) return true;
 		if (agora.distancia > 2.8) {
-			if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8, cavar: agora.distancia > 6 }))) return false;
+			if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8, cavar: agora.distancia > 6 }))) {
+				// De longe, com morro no meio, o caminho direto falha: chega perto por etapas e tenta mais uma vez.
+				if (aproximou || agora.distancia <= 12) return false;
+				aproximou = true;
+				try {
+					await irPara(ctx, agora, { alcance: 8, prazo: 45 });
+				} catch (x) {
+					if (!(x instanceof Falha)) throw x;
+					return false;
+				}
+				fim = Date.now() + 45_000;
+				continue;
+			}
 			// Curto de propósito: o alvo anda, então o caminho é refeito sempre.
 			for (let i = 0; i < 8 && (await ctx.corpo.navegacao()).ativa; i++) if (await ctx.respirar(120)) break;
 			continue;
