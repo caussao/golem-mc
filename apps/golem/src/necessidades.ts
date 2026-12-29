@@ -37,7 +37,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const lista: Necessidade[] = [];
 	const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
 
-	const comida = pontosDeComida(itens);
+	// O que já está no fogo conta: sem isso, ele caçaria de novo enquanto a carne assa.
+	const comida = pontosDeComida(itens) + pontosDeComida(new Map(fornadas(ctx).map((f) => [f.item, f.quantidade])));
 	const pedra = nivel("pickaxe") >= 1;
 	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));

@@ -200,7 +200,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		}
 		const buscar = async () => {
 			const pedidos = proximoLote(falta, itens, (await ctx.corpo.inventario()).length, andaime);
-			ctx.registrar(`falta material: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
+			ctx.registrar(`ainda vai nesta obra: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
 			lotes.set(obra, pedidos);
 			await descerParaSair(ctx, c, obra);
 			return "andou" as const;

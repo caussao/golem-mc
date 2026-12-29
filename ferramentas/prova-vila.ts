@@ -151,7 +151,9 @@ try {
 	let largada: { lote: number; por: string } | undefined;
 	let retomada = "";
 	const daHorta = ["stone_hoe", "water_bucket", "wheat_seeds 32", "oak_slab 4"];
-	const ferramentas = ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64"];
+	const ferramentas = ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64",
+		// Folga: ele começa pelas próprias ferramentas de pedra, e no mundo plano não há de onde repor.
+		"cobblestone 64", "oak_log 16"];
 	const terminou = await ate(Number(values.horas) * 3600, async () => {
 		const [estado, agora] = [doChefe(), daVila()];
 		if (!estado || !agora) return false;
