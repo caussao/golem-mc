@@ -4,6 +4,7 @@
  *   node ferramentas/prova-arvore.ts --vaga 5 --semente 401 --troncos 25
  *   node ferramentas/prova-arvore.ts --vaga 5 --semente 12 --em 13,74,-13 --troncos 7   uma árvore certa do mapa
  *   node ferramentas/prova-arvore.ts --vaga 5 --altas                                   árvores altas, com e sem terra na mochila
+ *   node ferramentas/prova-arvore.ts --vaga 5 --altas --morro                           só a árvore no alto de um morro
  */
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
@@ -15,7 +16,7 @@ import { Jogo } from "@golem/planejador";
 import { MundoDeTeste } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "5" }, semente: { type: "string", default: "401" }, troncos: { type: "string", default: "25" }, em: { type: "string" }, altas: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "5" }, semente: { type: "string", default: "401" }, troncos: { type: "string", default: "25" }, em: { type: "string" }, altas: { type: "boolean", default: false }, morro: { type: "boolean", default: false } } });
 const TRONCOS = ["oak_log", "birch_log", "spruce_log", "jungle_log", "acacia_log", "dark_oak_log", "cherry_log", "mangrove_log", "pale_oak_log"];
 const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), semente: values.semente, jogadores: [], donos: [], diario: `arvore-${values.vaga}` });
 let ok = false;
@@ -31,6 +32,43 @@ try {
 	if (values.altas) {
 		const p = { x: 0, y: 200, z: 0 };
 		const linhas: string[] = [];
+		const olhar = (menor: { vida: number }) => {
+			let onde = "";
+			return setInterval(() => void m.corpo.estado().then((e) => {
+				menor.vida = Math.min(menor.vida, e.vida);
+				const agora = `${Math.floor(e.x)} ${Math.floor(e.y)} ${Math.floor(e.z)}`;
+				if (agora !== onde) m.anotar(`· em ${onde = agora}`);
+			}).catch(() => {}), 300);
+		};
+		const anotar = (linha: string) => {
+			linhas.push(linha);
+			m.anotar(linha);
+			console.log(linha);
+		};
+		{
+			// Uma árvore comum em cima de um morro, e ele embaixo do barranco: é para subir a encosta, não cavar o morro.
+			const [topo, morro] = [p.y + 9, [] as Pos[]];
+			m.comando(`fill -12 ${p.y - 4} -12 12 ${p.y - 1} 12 dirt`, `fill -12 ${p.y} -12 12 ${p.y + 18} 12 air`, "clear Golem", `tp Golem 9 ${p.y} -6`);
+			for (let i = 0; i < 9; i++) {
+				m.comando(`fill -4 ${p.y + i} -12 4 ${p.y + i} ${9 - i} dirt`);
+				for (let x = -4; x <= 4; x++) for (let z = -12; z <= 9 - i; z++) morro.push({ x, y: p.y + i, z });
+			}
+			m.comando(`fill -2 ${topo + 3} -8 2 ${topo + 5} -4 oak_leaves[persistent=true]`, `fill 0 ${topo} -6 0 ${topo + 4} -6 oak_log`);
+			for (let i = 0; i < 60 && (await m.corpo.varrer(1, ["oak_log"], 500)).achados.filter((b) => b.y >= p.y).length < 5; i++) await esperar(500);
+			await esperar(2_000);
+			const [comeco, menor] = [Date.now(), { vida: 20 }];
+			const olho = olhar(menor);
+			await coletar(ctx, "oak_log", 3, ["oak_log"]);
+			clearInterval(olho);
+			let cavados = 0;
+			for (let i = 0; i < morro.length; i += 100) cavados += (await m.corpo.blocos(morro.slice(i, i + 100))).filter((b) => b.altura === 0).length;
+			const colheu = contar(await m.corpo.inventario()).get("oak_log") ?? 0;
+			anotar(`${colheu >= 5 && cavados <= 4 && menor.vida >= 20 ? "✔" : "✖"} no alto de um morro: ${colheu} de 5 troncos em ${((Date.now() - comeco) / 1000).toFixed(0)} s, ${cavados} blocos do morro cavados, menor vida ${menor.vida}`);
+		}
+		if (values.morro) {
+			await m.fechar();
+			process.exit(linhas.every((l) => l.startsWith("✔")) ? 0 : 1);
+		}
 		for (const [nome, altura, terra] of [["reta, sem nada na mochila", 9, 0], ["com galhos, sem nada", 8, 0], ["com galhos e terra", 11, 16]] as const) {
 			m.comando(`fill -12 ${p.y - 4} -12 12 ${p.y - 1} 12 dirt`, `fill -12 ${p.y} -12 12 ${p.y + 14} 12 air`, "kill @e[type=item]", "clear Golem", `tp Golem 6 ${p.y} 6`);
 			if (terra) m.comando(`give Golem dirt ${terra}`);
@@ -41,12 +79,7 @@ try {
 			await esperar(2_000);
 			const comeco = Date.now();
 			const menor = { vida: 20 };
-			let onde = "";
-			const olho = setInterval(() => void m.corpo.estado().then((e) => {
-				menor.vida = Math.min(menor.vida, e.vida);
-				const agora = `${Math.floor(e.x)} ${Math.floor(e.y)} ${Math.floor(e.z)}`;
-				if (agora !== onde) m.anotar(`· em ${onde = agora}`);
-			}).catch(() => {}), 300);
+			const olho = olhar(menor);
 			await coletar(ctx, "oak_log", 3, ["oak_log"]);
 			clearInterval(olho);
 			const todos = (await m.corpo.varrer(1, ["oak_log"], 500)).achados.filter((b) => b.y >= p.y).length;
@@ -54,9 +87,7 @@ try {
 			const total = altura + (nome.startsWith("com") ? 5 : 0);
 			const pilha = (await m.corpo.blocos(Array.from({ length: 14 }, (_, i) => ({ x: 0, y: p.y + i, z: 0 })))).filter((b) => b.altura > 0 && !b.id.endsWith("leaves")).length;
 			const certo = todos === 0 && pilha === 0 && colheu >= total - 1 && menor.vida >= 20;
-			linhas.push(`${certo ? "✔" : "✖"} ${nome}: ${colheu} de ${total} troncos em ${((Date.now() - comeco) / 1000).toFixed(0)} s, ${todos} em pé, ${pilha} da pilha esquecidos, menor vida ${menor.vida}`);
-			m.anotar(linhas.at(-1)!);
-			console.log(linhas.at(-1));
+			anotar(`${certo ? "✔" : "✖"} ${nome}: ${colheu} de ${total} troncos em ${((Date.now() - comeco) / 1000).toFixed(0)} s, ${todos} em pé, ${pilha} da pilha esquecidos, menor vida ${menor.vida}`);
 		}
 		await m.fechar();
 		process.exit(linhas.every((l) => l.startsWith("✔")) ? 0 : 1);

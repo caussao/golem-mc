@@ -103,7 +103,7 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 	const derrubar = async () => {
 		for (let i = 0; i < 12; i++) {
 			const e = await corpo.estado();
-			const altos = (await corpo.entidades(5, ["item"])).filter((x) => x.y > coluna.y + 1).map((x) => ({ x: Math.floor(x.x), y: Math.floor(x.y - 0.2), z: Math.floor(x.z) }));
+			const altos = (await corpo.entidades(8, ["item"])).filter((x) => x.y > coluna.y + 1).map((x) => ({ x: Math.floor(x.x), y: Math.floor(x.y - 0.2), z: Math.floor(x.z) }));
 			const folha = (await corpo.blocos(altos)).find((b) => b.id.endsWith("_leaves") && distancia(olhos(e), centro(b)) <= ALCANCE);
 			if (!folha || !(await quebrar(ctx, folha))) return;
 			await ctx.respirar(300);

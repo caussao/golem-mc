@@ -99,12 +99,21 @@ export async function conhecerArvore(ctx: Contexto, tronco: Pos, blocos: readonl
 	}
 }
 
+/** A altura dos pés de quem está no chão embaixo deste tronco. As folhas e os outros troncos não contam. */
+export async function chaoSob(ctx: Pick<Contexto, "corpo">, tronco: Pos): Promise<number | undefined> {
+	const coluna = await ctx.corpo.blocos(Array.from({ length: 24 }, (_, i) => mais(tronco, 0, -1 - i, 0)));
+	const chao = coluna.find((b) => b.altura > 0 && !TRONCO.test(b.id) && !b.id.endsWith("_leaves"));
+	return chao && chao.y + 1;
+}
+
 /** Vai até onde a mão alcança. Do pé da árvore se alcança o sexto tronco: não precisa subir nela. */
 async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, prazo: number, outros: readonly Pos[]): Promise<void> {
-	const acima = bloco.y - Math.floor(e.y);
+	// Conta do chão embaixo do tronco, e não de onde ele está: no alto de um morro, ele cavaria o morro para ficar embaixo.
+	const chao = TRONCO.test(bloco.id) ? await chaoSob(ctx, bloco) ?? Math.floor(e.y) : 0;
+	const acima = bloco.y - chao;
 	if (TRONCO.test(bloco.id) && acima >= 2 && acima <= 5) {
 		try {
-			await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.2, prazo: 25 });
+			await irPara(ctx, { x: bloco.x + 0.5, y: chao, z: bloco.z + 0.5 }, { alcance: 1.2, prazo: Math.min(prazo, 25 + distancia(bloco, e)) });
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
 		}
@@ -112,7 +121,7 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, p
 	}
 	if (TRONCO.test(bloco.id) && acima > ALCANCA_DO_CHAO && acima <= 14) {
 		// O navegador não acha caminho pela copa: põe-se embaixo do galho, sobe reto e volta ao chão com os troncos.
-		await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.6, prazo: 20 });
+		await irPara(ctx, { x: bloco.x + 0.5, y: chao, z: bloco.z + 0.5 }, { alcance: 1.6, prazo: Math.min(prazo, 20 + distancia(bloco, e)) });
 		if (!(await terDegraus(ctx, acima - 3))) throw new Falha(`sem blocos para subir até ${texto(bloco)}`);
 		await colherDoAlto(ctx, [bloco, ...outros], [bloco.id]);
 		return;
