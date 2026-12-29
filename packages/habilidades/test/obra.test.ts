@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, chave, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
+import { avancarObra, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -55,6 +55,25 @@ test("emparedado num vão do piso, abre o teto, sai e termina a obra", async () 
 	for (let i = 0; i < 100 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async () => "pronto" });
 	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
 	assert.ok(ctx.diario.some((l) => l.startsWith("fiquei preso")), ctx.diario.join("\n"));
+});
+
+test("bloco que o servidor desfez depois de posto é notado e reposto", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	let desfeito = false;
+	const respirar = ctx.respirar;
+	ctx.respirar = async (ms) => {
+		// Meio segundo parado só acontece na última conferência.
+		const alvo = ms === 500 && !desfeito ? [...m.mundo].find(([, e]) => e.includes("_stairs")) : undefined;
+		if (alvo) {
+			m.mundo.set(alvo[0], "air");
+			desfeito = true;
+		}
+		return respirar(ms);
+	};
+	const { obra } = await erguer(Object.assign(m, { contexto: () => ctx }), cabana());
+	assert.ok(desfeito);
+	assert.equal((await conferirObra(ctx, obra)).faltam.length, 0);
 });
 
 test("um morro mais alto que a leitura não vira andaime", () => {

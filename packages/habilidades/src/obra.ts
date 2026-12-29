@@ -138,6 +138,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 	const comeco = Date.now();
 	const antes = c.conferir().certos;
 	let limpou = 0;
+	let releituras = 0;
 	let marca = { certos: antes, limpou: 0, voltas: 0 };
 	for (;;) {
 		const { certos, total, faltam } = c.conferir();
@@ -181,6 +182,12 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 				ctx.registrar(`faltam ${faltam.length} blocos: tentando de novo`);
 				await ler(ctx, c, c.celulas());
 				continue;
+			}
+			// O jogo mostra o bloco assim que ele é posto, e às vezes o servidor o desfaz logo depois.
+			if (faltam.length === 0 && releituras++ < 3) {
+				await ctx.respirar(500);
+				await ler(ctx, c, c.celulas());
+				if (c.conferir().faltam.length > 0 || c.pendencias().andaime.length > 0) continue;
 			}
 			// O que resta não deu certo de jeito nenhum.
 			if (faltam.length > 0) ctx.registrar(`ficaram por fazer: ${faltam.slice(0, 5).map((b) => `${b.estado} em ${texto(noMundo(obra, b))}`).join("; ")}`);
