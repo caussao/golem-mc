@@ -105,6 +105,19 @@ try {
 	linha(!(await pedir("usar")).tela, "Esc: fechou a mochila");
 	linha(antes === "640x360" && grande === "1280x720", `imagem de ${antes} para ${grande}`);
 
+	// Pôr bloco e bater: olhando para baixo, com pedra na mão; depois de frente para um porco parado.
+	m.comando("clear Golem", "give Golem cobblestone 5", "tp Golem 40.5 -60 40.5 0 45");
+	await segurar(900);
+	await pedir("usar", ["tecla", "Digit1", 1, 0], ["tecla", "Digit1", 0, 0], ["botao", 2, 1, 0], ["botao", 2, 0, 0]);
+	await segurar(700);
+	const pedras = (await m.corpo.inventario()).find((p) => p.item === "cobblestone")?.quantidade;
+	linha(pedras === 4, `botão direito: pôs 1 bloco, sobraram ${pedras} de 5`);
+	m.comando("tp Golem 50.5 -60 50.5 0 20", "summon pig 50.5 -60 52.5 {NoAI:1b,Tags:[\"alvo\"]}");
+	await segurar(900);
+	for (let i = 0; i < 3; i++) { await pedir("usar", ["botao", 0, 1, 0], ["botao", 0, 0, 0]); await segurar(700); }
+	const vida = Number((await m.perguntar("data get entity @e[type=pig,tag=alvo,limit=1] Health", /entity data: ([\d.]+)f/))[1]);
+	linha(vida < 10, `clique em um bicho: a vida dele foi de 10 para ${vida}`);
+
 	m.comando("tp Golem 60.5 -60 60.5 0 0");
 	await segurar(800);
 	p = await m.posicao("Golem");
