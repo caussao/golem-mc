@@ -3,5 +3,7 @@ export * from "./desenho.ts";
 export * from "./estados.ts";
 export * from "./materiais.ts";
 export * from "./planta.ts";
+export * from "./relevo.ts";
 export * from "./schem.ts";
 export * from "./validar.ts";
+export * from "./vila.ts";
