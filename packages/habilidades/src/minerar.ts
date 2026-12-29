@@ -6,7 +6,7 @@ import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { explorar, matasDe } from "./explorar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
-import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
 import { emCercado } from "./passeios.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
@@ -113,14 +113,32 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, p
 		// O navegador não acha caminho pela copa: põe-se embaixo do galho e sobe reto.
 		try {
 			await irPara(ctx, { x: bloco.x + 0.5, y: Math.floor(e.y), z: bloco.z + 0.5 }, { alcance: 1.6, prazo: 20 });
+			if (!(await terDegraus(ctx, acima - 3))) throw new Falha(`sem blocos para subir até ${texto(bloco)}`);
 			const p = pes(await ctx.corpo.estado());
 			if (await ctx.corpo.ir({ x: p.x + 0.5, y: bloco.y - 3, z: p.z + 0.5 }, { alcance: 0.8, segundos: 10 + acima * 2 })) await aguardarTrajeto(ctx, 10 + acima * 2);
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
+			if (x.message.startsWith("sem blocos")) throw x;
 		}
 		if (distancia(olhos(await ctx.corpo.estado()), centro(bloco)) <= ALCANCE) return;
 	}
 	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo });
+}
+
+/** Terra bastante para subir: sem blocos na mão, ele tentaria um galho alto por meio minuto e não chegaria. */
+async function terDegraus(ctx: Contexto, quantos: number): Promise<boolean> {
+	const degraus = async () => {
+		const tem = await tenho(ctx);
+		return BLOCOS_COMUNS.reduce((s, i) => s + (tem.get(i) ?? 0), 0);
+	};
+	const e = await ctx.corpo.estado();
+	const p = pes(e);
+	const chao: Pos[] = [];
+	for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) if (Math.abs(x) + Math.abs(z) > 1) for (const y of [0, -1]) chao.push(mais(p, x, y, z));
+	const terra = (await ctx.corpo.blocos(chao)).filter((b) => (b.id === "dirt" || b.id === "grass_block") && distancia(olhos(e), centro(b)) <= ALCANCE);
+	for (let falta = quantos - await degraus(); falta > 0 && terra.length > 0; falta--) await quebrar(ctx, terra.shift()!);
+	if (await degraus() < quantos) await apanhar(ctx, "dirt", 5);
+	return await degraus() >= quantos;
 }
 
 /** O minério mais perto entre os que sobraram do veio e que a ferramenta atual consegue aproveitar. */
@@ -158,6 +176,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	const arvore = blocos.some((b) => TRONCO.test(b));
 	/** Destinos que falharam sem ele sair do lugar: a culpa pode ser de onde ele está, e não deles. */
 	const semSair: (Pos & { id: string })[] = [];
+	let galhos = 0;
 	for (;;) {
 		await arrumarBarra(ctx);
 		const itens = await tenho(ctx);
@@ -216,8 +235,10 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
 				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
-				// Um galho alto fora do alcance não quer dizer que ele esteja preso.
-				else if (!(arvore && bloco.y - e.y > 5) && semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
+				// Um galho alto fora do alcance não quer dizer que ele esteja preso, mas insistir na árvore toda sai caro.
+				else if (arvore && bloco.y - e.y > 5) {
+					if (completo && ++galhos >= 2) return;
+				} else if (semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
 				if (!completo && ++falhas > 12) throw new SemSaida(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
