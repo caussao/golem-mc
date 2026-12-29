@@ -41,7 +41,7 @@ const PROJETOS: { nome: string; tarefas: Tarefa[] }[] = [
 ];
 let revisoes = 0;
 const cerebro: Cerebro = IA_REAL ? deVerdade() : {
-	entender: () => Promise.reject(new SemIA("desligada")),
+	entender: () => Promise.reject(new SemIA("desligada")), mandar: () => Promise.reject(new SemIA("desligada")),
 	projetar: () => Promise.reject(new SemIA("desligada")),
 	rever: async () => ({ pesos: [], metas: [], projeto: PROJETOS[revisoes++ % PROJETOS.length], motivo: "ideia de mentira" }),
 	gasto: () => ({ hora: 0, dia: 0, vidaPropriaDia: 0, total: 0, chamadas: revisoes, tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 } }),
@@ -51,7 +51,7 @@ const cerebro: Cerebro = IA_REAL ? deVerdade() : {
 function deVerdade(): Cerebro {
 	const c = new CerebroClaude({ config: lerConfigIA({ ...IA_REAL, tetos: { hora: 5, dia: 40, vidaPropriaDia: 40 } }), jogo, arquivoDeGasto: join(TESTE, "vida", `gasto-${values.vaga}.json`), registrar: (t) => m.anotar(t) });
 	return {
-		entender: (p, s) => c.entender(p, s), projetar: (p, s) => c.projetar(p, s), gasto: () => c.gasto(),
+		entender: (p, s) => c.entender(p, s), mandar: (p, s) => c.mandar(p, s), projetar: (p, s) => c.projetar(p, s), gasto: () => c.gasto(),
 		rever: async (p, s) => {
 			const a = await c.rever(p, s);
 			revisoes++;

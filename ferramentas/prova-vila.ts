@@ -8,6 +8,8 @@
  *   npm run prova:vila -- --derrubar                desliga o Golem2 no meio de uma casa; a vila tem que terminar
  *   npm run prova:vila -- --dado                    material dado pelo console, sem monstros nem noite
  *   npm run prova:vila -- --dado --semente plano    o mesmo, em terreno plano
+ *   npm run prova:vila -- --vaga 8 --dado --sem-mudanca --casas 2 --frase "faz uma vila com 2 casas pequenas e uma mina"
+ *                                                   um Golem, em outra vaga; com mina, ele ainda cava um turno e se confere onde
  *
  * `--dado` é só para acertar a divisão do trabalho mais depressa: não vale como prova. A comparação de tempo é
  * entre a última rodada com um e a última com três, na mesma semente, com as mesmas opções.
@@ -23,23 +25,29 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import { type Lote, materiais, seAtrapalham, type Vila } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { ate, EQUIPE, MundoDeTeste, TESTE, uuidOffline, VAGA_DA_EQUIPE } from "./jogo-de-teste.ts";
+import { minaNoMundo } from "./conferir-mina.ts";
+import { abrirMundo } from "./mundo-gravado.ts";
 import { RAIZ } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
 	golems: { type: "string", default: "3" }, casas: { type: "string", default: "6" }, semente: { type: "string", default: "321" }, horas: { type: "string", default: "8" },
 	dado: { type: "boolean", default: false }, derrubar: { type: "boolean", default: false }, "sem-mudanca": { type: "boolean", default: false }, continuar: { type: "boolean", default: false }, frase: { type: "string" },
+	vaga: { type: "string", default: String(VAGA_DA_EQUIPE) },
 } });
+const vaga = Number(values.vaga);
+if (vaga < VAGA_DA_EQUIPE) values.golems = "1";
 const quantos = Number(values.golems);
 if (![1, 2, 3].includes(quantos)) throw new Error("--golems aceita de 1 a 3");
 if (values.derrubar && quantos === 1) throw new Error("--derrubar precisa de pelo menos dois Golems");
-const nomes = EQUIPE.slice(0, quantos);
+const nomes: readonly string[] = vaga < VAGA_DA_EQUIPE ? ["Golem"] : EQUIPE.slice(0, quantos);
 const plano = values.semente === "plano";
 const frase = values.frase ?? `faz uma vila com ${values.casas} casas pequenas`;
 const MINIMO = 0.98;
 /** O lugar do mundo novo pode não servir para uma vila. Em quantos se tenta. */
 const LUGARES = 5;
 
-const pasta = join(TESTE, "vila");
+const daqui = vaga === VAGA_DA_EQUIPE ? "vila" : `vila-vaga-${vaga}`;
+const pasta = join(TESTE, daqui);
 const arquivoDoResultado = (n: number) => join(pasta, `resultado-${n}.json`);
 const pastaDe = (quem: string) => join(pasta, quem.toLowerCase());
 const portaDoChefe = join(pastaDe("chefe"), "porta.json");
@@ -47,7 +55,7 @@ await mkdir(pasta, { recursive: true });
 /** Quantos minutos a vila já tinha quando a prova parou. */
 const arquivoDoTempo = join(pasta, "tempo.json");
 const jaLevou = values.continuar ? JSON.parse(await readFile(arquivoDoTempo, "utf8")) as { minutos: number; trocada?: number } : undefined;
-if (!values.continuar) for (const quem of [...EQUIPE, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
+if (!values.continuar) for (const quem of [...nomes, ...EQUIPE, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
 
 let falhas = 0;
 function conferir(nome: string, ok: boolean, detalhe = ""): void {
@@ -105,7 +113,7 @@ async function fechar(quem: string): Promise<void> {
 const comeco = { pedido: 0 };
 const minutos = () => Math.round((Date.now() - comeco.pedido) / 6000) / 10;
 const m = await MundoDeTeste.abrir({
-	vaga: VAGA_DA_EQUIPE, golems: nomes, semente: values.semente, continuar: values.continuar, diario: `vila-${quantos}`, jogadores: ["Ana"], donos: ["Ana"],
+	vaga, golems: nomes, semente: values.semente, continuar: values.continuar, diario: `${daqui}-${quantos}`, jogadores: ["Ana"], donos: ["Ana"],
 	...(plano ? { propriedades: { "level-type": "minecraft\\:flat", "generate-structures": "false" } } : {}),
 });
 try {
@@ -141,7 +149,7 @@ try {
 	const ligar = (n: string) => abrir(n, [join(RAIZ, "apps/golem/src/main.ts"), "--config", join(pastaDe(n), "config.json"), "--modo", "ajudante", "--sem-ia"], /no modo/);
 	for (const n of nomes) await ligar(n);
 	await abrir("chefe", [join(RAIZ, "apps/chefe/src/main.ts"), "--config", join(pastaDe("chefe"), "config.json"), "--sem-ia"], /Chefe ligado/);
-	const equipe = async () => (await conversar("equipe")).match(/Golem\d: (?!desligado)/g)?.length ?? 0;
+	const equipe = async () => (await conversar("equipe")).match(/Golem\d?: (?!desligado)/g)?.length ?? 0;
 	conferir("o chefe acha toda a equipe, sem conta no jogo", await ate(30, async () => await equipe() === quantos, 2_000));
 
 	let vila: Vila | undefined = values.continuar ? daVila() : undefined;
@@ -165,6 +173,7 @@ try {
 	let trocada: number | undefined = jaLevou?.trocada;
 	let largada: { lote: number; por: string } | undefined;
 	let retomada = "";
+	const daMina = ["stone_pickaxe 3", "torch 64", "stick 32", "crafting_table", "coal 16"];
 	const daHorta = ["stone_hoe", "water_bucket", "wheat_seeds 32", "oak_slab 4"];
 	const ferramentas = ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64",
 		// Folga: ele começa pelas próprias ferramentas de pedra, e no mundo plano não há de onde repor.
@@ -183,7 +192,7 @@ try {
 			if (largada && e.lote === largada.lote && quem !== largada.por) retomada = quem;
 			const l = e.lote === undefined ? undefined : lote(e.lote);
 			if (!values.dado || !l?.projeto) continue;
-			m.comando(`clear ${quem}`, ...[...ferramentas, ...(l.tipo === "plantacao" ? daHorta.map((i) => i.replace("oak", l.pedido?.madeira ?? "oak")) : [])].map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
+			m.comando(`clear ${quem}`, ...[...ferramentas, ...(l.tipo === "plantacao" ? daHorta.map((i) => i.replace("oak", l.pedido?.madeira ?? "oak")) : l.tipo === "mina" ? daMina : [])].map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
 		}
 		if (Date.now() - gravou > 30_000) {
 			gravou = Date.now();
@@ -223,6 +232,8 @@ try {
 	conferir("a vila termina", terminou, `${dito} obras em ${levou} min`);
 	conferir("nunca houve dois na mesma obra nem em obras coladas", disputas === 0, disputas > 0 ? `${disputas} vezes` : "");
 	if (values.derrubar) conferir("a casa de quem caiu foi terminada por outro", retomada !== "", largada ? `casa ${largada.lote}, por ${retomada || "ninguém"}` : "não houve casa pela metade para derrubar");
+	const comMina = terminou ? daVila()!.lotes.filter((l) => l.tipo === "mina") : [];
+	if (comMina.length > 0) await cavarNaVila(comMina[0]!);
 	conferir("responde pelo terminal no fim", /pronta/.test(await conversar("status")) || !terminou);
 	for (const quem of [...programas.keys()]) await fechar(quem);
 
@@ -253,8 +264,33 @@ try {
 	await m.fechar();
 }
 if (values.dado) console.log("MATERIAL DADO: não vale como prova.");
-console.log(falhas === 0 ? "Vila completa." : `${falhas} falha(s). Diário: run/teste/diarios/vila-${quantos}.log`);
+console.log(falhas === 0 ? "Vila completa." : `${falhas} falha(s). Diário: run/teste/diarios/${daqui}-${quantos}.log`);
 process.exit(falhas === 0 ? 0 : 1);
+
+/** Um turno na mina da vila. O mundo gravado diz se ele cavou embaixo de alguém. */
+async function cavarNaVila(l: Lote): Promise<void> {
+	const quem = nomes.length === 1 ? nomes[0]! : (await conversar("equipe")).match(/Golem\d?/)![0];
+	if (values.dado) m.comando(...["stone_pickaxe 3", "iron_pickaxe", "torch 64", "stick 32", "crafting_table", "cooked_beef 16"].map((i) => `give ${quem} ${i}`));
+	const ditos: string[] = [];
+	const parar = m.ouvir((linha) => { if (linha.includes(quem)) ditos.push(linha); });
+	m.anotar("Ana: trabalha na mina");
+	m.jogador("Ana").falar(`@${quem} trabalha na mina`);
+	const parou = await ate(40 * 60, () => ditos.some((d) => /pronto: trabalha|não consegui|desisti/.test(d)), 2_000);
+	parar();
+	const fim = ditos.find((d) => /pronto: trabalha|não consegui|desisti/.test(d)) ?? "não terminou no prazo";
+	conferir("depois de pronta, um Golem trabalha na mina", parou && /pronto: /.test(fim), fim);
+	m.comando("save-all flush");
+	await esperar(8_000);
+	const x = minaNoMundo(abrirMundo(join(TESTE, `servidor${vaga}`, "world")), l as Required<Lote>);
+	const dentro = (c: { x: number; z: number; largura: number; fundo: number }, p: Pos) => p.x >= c.x && p.x < c.x + c.largura && p.z >= c.z && p.z < c.z + c.fundo;
+	const outros = daVila()!.lotes.filter((o) => o.id !== l.id);
+	const embaixo = x.abertas.filter((p) => outros.some((o) => dentro(o.area, p)));
+	const fora = x.abertas.filter((p) => !l.subsolo!.some((c) => dentro(c, p)));
+	conferir("a mina desceu", x.fundo < l.y - 10, `${x.abertas.length} células abertas, de y ${l.y} a y ${x.fundo}, ${x.tochas} tochas`);
+	conferir("nada cavado embaixo de casa, rua, praça ou plantação", embaixo.length === 0, `${embaixo.length} células`);
+	conferir("tudo dentro do subsolo do lote da mina", fora.length === 0, `${fora.length} células fora`);
+	conferir("sem escuro, água nem lava", x.escuras.length + x.molhadas.length === 0, `${x.escuras.length} escuras, ${x.molhadas.length} molhadas`);
+}
 
 interface Conferido { nome: string; total: number; certos: number; tapados: number }
 /** O servidor compara cada célula e conta em placares, que os Golems não têm como influenciar. */
@@ -269,19 +305,20 @@ async function conferirNoServidor(v: Vila): Promise<{ lotes: Conferido[]; luzes:
 	let luzes = 0;
 	for (const l of lotes) {
 		m.comando(`scoreboard players set certos${l.id} prova 0`, `scoreboard players set livres${l.id} prova 0`);
-		const horta = l.tipo === "plantacao";
+		const horta = l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "cercado";
 		for (const b of l.projeto.blocos) {
 			// Na plantação a terra vira grama, chão arado ou poço, e a porteira muda de frente quando alguém passa.
 			const valem = !horta ? [b.estado] : b.estado === "dirt" ? ["dirt", "grass_block", "farmland", "water", `${l.pedido?.madeira ?? v.madeira}_slab[waterlogged=true]`] : [b.estado.replace(/\[.*/, "")];
 			for (const e of valem) m.comando(`execute if block ${la(l, b)} ${e} run scoreboard players add certos${l.id} prova 1`);
-			if (horta && b.y === 0) m.comando(`execute if block ${la(l, b)} farmland run scoreboard players add arados prova 1`);
+			if (l.tipo === "plantacao" && b.y === 0) m.comando(`execute if block ${la(l, b)} farmland run scoreboard players add arados prova 1`);
 			if (l.tipo === "casa" || horta || !/torch|lantern/.test(b.estado)) continue;
 			luzes++;
 			m.comando(`execute if block ${la(l, b)} ${b.estado} run scoreboard players add luz prova 1`);
 		}
 		for (const p of l.projeto.vazios) {
 			m.comando(`execute if block ${la(l, p)} #air run scoreboard players add livres${l.id} prova 1`);
-			if (horta) m.comando(...[`livres${l.id}`, "pes"].map((n) => `execute if block ${la(l, p)} wheat run scoreboard players add ${n} prova 1`));
+			if (l.tipo === "bosque") for (const e of ["#saplings", "#logs", "#leaves"]) m.comando(`execute if block ${la(l, p)} ${e} run scoreboard players add livres${l.id} prova 1`);
+			if (l.tipo === "plantacao") m.comando(...[`livres${l.id}`, "pes"].map((n) => `execute if block ${la(l, p)} wheat run scoreboard players add ${n} prova 1`));
 		}
 		await esperar(500);
 	}
