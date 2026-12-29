@@ -368,8 +368,11 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	const pular = new Set<string>();
 	await arrumarBarra(ctx);
 	for (;;) {
-		if (((await tenho(ctx)).get(item) ?? 0) >= alvoTotal) return;
+		const falta = alvoTotal - ((await tenho(ctx)).get(item) ?? 0);
+		// Em equipe há mais camas por fazer: com o rebanho ali na frente, leva a lã da próxima também.
+		if (falta <= (ctx.equipe && item.endsWith("_wool") ? -3 : 0)) return;
 		const e = await ctx.corpo.estado();
+		if (falta <= 0 && !(await ctx.corpo.entidades(20)).some((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 8)) return;
 		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
 		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
 			// Bicho de alguém: não é caça.
