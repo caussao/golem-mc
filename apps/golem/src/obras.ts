@@ -365,7 +365,7 @@ export class Obras {
 	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
 		const { memoria, registrar } = this.#ctx;
 		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
-		const madeira = await this.#madeiraDaRegiao(o);
+		const madeira = await madeiraDaRegiao(this.#ctx, o.perto, o.dimensao);
 		// Cancelada enquanto ele olhava em volta: não vale gastar com a IA.
 		sinal.throwIfAborted();
 		if (this.#cerebro) {
@@ -418,17 +418,18 @@ export class Obras {
 		return projeto;
 	}
 
-	/** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
-	async #madeiraDaRegiao(o: Obra): Promise<string> {
-		const achados = this.#ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...o.perto, dimensao: o.dimensao }, limite: 12, raio: 160 });
-		const soma = new Map<string, number>();
-		for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
-		if (soma.size === 0) {
-			const vistos = await this.#ctx.corpo.varrer(7, MADEIRAS.map((m) => `${m}_log`), 200).catch(() => undefined);
-			for (const b of vistos?.achados ?? []) soma.set(b.id, (soma.get(b.id) ?? 0) + 1 / (1 + distancia(b, o.perto) / 40));
-		}
-		return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
+}
+
+/** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
+export async function madeiraDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> {
+	const achados = ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...perto, dimensao }, limite: 12, raio: 160 });
+	const soma = new Map<string, number>();
+	for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
+	if (soma.size === 0) {
+		const vistos = await ctx.corpo.varrer(7, MADEIRAS.map((m) => `${m}_log`), 200).catch(() => undefined);
+		for (const b of vistos?.achados ?? []) soma.set(b.id, (soma.get(b.id) ?? 0) + 1 / (1 + distancia(b, perto) / 40));
 	}
+	return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
 }
 
 const grande = (o: Obra) =>

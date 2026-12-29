@@ -32,8 +32,9 @@ export interface EntregaDoGolem {
 	passos: number;
 	/** Só nas obras: o que outro precisa para continuar dali. */
 	obra?: { certos: number; total: number; limpo: boolean; comecou?: number };
-	/** Só em `olhar`, depois de pronto. */
+	/** Só em `olhar`, depois de pronto: o chão e a madeira que mais há por ali. */
 	relevo?: Relevo;
+	madeira?: string;
 }
 
 export interface RetratoDaEquipe {
@@ -57,7 +58,7 @@ export interface PortaDaEquipe {
 	soltar(chave: string): void;
 }
 
-type Registro = Omit<EntregaDoGolem, "relevo" | "obra"> & { trabalho: number; obra?: number };
+type Registro = Omit<EntregaDoGolem, "relevo" | "madeira" | "obra"> & { trabalho: number; obra?: number };
 const NOME = "equipe";
 const relevoDe = (chave: string) => `equipe:relevo:${chave}`;
 const GUARDADAS = 20;
@@ -130,8 +131,8 @@ export class TarefasDaEquipe {
 		this.#salvar();
 	}
 
-	guardarRelevo(t: Trabalho, relevo: Relevo): void {
-		if (t.equipe !== undefined) this.#ctx.memoria.guardar(relevoDe(t.equipe), relevo);
+	guardarRelevo(t: Trabalho, relevo: Relevo, madeira: string): void {
+		if (t.equipe !== undefined) this.#ctx.memoria.guardar(relevoDe(t.equipe), { relevo, madeira });
 	}
 
 	entregas(): EntregaDoGolem[] {
@@ -139,11 +140,11 @@ export class TarefasDaEquipe {
 			// Um dono pode ter cancelado o pedido pela fila.
 			if (r.estado === "fazendo" && !this.#fila.itens.some((t) => t.id === trabalho)) r = { ...r, estado: "falhou", motivo: "cancelada por um dono" };
 			const o = this.#obras.achar(id);
-			const relevo = r.estado === "pronto" ? this.#ctx.memoria.guardado<Relevo | null>(relevoDe(r.chave)) : undefined;
+			const visto = r.estado === "pronto" ? this.#ctx.memoria.guardado<Pick<EntregaDoGolem, "relevo" | "madeira"> | null>(relevoDe(r.chave)) : undefined;
 			return {
 				...r,
 				...(o ? { obra: { certos: o.certos ?? 0, total: o.total ?? o.projeto?.blocos.length ?? 0, limpo: o.limpo ?? false, ...(o.comecou ? { comecou: o.comecou } : {}) } } : {}),
-				...(relevo ? { relevo } : {}),
+				...visto,
 			};
 		});
 	}

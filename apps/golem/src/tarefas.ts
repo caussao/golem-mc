@@ -44,7 +44,7 @@ export interface Meios {
 	/** Como `avancar`, sem contar com o que já está nos baús. Só para tarefa da equipe. */
 	juntar?(pedido: Pedido): Promise<Avanco>;
 	/** Recebe o terreno que o chefe pediu para olhar. */
-	guardarRelevo?(r: Relevo): void;
+	guardarRelevo?(r: Relevo): Promise<void>;
 }
 
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
@@ -120,7 +120,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 		}
 		case "olhar": {
 			const relevo = await olharTerreno(ctx, tarefa.centro, tarefa.raio);
-			meios.guardarRelevo?.(relevo);
+			await meios.guardarRelevo?.(relevo);
 			return "pronto";
 		}
 		case "construir":

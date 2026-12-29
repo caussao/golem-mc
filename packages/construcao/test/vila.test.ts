@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	acrescentar, campoDaPlantacao, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, validar, type Vila, VilaInviavel,
 } from "../src/index.ts";
 
@@ -69,6 +69,13 @@ test("vila de seis casas no plano: praça, ruas, luz, plantação, e tudo com a 
 	assert.ok(publicos.some((b) => b.estado === "spruce_fence"));
 	assert.deepEqual(planejarVila(pedido(), r), v, "o mesmo pedido dá sempre o mesmo plano");
 	assert.ok(JSON.stringify(v).length < 1_000_000);
+	const estoque = lugaresDoEstoque(v, r);
+	assert.equal(estoque.length, 8);
+	for (const p of estoque) assert.ok(v.lotes.every((l) => p.x < l.area.x || p.z < l.area.z || p.x >= l.area.x + l.area.largura || p.z >= l.area.z + l.area.fundo));
+	const horta = v.lotes.find((l) => l.tipo === "plantacao")!;
+	const { min, max } = campoDaPlantacao(v, horta);
+	assert.deepEqual([max.x - min.x + 1, max.z - min.z + 1, min.y], [9, 9, 64]);
+	assert.ok(min.x >= horta.area.x && min.z >= horta.area.z && max.x < horta.area.x + horta.area.largura && max.z < horta.area.z + horta.area.fundo);
 });
 
 test("toda casa tem cama, porta e uma estação de trabalho, e continua boa de morar", () => {

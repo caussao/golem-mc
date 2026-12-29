@@ -15,7 +15,7 @@ import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
 import { comidaParaObra, faltaParaMeta, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
-import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
+import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
 import { Plantas } from "./plantas.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
@@ -729,7 +729,7 @@ export class Gerente implements Central {
 			const r = await fazerTarefa(ctx, t, t.autor, {
 				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(),
 				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome) }),
-				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: (x: Relevo) => this.#tarefas.guardarRelevo(t, x) }),
+				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, await ctx.corpo.estado(), (await ctx.corpo.estado()).dimensao)) }),
 			});
 			if (r === "esperando") return r;
 			this.#tarefas.andou(t);

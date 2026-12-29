@@ -453,6 +453,21 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 	return mudadas;
 }
 
+/** Onde ficam os baús do estoque comum: dos dois lados da praça, fora de qualquer lote. */
+export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
+	return [-1, 1].flatMap((lado) => [-3, -1, 1, 3].flatMap((u) => {
+		const p = noMundo(v, u, lado * (MEIA_PRACA + 3));
+		const c = colunaEm(relevo, p.x, p.z);
+		return !c || c.ruim || c.arvore > 0 || v.lotes.some((l) => cruzam({ ...p, largura: 1, fundo: 1 }, l.area)) ? [] : [{ ...p, y: c.y + 1 }];
+	}));
+}
+
+/** A terra do lote de plantação, sem a faixa que dá para a rua. `y` é o bloco em que se pisa. */
+export function campoDaPlantacao(v: Vila, l: Lote): { dimensao: string; min: Pos; max: Pos } {
+	const canto = v.eixo === "x" ? { x: l.area.x, z: l.area.z > v.centro.z ? l.area.z + RECUO : l.area.z } : { x: l.area.x > v.centro.x ? l.area.x + RECUO : l.area.x, z: l.area.z };
+	return { dimensao: v.dimensao, min: { ...canto, y: l.y }, max: { x: canto.x + LADO_DO_CAMPO - 1, y: l.y, z: canto.z + LADO_DO_CAMPO - 1 } };
+}
+
 /** Dois lotes que não podem ser feitos ao mesmo tempo: o andaime de um cairia no canteiro do outro. */
 export const seAtrapalham = (a: Lote, b: Lote): boolean =>
 	// As casas já nascem com espaço entre elas, e nenhuma mexe do outro lado da rua.
