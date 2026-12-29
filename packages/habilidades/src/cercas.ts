@@ -56,7 +56,8 @@ export async function pisar(ctx: Contexto, p: Pos, segundos = 15): Promise<boole
 	const la = async () => noPlano(await ctx.corpo.estado(), meio(p)) < 0.75;
 	if (await la()) return true;
 	if (!(await ctx.corpo.ir(meio(p), { alcance: 0.6, cavar: false, empilhar: false, correr: false, nadar: false, segundos }))) return false;
-	await aguardarTrajeto(ctx, segundos);
+	// Sem cavar, não há por que trocar o que leva na mão: pode ser a comida que os bichos seguem.
+	await aguardarTrajeto(ctx, segundos, false);
 	return la();
 }
 

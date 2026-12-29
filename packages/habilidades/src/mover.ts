@@ -49,13 +49,13 @@ export class PuloInutil {
 }
 
 /** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível. */
-export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<string> {
+export async function aguardarTrajeto(ctx: Contexto, segundos: number, trocarDeMao = true): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
 	let restante = Infinity;
 	let progresso = Date.now();
 	// O navegador só troca de item quando ganha velocidade. Com a mão livre, terra não gasta a picareta.
-	const livre = espacoSemDesgaste(await ctx.corpo.inventario());
+	const livre = trocarDeMao ? espacoSemDesgaste(await ctx.corpo.inventario()) : undefined;
 	let cavou = true;
 	const pulo = new PuloInutil();
 	for (;;) {

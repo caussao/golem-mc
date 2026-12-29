@@ -119,11 +119,11 @@ async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entid
 	const rumo = { x: Math.sign(cerca.dentro.x - cerca.fora.x), z: Math.sign(cerca.dentro.z - cerca.fora.z) };
 	const antes = (await doCercado(ctx, cerca, bicho)).length;
 	for (let i = 0; i < 3; i++) {
+		await iscaNaMao(ctx, bicho);
 		await pisar(ctx, cerca.dentro);
 		await pisar(ctx, mais(cerca.dentro, rumo.x * 4, 0, rumo.z * 4));
 		if (await esperarAte(ctx, 7_000, async () => (await doCercado(ctx, cerca, bicho)).length > antes)) break;
 		// Ficou preso na cerca: volta para buscar.
-		await iscaNaMao(ctx, bicho);
 		await pisar(ctx, cerca.fora);
 		await ctx.respirar(1_500);
 	}
