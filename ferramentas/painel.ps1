@@ -3,8 +3,8 @@
 #
 #   npm run painel
 #
-# Enquanto o painel está aberto, os jogos saem da tela e da barra de tarefas. Ao fechar, voltam ao lugar.
-param([int]$Segundos = 0)
+# Enquanto o painel está aberto, os jogos ficam atrás dele e fora da barra de tarefas. Ao fechar, voltam ao lugar.
+param([int]$Segundos = 0, [switch]$Inteiro)
 
 Add-Type -TypeDefinition @'
 using System;
@@ -39,15 +39,22 @@ public static class Espelho {
 	}
 
 	const uint SEM_TAMANHO = 0x1, SEM_FOCO = 0x10, SEM_ESPERAR = 0x4000;
-	/// Tira o jogo da barra de tarefas e põe a janela além da borda, sem minimizar nem mudar o foco.
-	public static int[] Esconder(IntPtr j, int fora) {
+	/// Onde a janela está, para devolver depois.
+	public static int[] Lugar(IntPtr j, int fora) {
 		Area a;
 		GetWindowRect(j, out a);
 		// Já estava fora: um painel anterior foi encerrado à força.
-		if (a.E >= fora) { a.E = 100; a.T = 100; }
-		SetWindowPos(j, new IntPtr(1), fora, a.T, 0, 0, SEM_TAMANHO | SEM_FOCO | SEM_ESPERAR);
-		Barra().DeleteTab(j);
-		return new int[] { a.E, a.T };
+		return a.E >= fora ? new int[] { 100, 100 } : new int[] { a.E, a.T };
+	}
+	/// Põe o jogo logo atrás do painel, sem mudar o foco. Fora da tela ou minimizado, o Windows deixa de atualizar o
+	/// espelho, e a câmera congela. Só vai para fora quando o painel não o cobre: minimizado, ou menor que o jogo.
+	public static void Esconder(IntPtr j, IntPtr painel, int fora) {
+		Area a, p;
+		GetWindowRect(j, out a);
+		GetWindowRect(painel, out p);
+		int l = a.D - a.E, h = a.B - a.T, x = fora, y = a.T;
+		if (!IsIconic(painel) && p.D - p.E >= l && p.B - p.T >= h) { x = p.E + (p.D - p.E - l) / 2; y = p.T + (p.B - p.T - h) / 2; }
+		SetWindowPos(j, painel, x, y, 0, 0, SEM_TAMANHO | SEM_FOCO | SEM_ESPERAR);
 	}
 	/// O Windows devolve o botão à barra quando a janela ganha foco.
 	public static void SumirDaBarra(IntPtr j) { Barra().DeleteTab(j); }
@@ -151,6 +158,7 @@ $painel.BackColor = [Drawing.Color]::FromArgb(18, 18, 20)
 $painel.StartPosition = 'CenterScreen'
 $tela = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $painel.Size = New-Object Drawing.Size ([int]($tela.Width * 0.8)), ([int]($tela.Height * 0.8))
+if ($Inteiro) { $painel.WindowState = 'Maximized' }
 $vazio = New-Object System.Windows.Forms.Label
 $vazio.Text = 'Nenhum jogo de teste aberto. Esperando...'
 $vazio.ForeColor = [Drawing.Color]::Gray
@@ -160,6 +168,9 @@ $painel.Controls.Add($vazio)
 
 $script:cameras = @()
 $script:erros = 0
+$FORA = [System.Windows.Forms.SystemInformation]::VirtualScreen.Right + 100
+
+function Hide-Jogos { foreach ($c in $script:cameras) { [Espelho]::Esconder($c.Janela, $painel.Handle, $FORA) } }
 
 function Update-Grade {
 	$n = $script:cameras.Count
@@ -203,16 +214,16 @@ function Update-Cameras {
 			[Espelho]::Fechar($c.Espelho)
 			foreach ($r in $c.Titulo, $c.Rotulo) { $painel.Controls.Remove($r); $r.Dispose() }
 		}
-		$fora = [System.Windows.Forms.SystemInformation]::VirtualScreen.Right + 100
 		$script:cameras = @(foreach ($j in $jogos) {
 			$velha = $antigas | Where-Object { $_.Janela -eq $j.Janela }
 			if ([Espelho]::IsIconic($j.Janela)) { [void][Espelho]::ShowWindow($j.Janela, 4) }
 			$e = [Espelho]::Abrir($painel.Handle, $j.Janela)
 			if ($e -eq [IntPtr]::Zero) { continue }
-			$lugar = if ($velha) { $velha.Lugar } else { [Espelho]::Esconder($j.Janela, $fora) }
+			$lugar = if ($velha) { $velha.Lugar } else { [Espelho]::Lugar($j.Janela, $FORA) }
 			[pscustomobject]@{ Nome = $j.Nome; Janela = $j.Janela; Lugar = $lugar; Espelho = $e; Titulo = New-Rotulo $LETRA_TITULO $VERDE; Rotulo = New-Rotulo $LETRA ([Drawing.Color]::Gainsboro) }
 		})
 	}
+	Hide-Jogos
 	foreach ($c in $script:cameras) {
 		[Espelho]::SumirDaBarra($c.Janela)
 		$titulo, $linha = (Get-Legenda $c.Nome) -split "`n", 2
@@ -226,7 +237,8 @@ $relogio = New-Object System.Windows.Forms.Timer
 $relogio.Interval = 2000
 $relogio.Add_Tick({ Update-Cameras })
 $painel.Add_Shown({ Update-Cameras; $relogio.Start() })
-$painel.Add_Resize({ Update-Grade })
+$painel.Add_Resize({ Hide-Jogos; Update-Grade })
+$painel.Add_Move({ Hide-Jogos })
 if ($Segundos -gt 0) {
 	# Para testar: abre, espera e conta o que mostrou.
 	$fim = New-Object System.Windows.Forms.Timer
