@@ -64,6 +64,8 @@ export interface Lote {
 	subsolo?: Caixa2[];
 	/** Só nas casas: já foi erguida sabendo da terra em volta. As de antes disso ganham uma visita. */
 	volta?: true;
+	/** Já estava pronta e só falta tirar a terra em volta: não gasta material, então não ocupa vaga de obra. */
+	soLimpar?: true;
 	/** Trecho da rua, em blocos a partir do centro. */
 	trecho?: [number, number];
 }

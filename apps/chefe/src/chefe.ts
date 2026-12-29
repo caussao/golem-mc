@@ -212,7 +212,7 @@ export class Chefe implements Central {
 			if (!r) continue;
 			const dele = this.#estado.entregas.find((e) => e.golem === c.id);
 			if (!dele && r.livre) await this.#entregarA(c, r);
-			else if (dele?.tipo === "juntar" && !(this.#prepara(r) && !this.#deMaterial(dele)) && this.#cabeMaisUm(r) && this.#proximoLote(c, r)) {
+			else if (dele?.tipo === "juntar" && !(this.#prepara(r) && !this.#deMaterial(dele)) && (this.#cabeMaisUm(r) ? this.#proximoLote(c, r) : this.#proximoLote(c, r, true))) {
 				// Abriu uma obra: ela vale mais que o estoque, e o que ele já juntou vai na mochila.
 				this.#devolver(dele, "apareceu uma obra", false);
 				await c.soltar(dele.chave).catch(() => undefined);
@@ -229,7 +229,7 @@ export class Chefe implements Central {
 	async #abrirMaos(): Promise<void> {
 		const equipe = this.#equipados();
 		if (this.#estado.fase !== "erguendo" || equipe.length < 2 || this.#contatos.some((c) => this.#respondeu(c.id)?.livre)) return;
-		const obras = this.#estado.entregas.filter((e) => e.tipo === "erguer" && this.#respondeu(e.golem));
+		const obras = this.#erguendo().filter((e) => this.#respondeu(e.golem));
 		if (obras.length <= maximoErguendo(equipe.length, true)) return;
 		const certos = (e: Entrega) => this.#estado.obras[e.lote!]?.certos ?? 0;
 		for (const e of obras.sort((a, b) => certos(a) - certos(b))) {
@@ -282,7 +282,13 @@ export class Chefe implements Central {
 	#cabeMaisUm(r: RetratoDaEquipe): boolean {
 		if (!this.#prepara(r)) return true;
 		const preparando = this.#tudoQueFalta().length > 0 || this.#estado.entregas.some((e) => e.tipo === "juntar" && !this.#deMaterial(e));
-		return this.#estado.entregas.filter((e) => e.tipo === "erguer").length < maximoErguendo(this.#equipados().length, preparando);
+		return this.#erguendo().length < maximoErguendo(this.#equipados().length, preparando);
+	}
+
+	/** As obras com alguém, sem contar quem só limpa em volta de uma casa pronta. */
+	#erguendo(): Entrega[] {
+		const limpar = new Set(this.#lotes().filter((l) => l.soLimpar).map((l) => l.id));
+		return this.#estado.entregas.filter((e) => e.tipo === "erguer" && !limpar.has(e.lote!));
 	}
 
 	/** O retrato desta volta. Ausente em quem não respondeu agora. */
@@ -375,6 +381,7 @@ export class Chefe implements Central {
 			if (l) {
 				l.estado = "pronto";
 				if (e.volta) l.volta = true;
+				delete l.soLimpar;
 				this.#salvarVila();
 				const [prontos, total] = this.#contagem();
 				this.#falar(`pronto: ${l.nome}, por ${r.nome}. ${prontos} de ${total}.`);
@@ -492,6 +499,7 @@ export class Chefe implements Central {
 			l.volta = true;
 			if (voltaDoLote(this.#vila, this.#relevo, l).length < POUCA_TERRA) continue;
 			l.estado = "fazendo";
+			l.soLimpar = true;
 			this.#estado.fase = "erguendo";
 			this.#falar(`a ${l.nome} ficou com terra encostada nas paredes: vou mandar limpar em volta.`);
 		}
@@ -563,7 +571,7 @@ export class Chefe implements Central {
 	}
 
 	/** A obra que este Golem pode pegar agora. */
-	#proximoLote(c: Contato, r: RetratoDaEquipe): Lote | undefined {
+	#proximoLote(c: Contato, r: RetratoDaEquipe, soLimpar = false): Lote | undefined {
 		const vila = this.#vila;
 		if (this.#estado.fase !== "erguendo" || !vila || !r.sabe.includes("erguer")) return undefined;
 		const comAlguem = this.#estado.entregas.flatMap((e) => (e.lote === undefined ? [] : loteDe(vila, e.lote) ?? []));
@@ -577,7 +585,7 @@ export class Chefe implements Central {
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
 			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : l.pedido?.modelo === "armazem" ? 0.6 : 1;
 		};
-		return this.#lotes().filter((l) => l.estado !== "pronto" && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
+		return this.#lotes().filter((l) => l.estado !== "pronto" && (!soLimpar || l.soLimpar) && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || longe(a) - longe(b) || a.id - b.id)[0];
 	}
 
@@ -599,8 +607,8 @@ export class Chefe implements Central {
 		}
 		if (fase !== "erguendo" || !this.#vila || !this.#relevo) return undefined;
 		const vila = this.#vila;
-		const lote = this.#proximoLote(c, r);
-		const erguer = lote && { lote: lote.id, tarefa: { ...this.#obra(lote), vila: this.#cercas() } };
+		const darLote = (l: Lote | undefined) => l && { lote: l.id, tarefa: { ...this.#obra(l), vila: this.#cercas() } };
+		const erguer = darLote(this.#proximoLote(c, r));
 		if (this.#prepara(r)) {
 			const lugares = lugaresDoEstoque(vila, this.#relevo);
 			const seu = this.#paraEquipar(c, r);
@@ -610,10 +618,12 @@ export class Chefe implements Central {
 			}
 			const falta = r.sabe.includes("juntar") && lugares.length > 0 ? this.#falta(c) : undefined;
 			// O mais urgente sai na frente; depois um já ergue, enquanto os outros buscam o resto.
-			const ninguemErgue = !entregas.some((e) => e.tipo === "erguer"), alguemBusca = entregas.some((e) => e.tipo === "juntar");
+			const ninguemErgue = this.#erguendo().length === 0, alguemBusca = entregas.some((e) => e.tipo === "juntar");
 			if (falta && !(erguer && ninguemErgue && alguemBusca)) return { ...falta, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: lugares, vila: this.#cercas() } };
 		}
 		if (erguer && this.#cabeMaisUm(r)) return erguer;
+		const limpar = darLote(this.#proximoLote(c, r, true));
+		if (limpar) return limpar;
 		const { escura } = this.#estado;
 		if (escura && this.#lotes().every((l) => l.estado === "pronto")) {
 			if (entregas.some((e) => e.tipo === "iluminar") || !r.sabe.includes("iluminar") || this.#castigado(c.id, "iluminar ")) return undefined;

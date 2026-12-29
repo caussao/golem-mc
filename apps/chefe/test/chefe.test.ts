@@ -714,3 +714,33 @@ test("a IA divide um pedido de itens entre os Golems, e põe um lote na frente",
 	const prontas = m.chefe.vila!.lotes.filter((l) => l.tipo === "casa" && l.estado === "pronto").length;
 	assert.ok(m.chefe.entregas.some((e) => e.lote === torre.id) && prontas <= 1, `${prontas} casas antes dela`);
 });
+
+test("limpar em volta de uma casa pronta não espera a obra dos outros", async () => {
+	const m = await comPreparo(["G1", "G2"]);
+	const lotes = () => m.memoria.guardado<any>("vila").lotes as any[];
+	const daCasa = (g: GolemDeMentira) => (g.atual?.tipo === "erguer" ? g.atual.obra.nome : undefined);
+	for (let i = 0; i < 80 && !lotes().some((l) => l.tipo === "casa" && l.estado === "pronto"); i++) {
+		for (const g of m.golems) if (g.atual) m.acabar(g);
+		await m.passar(m.chefe);
+	}
+	const vila = m.memoria.guardado<any>("vila"), relevo = m.memoria.guardado<any>("relevo");
+	const casa = vila.lotes.find((l: any) => l.tipo === "casa" && l.estado === "pronto");
+	delete casa.volta;
+	for (const [i, c] of relevo.colunas.entries()) if (relevo.x + (i % relevo.largura) >= casa.area.x + casa.area.largura - 2) c.y = casa.y + 3;
+	m.memoria.guardar("vila", vila);
+	m.memoria.guardar("relevo", relevo);
+	const outro = m.novo();
+	let juntos = false;
+	for (let i = 0; i < 30 && !juntos; i++) {
+		await m.passar(outro);
+		const nomes = m.golems.map(daCasa);
+		juntos = nomes.includes(casa.nome) && nomes.every(Boolean);
+		// Só o que não é obra acaba: as obras seguem em andamento.
+		if (!juntos) for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") m.acabar(g);
+	}
+	assert.ok(juntos, m.golems.map(oque).join());
+	m.golems.find((g) => daCasa(g) === casa.nome)!.acabar();
+	await m.passar(outro);
+	const depois = lotes().find((l) => l.id === casa.id);
+	assert.deepEqual([depois.estado, depois.soLimpar], ["pronto", undefined]);
+});
