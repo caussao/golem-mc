@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarNoBau, intocavel, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -147,7 +147,7 @@ function madeiraPreferida(itens: ReadonlyMap<string, number>): string {
 /** Caça o bicho comestível mais perto; sem nenhum à vista nem na memória, sai para procurar. */
 async function buscarComida(ctx: Contexto): Promise<void> {
 	const e = await ctx.corpo.estado();
-	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20);
+	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
 	const [lembrado] = ctx.memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1 });
 	const bicho = visto?.tipo ?? (lembrado && lembrado.confianca > 0.2 ? lembrado.chave : undefined);
 	if (bicho) await cacar(ctx, CARNES[bicho]!, 2, [bicho]);
