@@ -3,13 +3,14 @@
  * O material é dado pelo console; conseguir material é assunto da `prova-casas.ts`.
  *
  *   node ferramentas/prova-obra.ts --vaga 1 --semente plano --so cabana:pequena,pedra:media:spruce
+ *   node ferramentas/prova-obra.ts --so chale,celeiro::spruce+oak     as casas rústicas prontas, com uma ou mais madeiras
  *   node ferramentas/prova-obra.ts --caso fuga     levado para longe, e fugindo de creepers, no meio da obra
  *   node ferramentas/prova-obra.ts --caso cama     à noite, sem armadura, só falta a cama
  */
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { completar, type Estilo, gerar, materiais, type Obra, plantaDoEstilo, type Projeto, type Tamanho, validar } from "@golem/construcao";
+import { acabar, completar, type Estilo, gerar, materiais, MODELOS, type Obra, plantaDoEstilo, type Projeto, type Tamanho, TODO_LUXO, validar } from "@golem/construcao";
 import { avancarObra, conferirObra, ContextoVivo, escolherTerreno, Reflexos, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
@@ -35,8 +36,9 @@ try {
 	let casos = 0;
 	for (const caso of values.so.split(",")) {
 		const [estilo, tamanho, madeira, andares, parede] = caso.split(":");
-		const pedido = estilo === "mao" ? undefined : completar({ estilo: estilo as Estilo, tamanho: tamanho as Tamanho, ...(madeira ? { madeira } : {}), ...(andares ? { andares: Number(andares) } : {}), ...(parede ? { parede } : {}) });
-		const projeto: Projeto = pedido ? gerar(plantaDoEstilo(pedido)) : cabana();
+		const modelo = MODELOS.find((x) => x === estilo);
+		const pedido = estilo === "mao" ? undefined : completar({ ...(modelo ? { modelo } : { estilo: estilo as Estilo, tamanho: tamanho as Tamanho }), ...(madeira ? { madeira: madeira.split("+")[0]! } : {}), ...(andares ? { andares: Number(andares) } : {}), ...(parede ? { parede } : {}) });
+		const projeto: Projeto = pedido ? acabar(gerar(plantaDoEstilo(pedido, madeira?.split("+"))), TODO_LUXO) : cabana();
 		const problemas = pedido ? validar(projeto) : [];
 		if (problemas.length > 0) m.anotar(`projeto com problemas: ${problemas.join("; ")}`);
 		const ctx = new ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar });

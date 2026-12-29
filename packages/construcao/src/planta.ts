@@ -4,7 +4,7 @@ import type { BlocoDoProjeto, Estado, Projeto, Rumo } from "./contrato.ts";
 import type { Elemento, Planta } from "./elementos.ts";
 import { escreverEstado, girar, idDe, lerEstado, oposto, PASSO, RUMOS, virar } from "./estados.ts";
 
-export { completar, type PedidoCompleto, plantaDoEstilo } from "./estilos.ts";
+export { acabar, completar, type PedidoCompleto, plantaDoEstilo } from "./estilos.ts";
 export { type Elemento, ESQUEMA_PLANTA, type Planta } from "./elementos.ts";
 export { GUIA_DA_PLANTA } from "./guia.ts";
 

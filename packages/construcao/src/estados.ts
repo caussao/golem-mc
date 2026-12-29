@@ -41,6 +41,9 @@ export function confere(quer: Estado, tem: Estado): boolean {
 	return q.id === t.id && Object.entries(q.props).every(([n, v]) => t.props[n] === v);
 }
 
+/** Como o bloco sai da mão: a tora se descasca com o machado depois de posta, e o alçapão se abre com um clique. */
+export const comoSePoe = (estado: Estado): Estado => estado.replace(/^stripped_/, "").replace(/open=true/, "open=false");
+
 /** O estado depois de girar a obra. */
 export function girarEstado(estado: Estado, vezes: number): Estado {
 	const v = ((vezes % 4) + 4) % 4;

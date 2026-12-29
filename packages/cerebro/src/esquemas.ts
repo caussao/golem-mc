@@ -1,4 +1,4 @@
-import { ESTILOS, LUGARES, TAMANHOS } from "@golem/construcao";
+import { ESTILOS, LUGARES, MODELOS, TAMANHOS } from "@golem/construcao";
 
 /** Formatos que a IA é obrigada a seguir. Cada nome aqui é um campo de `contrato.ts`. */
 
@@ -33,6 +33,7 @@ const opcao = (valores: readonly string[], description: string): Esquema => ({ t
 const construir = caso("construir", {
 	pedido: objeto({
 		estilo: opcao(ESTILOS, "campo serve também para medieval; deserto, para arenito"),
+		modelo: opcao(MODELOS, "Casa rústica pronta, com estilo rustico. lenhador: cabana de toras, pequena. pastor: de pedra, pequena. fazenda: em L, média. chale: em A, média. celeiro. estalagem: dois andares, serve de taverna. Sem modelo se o dono pediu parede, andares ou detalhes que ela não tem"),
 		tamanho: opcao(TAMANHOS, "Só se o dono disse"),
 		madeira: opcao(MADEIRAS, "Só se o dono disse"),
 		parede: opcao(PAREDES, "Só se o dono disse"),
@@ -40,7 +41,7 @@ const construir = caso("construir", {
 		lugar: opcao(LUGARES, "Só se o dono disse. agua: na beira de lago, rio ou mar. alto: no topo de um morro"),
 		campo: opcao(CAMPOS, "Só para plantar trigo ou criar bichos. Casa não tem campo"),
 		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
-	}, ["estilo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho"]),
+	}, ["estilo", "modelo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho"]),
 	onde: texto("Só se a obra não for onde está quem falou: nome dado por um dono, vila, base ou o nome de uma obra que ele fez"),
 }, ["onde"]);
 const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS } });

@@ -189,6 +189,8 @@ export class CorpoMcpFabric implements Corpo {
 	}
 
 	async trocar(a: number, b: number): Promise<void> {
+		// Com uma fornalha ou um baú aberto, até por um clique sem querer, o jogo ignora a troca e responde que deu certo.
+		await this.#c("container.close");
 		await this.#c("inventory.swapSlots", { slotA: a, slotB: b });
 	}
 

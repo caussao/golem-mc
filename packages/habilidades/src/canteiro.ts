@@ -1,4 +1,4 @@
-import { type BlocoDoProjeto, confere, type Estado, itemDe, lerEstado, type Obra, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
+import { type BlocoDoProjeto, comoSePoe, confere, type Estado, itemDe, lerEstado, type Obra, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { BLOCOS_COMUNS } from "./inventario.ts";
 
@@ -22,8 +22,8 @@ const PERIGO = /^(lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder
 const PLANTADO = /^(wheat|carrots|potatoes|beetroots)$/;
 const ABRE = /_door$|_gate$/;
 const SOBE = /^ladder$|vine/;
-/** Entram depois das paredes e do telhado, já sem andaime no caminho. */
-const MOBILIA = /_door$|_bed$|torch$|lantern$|chest$|barrel$|furnace$|smoker$|crafting_table$|_table$|carpet$|flower_pot$|potted_|sign$|button$|lever$|campfire$|stonecutter$|anvil$|cauldron$|composter$|lectern$|loom$|grindstone$|bell$/;
+/** Entram depois das paredes e do telhado, já sem andaime no caminho. A fogueira não: ela fica no alto da chaminé. */
+const MOBILIA = /_door$|_bed$|torch$|lantern$|chest$|barrel$|furnace$|smoker$|crafting_table$|_table$|carpet$|flower_pot$|potted_|sign$|button$|lever$|stonecutter$|anvil$|cauldron$|composter$|lectern$|loom$|grindstone$|bell$/;
 const PRECISA_DE_CHAO = /_door$|_bed$|^(soul_|redstone_|copper_)?torch$|carpet$|_pressure_plate$|flower_pot$|potted_|^rail$|_rail$/;
 
 export const ehMobilia = (e: Estado) => MOBILIA.test(lerEstado(e).id);
@@ -38,6 +38,11 @@ function ladosQueServem(estado: Estado): readonly Pos[] {
 		const d = PASSO[props.facing as Rumo];
 		return [{ x: -d.x, y: 0, z: -d.z }];
 	}
+	// A veneziana se prende na parede de trás.
+	if (id.endsWith("_trapdoor") && props.open === "true" && props.facing) {
+		const d = PASSO[props.facing as Rumo];
+		return [{ x: -d.x, y: 0, z: -d.z }];
+	}
 	if (PRECISA_DE_CHAO.test(id)) return [LADOS[0]!];
 	if (props.axis) return LADOS.filter((l) => l[props.axis as "x" | "y" | "z"] !== 0);
 	if (props.type === "top" || (props.half === "top" && !id.endsWith("_door"))) return LADOS.filter((l) => l.y >= 0);
@@ -49,9 +54,11 @@ function ladosQueServem(estado: Estado): readonly Pos[] {
 type ObraNoLugar = Obra & Required<Pick<Obra, "projeto" | "origem">>;
 
 export interface Tarefinha extends Pos {
-	fazer: "por" | "tirar";
-	/** Só para `por`. */
+	/** `ajeitar`: o bloco já está lá, e falta descascar a tora ou abrir o alçapão. */
+	fazer: "por" | "tirar" | "ajeitar";
+	/** Como o bloco tem de ficar. Vazio para `tirar`. */
 	estado: Estado;
+	/** O que vai na mão. Para `ajeitar`, `axe` é qualquer machado, e vazio é qualquer coisa. */
 	item: string;
 	peso: number;
 }
@@ -194,6 +201,11 @@ export class Canteiro {
 			}
 			const { item, quantidade } = itemDe(quer);
 			const lista = ehMobilia(quer) ? mobilia : estrutura;
+			const cru = comoSePoe(quer);
+			if (!vago && cru !== quer && confere(cru, this.#mundo[i]!.estado)) {
+				lista.push({ ...p, fazer: "ajeitar", estado: quer, item: quer.startsWith("stripped_") ? "axe" : "", peso: 1 });
+				continue;
+			}
 			if (!vago) (limpo ? lista : limpar).push(tirar);
 			// A outra metade da porta e da cama vem junto.
 			else if (quantidade > 0) lista.push({ ...p, fazer: "por", estado: quer, item, peso: 1 });
@@ -227,7 +239,8 @@ export class Canteiro {
 
 	#passa(p: Pos): boolean {
 		const b = this.ver(p);
-		return b !== undefined && b.carregado && !PERIGO.test(b.id) && b.id !== "water" && (b.altura <= 0.2 || ABRE.test(b.id) || SOBE.test(b.id));
+		// A veneziana que ainda não foi aberta é uma tampa fina: na altura da cabeça, não deixa passar nem subir.
+		return b !== undefined && b.carregado && !PERIGO.test(b.id) && b.id !== "water" && !b.id.endsWith("_trapdoor") && (b.altura <= 0.2 || ABRE.test(b.id) || SOBE.test(b.id));
 	}
 	#chao(p: Pos): boolean {
 		const b = this.ver(p);
@@ -287,9 +300,11 @@ export class Canteiro {
 	/** De pé em `pe`, alcança esta tarefa? */
 	alcanca(pe: Pos, t: Tarefinha): boolean {
 		if (this.#prende(pe, t)) return false;
+		// Para o navegador, veneziana aberta é parede. Entre duas delas, em uma varanda, ele ficaria fechado.
+		if (/_trapdoor\[.*open=true/.test(t.estado) && (t.y === pe.y || t.y === pe.y + 1) && Math.abs(t.x - pe.x) + Math.abs(t.z - pe.z) <= 1) return false;
 		if (t.x === pe.x && t.z === pe.z && (t.y === pe.y || t.y === pe.y + 1 || (t.fazer === "tirar" && t.y === pe.y - 1))) return false;
 		const olho = { x: pe.x + 0.5, y: pe.y + OLHOS, z: pe.z + 0.5 };
-		return t.fazer === "tirar" ? ateOBloco(olho, t) <= ALCANCE_DE_POR - 0.2 : this.apoios(t).some((a) => ateOBloco(olho, a) <= ALCANCE_DE_POR);
+		return t.fazer !== "por" ? ateOBloco(olho, t) <= ALCANCE_DE_POR - 0.2 : this.apoios(t).some((a) => ateOBloco(olho, a) <= ALCANCE_DE_POR);
 	}
 
 	/**
@@ -303,6 +318,8 @@ export class Canteiro {
 		const avaliar = (pe: Pos, custo: number, descer: number, subir: number) => {
 			// Pela escada de mão só se passa: o navegador não para no meio dela.
 			if (SOBE.test(this.ver(pe)?.id ?? "")) return;
+			// De pé no baú ou na cama ele fica mais baixo do que a conta do alcance supõe.
+			if (subir === 0 && MOBILIA.test(this.ver({ ...pe, y: pe.y - 1 })?.id ?? "")) return;
 			let valor = 0;
 			for (const t of tarefas) if (Math.abs(t.x - pe.x) <= 5 && Math.abs(t.z - pe.z) <= 5 && Math.abs(t.y - pe.y) <= 7 && this.alcanca(pe, t)) valor += t.peso;
 			if (valor === 0) return;
@@ -314,7 +331,8 @@ export class Canteiro {
 		if (!melhor && andaime > 0) {
 			for (const [i, { custo, descer }] of perto) {
 				const base = this.posicao(i);
-				if (!this.#chao({ ...base, y: base.y - 1 }) || this.ver(base)?.altura !== 0 || !this.#vago(this.ver(base))) continue;
+				// Em cima da cama ou de meia laje o andaime não sobe: falta chão inteiro.
+				if (!this.#chao({ ...base, y: base.y - 1 }) || this.ver({ ...base, y: base.y - 1 })!.altura < 0.9 || this.ver(base)?.altura !== 0 || !this.#vago(this.ver(base))) continue;
 				let atrapalha = 0;
 				for (let h = 1; h <= andaime; h++) {
 					const pe = { ...base, y: base.y + h };

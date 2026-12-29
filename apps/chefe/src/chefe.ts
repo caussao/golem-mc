@@ -61,6 +61,7 @@ interface Estado {
 const VAZIO: Estado = { fase: "sem-vila", vila: "", parado: false, entregas: [], feitas: 0, obras: {} };
 /** Os jeitos de casa quando ninguém escolhe um, para a vila não ficar toda igual. */
 const VARIEDADE = ["campo", "cabana", "pedra"] as const;
+const RUSTICAS = ["lenhador", "pastor", "fazenda", "chale"] as const;
 const MADEIRA = "oak";
 
 export interface OpcoesDoChefe {
@@ -269,7 +270,7 @@ export class Chefe implements Central {
 		try {
 			this.#vila = planejarVila({
 				centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: modelo.madeira ?? d.madeira ?? MADEIRA, ...(modelo.estilo ? { estilo: modelo.estilo } : {}), plantacao: pedido.plantacao,
-				casas: Array.from({ length: pedido.casas }, (_, i): PedidoDeObra => ({ ...modelo, estilo: modelo.estilo ?? VARIEDADE[i % VARIEDADE.length]! })),
+				casas: Array.from({ length: pedido.casas }, (_, i): PedidoDeObra => ({ ...modelo, estilo: modelo.estilo ?? VARIEDADE[i % VARIEDADE.length]!, ...(modelo.estilo === "rustico" && !modelo.modelo ? { modelo: RUSTICAS[i % RUSTICAS.length]! } : {}) })),
 			}, relevo);
 		} catch (x) {
 			if (!(x instanceof VilaInviavel)) throw x;

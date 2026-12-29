@@ -123,6 +123,7 @@ Regras:
 - Tudo é coletado e posto à mão: use blocos comuns na superfície, poucos tipos e nada de enfeite caro. Nada de TNT, lava ou fogo solto.
 - Precisa dar para morar: porta de entrada alcançável, cômodos ligados, telhado fechado e luz em todos os cantos.
 - Tamanho pequena tem cerca de 7 blocos de lado; media, 11; grande, de 15 a 24.
+- No estilo rustico: toras à vista e descascadas nos cantos, pedregulho misturado com pedra na base, telhado inclinado de degraus com a borda de outra cor, venezianas de alçapão, chaminé e varanda.
 - Paredes lisas e grandes ficam feias: quebre com pilares, base de outro material, janelas e beirais.
 - O nome da obra é curto e em português.
 

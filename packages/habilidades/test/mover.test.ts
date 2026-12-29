@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SemSaida } from "../src/contexto.ts";
-import { desvio, irPara, lembrarSuperficie, pontosDePassagem } from "../src/mover.ts";
+import { desvio, irPara, lembrarSuperficie, pontosDePassagem, soltarNaEscada } from "../src/mover.ts";
 import { proteger } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -93,4 +93,19 @@ test("base embaixo da própria plantação: sai de cima dela antes de cavar a de
 	const [x, , z] = desceu.match(/-?\d+/g)!.map(Number) as [number, number, number];
 	assert.ok(Math.abs(x) > 8 || Math.abs(z) > 8, desceu);
 	assert.ok(!ctx.diario.some((l) => l.includes("área protegida")), ctx.diario.join("\n"));
+});
+
+test("parado na borda de cima de uma escada de mão, vai agachado até a beira e cai nos degraus", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.7 }, () => 60);
+	const ctx = w.contexto();
+	assert.equal(await soltarNaEscada(ctx), false, "sem escada embaixo não mexe");
+	w.mundo.set("0,63,0", "ladder[facing=north]");
+	// Agachado, ninguém passa da borda; de pé, cada empurrão anda um pouco.
+	ctx.corpo.teclas = async (q) => {
+		if (!q.frente) return;
+		w.eu.z = q.agachar ? 0.52 : w.eu.z - 0.15;
+		if (w.eu.z < 0.51) w.eu.y = 63.4;
+	};
+	assert.equal(await soltarNaEscada(ctx), true);
+	assert.ok(w.eu.z > 0.2, "não atravessou o vão");
 });

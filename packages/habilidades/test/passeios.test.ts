@@ -79,6 +79,8 @@ test("percebe o pulo inútil pelo corpo: cavar, subir e nadar não contam", () =
 	assert.equal(ver(pulos.map((s) => ({ ...s, naAgua: true }))), 0, "nadando");
 	assert.equal(ver(pulos.map((s, i) => ({ ...s, x: i * 0.5 }))), 0, "andando aos pulos");
 	assert.equal(ver(pulos.map((s, i) => ({ ...s, y: s.y + Math.floor(i / 4) }))), 0, "subindo um bloco por pulo");
+	assert.equal(ver(Array.from({ length: 16 }, (_, i) => e(67 + i * 0.35, false))), 0, "subindo uma escada de mão");
+	assert.equal(ver(Array.from({ length: 16 }, (_, i) => e(75 - i * 0.35, false))), 0, "descendo uma escada de mão");
 });
 
 test("acha onde pôr a cama ou a bancada em terreno torto, e nunca na água", async () => {

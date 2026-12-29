@@ -119,6 +119,7 @@ export class MundoFalso {
 
 	#por(p: Pos, estado: string): { aceito: boolean; motivo: string } {
 		const nao = (motivo: string) => { this.recusas.push(`${estado} em ${k(p)}: ${motivo}`); return { aceito: false, motivo }; };
+		if (/^stripped_|open=true/.test(estado)) return nao("não sai assim da mão");
 		const { id, props } = lerEstado(estado);
 		const { item } = itemDe(estado);
 		if (this.barra[this.mao] !== item || !this.itens.get(item)) return nao(`na mão há ${this.barra[this.mao]}`);
@@ -133,7 +134,7 @@ export class MundoFalso {
 			if (props.axis) return props.axis === (x ? "x" : y ? "y" : "z");
 			if (props.type === "top" || (props.half === "top")) return y !== -1;
 			if (props.type === "bottom" || props.half === "bottom") return y !== 1;
-			if (/wall_torch|ladder/.test(id)) return x === -PASSO[props.facing as Rumo].x && z === -PASSO[props.facing as Rumo].z && y === 0;
+			if (/wall_torch|ladder|_trapdoor$/.test(id)) return x === -PASSO[props.facing as Rumo].x && z === -PASSO[props.facing as Rumo].z && y === 0;
 			if (/torch|_door$|_bed$|carpet/.test(id)) return y === -1;
 			return true;
 		});
@@ -151,6 +152,9 @@ export class MundoFalso {
 
 	#usarEm(p: Pos): void {
 		const item = this.barra[this.mao] ?? "";
+		const alvo = this.estado(p);
+		if (alvo.includes("_trapdoor[")) return void this.mundo.set(k(p), alvo.includes("open=true") ? alvo.replace("open=true", "open=false") : alvo.replace("open=false", "open=true"));
+		if (item.endsWith("_axe") && /^[a-z_]+_log(\[|$)/.test(alvo) && !alvo.startsWith("stripped_")) return void this.mundo.set(k(p), `stripped_${alvo}`);
 		const chao = this.estado(p).split("[")[0]!;
 		const cima = { ...p, y: p.y + 1 };
 		if (this.estado(cima) !== "air" || !this.itens.get(item)) return;

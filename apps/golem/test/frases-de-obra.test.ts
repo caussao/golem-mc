@@ -40,7 +40,18 @@ const CONSTRUIR: readonly (readonly [string, PedidoDeObra, string?])[] = [
 	["faz uma cabana de troncos", { estilo: "cabana", parede: "log" }],
 	["faz pra mim uma casinha aqui perto", { tamanho: "pequena" }],
 	["me faz um sobrado de bétula", { andares: 2, madeira: "birch" }],
-	["ergue um chalé", { estilo: "cabana" }],
+	["ergue um chalé", { estilo: "rustico", modelo: "chale" }],
+	["faz uma casa rústica", { estilo: "rustico" }],
+	["faz uma casa em estilo rústico bem grande", { estilo: "rustico", tamanho: "grande" }],
+	["faz uma cabana rústica", { estilo: "rustico", modelo: "lenhador" }],
+	["constrói a cabana do lenhador", { estilo: "rustico", modelo: "lenhador" }],
+	["faz uma casa rústica de pedra", { estilo: "rustico", modelo: "pastor" }],
+	["faz uma casa do pastor na mina velha", { estilo: "rustico", modelo: "pastor" }, "mina velha"],
+	["quero uma casa de fazenda de pinheiro", { estilo: "rustico", modelo: "fazenda", madeira: "spruce" }],
+	["faz um celeiro", { estilo: "rustico", modelo: "celeiro" }],
+	["constrói uma estalagem na beira do lago", { estilo: "rustico", modelo: "estalagem", lugar: "agua" }],
+	["faz uma taverna aqui", { estilo: "rustico", modelo: "estalagem" }],
+	["faz uma casa rústica de dois andares", { estilo: "rustico", modelo: "estalagem" }],
 	["queria uma mansão moderna", { tamanho: "grande", estilo: "moderna" }],
 	["levanta uma torre bem grande", { estilo: "torre", tamanho: "grande" }],
 	["constrói outra casa aqui", {}],
@@ -58,7 +69,7 @@ const NAO_CONSTROI = [
 	"faz um castelo", "faz um muro", "faz uma vila", "faz uma casa de 5 andares", "faz uma casa de diamante", "faz uma casa pequena grande", "faz uma casa com piscina", "faz uma casa igual à do João",
 	"não faz uma casa", "como faz uma casa?", "você sabe fazer uma casa?", "quem fez uma casa aqui?", "faz uma casa quando tiver madeira", "faz a casa", "casa", "uma casa", "quero ir pra casa",
 	"arruma uma casa", "arruma a cama", "conserta a picareta", "conserta a cerca", "termina o serviço", "arruma a casa do João que o creeper explodiu", "destrói a casa", "aumenta a casa",
-	"faz uma torre de babel", "faz uma torre até o céu",
+	"faz um celeiro de tijolos", "faz uma casa moderna rústica", "faz um chalé de 3 andares", "faz uma torre de babel", "faz uma torre até o céu",
 ];
 
 test("frases de obra viram o pedido certo sem IA", () => {

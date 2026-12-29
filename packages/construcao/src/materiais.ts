@@ -15,7 +15,7 @@ const CONTAGEM = ["candles", "eggs", "pickles", "layers", "flower_amount", "segm
 /** O item que põe este bloco e quantos gasta. Zero para a metade que vem junto: topo da porta e cabeceira da cama. */
 export function itemDe(estado: Estado): { item: string; quantidade: number } {
 	const { id, props } = lerEstado(estado);
-	const item = ITEM[id] ?? id
+	const item = ITEM[id] ?? id.replace(/^stripped_/, "")
 		.replace(/^potted_.*/, "flower_pot").replace(/_candle_cake$/, "_candle")
 		.replace(/(^|_)wall_(torch|sign|banner|hanging_sign|fan|head|skull)$/, "$1$2");
 	if (/^(cave_|void_)?air$|^(piston_head|moving_piston|structure_void)$/.test(id) || props.half === "upper" || props.part === "head") return { item, quantidade: 0 };

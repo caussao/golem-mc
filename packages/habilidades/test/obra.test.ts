@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
+import { Canteiro, type Tarefinha } from "../src/canteiro.ts";
 import { cabana } from "./cabana.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -156,4 +157,21 @@ test("levado para longe no meio do trabalho, volta à obra em vez de dá-la por 
 	assert.equal(fugas, 3);
 	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
 	assert.ok(!ctx.diario.some((l) => l.includes("sem lugar de onde")), ctx.diario.join("\n"));
+});
+
+test("não trabalha nem ergue andaime em cima da cama, que não é bloco inteiro", () => {
+	const obra = { origem: { x: 0, y: 64, z: 0 }, projeto: { nome: "t", tamanho: { x: 5, y: 9, z: 5 }, blocos: [], vazios: [], entrada: { x: 2, y: 1, z: 0 } }, limpo: true } as unknown as Obra;
+	const c = new Canteiro(obra);
+	const cama = { x: 2, y: 65, z: 2 };
+	for (let x = c.min.x; x < c.min.x + c.tam.x; x++) for (let y = c.min.y; y < c.min.y + c.tam.y; y++) for (let z = c.min.z; z < c.min.z + c.tam.z; z++) {
+		const id = chave({ x, y, z }) === chave(cama) ? "white_bed" : y <= 64 ? "oak_planks" : "air";
+		c.anotar({ x, y, z, carregado: true, id, estado: id, ar: id === "air", altura: id === "air" ? 0 : id === "white_bed" ? 0.5625 : 1, dureza: 1 } as never);
+	}
+	const perto: Tarefinha = { x: 2, y: 69, z: 2, fazer: "tirar", item: "", estado: "dirt", peso: 1 } as never;
+	const pe = c.melhorPosto({ ...cama, y: 66 }, [perto], 0)!.pe;
+	assert.notDeepEqual([pe.x, pe.z], [cama.x, cama.z], "nem trabalha de pé nela");
+	const alto: Tarefinha = { x: 2, y: 73, z: 2, fazer: "tirar", item: "", estado: "dirt", peso: 1 } as never;
+	const posto = c.melhorPosto({ ...cama, y: 66 }, [alto], 8)!;
+	assert.ok(posto.subir > 0);
+	assert.notDeepEqual([posto.pe.x, posto.pe.z], [cama.x, cama.z]);
 });

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completar, ESTILOS, gerar, girar, materiais, plantaDoEstilo, TAMANHOS, validar } from "../src/index.ts";
+import { completar, ESTILOS as TODOS, gerar, girar, materiais, plantaDoEstilo, TAMANHOS, validar } from "../src/index.ts";
 
+/** As casas rústicas têm medidas e paredes próprias: ver `rustico.test.ts`. */
+const ESTILOS = TODOS.filter((e) => e !== "rustico");
 const FAIXA = { pequena: [150, 350], media: [350, 700], grande: [600, 1800] } as const;
 const PERMITIDOS = /^(oak|spruce|birch)_(planks|log|slab|stairs|fence|door)$|^cobblestone(_stairs|_slab|_wall)?$|^(glass_pane|torch|crafting_table|furnace|chest|barrel|white_bed|ladder)$/;
 

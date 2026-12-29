@@ -4,6 +4,7 @@
  *
  *   npm run galeria                          fotos em run/teste/galeria
  *   npm run galeria -- --so celeiro,chale    só alguns
+ *   npm run galeria -- --madeiras birch     com as árvores de outro lugar; com --simples, também sem os enfeites raros
  *   npm run galeria -- --abrir               deixa o mundo aberto em localhost:25602, em criativo, até fechar
  */
 process.env.GOLEM_TELA ??= "1280x720";
@@ -11,11 +12,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { type BlocoDoProjeto, gerar, girar, type Projeto, validar } from "@golem/construcao";
-import { EXEMPLOS_RUSTICOS, envelhecer } from "../packages/construcao/src/rustico.ts";
+import { acabar, type BlocoDoProjeto, completar, gerar, girar, MODELOS, plantaDoEstilo, type Projeto, TODO_LUXO, validar } from "@golem/construcao";
 
 const { MundoDeTeste, TESTE } = await import("./jogo-de-teste.ts");
-const { values } = parseArgs({ options: { so: { type: "string" }, vaga: { type: "string", default: "2" }, abrir: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { so: { type: "string" }, vaga: { type: "string", default: "2" }, madeiras: { type: "string", default: "oak,spruce,dark_oak" }, simples: { type: "boolean", default: false }, abrir: { type: "boolean", default: false } } });
 const VAGA = Number(values.vaga);
 const pasta = join(TESTE, "galeria");
 await mkdir(pasta, { recursive: true });
@@ -25,17 +25,17 @@ const CHAO = -61;
 const ENTRE = 9;
 interface Exposta { nome: string; projeto: Projeto; x: number; z: number; frente: 1 | -1 }
 
-const nomes = values.so?.split(",") ?? Object.keys(EXEMPLOS_RUSTICOS);
+const nomes = values.so?.split(",") ?? [...MODELOS];
 const expostas: Exposta[] = [];
 const fim = [0, 0];
 for (const [i, nome] of nomes.entries()) {
-	const fazer = EXEMPLOS_RUSTICOS[nome];
-	if (!fazer) throw new Error(`não conheço "${nome}": há ${Object.keys(EXEMPLOS_RUSTICOS).join(", ")}`);
+	const modelo = MODELOS.find((x) => x === nome);
+	if (!modelo) throw new Error(`não conheço "${nome}": há ${MODELOS.join(", ")}`);
 	const deCima = i % 2 === 0;
-	const desenho = gerar(fazer());
+	const desenho = gerar(plantaDoEstilo(completar({ modelo }), values.madeiras.split(",")));
 	for (const p of validar(desenho)) console.log(`${nome}: ${p}`);
 	// As da fileira do norte ficam de frente para a rua, que passa ao sul delas.
-	const projeto = envelhecer(deCima ? girar(desenho, 2) : desenho);
+	const projeto = acabar(deCima ? girar(desenho, 2) : desenho, values.simples ? {} : TODO_LUXO);
 	const x = fim[i % 2]!;
 	fim[i % 2] = x + projeto.tamanho.x + ENTRE;
 	expostas.push({ nome, projeto, x, z: deCima ? -5 - projeto.tamanho.z : 6, frente: deCima ? 1 : -1 });

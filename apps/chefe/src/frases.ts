@@ -78,7 +78,7 @@ function lerVila(frase: string): PedidoDaVila | undefined {
 	tirar(/ (?:e |com )?(?:com )?ruas?(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:luz|luzes|iluminacao)(?= )/);
 	tirar(/ (?:por )?(?:aqui|ai)(?: perto)?(?= )/);
-	const sobra = resto.replace(/ (?:pequenas|medias|grandes|modernas)(?= )/g, (s) => s.slice(0, -1)).replace(/ todas?(?= )| e(?= *$)/g, " ").replace(/\s+/g, " ").trim();
+	const sobra = resto.replace(/ (?:pequenas|medias|grandes|modernas|rusticas)(?= )/g, (s) => s.slice(0, -1)).replace(/ todas?(?= )| e(?= *$)/g, " ").replace(/\s+/g, " ").trim();
 	const lido = lerCasa(`${modelo} ${sobra}`.trim());
 	if (!lido || !Number.isInteger(p.casas)) return undefined;
 	p.modelo = lido;

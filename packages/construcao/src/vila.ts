@@ -2,7 +2,7 @@ import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Obra, PedidoDeObra, Projeto, Rumo, Tamanho } from "./contrato.ts";
 import { girar, idDe, RUMOS, virar } from "./estados.ts";
 import { projetoDoCampo } from "./campo.ts";
-import { completar, plantaDoEstilo } from "./estilos.ts";
+import { acabar, completar, plantaDoEstilo } from "./estilos.ts";
 import { formaDe } from "./blocos.ts";
 import { gerar } from "./planta.ts";
 import { calcar, colunaEm, mediana, type Piso, type Relevo, suavizar } from "./relevo.ts";
@@ -146,7 +146,7 @@ function comCaminho(p: Projeto, calcamento: string): Projeto {
 
 function desenharCasa(v: Pick<Vila, "madeira" | "estilo" | "calcamento">, pedido: PedidoDeObra, id: number): Projeto {
 	const completo = completar({ ...(v.estilo ? { estilo: v.estilo } : {}), ...pedido }, v.madeira);
-	return comCaminho(comEstacao(gerar(plantaDoEstilo(completo)), id), v.calcamento);
+	return comCaminho(comEstacao(acabar(gerar(plantaDoEstilo(completo))), id), v.calcamento);
 }
 
 // --- terreno ----------------------------------------------------------------
@@ -451,8 +451,8 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 	const mudadas: Lote[] = [];
 	for (const l of v.lotes.filter((x) => x.tipo === "casa" && x.estado === "livre")) {
 		// Parede e andares combinam com um estilo; num outro, valem os dele.
-		const { parede, andares, ...resto } = l.pedido ?? {};
-		const base = novo.estilo && novo.estilo !== l.pedido?.estilo ? resto : { ...resto, ...(parede ? { parede } : {}), ...(andares ? { andares } : {}) };
+		const { parede, andares, modelo, ...resto } = l.pedido ?? {};
+		const base = novo.estilo && novo.estilo !== l.pedido?.estilo ? resto : { ...resto, ...(parede ? { parede } : {}), ...(andares ? { andares } : {}), ...(modelo ? { modelo } : {}) };
 		try {
 			mudadas.push(trocar(v, relevo, l.id, { ...base, ...novo }));
 		} catch (e) {

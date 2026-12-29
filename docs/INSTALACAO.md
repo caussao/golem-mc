@@ -197,6 +197,7 @@ Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma
 Diga o tipo e, se quiser, tamanho, material, andares e lugar. Tudo o que você não disser, ele escolhe.
 
 - **Tipos:** casa, cabana, casa de campo, casa de pedra, casa moderna, casa de arenito e torre.
+- **Casas rústicas prontas:** `cabana do lenhador`, `casa do pastor`, `casa de fazenda`, `chalé`, `celeiro` e `estalagem` (ou `taverna`). `faz uma casa rústica` escolhe uma que ele ainda não fez. Saem sempre com o mesmo desenho, sem gastar IA; as madeiras são as que há por perto, e musgo, feno, lanternas e vasos só entram se ele tiver ou for fácil conseguir. O celeiro e a estalagem são grandes: ele pede sua aprovação antes.
 - **Tamanhos:** pequena, média ou grande.
 - **Material:** `de carvalho`, `de abeto`, `de bétula`; paredes `de tijolos`, `de tijolos de pedra`, `de troncos`. Sem isso, ele usa a madeira que mais viu por perto.
 - **Lugar:** perto de você, ou em um lugar com nome: `faz uma casa na mina velha`.

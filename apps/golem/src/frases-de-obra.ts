@@ -1,5 +1,5 @@
 import type { Ordem, Tarefa } from "@golem/cerebro";
-import type { Estilo, Lugar, PedidoDeObra, Tamanho } from "@golem/construcao";
+import type { Estilo, Lugar, Modelo, PedidoDeObra, Tamanho } from "@golem/construcao";
 import { acharBicho, acharMadeira } from "./nomes.ts";
 
 /** O que só se sabe fora da frase: um "ok" sozinho não diz nada, e "na mina velha" pode não ser um lugar. */
@@ -10,7 +10,7 @@ export interface Contexto {
 	lugar?: (nome: string) => boolean;
 }
 
-const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha";
+const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha|celeiro|estalagem|taverna|pousada";
 const LAVOURA = "plantacao|plantacaozinha|horta|fazenda|fazendinha|roca|lavoura";
 const CURRAL = "cercado|cercadinho|curral|galinheiro|chiqueiro|criacao";
 const CAMPO = `${LAVOURA}|${CURRAL}`;
@@ -18,8 +18,9 @@ const CAMPO = `${LAVOURA}|${CURRAL}`;
 export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|${CAMPO}|obra|construcao)\\b`);
 const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
 	casa: {}, casinha: { tamanho: "pequena" }, casarao: { tamanho: "grande" }, mansao: { tamanho: "grande" }, sobrado: { andares: 2 },
-	cabana: { estilo: "cabana" }, cabaninha: { estilo: "cabana", tamanho: "pequena" }, chale: { estilo: "cabana" },
+	cabana: { estilo: "cabana" }, cabaninha: { estilo: "cabana", tamanho: "pequena" }, chale: { modelo: "chale" },
 	torre: { estilo: "torre" }, torrezinha: { estilo: "torre", tamanho: "pequena" },
+	celeiro: { modelo: "celeiro" }, estalagem: { modelo: "estalagem" }, taverna: { modelo: "estalagem" }, pousada: { modelo: "estalagem" },
 };
 const TAMANHO: readonly (readonly [RegExp, Tamanho])[] = [
 	[/^(?:bem |muito )?(?:pequen(?:a|o|inha|inho)|simplesinha)(?= |$)/, "pequena"],
@@ -28,8 +29,12 @@ const TAMANHO: readonly (readonly [RegExp, Tamanho])[] = [
 ];
 const ESTILO: readonly (readonly [RegExp, Estilo])[] = [
 	[/^(?:(?:em|no|de) estilo )?(?:modern[ao]|modernista)(?= |$)/, "moderna"],
-	[/^(?:(?:em|no|de) estilo )?medieval(?= |$)|^de (?:campo|fazenda)(?= |$)/, "campo"],
+	[/^(?:(?:em|no|de) estilo )?medieval(?= |$)|^de campo(?= |$)/, "campo"],
+	[/^(?:(?:em|no|de) estilo )?rustic[ao](?= |$)/, "rustico"],
 	[/^(?:de|do|no|em estilo) deserto(?= |$)/, "deserto"],
+];
+const MODELO: readonly (readonly [RegExp, Modelo])[] = [
+	[/^d[oe] (?:lenhador|lenhadores)(?= |$)/, "lenhador"], [/^d[oe] (?:pastor|pastores)(?= |$)/, "pastor"], [/^d[ea] fazenda(?= |$)/, "fazenda"], [/^em (?:formato de |forma de )?a(?= |$)/, "chale"],
 ];
 /** Do nome mais longo para o mais curto: "tijolos de pedra" não é "tijolos". */
 const PAREDE: readonly (readonly [RegExp, string])[] = [
@@ -44,7 +49,9 @@ const ANDARES: Readonly<Record<string, number>> = { "1": 1, um: 1, "2": 2, dois:
 
 const FAZER = "faz|faca|fazer|constroi|construa|construir|constroe|ergue|erga|erguer|levanta|levante|levantar|monta|monte|montar";
 const PRA_MIM = "(?:pra|para) (?:mim|a gente|nos)";
-const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]) ((?:pequen[ao]|grande|enorme) )?(${OBRA})(?: (.+))?$`);
+/** "Faz a casa" pode ser qualquer uma; "faz a casa do pastor", só uma. */
+const COM_NOME = "cabana do lenhador|casa do pastor|casa d[ea] fazenda|chale|celeiro|estalagem";
+const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]|[ao](?= (?:${COM_NOME}))) ((?:pequen[ao]|grande|enorme) )?(${OBRA})(?: (.+))?$`);
 const PLANTA = new RegExp(`^(?:me )?(?:${FAZER}|quero)(?: ${PRA_MIM})? (?:[ao] )?(?:planta|arquivo|schem|schematic) (?:d[aeo] )?(.+?)(?: schem)?(?: aqui(?: perto)?)?$`);
 const REPARA = /^(?:conserta|conserte|consertar|repara|repare|reparar|arruma|arrume|arrumar|restaura|restaure|restaurar|termina|termine|terminar|acaba|acabe|continua|continue) (?:[ao]|(?:a )?minha|ess[ae]|est[ae]|aquel[ae]) (.+)$/;
 
@@ -103,6 +110,19 @@ const criavel = (nome: string): string | undefined => {
 	return id && /^(?:cow|sheep|chicken|pig)$/.test(id) ? id : undefined;
 };
 
+/**
+ * Casa pronta não muda de parede nem de andares. "Cabana rústica" é a do lenhador; "de pedra", a do pastor.
+ * `undefined`: o pedido mistura coisas que nenhuma delas tem.
+ */
+function fecharRustico({ estilo, modelo, ...p }: PedidoDeObra, rustico: boolean): PedidoDeObra | undefined {
+	if (!modelo && !rustico) return { ...(estilo ? { estilo } : {}), ...p };
+	const { andares, ...semAndares } = p;
+	if (p.parede !== undefined || (estilo && !["cabana", "pedra", "rustico"].includes(estilo))) return undefined;
+	const qual = modelo ?? (estilo === "cabana" ? "lenhador" : estilo === "pedra" ? "pastor" : andares === 2 ? "estalagem" : undefined);
+	if (andares !== undefined && andares !== (qual === "estalagem" ? 2 : 1)) return undefined;
+	return { estilo: "rustico", ...(qual ? { modelo: qual } : {}), ...semAndares };
+}
+
 /** `undefined`: não é frase de obra, ou tem algo que só a IA entende. */
 export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) => string, nomeLivre: (nome: string) => boolean): Ordem[] | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
@@ -119,6 +139,7 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 	if (!m) return undefined;
 	const pedido: PedidoDeObra = { ...TIPOS[m[2]!] };
 	let onde: string | undefined;
+	let rustico = false;
 	let resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();
 	/** Dizer duas vezes a mesma coisa, de jeitos diferentes, é assunto para a IA. */
 	const por = <C extends keyof PedidoDeObra>(campo: C, valor: PedidoDeObra[C]) => {
@@ -143,7 +164,16 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 			if (!por("lugar", lado[1])) return undefined;
 			continue;
 		}
+		const modelo = MODELO.find(([r]) => comer(r));
+		if (modelo) {
+			if (!por("modelo", modelo[1])) return undefined;
+			continue;
+		}
 		const estilo = ESTILO.find(([r]) => comer(r));
+		if (estilo?.[1] === "rustico") {
+			rustico = true;
+			continue;
+		}
 		if (estilo) {
 			if (!por("estilo", estilo[1])) return undefined;
 			continue;
@@ -176,7 +206,8 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 		onde = comoEscrito(lugar);
 		resto = "";
 	}
-	return tarefa({ tipo: "construir", pedido, ...(onde ? { onde } : {}) });
+	const fechado = fecharRustico(pedido, rustico);
+	return fechado && tarefa({ tipo: "construir", pedido: fechado, ...(onde ? { onde } : {}) });
 }
 
 const ANTES = "(?:(?:golem|sim|ok|okay|ta bom|beleza|blz|perfeito|gostei|legal|certo|fechado) )*";

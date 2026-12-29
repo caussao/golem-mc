@@ -28,10 +28,14 @@ export interface Projeto {
 	entrada: Pos & { rumo: Rumo };
 }
 
-export const ESTILOS = ["cabana", "campo", "pedra", "moderna", "torre", "deserto"] as const;
+export const ESTILOS = ["cabana", "campo", "pedra", "moderna", "torre", "deserto", "rustico"] as const;
 export type Estilo = (typeof ESTILOS)[number];
 export const TAMANHOS = ["pequena", "media", "grande"] as const;
 export type Tamanho = (typeof TAMANHOS)[number];
+
+/** As casas prontas do estilo rústico. */
+export const MODELOS = ["lenhador", "pastor", "fazenda", "chale", "celeiro", "estalagem"] as const;
+export type Modelo = (typeof MODELOS)[number];
 
 /** Onde a obra fica: `agua`, na beira de lago, rio ou mar; `alto`, no topo de um morro. */
 export const LUGARES = ["agua", "alto"] as const;
@@ -47,6 +51,8 @@ export interface PedidoDeObra {
 	parede?: string;
 	andares?: number;
 	lugar?: Lugar;
+	/** Qual das casas rústicas. Cada uma tem o seu tamanho, os seus andares e as suas paredes. */
+	modelo?: Modelo;
 	/** Terra cercada em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
 	campo?: "plantacao" | "cercado";
 	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */

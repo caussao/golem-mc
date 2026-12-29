@@ -99,3 +99,11 @@ test("se o jogo do Golem reabre, ele volta a ouvir desde o começo da contagem n
 	bus.push({ id: 2, type: "system_message", data: { text: "de novo" } });
 	assert.deepEqual((await corpo.ouvir()).map((f) => f.texto), ["de novo"]);
 });
+
+test("trocar itens de lugar fecha antes a janela que tiver ficado aberta", async () => {
+	const ordem: string[] = [];
+	metodos["container.close"] = () => { ordem.push("fechar"); return { ok: true }; };
+	metodos["inventory.swapSlots"] = (p) => { ordem.push(`trocar ${JSON.stringify(p)}`); return { ok: true }; };
+	await new CorpoMcpFabric(ponte()).trocar(8, 18);
+	assert.deepEqual(ordem, ["fechar", 'trocar {"slotA":8,"slotB":18}']);
+});

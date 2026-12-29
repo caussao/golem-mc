@@ -423,8 +423,24 @@ As seis passaram. Cada uma foi feita em um mundo diferente, escolhido por ter pe
 | Ritmo | Cerca de 0,2 s por bloco posto e 1,4 s por pedra minerada |
 | Árvore inteira | 29 de 29 troncos, nenhum flutuando, e o machado não se gasta mais nas folhas |
 
+**Casas rústicas prontas (29/12/2026).** Seis desenhos fixos, escolhidos por quem usa: `faz um chalé`, `faz a casa do pastor`, `faz um celeiro`. Com o material dado, em mundo plano, sem monstros, conferidas pelo servidor:
+
+| Casa | Blocos certos | Tempo da obra |
+|---|---|---|
+| Cabana do lenhador | 438 de 438 | 5,5 min |
+| Casa de pedra do pastor | 517 de 517 | 5,9 min |
+| Casa de fazenda | 590 de 590 | 6,1 min |
+| Chalé em A | 603 de 603 | 6,0 min |
+| Estalagem | 908 de 908 | 9,0 min |
+| Celeiro | 940 de 940 | 10,2 min |
+
+As madeiras são as da região, uma ou várias. Musgo, feno e outros enfeites só entram se ele já os tiver ou se houver por perto.
+
 O que as provas no jogo ensinaram, já corrigido:
 
+- **Escada de mão comprida.** Na subida, o vigia de pulos achava que ele pulava no lugar; na descida, ele parava com o calcanhar na borda e não caía nos degraus.
+- **Janela esquecida.** Com uma fornalha aberta sem querer, o jogo ignora toda troca de item e responde que deu certo. Agora fecha antes de trocar.
+- **Móvel não é chão.** Ele tentava trabalhar, e até erguer andaime, de pé na cama ou no baú.
 - **Ele se emparedava.** De pé num vão da fundação, punha o bloco acima da própria cabeça. Agora não põe e, se mesmo assim ficar preso, abre o teto e sai.
 - **Blocos que falharam ganham outra chance** no fim, com o resto de pé e o andaime fora.
 - **Material enterrado embaixo da obra, ou no fundo do mar,** custava minutos de tentativas. Agora ele se afasta e procura outro.

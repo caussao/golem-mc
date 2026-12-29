@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano, reservaDaObra, texto } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, type MeiosDaObra, meusBaus, noPlano, reservaDaObra, texto } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { ObraDaEquipe } from "./equipe.ts";
 import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
-import { nomeDaObra, nomeEmPortugues } from "./nomes.ts";
+import { comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
 import type { Plantas } from "./plantas.ts";
 
 /** Tudo o que faz uma obra andar. Os testes trocam o que precisam. */
@@ -114,6 +114,7 @@ export class Obras {
 
 	/** Registra o pedido e já começa a desenhar, mesmo que ele esteja ocupado com outra coisa. */
 	criar(autor: Dono, pedido: PedidoDeObra, frase: string, onde: Onde): ObraGuardada {
+		pedido = this.#variar(pedido);
 		const base = nomeDaObra(pedido);
 		const usados = new Set(this.lista.map((o) => o.nome));
 		let nome = base;
@@ -128,6 +129,14 @@ export class Obras {
 		this.salvar(o);
 		this.#projetar(o);
 		return o;
+	}
+
+	/** Quem pede duas casas rústicas sem dizer quais recebe duas diferentes. */
+	#variar(p: PedidoDeObra): PedidoDeObra {
+		if (p.estilo !== "rustico" || p.modelo || p.parede || p.andares) return p;
+		const servem = MODELOS.filter((modelo) => modelo !== "celeiro" && completar({ modelo }).tamanho === completar(p).tamanho);
+		const feitas = (modelo: string) => this.lista.filter((o) => o.pedido.modelo === modelo).length;
+		return { ...p, modelo: servem.reduce((a, b) => (feitas(b) < feitas(a) ? b : a)) };
 	}
 
 	/** Uma obra da equipe, já com projeto e lugar. A que ele largou no meio é a mesma, e continua de onde parou. */
@@ -333,7 +342,7 @@ export class Obras {
 		if (o.terminou !== undefined) o.fase = "pronta";
 		this.salvar(o);
 		const p = porcento(o);
-		return o.fase === "pronta" ? "" : `A obra (${o.nome}) ficou parada${p === undefined ? "" : ` em ${p}%`}. Para eu voltar nela, diga "termina a ${o.nome}".`;
+		return o.fase === "pronta" ? "" : `A obra (${o.nome}) ficou parada${p === undefined ? "" : ` em ${p}%`}. Para eu voltar nela, diga "termina ${comArtigo(o.nome)}".`;
 	}
 
 	/** Uma obra que já tem lugar no mundo, pelo nome ou a mais próxima. As que `quem` pode mandar vêm antes. */
@@ -420,11 +429,14 @@ export class Obras {
 	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
 		const { memoria, registrar } = this.#ctx;
 		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
-		const madeira = o.pedido.campo && o.pedido.madeira ? o.pedido.madeira : await madeiraDaRegiao(this.#ctx, o.perto, o.dimensao);
+		const madeiras = o.pedido.campo && o.pedido.madeira ? [o.pedido.madeira] : await madeirasDaRegiao(this.#ctx, o.perto, o.dimensao);
+		const madeira = madeiras[0]!;
 		if (o.pedido.campo) return { projeto: projetoDoCampo({ ...o.pedido, madeira }), desenho: "estilo" };
 		// Cancelada enquanto ele olhava em volta: não vale gastar com a IA.
 		sinal.throwIfAborted();
-		if (this.#cerebro) {
+		// A casa que a pessoa já viu e escolheu sai igual ao desenho, sem a IA.
+		const pronta = o.pedido.modelo !== undefined;
+		if (this.#cerebro && !pronta) {
 			try {
 				const planta = await this.#cerebro.projetar({ de: o.nomeDoDono, frase: o.frase, pedido: o.pedido, madeiraDaRegiao: madeira, preferencias: preferencias(memoria) }, sinal);
 				return { projeto: this.#conferido(() => planta), desenho: "arquiteto" };
@@ -434,12 +446,14 @@ export class Obras {
 			}
 		}
 		// Uma escolha que não fecha com o estilo não pode deixar a pessoa sem casa.
-		const { estilo, tamanho, andares } = o.pedido;
-		const tentativas = [o.pedido, { estilo, tamanho, andares }, { estilo }].map((p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PedidoDeObra);
+		const { estilo, tamanho, andares, modelo } = o.pedido;
+		const luxos = estilo === "rustico" || pronta ? await luxosPorPerto(this.#ctx, o.dimensao) : {};
+		sinal.throwIfAborted();
+		const tentativas = [o.pedido, { estilo, tamanho, andares, modelo }, { estilo }].map((p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PedidoDeObra);
 		let motivo: unknown;
 		for (const p of tentativas) {
 			try {
-				return { projeto: this.#conferido(() => this.#ferramentas.plantaDoEstilo(this.#ferramentas.completar(p, madeira))), desenho: "estilo" };
+				return { projeto: acabar(this.#conferido(() => this.#ferramentas.plantaDoEstilo(this.#ferramentas.completar(p, madeira), p.madeira ? undefined : madeiras)), luxos), desenho: "estilo" };
 			} catch (e) {
 				motivo ??= e;
 			}
@@ -476,8 +490,14 @@ export class Obras {
 
 }
 
+/** Uma segunda árvore só vale a viagem se houver bastante dela. */
+const PARTE_DA_SEGUNDA = 0.25;
+
 /** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
-export async function madeiraDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> {
+export const madeiraDaRegiao = async (ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> => (await madeirasDaRegiao(ctx, perto, dimensao))[0]!;
+
+/** As árvores de que há bastante por perto, da mais comum para a menos. Nunca vem vazia. */
+async function madeirasDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string[]> {
 	const achados = ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...perto, dimensao }, limite: 12, raio: 160 });
 	const soma = new Map<string, number>();
 	for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
@@ -485,7 +505,29 @@ export async function madeiraDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, 
 		const vistos = await ctx.corpo.varrer(7, MADEIRAS.map((m) => `${m}_log`), 200).catch(() => undefined);
 		for (const b of vistos?.achados ?? []) soma.set(b.id, (soma.get(b.id) ?? 0) + 1 / (1 + distancia(b, perto) / 40));
 	}
-	return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
+	const ordem = [...soma].sort((a, b) => b[1] - a[1]);
+	const boas = ordem.filter(([, n]) => n >= ordem[0]![1] * PARTE_DA_SEGUNDA).map(([l]) => l.replace(/_log$/, ""));
+	return boas.length > 0 ? boas : ["oak"];
+}
+
+/** Enfeites que ele tem, ou que há ali perto: por eles não vale atrasar a casa. O musgo e o feno só entram se já estiverem guardados. */
+async function luxosPorPerto(ctx: Contexto, dimensao: string): Promise<Luxos> {
+	const tem = new Map<string, number>();
+	const somar = (i: string, n: number) => tem.set(i, (tem.get(i) ?? 0) + n);
+	for (const p of await ctx.corpo.inventario()) somar(p.item, p.quantidade);
+	for (const b of meusBaus(ctx, dimensao)) for (const [i, n] of itensDoBau(b)) somar(i, n);
+	const ha = new Map<string, number>();
+	for (const b of (await ctx.corpo.varrer(4, ["andesite"], 200).catch(() => undefined))?.achados ?? []) ha.set(b.id, (ha.get(b.id) ?? 0) + 1);
+	for (const b of (await ctx.corpo.varrer(4, ["clay", "iron_ore", "deepslate_iron_ore"], 200).catch(() => undefined))?.achados ?? []) ha.set(b.id, (ha.get(b.id) ?? 0) + 1);
+	const n = (...itens: string[]) => itens.reduce((s, i) => s + (tem.get(i) ?? 0), 0);
+	const perto = (minimo: number, ...ids: string[]) => (ids.reduce((s, i) => s + (ha.get(i) ?? 0), 0) >= minimo ? Infinity : 0);
+	return {
+		mossy_cobblestone: n("mossy_cobblestone"),
+		andesite: n("andesite") + perto(60, "andesite"),
+		hay_block: n("hay_block") + Math.floor(n("wheat") / 9),
+		lantern: n("lantern") + Math.floor((9 * n("iron_ingot", "raw_iron") + n("iron_nugget")) / 8) + perto(4, "iron_ore", "deepslate_iron_ore"),
+		flower_pot: n("flower_pot") + Math.floor(n("brick", "clay_ball") / 3) + perto(6, "clay"),
+	};
 }
 
 const grande = (o: Obra) =>

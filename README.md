@@ -6,7 +6,7 @@ Um jogador autônomo de Minecraft que constrói, planta e sobrevive a partir de 
 
 **Estado:** o código das fases 0 a 8 está pronto; o [plano](docs/PLANO.md#8-fases) diz o que já foi provado no jogo e o que falta. Do zero, ele faz ferramentas de ferro e uma base, se defende e lembra dos lugares. Atende vários donos em português, pelo chat, pelo terminal ou por um painel: `@golem pega 6 ferros e volta aqui`, `@golem onde tem ferro?`, `@golem para`. As frases comuns não usam IA; as livres, como a de cima, usam, se você ligar.
 
-Com uma frase, ele projeta a casa, junta o material do zero, constrói bloco a bloco e confere: `@golem faz uma cabana pequena aqui`. São seis estilos em três tamanhos, e também aceita arquivos `.schem`.
+Com uma frase, ele projeta a casa, junta o material do zero, constrói bloco a bloco e confere: `@golem faz uma cabana pequena aqui`. São seis estilos em três tamanhos, seis casas rústicas prontas (`faz um chalé`, `faz uma casa de fazenda`), e também aceita arquivos `.schem`.
 
 Também planta, cria animais e tem vida própria quando ninguém pede nada. Com mais de um Golem, um chefe divide o trabalho: `faz uma vila com 6 casas pequenas`.
 

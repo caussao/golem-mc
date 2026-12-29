@@ -39,7 +39,9 @@ export class PuloInutil {
 		if (!e.noChao) this.#chao = agora;
 		// Entre um pulo e outro ele mal toca o chão. Ficou nele: está cavando ou pensando.
 		const pousou = agora - this.#chao > 700;
-		const saiu = pousou || !this.#de || noPlano(this.#de, e) > 0.8 || (e.noChao && Math.abs(e.y - this.#de.y) > 0.4);
+		const saiu = pousou || !this.#de || noPlano(this.#de, e) > 0.8 || (e.noChao && Math.abs(e.y - this.#de.y) > 0.4)
+			// Nenhum pulo passa de 1,25: mais que isso é uma escada de mão.
+			|| Math.abs(e.y - this.#de.y) > 1.4;
 		if (saiu || e.naAgua) {
 			this.#de = { x: e.x, y: e.y, z: e.z };
 			this.#desde = agora;
@@ -51,7 +53,7 @@ export class PuloInutil {
 	}
 }
 
-/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível. */
+/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível; `escada`, caiu nos degraus e pode pedir de novo. */
 export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarDeMao = true, espiar = false } = {}): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
@@ -83,10 +85,41 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarD
 			await ctx.corpo.parar();
 			return "degrau";
 		}
+		if (parado > 1200 && !cavando && await soltarNaEscada(ctx)) return "escada";
 		if (parado > 7000 || Date.now() > fim) {
 			await ctx.corpo.parar();
 			return "preso";
 		}
+	}
+}
+
+/**
+ * Quem chega andando ao alto de uma escada de mão para com o calcanhar na borda dela, e o navegador fica
+ * empurrando sem descer. Vai para o meio do vão até cair nos degraus. Devolve se caiu.
+ */
+export async function soltarNaEscada(ctx: Contexto): Promise<boolean> {
+	const { corpo } = ctx;
+	const e = await corpo.estado();
+	if (!e.noChao || Math.abs(e.y - Math.round(e.y)) > 0.05) return false;
+	const p = pes(e);
+	const [b] = await corpo.blocos([mais(p, 0, -1, 0)]);
+	if (b?.id !== "ladder") return false;
+	await corpo.parar();
+	await corpo.olhar({ x: p.x + 0.5, y: p.y - 1, z: p.z + 0.5 });
+	const caiu = async () => (await corpo.estado()).y < e.y - 0.1;
+	try {
+		// Agachado ele chega à beira sem passar dela; correndo, atravessaria o vão.
+		await corpo.teclas({ frente: true, agachar: true });
+		await ctx.respirar(350);
+		for (let i = 0; i < 4; i++) {
+			await corpo.teclas({ frente: true });
+			await ctx.respirar(50);
+			await corpo.teclas({});
+			if (await esperarAte(ctx, 300, caiu)) return true;
+		}
+		return false;
+	} finally {
+		await corpo.teclas({});
 	}
 }
 
@@ -276,7 +309,8 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 			const deNovo = emBlocoBaixo(aqui) || (degrau !== undefined && distancia(degrau, aqui) < 2);
 			degrau = aqui;
 			if (deNovo && !(await subirDegrau(ctx, destino)) && ++falhas >= 2) await desencalhar(ctx, destino, falhas);
-		} else if (motivo !== "reached") {
+		} else if (motivo === "escada") continue;
+		else if (motivo !== "reached") {
 			falhas++;
 			if (falhas >= 2) await desencalhar(ctx, destino, falhas);
 		} else if (distancia(await ctx.corpo.estado(), e) < 0.5) {

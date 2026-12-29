@@ -330,6 +330,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		veio.delete(chave(bloco));
 		const e = await ctx.corpo.estado();
 		if (distancia(olhos(e), centro(bloco)) > ALCANCE) {
+			const partida = Date.now();
 			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? (arvore ? "resto da árvore" : "resto do veio") : `faltam ${falta} ${item}`})`);
 			try {
 				// O que passa do pedido só vale a pena se for rápido.
@@ -341,7 +342,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
 				const canto = `${bloco.id} ${Math.floor(bloco.x / 16)},${Math.floor(bloco.z / 16)}`;
-				semChegar.set(canto, (semChegar.get(canto) ?? 0) + 1);
+				// Uma tentativa longa custa o mesmo que várias curtas: o vizinho dele não merece outras três.
+				semChegar.set(canto, (semChegar.get(canto) ?? 0) + (Date.now() - partida > 45_000 ? 2 : 1));
 				if (!arvore && semChegar.get(canto)! >= 4) lugarRuim(ctx, bloco.id, bloco);
 				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
 				// Um galho alto fora do alcance não quer dizer que ele esteja preso, mas insistir na árvore toda sai caro.

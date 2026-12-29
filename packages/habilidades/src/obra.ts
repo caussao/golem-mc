@@ -1,11 +1,11 @@
-import { type Conferencia, itemDe, type Obra, type ParteDaObra } from "@golem/construcao";
+import { comoSePoe, type Conferencia, confere, itemDe, type Obra, type ParteDaObra } from "@golem/construcao";
 import type { Pilha, Pos } from "@golem/corpo";
 import type { Pedido } from "@golem/planejador";
 import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
 import { arrumarBarra, BLOCOS_COMUNS, segurar, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
-import { aguardarTrajeto, centralizar, irPara } from "./mover.ts";
+import { aguardarTrajeto, centralizar, irPara, soltarNaEscada } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
 import { eNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
@@ -37,6 +37,7 @@ const prazoDaCama = (ctx: Contexto) => (ctx.equipe ? 4 : 12) * 60_000;
 /** Quem não achou ovelha não procura de novo a cada casa. */
 const SEM_OVELHAS_MS = 20 * 60_000;
 const semOvelhasAte = new WeakMap<object, number>();
+const eMachado = (item: string) => item.endsWith("_axe");
 const eCama = (item: string) => item.endsWith("_bed");
 const camas = new WeakMap<Obra, { desde: number; desistiu?: boolean }>();
 
@@ -210,7 +211,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const sobras = BLOCOS_COMUNS.map((i) => [i, Math.max(0, (itens.get(i) ?? 0) - (precisa.get(i) ?? 0))] as const);
 		const andaime = sobras.reduce((s, [, n]) => s + n, 0);
 		c.andaime = sobras.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
-		const daMao = (ts: readonly Tarefinha[]) => ts.filter((t) => vivo(t) && (t.fazer === "tirar" || (itens.get(t.item) ?? 0) > 0));
+		const temMachado = [...itens.keys()].some(eMachado);
+		const daMao = (ts: readonly Tarefinha[]) => ts.filter((t) => vivo(t) && (t.fazer === "por" ? (itens.get(t.item) ?? 0) > 0 : t.fazer === "tirar" || !t.item || temMachado));
 		const etapa = p.limpar.some(vivo) ? daVez(p.limpar.filter(vivo), true)
 			: p.estrutura.some(vivo) ? daMao(daVez(p.estrutura.filter(vivo)))
 			: p.andaime.some(vivo) ? daVez(p.andaime.filter(vivo), true)
@@ -242,8 +244,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		}
 		const buscar = async () => {
 			// A cama por último: procurar ovelha não segura o resto da casa.
-			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer === "tirar");
-			const pedidos = proximoLote(semCama.some((t) => t.fazer === "por") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, andaime);
+			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer !== "por");
+			const pedidos = proximoLote(semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, andaime);
 			ctx.registrar(`ainda vai nesta obra: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
 			lotes.set(obra, pedidos);
 			await descerParaSair(ctx, c, obra);
@@ -268,7 +270,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		if (!posto) {
 			if (await apoiar(ctx, c, pes(e), etapa)) continue;
 			// O bloco que serviria de apoio é da obra, e o material dele acabou.
-			if (falta.some((t) => t.fazer === "por" && !itens.get(t.item))) return buscar();
+			if (falta.some((t) => t.fazer === "por" && !itens.get(t.item) || t.item === "axe" && !temMachado)) return buscar();
 			if (p.limpar.length === 0 && andaime < 12) {
 				lotes.set(obra, [{ tipo: "ter", item: "dirt", quantidade: (itens.get("dirt") ?? 0) + ANDAIME }]);
 				return "andou";
@@ -292,7 +294,7 @@ export function proximoLote(falta: readonly Tarefinha[], itens: ReadonlyMap<stri
 	const jaOcupa = [...itens].reduce((s, [i, n]) => s + (falta.some((t) => t.item === i) ? Math.ceil(n / pilha(i)) : 0), 0);
 	const cabem = Math.max(6, Math.min(ESPACOS, 36 - (ocupados - jaOcupa) - 5));
 	for (const t of falta) {
-		if (t.fazer === "tirar") continue;
+		if (t.fazer !== "por") continue;
 		precisa.set(t.item, (precisa.get(t.item) ?? 0) + (/type=double/.test(t.estado) ? 2 : 1));
 		if (espacos() > cabem) {
 			precisa.set(t.item, precisa.get(t.item)! - 1);
@@ -300,6 +302,8 @@ export function proximoLote(falta: readonly Tarefinha[], itens: ReadonlyMap<stri
 		}
 	}
 	const pedidos: Pedido[] = [...precisa].filter(([, n]) => n > 0).map(([item, quantidade]) => ({ tipo: "ter", item, quantidade }));
+	// O machado gasta um pouco a cada tora descascada.
+	if (falta.some((t) => t.item === "axe" || t.estado.startsWith("stripped_")) && ![...itens.keys()].some(eMachado)) pedidos.push({ tipo: "ter", item: "stone_axe", quantidade: 1 });
 	if (andaime < ANDAIME) pedidos.push({ tipo: "ter", item: "dirt", quantidade: (precisa.get("dirt") ?? 0) + ANDAIME });
 	return pedidos;
 }
@@ -314,6 +318,7 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 		return 0;
 	}
 	let feitas = 0;
+	let tentadas = 0;
 	const mexidas = new Map<string, Pos>();
 	// De baixo para cima e, na mesma altura, por item: troca menos o que está na mão. Ao tirar, de cima para baixo.
 	const lista = [...posto.tarefas].sort((a, b) => (a.fazer === "tirar" ? b.y - a.y : a.y - b.y) || (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
@@ -330,7 +335,8 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 				continue;
 			}
 			if (!c.alcanca(aqui, t)) continue;
-			const ok = t.fazer === "tirar" ? await quebrar(ctx, t) : await por(ctx, c, t, e.espaco, pilhas);
+			tentadas++;
+			const ok = t.fazer === "tirar" ? await quebrar(ctx, t) : t.fazer === "ajeitar" ? await ajeitar(ctx, c, t, e.espaco, pilhas) : await por(ctx, c, t, e.espaco, pilhas);
 			mexidas.set(chave(t), t);
 			if (/_door|_bed/.test(t.estado)) for (const [x, y, z] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const) mexidas.set(`${t.x + x},${t.y + y},${t.z + z}`, { x: t.x + x, y: t.y + y, z: t.z + z });
 			if (t.fazer === "tirar") await ler(ctx, c, [t]);
@@ -341,6 +347,8 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 		if (depois.length === restam.length) break;
 		restam = depois;
 	}
+	// Parou um pouco antes do lugar e dali não alcança nada: sem contar como falha, voltaria ao mesmo posto para sempre.
+	if (tentadas === 0) contra(posto.tarefas);
 	// O servidor pode ter desfeito um bloco que o jogo daqui já mostrava.
 	await ctx.respirar(120);
 	await ler(ctx, c, mexidas.values());
@@ -351,7 +359,8 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 async function por(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas: readonly Pilha[]): Promise<boolean> {
 	if (!pilhas.some((p) => p.item === t.item)) return false;
 	if (!pilhas.some((p) => p.item === t.item && p.espaco === mao)) await segurar(ctx, t.item);
-	const r = await ctx.corpo.colocar(t, t.estado);
+	const estado = comoSePoe(t.estado);
+	const r = await ctx.corpo.colocar(t, estado);
 	if (!r.aceito) {
 		ctx.registrar(`não deu para pôr ${t.estado} em ${texto(t)}: ${r.motivo}`);
 		return false;
@@ -359,8 +368,26 @@ async function por(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas
 	return esperarAte(ctx, 600, async () => {
 		const [b] = await ctx.corpo.blocos([t]);
 		if (b) c.anotar(b);
-		return b !== undefined && !b.ar && b.altura >= 0 && b.id === t.estado.split("[")[0];
+		return b !== undefined && !b.ar && b.altura >= 0 && b.id === estado.split("[")[0];
 	});
+}
+
+/** Descasca a tora com o machado, ou abre o alçapão. */
+async function ajeitar(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas: readonly Pilha[]): Promise<boolean> {
+	if (t.item) {
+		const machado = pilhas.find((p) => p.espaco === mao && eMachado(p.item)) ?? pilhas.find((p) => eMachado(p.item));
+		if (!machado) return false;
+		if (machado.espaco !== mao) await segurar(ctx, machado.item);
+	}
+	// Um clique repetido fecharia de novo o alçapão: só clica se ainda falta.
+	const pronto = async () => {
+		const [b] = await ctx.corpo.blocos([t]);
+		if (b) c.anotar(b);
+		return b !== undefined && confere(t.estado, b.estado);
+	};
+	if (await pronto()) return true;
+	await ctx.corpo.usarEm(t);
+	return esperarAte(ctx, 600, pronto);
 }
 
 /** Desce do andaime, anda e, se for o caso, sobe em outro. */
@@ -372,8 +399,13 @@ async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto):
 		return pes(e).x === p.x && pes(e).z === p.z && Math.abs(e.y - p.y) < 0.8;
 	};
 	if (!(await la(base))) {
-		if (!(await ctx.corpo.ir(centroDoPe(base), { alcance: 0.6, cavar: false, empilhar: false, correr: false, segundos: 25 }))) return false;
-		await aguardarTrajeto(ctx, 25);
+		const e = await ctx.corpo.estado();
+		if (base.y < e.y - 1) await soltarNaEscada(ctx);
+		// Uma escada de mão no meio do caminho pode pedir mais de uma partida.
+		for (let i = 0; i < 3; i++) {
+			if (!(await ctx.corpo.ir(centroDoPe(base), { alcance: 0.6, cavar: false, empilhar: false, correr: false, segundos: 25 }))) return false;
+			if (await aguardarTrajeto(ctx, 25) !== "escada") break;
+		}
 		await esperarAte(ctx, 600, async () => (await ctx.corpo.estado()).noChao);
 	}
 	if (distancia(pes(await ctx.corpo.estado()), base) > 1.1) return false;

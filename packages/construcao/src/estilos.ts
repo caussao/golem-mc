@@ -1,14 +1,15 @@
 import { existe, familia, MADEIRAS, tora } from "./blocos.ts";
-import { type Estilo, ESTILOS, type PedidoDeObra, type Tamanho, TAMANHOS } from "./contrato.ts";
+import { type Estilo, ESTILOS, type Modelo, MODELOS, type PedidoDeObra, type Projeto, type Tamanho, TAMANHOS } from "./contrato.ts";
 import type { Elemento, Planta } from "./elementos.ts";
+import { envelhecer, type Luxos, plantaRustica, TAMANHO_DO_MODELO } from "./rustico.ts";
 
-export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho" | "lugar">> & { estilo: Estilo; tamanho: Tamanho };
+export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho" | "lugar" | "modelo">> & { estilo: Estilo; tamanho: Tamanho; modelo?: Modelo };
 
-const PAREDE: Readonly<Record<Estilo, string>> = { cabana: "log", campo: "planks", pedra: "cobblestone", moderna: "planks", torre: "cobblestone", deserto: "sandstone" };
+const PAREDE: Readonly<Record<Estilo, string>> = { cabana: "log", campo: "planks", pedra: "cobblestone", moderna: "planks", torre: "cobblestone", deserto: "sandstone", rustico: "log" };
 /** Material de parede que já diz o estilo de quem não escolheu um. */
 const ESTILO_DA_PAREDE: Readonly<Record<string, Estilo>> = { log: "cabana", planks: "campo", sandstone: "deserto", red_sandstone: "deserto" };
 const ANDARES: Readonly<Record<Estilo, readonly [number, number, number]>> = {
-	cabana: [1, 1, 2], campo: [1, 2, 2], pedra: [1, 1, 2], moderna: [1, 1, 2], torre: [2, 3, 3], deserto: [1, 1, 2],
+	cabana: [1, 1, 2], campo: [1, 2, 2], pedra: [1, 1, 2], moderna: [1, 1, 2], torre: [2, 3, 3], deserto: [1, 1, 2], rustico: [1, 1, 1],
 };
 const NOME_DA_MADEIRA: Readonly<Record<string, string>> = {
 	oak: "carvalho", spruce: "pinheiro", birch: "bétula", jungle: "madeira da selva", acacia: "acácia", dark_oak: "carvalho escuro", mangrove: "mangue",
@@ -29,11 +30,13 @@ function normalizarParede(parede: string): string {
 export function completar(p: PedidoDeObra, madeiraDaRegiao = "oak"): PedidoCompleto {
 	const conhecida = (m: string | undefined) => MADEIRAS.find((x) => x === m);
 	const parede = p.parede ? normalizarParede(p.parede) : undefined;
-	const estilo = ESTILOS.find((e) => e === p.estilo) ?? (parede === undefined ? "cabana" : ESTILO_DA_PAREDE[parede] ?? "pedra");
-	const tamanho = TAMANHOS.find((t) => t === p.tamanho) ?? ((p.andares ?? 1) > 1 && estilo !== "torre" ? "media" : "pequena");
+	const pronto = MODELOS.find((m) => m === p.modelo) ?? (p.estilo === "rustico" ? MODELOS.find((m) => TAMANHO_DO_MODELO[m] === (p.tamanho ?? "pequena")) : undefined);
+	const modelo = pronto === "celeiro" && p.modelo !== "celeiro" ? "estalagem" : pronto;
+	const estilo = modelo ? "rustico" : ESTILOS.find((e) => e === p.estilo) ?? (parede === undefined ? "cabana" : ESTILO_DA_PAREDE[parede] ?? "pedra");
+	const tamanho = modelo ? TAMANHO_DO_MODELO[modelo] : TAMANHOS.find((t) => t === p.tamanho) ?? ((p.andares ?? 1) > 1 && estilo !== "torre" ? "media" : "pequena");
 	const daParede = p.parede && MADEIRAS.find((m) => p.parede!.replace(/^minecraft:/, "").replace(/_(planks|log|stem|wood)$/, "") === m);
 	return {
-		estilo, tamanho,
+		estilo, tamanho, ...(modelo ? { modelo } : {}),
 		madeira: conhecida(p.madeira) ?? (daParede || undefined) ?? conhecida(madeiraDaRegiao) ?? "oak",
 		parede: parede ?? PAREDE[estilo],
 		andares: Math.min(3, Math.max(estilo === "torre" ? 2 : 1, Math.round(p.andares ?? ANDARES[estilo][TAMANHOS.indexOf(tamanho)]!))),
@@ -41,8 +44,9 @@ export function completar(p: PedidoDeObra, madeiraDaRegiao = "oak"): PedidoCompl
 }
 
 /** O desenho pronto de cada estilo, para quando não há IA. */
-export function plantaDoEstilo(p: PedidoCompleto): Planta {
+export function plantaDoEstilo(p: PedidoCompleto, madeiras: readonly string[] = [p.madeira]): Planta {
 	const m = p.madeira;
+	if (p.estilo === "rustico") return plantaRustica(p.modelo ?? "lenhador", madeiras);
 	const parede = p.parede === "planks" ? `${m}_planks` : p.parede === "log" ? tora(m) : p.parede;
 	const f = familia(parede);
 	const paleta: Paleta = {
@@ -58,10 +62,13 @@ export function plantaDoEstilo(p: PedidoCompleto): Planta {
 	DESENHOS[p.estilo](o);
 	const usados = new Set(o.elementos.flatMap((e) => Object.values(e)));
 	return {
-		nome: `${{ cabana: "cabana", campo: "casa de campo", pedra: "casa de pedra", moderna: "casa moderna", torre: "torre", deserto: "casa do deserto" }[p.estilo]} de ${NOME_DA_MADEIRA[m] ?? m}`,
+		nome: `${{ cabana: "cabana", campo: "casa de campo", pedra: "casa de pedra", moderna: "casa moderna", torre: "torre", deserto: "casa do deserto" }[p.estilo as Exclude<Estilo, "rustico">]} de ${NOME_DA_MADEIRA[m] ?? m}`,
 		estilo: p.estilo, paleta: Object.fromEntries(Object.entries(paleta).filter(([n]) => usados.has(n))), elementos: o.elementos,
 	};
 }
+
+/** Último toque no projeto: só o rústico tem. */
+export const acabar = (projeto: Projeto, luxos: Luxos = {}): Projeto => (projeto.estilo === "rustico" ? envelhecer(projeto, luxos) : projeto);
 
 type Paleta = Record<"parede" | "estrutura" | "tora" | "tabua" | "laje" | "cerca" | "porta" | "base" | "vidro" | "pedra" | "laje_alta" | "laje_pedra" | "viga", string>;
 type Medidas = readonly [largura: number, profundidade: number];
@@ -144,7 +151,7 @@ function vaos(lado: number, pilares: number): [number, number][] {
 	return c.slice(1).map((fim, i): [number, number] => [c[i]! + 1, fim - c[i]! - 1]).filter(([, l]) => l > 0);
 }
 
-const DESENHOS: Readonly<Record<Estilo, (o: Obra) => void>> = { cabana, campo, pedra, moderna, torre, deserto };
+const DESENHOS: Readonly<Record<Exclude<Estilo, "rustico">, (o: Obra) => void>> = { cabana, campo, pedra, moderna, torre, deserto };
 
 /** Toras deitadas e telhado de duas águas que avança para cobrir a varanda. */
 function cabana(o: Obra): void {

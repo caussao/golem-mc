@@ -85,6 +85,26 @@ async function prepararse(ctx: Contexto): Promise<void> {
 	}
 }
 
+/** Sem picareta, cada degrau leva uns 20 s. Faz uma antes de descer, se o que ela pede já está na mochila. */
+async function garantirPicareta(ctx: Contexto): Promise<void> {
+	const planejador = new Planejador(ctx.jogo);
+	for (let i = 0; i < 6 && await usosDePicareta(ctx) < RESERVA; i++) {
+		const inventario = contar(await ctx.corpo.inventario());
+		if ((inventario.get("cobblestone") ?? 0) < 3) return;
+		const e = await ctx.corpo.estado();
+		const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 4);
+		try {
+			const passos = planejador.planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: (inventario.get("stone_pickaxe") ?? 0) + 1 }, { inventario, estacoes: { mesa } });
+			if (passos.length === 0 || passos.some((p) => p.tipo !== "fabricar")) return;
+			await executarPasso(ctx, passos[0]!);
+		} catch (x) {
+			if (!(x instanceof SemPlano || x instanceof Falha)) throw x;
+			ctx.registrar(`desço sem picareta: ${x.message}`);
+			return;
+		}
+	}
+}
+
 /** Por que não dá para abrir estas células, ou `undefined` se dá. */
 function impedimento(ctx: Contexto, dimensao: string, celulas: readonly Bloco[], emVolta: readonly Bloco[]): string | undefined {
 	const obras = protegidas(ctx, dimensao);
@@ -236,6 +256,7 @@ export async function subirCavando(ctx: Contexto, degraus = 12): Promise<boolean
  * Serve quando o navegador não acha por onde cavar. Devolve se desceu.
  */
 export async function descerCavando(ctx: Contexto, ate: Pos, degraus = 16): Promise<boolean> {
+	await garantirPicareta(ctx);
 	const inicio = pes(await ctx.corpo.estado());
 	let p = inicio;
 	const escada = await ondeDescer(ctx, p, ate);

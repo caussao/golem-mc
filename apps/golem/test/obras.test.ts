@@ -57,6 +57,19 @@ test("o lugar pedido chega ao terreno, e quem pediu fica sabendo quando não há
 	}, { obras });
 });
 
+test("rústico: a casa pronta não passa pela IA, e duas seguidas saem diferentes", async () => {
+	const pedidos: (string | undefined)[] = [];
+	const { obras } = ferramentas({ plantaDoEstilo: (p) => { pedidos.push(p.modelo); return planta("do estilo"); } });
+	const { cerebro } = cerebroFalso(async () => [], undefined, async () => assert.fail("não devia chamar a IA"));
+	await comGerente("ajudante", 0, async (_, g) => {
+		await g.pedir(ana, "faz uma casa rústica");
+		await ate(async () => await fase(g) === "pronta", "terminar a primeira");
+		await g.pedir(ana, "faz uma casa rústica");
+		await ate(async () => (await g.retrato()).obras.filter((o) => o.fase === "pronta").length === 2, "terminar a segunda");
+		assert.deepEqual(pedidos, ["lenhador", "pastor"]);
+	}, { obras, cerebro });
+});
+
 test("sem IA: projeta pelo estilo, ergue, avisa e lembra onde ficou", async () => {
 	const { obras } = ferramentas();
 	const avisos: string[] = [];
