@@ -2,7 +2,7 @@ import { existe, familia, MADEIRAS, tora } from "./blocos.ts";
 import { type Estilo, ESTILOS, type PedidoDeObra, type Tamanho, TAMANHOS } from "./contrato.ts";
 import type { Elemento, Planta } from "./elementos.ts";
 
-export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho">> & { estilo: Estilo; tamanho: Tamanho };
+export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho" | "lugar">> & { estilo: Estilo; tamanho: Tamanho };
 
 const PAREDE: Readonly<Record<Estilo, string>> = { cabana: "log", campo: "planks", pedra: "cobblestone", moderna: "planks", torre: "cobblestone", deserto: "sandstone" };
 /** Material de parede que já diz o estilo de quem não escolheu um. */

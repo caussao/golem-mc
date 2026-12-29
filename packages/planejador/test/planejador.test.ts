@@ -95,6 +95,22 @@ test("pega do baú perto em vez de minerar, e ignora o baú longe demais", () =>
 	assert.deepEqual(passos, [{ tipo: "bau", bau: "b1", item: "iron_pickaxe", quantidade: 1 }]);
 });
 
+test("muita pedra por juntar: refaz a picareta de pedra com a que já tem, em vez de seguir com a de madeira", () => {
+	const casa = (tem: Record<string, number>, quantidade: number) => {
+		const s = situacao({ stick: 4, oak_planks: 20, ...tem }, { estacoes: { mesa: true } });
+		const passos = new Planejador(mini).planejarVarios([{ tipo: "ter", item: "cobblestone", quantidade }], s);
+		const fim = simular(passos, s);
+		assert.ok(fim.get("cobblestone")! >= quantidade, "repõe as que gastou");
+		return fim;
+	};
+	assert.equal(casa({ cobblestone: 140 }, 254).get("stone_pickaxe"), 1);
+	assert.equal(casa({ cobblestone: 140 }, 254).get("wooden_pickaxe"), undefined);
+	assert.equal(casa({ cobblestone: 140, wooden_pickaxe: 1 }, 254).get("stone_pickaxe"), 1);
+	assert.equal(casa({ cobblestone: 140, stone_pickaxe: 1 }, 254).get("stone_pickaxe"), 1, "a que tem basta");
+	assert.equal(casa({ cobblestone: 140, wooden_pickaxe: 1 }, 146).get("stone_pickaxe"), undefined, "por tão pouco não compensa");
+	assert.equal(casa({}, 60).get("wooden_pickaxe"), 1, "sem pedra nenhuma, começa pela de madeira");
+});
+
 test("não gasta o que está guardado", () => {
 	const s = situacao({ cobblestone: 5, stick: 2, wooden_pickaxe: 1 }, { estacoes: { mesa: true } });
 	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: 1 }, s, { guardar: new Map([["cobblestone", 5]]) });

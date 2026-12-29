@@ -1,4 +1,4 @@
-import { ESTILOS, TAMANHOS } from "@golem/construcao";
+import { ESTILOS, LUGARES, TAMANHOS } from "@golem/construcao";
 
 /** Formatos que a IA é obrigada a seguir. Cada nome aqui é um campo de `contrato.ts`. */
 
@@ -37,10 +37,11 @@ const construir = caso("construir", {
 		madeira: opcao(MADEIRAS, "Só se o dono disse"),
 		parede: opcao(PAREDES, "Só se o dono disse"),
 		andares: inteiro("De 1 a 3, só se o dono disse"),
+		lugar: opcao(LUGARES, "Só se o dono disse. agua: na beira de lago, rio ou mar. alto: no topo de um morro"),
 		campo: opcao(CAMPOS, "Só para plantar trigo ou criar bichos. Casa não tem campo"),
 		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
-	}, ["estilo", "tamanho", "madeira", "parede", "andares", "campo", "bicho"]),
-	onde: texto("Nome dado por um dono, só se a obra não for onde está quem falou"),
+	}, ["estilo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho"]),
+	onde: texto("Só se a obra não for onde está quem falou: nome dado por um dono, vila, base ou o nome de uma obra que ele fez"),
 }, ["onde"]);
 const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS } });
 const reparar = caso("reparar", { nome: texto("Como o dono chamou a obra. Sem nome, a mais próxima") }, ["nome"]);

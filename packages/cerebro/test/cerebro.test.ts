@@ -191,6 +191,7 @@ test("obras: valores fora da lista somem, andares ficam de 1 a 3 e a IA nunca ap
 	const s = await servidor(t, ordens(construir({ estilo: "campo", madeira: "oak", andares: 9 }, "mina velha"), { tipo: "trabalho", tarefa: { tipo: "reparar", nome: "cabana" } }));
 	assert.deepEqual(await criar(s.baseURL).entender(fala("faz um lar")), [construir({ estilo: "campo", madeira: "oak", andares: 3 }, "mina velha"), { tipo: "trabalho", tarefa: { tipo: "reparar", nome: "cabana" } }]);
 	const conhecido = { conhece: () => true };
+	assert.deepEqual(conferirOrdens([construir({ lugar: "agua" }), construir({ lugar: "na lua" })] as Ordem[], "casa no lago", conhecido), [construir({ lugar: "agua" }), construir({})]);
 	assert.deepEqual(conferirOrdens([construir({ estilo: "gotico", tamanho: "GRANDE", madeira: "minecraft:spruce", parede: "tnt", andares: 0 }), { tipo: "aprovar", id: 3 }] as Ordem[], "", conhecido),
 		[construir({ tamanho: "grande", madeira: "spruce", andares: 1 })]);
 });

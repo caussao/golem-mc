@@ -1,5 +1,5 @@
 import type { Ordem, Tarefa } from "@golem/cerebro";
-import type { Estilo, PedidoDeObra, Tamanho } from "@golem/construcao";
+import type { Estilo, Lugar, PedidoDeObra, Tamanho } from "@golem/construcao";
 import { acharBicho, acharMadeira } from "./nomes.ts";
 
 /** O que só se sabe fora da frase: um "ok" sozinho não diz nada, e "na mina velha" pode não ser um lugar. */
@@ -35,6 +35,10 @@ const ESTILO: readonly (readonly [RegExp, Estilo])[] = [
 const PAREDE: readonly (readonly [RegExp, string])[] = [
 	[/^de tijolos? de pedra(?= |$)/, "stone_bricks"], [/^de tijolos?(?= |$)/, "bricks"], [/^de (?:pedregulho|pedras?)(?= |$)/, "cobblestone"],
 	[/^de arenito(?= |$)/, "sandstone"], [/^de (?:troncos?|toras?)(?= |$)/, "log"], [/^de (?:madeira|tabuas?)(?! de)(?= |$)/, "planks"],
+];
+const LUGAR: readonly (readonly [RegExp, Lugar])[] = [
+	[/^(?:(?:bem )?(?:na|a|pela) (?:beira|beirada|margem|borda|orla) d[aoe]s?|(?:bem )?perto d[aoe]|(?:d|a)o lado d[aoe]|(?:em|de) frente (?:[ao]|pr?[ao]|para [ao])) (?:um |uma )?(?:agua|lago|lagoa|rio|riacho|mar|oceano|praia)(?= |$)/, "agua"],
+	[/^(?:(?:bem |la )?no (?:alto|topo) d[aoe]|em cima d[aoe]) (?:um |uma )?(?:morro|montanha|colina|monte|serra)(?= |$)/, "alto"],
 ];
 const ANDARES: Readonly<Record<string, number>> = { "1": 1, um: 1, "2": 2, dois: 2, "3": 3, tres: 3 };
 
@@ -134,6 +138,11 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 			if (!por("tamanho", tamanho[1])) return undefined;
 			continue;
 		}
+		const lado = LUGAR.find(([r]) => comer(r));
+		if (lado) {
+			if (!por("lugar", lado[1])) return undefined;
+			continue;
+		}
 		const estilo = ESTILO.find(([r]) => comer(r));
 		if (estilo) {
 			if (!por("estilo", estilo[1])) return undefined;
@@ -162,7 +171,7 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 			if (!por("madeira", especie)) return undefined;
 			continue;
 		}
-		const lugar = madeira ? undefined : /^(?:na|no|em|la na|la no) (.+)$/.exec(resto)?.[1];
+		const lugar = madeira ? undefined : /^(?:na|no|em|la na|la no|perto d[ao]|[ad]o lado d[ao]) (.+)$/.exec(resto)?.[1];
 		if (!lugar || !ctx.lugar?.(lugar)) return undefined;
 		onde = comoEscrito(lugar);
 		resto = "";

@@ -27,6 +27,12 @@ const CONSTRUIR: readonly (readonly [string, PedidoDeObra, string?])[] = [
 	["faz uma casa de arenito", { estilo: "deserto" }],
 	["faz uma casa na mina velha", {}, "mina velha"],
 	["constrói uma cabana de abeto na praia", { estilo: "cabana", madeira: "spruce" }, "praia"],
+	["faz uma casa perto do rio", { lugar: "agua" }],
+	["constrói uma cabana pequena na beira do lago", { estilo: "cabana", tamanho: "pequena", lugar: "agua" }],
+	["quero uma casa de frente pro mar", { lugar: "agua" }],
+	["faz uma casa em cima do morro", { lugar: "alto" }],
+	["ergue uma torre no topo da montanha", { estilo: "torre", lugar: "alto" }],
+	["faz uma casa perto da mina velha", {}, "mina velha"],
 	["faz uma casa de madeira de carvalho escuro", { madeira: "dark_oak" }],
 	["faz uma casa de madeira", { parede: "planks" }],
 	["faz uma casa de tijolos", { parede: "bricks" }],
@@ -48,7 +54,7 @@ const REPARAR: readonly (readonly [string, string?])[] = [
 ];
 /** Aqui quem decide é a IA, ou outra ordem que já existia. */
 const NAO_CONSTROI = [
-	"faz uma casa de cachorro", "faz uma casa na árvore", "faz uma casa perto do rio", "faz uma casa na caverna", "faz uma casa em cima do morro", "faz duas casas", "faz 2 casas",
+	"faz uma casa de cachorro", "faz uma casa na árvore", "faz uma casa dentro do rio", "faz uma casa na caverna", "faz uma casa perto da vila", "faz duas casas", "faz 2 casas",
 	"faz um castelo", "faz um muro", "faz uma vila", "faz uma casa de 5 andares", "faz uma casa de diamante", "faz uma casa pequena grande", "faz uma casa com piscina", "faz uma casa igual à do João",
 	"não faz uma casa", "como faz uma casa?", "você sabe fazer uma casa?", "quem fez uma casa aqui?", "faz uma casa quando tiver madeira", "faz a casa", "casa", "uma casa", "quero ir pra casa",
 	"arruma uma casa", "arruma a cama", "conserta a picareta", "conserta a cerca", "termina o serviço", "arruma a casa do João que o creeper explodiu", "destrói a casa", "aumenta a casa",

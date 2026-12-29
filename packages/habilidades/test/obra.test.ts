@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
+import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -129,6 +129,7 @@ test("só falta a cama e é noite: espera dentro de casa; de dia, vai atrás da 
 	assert.equal(r, "esperando", ctx.diario.slice(-6).join("\n"));
 	assert.equal(pedidos.length, 0);
 	assert.ok(ctx.diario.some((l) => l.startsWith("só falta a cama")));
+	assert.ok(esperaODia(ctx), "parado de propósito");
 	ctx.memoria.guardar("amanheceu", Date.now());
 	await avancarObra(ctx, obra, meios);
 	assert.match(pedidos[0]!, /_bed/);

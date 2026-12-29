@@ -108,7 +108,7 @@ const NAO_ENTENDE = [
 	// Quantidade que não dá para levar a sério
 	"pega 0 ferros", "pega 9999 ferros", "pega 1.000 ferros", "pega 1,5 ferros", "pega 50% do ferro", "pega -5 ferros",
 	// Tem mais coisa na frase
-	"pega 6 ferros do baú do João", "entrega o ferro pro João", "vai pra mina pegar ferro", "faz uma casa perto do rio", "quando tiver 6 ferros vem aqui", "pega 6 ferros ou 3 ouros", "mata 3 vacas menos a minha", "quem pegou meus 6 ferros?", "como faz 3 tochas?",
+	"pega 6 ferros do baú do João", "entrega o ferro pro João", "vai pra mina pegar ferro", "faz uma casa dentro do rio", "quando tiver 6 ferros vem aqui", "pega 6 ferros ou 3 ouros", "mata 3 vacas menos a minha", "quem pegou meus 6 ferros?", "como faz 3 tochas?",
 	// Uma parte que não deu para entender derruba a frase
 	"pega 6 ferros e faz um castelo", "vem aqui e conta uma piada",
 	// Sairiam fora de ordem

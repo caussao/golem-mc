@@ -33,6 +33,10 @@ export type Estilo = (typeof ESTILOS)[number];
 export const TAMANHOS = ["pequena", "media", "grande"] as const;
 export type Tamanho = (typeof TAMANHOS)[number];
 
+/** Onde a obra fica: `agua`, na beira de lago, rio ou mar; `alto`, no topo de um morro. */
+export const LUGARES = ["agua", "alto"] as const;
+export type Lugar = (typeof LUGARES)[number];
+
 /** O que quem pediu escolheu. O que faltar, `completar` decide. */
 export interface PedidoDeObra {
 	estilo?: Estilo;
@@ -42,6 +46,7 @@ export interface PedidoDeObra {
 	/** Material das paredes: `planks`, `log`, `cobblestone`, `stone_bricks`, `sandstone`, `bricks`... */
 	parede?: string;
 	andares?: number;
+	lugar?: Lugar;
 	/** Terra cercada em vez de casa. Com ele, só valem `tamanho`, `madeira` e `bicho`. */
 	campo?: "plantacao" | "cercado";
 	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */

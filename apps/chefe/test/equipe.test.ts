@@ -51,7 +51,7 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 		const m = new MundoFalso({ x: x + 0.5, y: 64, z: 0.5 }, chao, new MapaComum(comum, mexidas, nome));
 		const base = m.contexto().corpo;
 		const vazio: Record<string, unknown> = {
-			ouvir: [], entidades: [], varrer: { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }, janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },
+			ouvir: [], entidades: [], vestido: [], varrer: { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }, janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },
 		};
 		const corpo = new Proxy(base, { get: (alvo, n: string) => alvo[n as keyof Corpo] ?? (async () => vazio[n]) });
 		const memoria = new Memoria(join(pasta, `${nome}.db`));

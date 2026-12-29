@@ -37,3 +37,56 @@ test("o meio da base e o lugar da cama não recebem fornalha", () => {
 	assert.deepEqual([r(11, 50, 10), r(10, 50, 11), r(10, 51, 10), r(10, 50, 10, "the_nether")], [false, false, false, false]);
 	memoria.fechar();
 });
+
+const CASA = gerar(plantaDoEstilo(completar({ estilo: "cabana", tamanho: "pequena" }, "oak")));
+/** Chão em `chao`, com água onde `molhado`; a varredura vê os pedaços a até 100 blocos. */
+function lugar(molhado: (x: number, z: number) => boolean, chao: (x: number, z: number) => number = () => 63) {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, chao);
+	for (let x = -110; x <= 110; x++) for (let z = -110; z <= 110; z++) if (molhado(x, z)) w.mundo.set(`${x},${chao(x, z)},${z}`, "water");
+	const pedacos = Array.from({ length: 169 }, (_, i) => ({ cx: i % 13 - 6, cz: Math.floor(i / 13) - 6, contagem: {} })).map((p) => {
+		const [x, z] = [p.cx * 16 + 8, p.cz * 16 + 8];
+		lembrarSuperficie("overworld", p.cx, p.cz, chao(x, z));
+		return molhado(x, z) ? p : { ...p, y: chao(x, z) };
+	});
+	const ctx = w.contexto();
+	Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 7, pedacos, pontos: [], achados: [] }) });
+	return ctx;
+}
+/** Da parede até a água, em linha reta. */
+function ateAgua(t: { origem: { x: number; z: number }; projeto: { tamanho: { x: number; z: number } } }, molhado: (x: number, z: number) => boolean): number {
+	for (let d = 1; d < 60; d++) for (let x = -d; x < t.projeto.tamanho.x + d; x++) for (let z = -d; z < t.projeto.tamanho.z + d; z++) if (molhado(t.origem.x + x, t.origem.z + z)) return d;
+	return Infinity;
+}
+
+test("na beira do lago: a casa fica encostada na água, com a porta para ela, e não dentro dela", async () => {
+	const lago = (x: number, z: number) => x >= 18 && Math.abs(z) < 30;
+	const ctx = lugar(lago);
+	const t = await escolherTerreno(ctx, CASA, { x: 0, y: 64, z: 0 }, "agua");
+	assert.equal(t.semLugar, undefined);
+	assert.ok(ateAgua(t, lago) <= 5, `a ${ateAgua(t, lago)} blocos`);
+	assert.ok(!lago(t.origem.x + t.projeto.tamanho.x, 0));
+	assert.equal(t.projeto.entrada.rumo, "west", "quem entra vem do lago");
+	assert.ok(ateAgua(await escolherTerreno(ctx, CASA, { x: 0, y: 64, z: 0 }), lago) > 5, "sem pedir, ele não vai para lá");
+});
+
+test("o lago está longe: procura além do que há em volta de quem pediu", async () => {
+	const lago = (x: number, z: number) => Math.hypot(x + 72, z - 20) < 14;
+	const t = await escolherTerreno(lugar(lago), CASA, { x: 0, y: 64, z: 0 }, "agua");
+	assert.equal(t.semLugar, undefined);
+	assert.ok(ateAgua(t, lago) <= 5);
+});
+
+test("poça não é lago: sem água que conte, faz em outro lugar e diz que foi assim", async () => {
+	const ctx = lugar((x, z) => Math.abs(x - 12) < 2 && Math.abs(z) < 2);
+	const t = await escolherTerreno(ctx, CASA, { x: 0, y: 64, z: 0 }, "agua");
+	assert.equal(t.semLugar, true);
+	assert.ok(ctx.diario.some((l) => l.includes("não achei onde pôr")));
+});
+
+test("no alto do morro: sobe até perto do topo; no plano, avisa que não há morro", async () => {
+	const morro = (x: number, z: number) => 63 + Math.round(Math.max(0, Math.min(16, 26 - Math.hypot(x - 56, z) * 0.6)));
+	const t = await escolherTerreno(lugar(() => false, morro), CASA, { x: 0, y: 64, z: 0 }, "alto");
+	assert.equal(t.semLugar, undefined);
+	assert.ok(t.origem.y >= 74, `ficou em ${t.origem.y}`);
+	assert.equal((await escolherTerreno(lugar(() => false), CASA, { x: 0, y: 64, z: 0 }, "alto")).semLugar, true);
+});

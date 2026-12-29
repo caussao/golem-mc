@@ -38,7 +38,7 @@ Ordens:
 Tarefas de trabalho:
 ${TAREFAS}
 - entregar: leva a quem pediu algo que ele já tem ou está nos baús dele.
-- construir: ergue uma casa, cabana ou torre. Em pedido, ponha só o que o dono escolheu; o código decide o resto, projeta, junta o material e ergue. "Aqui" não vira onde. Obras grandes esperam a aprovação do dono depois que ele vê o projeto.
+- construir: ergue uma casa, cabana ou torre. Em pedido, ponha só o que o dono escolheu; o código decide o resto, projeta, junta o material e ergue. "Aqui" não vira onde. Perto de água ou no alto de um morro é pedido.lugar, e não onde. Obras grandes esperam a aprovação do dono depois que ele vê o projeto.
   Com campo plantacao, faz uma plantação de trigo cercada e irrigada; com campo cercado, faz um cercado e, se vier o bicho, traz alguns e os cria.
 - reparar: conserta uma obra que ele fez, ou termina a que ficou parada.
 - cuidar: colhe e replanta a plantação que já existe, ou alimenta os bichos do cercado.
@@ -70,6 +70,8 @@ Exemplos:
 "onde tem uma vila?" → onde village
 "queria um cantinho de abeto com dois andares pra morar aqui" → trabalho construir, madeira spruce, andares 2
 "levanta uma torre bem alta lá na mina velha" → trabalho construir, estilo torre, tamanho grande, onde "mina velha"
+"faz uma casinha perto do lago, com varanda" → trabalho construir, tamanho pequena, lugar agua
+"ergue uma cabana do lado da vila" → trabalho construir, estilo cabana, onde "vila"
 "o creeper estragou a cabana, dá um jeito" → trabalho reparar "cabana"
 "queria ter trigo sempre, planta uns pra gente" → trabalho construir, campo plantacao
 "vê se já dá pra colher" → trabalho cuidar plantacao
@@ -111,7 +113,7 @@ export const SISTEMA_ARQUITETO = `Você é o arquiteto do Golem, um personagem d
 ${DADOS} A frase diz o que o dono quer da obra: siga os gostos e detalhes dela que couberem nos elementos.
 
 O que chega:
-- pedido: o que o dono escolheu. É obrigatório: respeite estilo, tamanho, madeira, parede e andares quando vierem. O que faltar é decisão sua.
+- pedido: o que o dono escolheu. É obrigatório: respeite estilo, tamanho, madeira, parede e andares quando vierem. lugar diz só onde ela vai ficar, e quem acha o terreno é o código: agua é a beira de um lago, rio ou mar, com a porta de entrada para esse lado; alto é o topo de um morro. O que faltar é decisão sua.
 - frase e preferencias: gostos do dono e dos outros. A frase de agora vale mais que uma preferência antiga.
 - madeira_da_regiao: a árvore que há por perto. Use essa espécie se o dono não escolheu outra.
 - planta_anterior e problemas: a sua planta não passou na conferência. Corrija cada problema e devolva a planta inteira, sem mexer no que estava bom.

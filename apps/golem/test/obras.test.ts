@@ -41,6 +41,22 @@ async function ate(condicao: () => boolean | Promise<boolean>, oque: string, pra
 const fase = async (g: Gerente, i = 0) => (await g.retrato()).obras[i]?.fase;
 const LIVRE = "ô xablau, aquilo lá";
 
+test("o lugar pedido chega ao terreno, e quem pediu fica sabendo quando não há", async () => {
+	const pedidos: unknown[] = [];
+	const avisos: string[] = [];
+	const { obras } = ferramentas();
+	const escolher = obras.escolherTerreno!;
+	obras.escolherTerreno = async (c, p, perto, lugar) => { pedidos.push(lugar); return { ...await escolher(c, p, perto, lugar), semLugar: true }; };
+	await comGerente("ajudante", 0, async (_, g) => {
+		g.avisos((a) => { if (a.tipo === "fala") avisos.push(a.texto); });
+		assert.match(await g.pedir(ana, "faz uma cabana na beira do lago"), /projeto/);
+		await ate(async () => await fase(g) === "pronta", "terminar");
+		await ate(() => avisos.some((a) => a.includes("não achei onde pôr a obra na beira da água")), "avisar");
+		assert.equal(avisos.filter((a) => a.includes("não achei onde pôr")).length, 1, avisos.join("\n"));
+		assert.deepEqual(pedidos, ["agua"]);
+	}, { obras });
+});
+
 test("sem IA: projeta pelo estilo, ergue, avisa e lembra onde ficou", async () => {
 	const { obras } = ferramentas();
 	const avisos: string[] = [];

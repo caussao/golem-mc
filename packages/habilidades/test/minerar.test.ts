@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave } from "../src/contexto.ts";
-import { abater, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
+import { abater, coletar, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
 	const mapa = new Map(minerios.map(([x, y, z], i) => [chave({ x, y, z }), id(i)]));
@@ -68,4 +68,34 @@ test("bicho longe com o caminho direto fechado: chega mais perto antes de desist
 	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo };
 	assert.equal(await abater(ctx, { uuid: "a", tipo: "sheep", x: 50, y: 64, z: 0, distancia: 50 } as never), true);
 	assert.ok(destinos[0] === 1.8 && destinos.length > 1, destinos.join());
+});
+
+test("pedra: tira de uma vez o que alcança, sem o chão debaixo dele e sem abrir a lava", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const paredao: Pos[] = [];
+	for (let x = 2; x <= 5; x++) for (let y = 63; y <= 67; y++) for (let z = -2; z <= 2; z++) paredao.push({ x, y, z });
+	for (const p of [...paredao, { x: 0, y: 63, z: 0 }]) m.mundo.set(chave(p), "stone");
+	m.mundo.set("2,64,3", "lava");
+	const ctx = m.contexto();
+	const tirados: string[] = [];
+	let olhadas = 0;
+	const { blocos, quebrar } = ctx.corpo;
+	const ar = (p: Pos) => m.estado(p) === "air";
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 1.5, soltaItem: true })),
+		quebrar: async (p: Pos) => { tirados.push(chave(p)); await quebrar(p); m.dar([["cobblestone", 1]]); },
+		varrer: async () => {
+			olhadas++;
+			const achados = [...paredao, { x: 0, y: 63, z: 0 }].filter((p) => m.estado(p) === "stone")
+				.map((p) => ({ ...p, id: "stone", exposto: [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => ar({ x: p.x + x!, y: p.y + y!, z: p.z + z! })) }));
+			return { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados };
+		},
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "cobblestone", 20, ["stone"]);
+	assert.equal(tirados.length, 20, "nem uma a mais");
+	assert.ok(olhadas <= 4, `${olhadas} varreduras`);
+	assert.ok(tirados.some((c) => c.startsWith("3,")), "os de trás também saem");
+	assert.ok(!tirados.includes("0,63,0") && !tirados.includes("2,64,2"), tirados.join(" "));
 });

@@ -46,6 +46,8 @@ const COMBUSTIVEIS: Readonly<Record<string, number>> = { coal: 8, charcoal: 8 };
 const FUNDE_POR_TABUA = 1.5;
 
 const ehTabua = (i: string) => i.endsWith("_planks");
+/** A partir de quantas pedras uma picareta melhor se paga: são 0,5 s a menos em cada. */
+const MUITA_PEDRA = 24;
 const ehFerramenta = (i: string) => /_(pickaxe|axe|shovel|hoe|sword)$/.test(i);
 
 /** Transforma "quero isso" na sequência de passos mais barata. Só código: não consulta nenhum modelo. */
@@ -310,10 +312,30 @@ class Busca {
 			this.#passos.push({ tipo: "cacar", item: f.item, quantidade: n, mobs: f.de });
 		} else {
 			const ferramentas = f.exige && this.#jogo.ferramentasPara(f.exige, f.de);
+			if (ferramentas && f.item === "cobblestone" && n >= MUITA_PEDRA) n += this.#picaretaDePedra(ferramentas, pilha);
 			if (ferramentas) this.#garantirFerramenta(ferramentas, pilha);
 			this.#passos.push({ tipo: "coletar", item: f.item, quantidade: n, blocos: f.de, ...(ferramentas ? { ferramentas } : {}) });
 		}
 		this.#ganhar(f.item, n);
+	}
+
+	/**
+	 * A de pedra quebrou no meio de um serviço grande: a mais barata seria a de madeira, que leva o dobro do tempo por
+	 * bloco e quebra antes. Faz outra com a pedra que já juntou, mesmo separada, e devolve quantas repor.
+	 */
+	#picaretaDePedra(servem: readonly string[], pilha: ReadonlySet<string>): number {
+		const tenho = (i: string) => Math.max(this.#livre.get(i) ?? 0, this.#situacao.inventario.get(i) ?? 0);
+		if (pilha.has("stone_pickaxe") || tenho("cobblestone") < 3 || servem.some((t) => !/^(wooden|golden)_/.test(t) && tenho(t) > 0)) return 0;
+		const volta = this.#marcar();
+		try {
+			this.#ganhar("cobblestone", 3);
+			this.#produzir("stone_pickaxe", 1, pilha);
+			return 3;
+		} catch (e) {
+			if (!(e instanceof SemPlano)) throw e;
+			volta();
+			return 0;
+		}
 	}
 
 	#garantirFerramenta(servem: readonly string[], pilha: ReadonlySet<string>): void {

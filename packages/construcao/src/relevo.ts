@@ -2,7 +2,7 @@ import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Estado, Projeto } from "./contrato.ts";
 
 /** Uma coluna do terreno. `y` é o bloco de cima do chão, sem contar árvores. `ruim`: água, lava, coisa de alguém ou fora de vista. */
-export interface ColunaDoRelevo { y: number; ruim: boolean; arvore: number }
+export interface ColunaDoRelevo { y: number; ruim: boolean; arvore: number; agua?: true }
 /** O chão visto de cima, coluna a coluna, x primeiro. */
 export interface Relevo { x: number; z: number; largura: number; fundo: number; colunas: ColunaDoRelevo[] }
 

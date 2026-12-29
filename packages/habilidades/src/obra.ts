@@ -124,10 +124,15 @@ export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra)
 	return acabou ? "pronto" : "andou";
 }
 
+const esperas = new WeakMap<object, number>();
+/** Está dentro da casa, à espera do dia: parado de propósito, e não preso. */
+export const esperaODia = (ctx: Pick<Contexto, "memoria">): boolean => Date.now() - (esperas.get(ctx.memoria) ?? 0) < 15_000;
+
 /** Fica dentro da casa quase pronta. Quem tem outro pedido na fila passa a ele, porque isto devolve logo a vez. */
 async function esperarDentro(ctx: Contexto, obra: Obra): Promise<void> {
 	const lugar = obra.projeto!.blocos.find((b) => eCama(itemDe(b.estado).item));
 	if (!lugar) return;
+	esperas.set(ctx.memoria, Date.now());
 	const dentro = centro(noMundo(obra, lugar));
 	if (distancia(await ctx.corpo.estado(), dentro) > 4) {
 		ctx.registrar("só falta a cama: espero o dia dentro da casa para procurar ovelhas");

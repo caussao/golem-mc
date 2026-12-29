@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
 import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano, reservaDaObra } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano, reservaDaObra, texto } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { ObraDaEquipe } from "./equipe.ts";
@@ -25,9 +25,9 @@ const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
  * `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos.
- * `equipe`: é de uma vila, e só um Golem mexe nela por vez.
+ * `equipe`: é de uma vila, e só um Golem mexe nela por vez. `recado`: o que falta contar a quem pediu.
  */
-export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean; equipe?: string };
+export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string };
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
 type Onde = Pos & { dimensao: string };
 
@@ -185,6 +185,18 @@ export class Obras {
 	avisarProjetos(fila: readonly Trabalho[], dizer: (t: Trabalho, texto: string) => Promise<void>): void {
 		for (const t of fila) {
 			const o = this.achar(t.obra);
+			if (o?.recado !== undefined && (this.#avisando.get(o.id) ?? 0) <= Date.now()) {
+				this.#avisando.set(o.id, Infinity);
+				dizer(t, o.recado).then(() => {
+					delete o.recado;
+					this.salvar(o);
+					this.#avisando.delete(o.id);
+				}).catch((e) => {
+					this.#avisando.set(o.id, Date.now() + AVISAR_DE_NOVO);
+					this.#ctx.registrar(`aviso: ${(e as Error).message}`);
+				});
+				continue;
+			}
 			// As que já têm terreno vêm de uma versão que avisava depois de escolhê-lo.
 			if (!o || o.fase !== "esperando-ok" || o.avisada || o.origem || (this.#avisando.get(o.id) ?? 0) > Date.now()) continue;
 			this.#avisando.set(o.id, Infinity);
@@ -215,10 +227,11 @@ export class Obras {
 		if (o.equipe !== undefined && equipe && !equipe.pegar(reservaDaObra(o.equipe))) throw new ObraInviavel(`${o.nome} está com ${equipe.alheias().get(reservaDaObra(o.equipe)) ?? "outro Golem"}`);
 		if (e.dimensao !== o.dimensao) throw new Falha("a obra fica em outra dimensão, e ainda não sei trocar de dimensão");
 		if (!o.origem) {
-			const { projeto, origem, alicerce, chao } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto);
+			const { projeto, origem, alicerce, chao, semLugar } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto, o.pedido.lugar);
 			// Cancelada enquanto ele procurava o lugar.
 			if (this.achar(o.id) !== o) return "andou";
 			Object.assign(o, { projeto, origem, alicerce, chao });
+			if (semLugar) o.recado = `não achei onde pôr a obra ${o.pedido.lugar === "agua" ? "na beira da água" : "no alto de um morro"} por aqui. Vou fazer em ${texto(origem)}; se não servir, diga "cancela".`;
 			this.#comecar(o);
 			this.salvar(o);
 			return "andou";
