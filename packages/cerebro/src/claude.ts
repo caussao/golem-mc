@@ -1,17 +1,31 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, validar, type Vista } from "@golem/construcao";
 import { type Acertar, Caixa } from "./caixa.ts";
-import { type Conhecido, conferirAjustes, conferirOrdens } from "./conferir.ts";
+import { blocosProibidos, type Conhecido, conferirAjustes, conferirOrdens } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
-import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeRevisao, SemIA } from "./contrato.ts";
-import { ESQUEMA_AJUSTES, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, segue } from "./esquemas.ts";
+import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
+import { ESQUEMA_AJUSTES, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
-import { dadosDaFala, dadosDaRevisao, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
+import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaVisita, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
-const maximoDeSaida = (papel: Papel, esforco: Esforco) => (papel === "triagem" ? 2000 : 4000) * (esforco === "low" ? 1 : 4);
+const maximoDeSaida = (papel: Papel, esforco: Esforco) =>
+	// Perto do que cabe em 300 s. Mais do que isso reservaria a hora inteira do teto em uma chamada só.
+	papel === "arquiteto" ? 24_000 : (papel === "triagem" ? 2000 : 4000) * (esforco === "low" ? 1 : 4);
 /** Espera depois da segunda falha seguida. Dobra a cada nova falha, até o máximo. */
 const PRIMEIRA_ESPERA = 15_000;
 const MAIOR_ESPERA = 5 * 60_000;
+/** Quantas vezes o Arquiteto pode consertar uma planta que não passou na conferência. */
+const MAX_CORRECOES = 2;
+const VISTAS: readonly (readonly [Vista, string])[] = [["nordeste", "Vista do canto nordeste:"], ["sudoeste", "Vista do canto sudoeste:"], ["planta", "Planta baixa, com o norte em cima:"]];
+
+/** O que transforma e confere uma planta. Trocável nos testes. */
+export interface Oficina {
+	gerar(p: Planta): Projeto;
+	validar(p: Projeto): string[];
+	desenhar(p: Projeto, v: Vista): Parameters<typeof paraPng>[0];
+	paraPng(i: Parameters<typeof paraPng>[0]): Buffer;
+}
 
 export interface OpcoesDoCerebro {
 	config: ConfigIA;
@@ -21,14 +35,17 @@ export interface OpcoesDoCerebro {
 	/** Outro servidor no lugar da API, para os testes. */
 	baseURL?: string;
 	agora?: () => number;
+	oficina?: Oficina;
 }
 
 interface Pergunta {
 	papel: Papel;
 	sistema: string;
 	esquema: Record<string, unknown>;
-	dados: string;
+	dados: string | Anthropic.ContentBlockParam[];
 	vidaPropria?: boolean;
+	/** Confere o formato no lugar de `segue`, que só entende os esquemas deste pacote. */
+	serve?: (v: unknown) => boolean;
 }
 
 export class CerebroClaude implements Cerebro {
@@ -38,16 +55,18 @@ export class CerebroClaude implements Cerebro {
 	readonly #registrar: (texto: string) => void;
 	readonly #baseURL: string | undefined;
 	readonly #agora: () => number;
+	readonly #oficina: Oficina;
 	#cliente: Anthropic | undefined;
 	#falhas = 0;
 	#esperarAte = 0;
 
-	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, agora = Date.now }: OpcoesDoCerebro) {
+	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, agora = Date.now, oficina = { gerar, validar, desenhar, paraPng } }: OpcoesDoCerebro) {
 		this.#config = config;
 		this.#jogo = jogo;
 		this.#registrar = registrar;
 		this.#baseURL = baseURL;
 		this.#agora = agora;
+		this.#oficina = oficina;
 		this.#caixa = new Caixa({ arquivo: arquivoDeGasto, tetos: config.tetos, agora, registrar });
 	}
 
@@ -63,11 +82,59 @@ export class CerebroClaude implements Cerebro {
 		return conferirAjustes(r, p, this.#jogo);
 	}
 
+	/**
+	 * Cada chamada é independente e leva a planta anterior: assim nenhum bloco de pensamento precisa voltar.
+	 * Depois que há uma planta que serve, nada mais faz o pedido falhar.
+	 */
+	async projetar(p: PedidoDeProjeto, sinal?: AbortSignal): Promise<Planta> {
+		const relogio = AbortSignal.timeout(this.#config.prazos.arquiteto * 2000);
+		const ate = sinal ? AbortSignal.any([sinal, relogio]) : relogio;
+		const desenhista = { papel: "arquiteto", sistema: SISTEMA_ARQUITETO } as const;
+		let planta: Planta;
+		let projeto: Projeto | undefined;
+		let problemas: string[] = [];
+		for (let i = 0; ; i++) {
+			const dados: string = i === 0 ? dadosDoProjeto(p) : dadosDaCorrecao(p, planta!, problemas);
+			planta = await this.#perguntar<Planta>({ ...desenhista, esquema: ESQUEMA_PLANTA, dados, serve: ePlanta }, ate);
+			({ projeto, problemas } = this.#conferirPlanta(planta, p.frase));
+			if (projeto) break;
+			this.#registrar(`IA (arquiteto): a planta tem ${problemas.length} ${problemas.length === 1 ? "problema" : "problemas"}: ${problemas.slice(0, 3).join("; ")}`);
+			if (i === MAX_CORRECOES) throw new SemIA("resposta-invalida", "a planta continuou com problemas");
+		}
+		try {
+			const imagens = VISTAS.flatMap(([vista, titulo]): Anthropic.ContentBlockParam[] => [
+				{ type: "text", text: titulo },
+				{ type: "image", source: { type: "base64", media_type: "image/png", data: this.#oficina.paraPng(this.#oficina.desenhar(projeto, vista)).toString("base64") } },
+			]);
+			const visita = await this.#perguntar<{ boa: boolean; planta?: Planta }>({
+				...desenhista, esquema: esquemaDaVisita(ESQUEMA_PLANTA), dados: [...imagens, { type: "text", text: dadosDaVisita(p, planta) }], serve: eVisita,
+			}, ate);
+			if (visita.boa || !visita.planta) return planta;
+			const nova = this.#conferirPlanta(visita.planta, p.frase);
+			if (nova.projeto) return visita.planta;
+			this.#registrar(`IA (arquiteto): a versão revista não serve (${nova.problemas[0]}); fica a anterior`);
+		} catch (erro) {
+			if (sinal?.aborted) throw erro;
+			this.#registrar(`IA (arquiteto): sem a revisão das imagens (${(erro as Error).message}); fica a planta que já servia`);
+		}
+		return planta;
+	}
+
+	#conferirPlanta(planta: Planta, frase: string): { projeto?: Projeto; problemas: string[] } {
+		try {
+			const projeto = this.#oficina.gerar(planta);
+			const problemas = [...this.#oficina.validar(projeto), ...blocosProibidos(projeto, frase, this.#jogo)];
+			return problemas.length > 0 ? { problemas } : { projeto, problemas };
+		} catch (erro) {
+			return { problemas: [(erro as Error).message] };
+		}
+	}
+
 	gasto(): Gasto {
 		return this.#caixa.gasto();
 	}
 
-	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false }: Pergunta, sinal?: AbortSignal): Promise<T> {
+	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false, serve = (v) => segue(esquema, v) }: Pergunta, sinal?: AbortSignal): Promise<T> {
 		if (!this.#config.ligada) throw new SemIA("desligada");
 		if (sinal?.aborted) throw new SemIA("prazo", "cancelada");
 		if (this.#agora() < this.#esperarAte) throw new SemIA("fora-do-ar", "esperando para tentar de novo");
@@ -88,7 +155,7 @@ export class CerebroClaude implements Cerebro {
 		const contar = (fim: string) => this.#registrar(`IA (${papel}): ${fim}, ${((performance.now() - comeco) / 1000).toFixed(1)} s`);
 		let resposta: Anthropic.Message;
 		try {
-			resposta = await this.#chamar(corpo, this.#config.prazos[papel] * 1000, (valor) => acertar(valor), () => { acertar = reservar(); }, sinal);
+			resposta = await this.#chamar(papel, corpo, this.#config.prazos[papel] * 1000, (valor) => acertar(valor), () => { acertar = reservar(); }, sinal);
 		} catch (erro) {
 			const s = erro as SemIA;
 			contar(`${s.motivo} (${s.message})`);
@@ -100,14 +167,14 @@ export class CerebroClaude implements Cerebro {
 			acertar(valor);
 			contar(`US$ ${valor.toFixed(4)}`);
 		}
-		return ler<T>(resposta, esquema);
+		return ler<T>(resposta, serve);
 	}
 
 	/**
 	 * Uma chamada à API. Só rejeita com `SemIA`; quando a API não cobrou, desfaz a reserva. O SDK tenta de
 	 * novo sozinho: se a tentativa anterior pode ter sido cobrada, `reservarOutra` separa dinheiro para a nova.
 	 */
-	async #chamar(corpo: Anthropic.MessageCreateParamsNonStreaming, prazo: number, acertar: Acertar, reservarOutra: () => void, sinal?: AbortSignal): Promise<Anthropic.Message> {
+	async #chamar(papel: Papel, corpo: Anthropic.MessageCreateParamsNonStreaming, prazo: number, acertar: Acertar, reservarOutra: () => void, sinal?: AbortSignal): Promise<Anthropic.Message> {
 		const relogio = AbortSignal.timeout(prazo);
 		/** Última resposta HTTP. Vazia enquanto uma tentativa está no ar. */
 		let ultima: Response | undefined;
@@ -117,7 +184,7 @@ export class CerebroClaude implements Cerebro {
 		try {
 			// Criado aqui porque uma credencial malfeita pode falhar já na criação.
 			this.#cliente ??= new Anthropic({ ...(this.#baseURL ? { baseURL: this.#baseURL } : {}), maxRetries: 1, logLevel: "off" });
-			const resposta = await this.#cliente.messages.create(corpo, {
+			const opcoes: Anthropic.RequestOptions = {
 				signal: sinal ? AbortSignal.any([relogio, sinal]) : relogio,
 				// Quem corta é o relógio acima, que vale para as duas tentativas somadas.
 				timeout: prazo * 2,
@@ -140,7 +207,9 @@ export class CerebroClaude implements Cerebro {
 						throw erro;
 					}
 				}],
-			});
+			};
+			// Um desenho leva minutos: sem o fluxo, uma conexão tanto tempo calada cairia no caminho.
+			const resposta = await (papel === "arquiteto" ? this.#cliente.messages.stream(corpo, opcoes).finalMessage() : this.#cliente.messages.create(corpo, opcoes));
 			this.#falhas = 0;
 			return resposta;
 		} catch (erro) {
@@ -150,8 +219,10 @@ export class CerebroClaude implements Cerebro {
 			if (!perdida) acertar(0);
 			if (semTeto) throw semTeto;
 			if (cancelada) throw new SemIA("prazo", "cancelada");
-			const s = recusou && relogio.aborted ? new SemIA("fora-do-ar", `a API respondeu ${ultima!.status}`) : relogio.aborted ? new SemIA("prazo", `passou de ${prazo / 1000} s`) : traduzir(erro);
-			this.#anotarFalha(s, ultima);
+			const s = recusou && relogio.aborted ? new SemIA("fora-do-ar", `a API respondeu ${ultima!.status}`) : relogio.aborted ? new SemIA("prazo", `passou de ${prazo / 1000} s`)
+				: ultima?.ok && !(erro instanceof SyntaxError) ? new SemIA("fora-do-ar", "a resposta foi cortada no meio") : traduzir(erro);
+			// Desenho demorado não quer dizer API fora do ar: as frases dos donos não podem esperar por causa dele.
+			if (papel !== "arquiteto" || s.motivo !== "prazo") this.#anotarFalha(s, ultima);
 			throw s;
 		}
 	}
@@ -196,7 +267,12 @@ function traduzir(erro: unknown): SemIA {
 	return new SemIA("sem-acesso", "credencial ausente ou inválida");
 }
 
-function ler<T>(resposta: Anthropic.Message, esquema: Record<string, unknown>): T {
+const eObjeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** Só a forma geral: o que há em cada elemento `gerar` confere, com um motivo que a IA entende. */
+const ePlanta = (v: unknown): boolean => eObjeto(v) && typeof v.nome === "string" && typeof v.estilo === "string" && typeof v.paleta === "object" && v.paleta !== null && Array.isArray(v.elementos);
+const eVisita = (v: unknown): boolean => eObjeto(v) && typeof v.boa === "boolean" && (v.planta === undefined || ePlanta(v.planta));
+
+function ler<T>(resposta: Anthropic.Message, serve: (v: unknown) => boolean): T {
 	if (resposta?.stop_reason === "refusal") throw new SemIA("recusada", resposta.stop_details?.category ?? "");
 	if (resposta?.stop_reason !== "end_turn") throw new SemIA("resposta-invalida", `parou por ${resposta?.stop_reason}`);
 	const texto = resposta.content?.findLast((b) => b.type === "text")?.text ?? "";
@@ -206,6 +282,6 @@ function ler<T>(resposta: Anthropic.Message, esquema: Record<string, unknown>): 
 	} catch {
 		throw new SemIA("resposta-invalida", "a resposta não é JSON");
 	}
-	if (!segue(esquema, valor)) throw new SemIA("resposta-invalida", "fora do formato combinado");
+	if (!serve(valor)) throw new SemIA("resposta-invalida", "fora do formato combinado");
 	return valor as T;
 }

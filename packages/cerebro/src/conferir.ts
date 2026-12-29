@@ -1,4 +1,6 @@
+import { ESTILOS, itemDe, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
 import type { Ajustes, Ordem, PedidoDeRevisao, Tarefa } from "./contrato.ts";
+import { MADEIRAS, PAREDES } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
 
@@ -20,6 +22,24 @@ const idDe = (s: string) => s.trim().toLowerCase().replace(/^minecraft:/, "").re
 function limpo(texto: string, maximo: number): string {
 	const t = texto.replace(/(§.|[\p{C}\s§])+/gu, " ").replace(/^[\s/]+/, "").trimEnd();
 	return t.length <= maximo ? t : `${t.slice(0, maximo - 1).replace(/\p{Cs}$/u, "").trimEnd()}…`;
+}
+
+const daLista = <T extends string>(lista: readonly T[], v: unknown) => (typeof v === "string" ? lista.find((x) => x === idDe(v)) : undefined);
+
+/** Fica só o que existe nas listas; o resto `completar` decide. */
+function pedidoDeObra(p: PedidoDeObra): PedidoDeObra {
+	const limpo = {
+		estilo: daLista(ESTILOS, p.estilo), tamanho: daLista(TAMANHOS, p.tamanho), madeira: daLista(MADEIRAS, p.madeira), parede: daLista(PAREDES, p.parede),
+		andares: Number.isSafeInteger(p.andares) ? limitar(p.andares!, 1, 3) : undefined,
+	};
+	return Object.fromEntries(Object.entries(limpo).filter(([, v]) => v !== undefined));
+}
+
+/** Blocos que não existem nesta versão ou que só um dono pode pedir. */
+export function blocosProibidos(p: Projeto, frase: string, jogo: Conhecido): string[] {
+	const filtro = new Filtro(jogo, frase);
+	const recusados = [...new Set(p.blocos.map((b) => itemDe(b.estado).item))].filter((i) => !filtro.item(i));
+	return recusados.length === 0 ? [] : [`não pode usar: ${recusados.slice(0, 10).join(", ")}`];
 }
 
 /** Confere nomes, quantidades e perigos. Guarda o que descartou para explicar a quem pediu. */
@@ -63,6 +83,14 @@ class Filtro {
 				const procurar = limpo(t.procurar ?? "", 60);
 				return procurar ? { tipo: "explorar", procurar } : { tipo: "explorar" };
 			}
+			case "construir": {
+				const onde = limpo(t.onde ?? "", 60);
+				return { tipo: "construir", pedido: pedidoDeObra(t.pedido), ...(onde ? { onde } : {}) };
+			}
+			case "reparar": {
+				const nome = limpo(t.nome ?? "", 60);
+				return nome ? { tipo: "reparar", nome } : { tipo: "reparar" };
+			}
 			case "cacar": return { ...t, quantidade: limitar(t.quantidade, 1, 64) };
 			default: return t;
 		}
@@ -95,6 +123,8 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 				const texto = limpo(o.texto, 200);
 				return texto ? [{ ...o, texto }] : [];
 			}
+			// O esquema já não deixa. Se um dia deixar, aprovar uma obra continua sendo só do dono.
+			case "aprovar": return [];
 			default: return [o];
 		}
 	});
@@ -117,7 +147,7 @@ export function conferirAjustes(bruto: Ajustes, p: PedidoDeRevisao, jogo: Conhec
 		if (item) metas.set(item, limitar(m.quantidade, 0, 256));
 	}
 	const tarefas = p.situacao.modo === "autonomo"
-		? (bruto.projeto?.tarefas ?? []).map((t) => filtro.tarefa(t.tipo === "obter" ? { ...t, entregar: false } : t)).filter((t) => t !== undefined).slice(0, 5)
+		? (bruto.projeto?.tarefas ?? []).filter((t) => t.tipo !== "construir" && t.tipo !== "reparar").map((t) => filtro.tarefa(t.tipo === "obter" ? { ...t, entregar: false } : t)).filter((t) => t !== undefined).slice(0, 5)
 		: [];
 	return {
 		pesos: [...pesos].map(([necessidade, fator]) => ({ necessidade, fator })),

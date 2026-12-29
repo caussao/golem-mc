@@ -84,6 +84,20 @@ dd { margin: 0; overflow-wrap: anywhere; }
 #inventario li { border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); padding: .35rem .5rem; min-height: 3.6rem; display: flex; flex-direction: column; justify-content: space-between; font-size: .875rem; line-height: 1.2; overflow-wrap: anywhere; }
 #inventario b { align-self: end; font-size: 1.1rem; }
 
+#obra-nome { font-weight: 600; overflow-wrap: anywhere; }
+#obra-fase { margin-bottom: .6rem; }
+#obra-fase .atual { color: var(--folha); font-weight: 600; }
+#obra-fase .espera { color: var(--ouro); font-weight: 600; }
+#qual-obra { display: flex; align-items: center; gap: .6rem; margin-bottom: .6rem; }
+#qual-obra select { flex: 1; }
+#caixa-obra meter { margin-bottom: .6rem; }
+#obra-quadro { display: grid; place-items: center; border: 3px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: var(--fresta); min-height: 14rem; padding: .4rem; }
+#obra-quadro img { display: block; max-width: 100%; max-height: 26rem; object-fit: contain; }
+#caixa-obra .modos { margin-top: .6rem; }
+#obra-faltam { margin-top: .6rem; overflow-wrap: anywhere; }
+#obra-aprovar { background: #3f6b2c; border-color: #6d9d57 #274619 #274619 #6d9d57; color: #fff; font-weight: 700; }
+#obra-aprovar:hover { background: #365d26; }
+
 .gasto { margin-bottom: .7rem; }
 .gasto div { display: flex; justify-content: space-between; gap: 1rem; }
 meter { display: block; width: 100%; height: .8rem; margin-top: .2rem; appearance: none; border: 0; background: none; }
@@ -169,6 +183,29 @@ meter:-moz-meter-sub-optimum::-moz-meter-bar { background: var(--ouro); }
 					<input id="frase" class="campo" autocomplete="off" maxlength="500" enterkeyhint="send" placeholder="pega 6 ferros">
 					<button class="botao">Pedir</button>
 				</form>
+			</section>
+			<section id="caixa-obra" class="placa" aria-labelledby="t-obra" hidden>
+				<h2 id="t-obra">Construção</h2>
+				<label id="qual-obra" hidden>Ver <select id="obra" class="campo"></select></label>
+				<p id="obra-nome"></p>
+				<p id="obra-fase" class="apagada"></p>
+				<meter id="obra-barra" max="100" aria-label="Blocos no lugar" hidden></meter>
+				<div id="obra-quadro">
+					<img id="obra-imagem" alt="" hidden>
+					<p id="obra-sem-imagem" class="apagada"></p>
+				</div>
+				<div id="obra-vistas" class="modos" role="group" aria-label="Vista da prévia">
+					<button type="button" class="botao" data-vista="nordeste">Nordeste</button>
+					<button type="button" class="botao" data-vista="sudeste">Sudeste</button>
+					<button type="button" class="botao" data-vista="sudoeste">Sudoeste</button>
+					<button type="button" class="botao" data-vista="noroeste">Noroeste</button>
+					<button type="button" class="botao" data-vista="planta">Planta</button>
+				</div>
+				<p id="obra-faltam" class="apagada" hidden></p>
+				<div id="obra-decidir" class="modos" hidden>
+					<button id="obra-aprovar" type="button" class="botao">Pode construir</button>
+					<button id="obra-cancelar" type="button" class="botao">Cancelar</button>
+				</div>
 			</section>
 			<section class="placa" aria-labelledby="t-fila">
 				<h2 id="t-fila">Fila de pedidos</h2>
@@ -378,6 +415,79 @@ function seMudou(parte, valor, desenhar) {
 	desenhar(valor);
 }
 
+/* Construção */
+const FASES = { projetando: "fazendo o projeto", "esperando-ok": "esperando aprovação", erguendo: "erguendo", pronta: "pronta", parada: "parada" };
+let obras = [];
+let vista = "nordeste";
+const imagens = new Map();
+let pedida = "";
+const faseDe = (o) => o.fase === "projetando" && o.previa ? "projeto pronto, esperando a vez" : FASES[o.fase];
+const obraAberta = () => obras.find((o) => String(o.id) === $("obra").value) ?? obras[0];
+
+function mostrarObra() {
+	const o = obraAberta();
+	$("caixa-obra").hidden = !o;
+	if (!o) return;
+	$("obra-nome").textContent = o.nome;
+	const erguida = o.fase !== "projetando" && o.fase !== "esperando-ok" && o.porcento !== undefined;
+	$("obra-fase").replaceChildren(
+		novo("span", faseDe(o) + (erguida ? `, ${o.porcento}% dos blocos no lugar` : ""), o.fase === "erguendo" ? "atual" : o.fase === "esperando-ok" ? "espera" : ""),
+		` · de ${o.dono}${o.pedido === undefined ? "" : ` · pedido #${o.pedido}`}`,
+	);
+	$("obra-barra").hidden = !erguida;
+	if (erguida) $("obra-barra").value = o.porcento;
+	for (const b of document.querySelectorAll("[data-vista]")) b.setAttribute("aria-pressed", b.dataset.vista === vista);
+	$("obra-vistas").hidden = !o.previa;
+	const faltam = Object.entries(o.faltam ?? {});
+	$("obra-faltam").hidden = faltam.length === 0;
+	$("obra-faltam").textContent = `Falta juntar: ${faltam.slice(0, 8).map(([item, n]) => `${n} ${legivel(item)}`).join(", ")}${faltam.length > 8 ? ` e mais ${faltam.length - 8} tipos` : ""}.`;
+	$("obra-decidir").hidden = o.fase !== "esperando-ok" || o.pedido === undefined;
+	mostrarImagem(o);
+}
+/** A imagem vem com o token, que um <img> não manda. Cada uma é buscada uma vez, até o projeto mudar. */
+async function mostrarImagem(o) {
+	const chave = o.previa ? `${o.id}/${vista}/${o.previa}` : "";
+	const pronta = imagens.get(chave);
+	$("obra-imagem").hidden = !pronta;
+	$("obra-sem-imagem").hidden = !!pronta;
+	if (pronta) {
+		if ($("obra-imagem").getAttribute("src") !== pronta) $("obra-imagem").src = pronta;
+		$("obra-imagem").alt = vista === "planta" ? `Planta baixa: ${o.nome}` : `${o.nome}, vista do ${vista}`;
+		return;
+	}
+	if (!chave) $("obra-sem-imagem").textContent = "A prévia aparece aqui quando o projeto ficar pronto.";
+	if (!chave || pedida === chave) return;
+	pedida = chave;
+	$("obra-sem-imagem").textContent = "Desenhando a prévia…";
+	try {
+		const png = await (await chamar(`/obras/${o.id}/${vista}.png`)).blob();
+		imagens.set(chave, URL.createObjectURL(png));
+		if (imagens.size > 20) {
+			const [velha, url] = imagens.entries().next().value;
+			URL.revokeObjectURL(url);
+			imagens.delete(velha);
+		}
+	} catch {
+		if (pedida === chave) $("obra-sem-imagem").textContent = "A prévia não veio. Escolha a vista de novo para tentar.";
+		return;
+	}
+	if (pedida === chave) pedida = "";
+	mostrarObra();
+}
+$("obra").addEventListener("change", mostrarObra);
+for (const b of document.querySelectorAll("[data-vista]")) b.addEventListener("click", () => {
+	vista = b.dataset.vista;
+	pedida = "";
+	mostrarObra();
+});
+for (const [botao, ordem] of [["obra-aprovar", "aprova"], ["obra-cancelar", "cancela"]]) $(botao).addEventListener("click", async () => {
+	const { pedido } = obraAberta() ?? {};
+	if (pedido === undefined) return;
+	$("obra-aprovar").disabled = $("obra-cancelar").disabled = true;
+	await falar(`${ordem} ${pedido}`);
+	$("obra-aprovar").disabled = $("obra-cancelar").disabled = false;
+});
+
 function desenhar(r) {
 	document.title = `${r.nome}: ${r.pausado ? "parado" : r.atividade}`;
 	$("nome").textContent = r.nome;
@@ -417,6 +527,20 @@ function desenhar(r) {
 			return li;
 		}));
 		if (fila.length === 0) $("fila").append(novo("li", "Nenhum pedido. É só escrever na conversa.", "apagada"));
+	});
+	seMudou("obras", r.obras, (lista) => {
+		const antes = $("obra").value;
+		obras = lista;
+		$("obra").replaceChildren(...lista.map((o) => {
+			const opcao = novo("option", `${o.nome} (${o.dono}): ${faseDe(o)}`);
+			opcao.value = o.id;
+			return opcao;
+		}));
+		// Quem espera uma decisão aparece primeiro; depois, vale a escolha da pessoa.
+		const escolhida = lista.find((o) => String(o.id) === antes) ?? lista.find((o) => o.fase === "esperando-ok") ?? lista[0];
+		if (escolhida) $("obra").value = escolhida.id;
+		$("qual-obra").hidden = lista.length < 2;
+		mostrarObra();
 	});
 	seMudou("inventario", r.inventario, (inventario) => {
 		const itens = Object.entries(inventario).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);

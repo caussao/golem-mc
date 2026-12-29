@@ -99,6 +99,18 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	return lista.sort((a, b) => b.nota - a.nota);
 }
 
+const FOME_NA_OBRA = 12;
+
+/** Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora. */
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Necessidade["fazer"] | undefined {
+	if (e.fome > FOME_NA_OBRA || pontosDeComida(itens) >= 8) return undefined;
+	const crua = Object.keys(COZIDA).find((c) => (itens.get(c) ?? 0) >= 2);
+	const pedra = [...itens.keys()].some((i) => i.endsWith("_pickaxe") && !i.startsWith("wooden_") && !i.startsWith("golden_"));
+	if (!crua || !pedra) return { acao: buscarComida };
+	const pronta = COZIDA[crua]!;
+	return { pedido: { tipo: "ter", item: pronta, quantidade: (itens.get(pronta) ?? 0) + itens.get(crua)! } };
+}
+
 function madeiraPreferida(itens: ReadonlyMap<string, number>): string {
 	return [...itens.keys()].find((i) => i.endsWith("_log") && !i.startsWith("stripped")) ?? "oak_log";
 }

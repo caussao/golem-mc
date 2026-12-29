@@ -1,3 +1,5 @@
+import type { PedidoDeObra, Planta } from "@golem/construcao";
+
 /** O que liga a IA ao resto do programa. Quem está fora deste pacote só conhece estes tipos. */
 
 export type Modo = "autonomo" | "ajudante";
@@ -16,12 +18,18 @@ export type Tarefa =
 	| { tipo: "guardar" }
 	/** Voltar a quem pediu depois do resto: "pega 6 ferros e depois vem". */
 	| { tipo: "vir" }
+	/** `onde`: lugar que um dono batizou. Sem ele, é onde está quem pediu. */
+	| { tipo: "construir"; pedido: PedidoDeObra; onde?: string }
+	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
+	| { tipo: "reparar"; nome?: string }
 	| { tipo: "dormir" };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
 export type Ordem =
 	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem" } | { tipo: "segue" } | { tipo: "status" } | { tipo: "fila" }
 	| { tipo: "cancela"; id?: number }
+	/** O dono viu o projeto e deixou começar. `id` é o do pedido. Só vem do código: a IA nunca aprova. Para recusar, `cancela`. */
+	| { tipo: "aprovar"; id?: number }
 	| { tipo: "modo"; modo: Modo }
 	| { tipo: "trabalho"; tarefa: Tarefa }
 	/** Meta permanente de estoque. Quantidade 0 desfaz. */
@@ -49,6 +57,17 @@ export interface Situacao {
 }
 
 export interface PedidoDeFala { de: string; frase: string; situacao: Situacao }
+
+/** O que o Arquiteto recebe para desenhar uma obra. */
+export interface PedidoDeProjeto {
+	de: string;
+	/** Como a pessoa pediu: pode trazer detalhes que não cabem em `pedido`. */
+	frase: string;
+	pedido: PedidoDeObra;
+	/** Espécie de árvore mais comum por perto. */
+	madeiraDaRegiao: string;
+	preferencias: readonly string[];
+}
 
 export interface PedidoDeRevisao {
 	motivo: "periodica" | "morte" | "falhou" | "terminou";
@@ -99,5 +118,7 @@ export interface Cerebro {
 	entender(p: PedidoDeFala, sinal?: AbortSignal): Promise<Ordem[]>;
 	/** Revisão em segundo plano. Gasta do teto da vida própria. Rejeita com `SemIA`. */
 	rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes>;
+	/** Desenha uma obra. A planta volta já conferida: gera blocos e passa em `validar`. Demora minutos. Rejeita com `SemIA`. */
+	projetar(p: PedidoDeProjeto, sinal?: AbortSignal): Promise<Planta>;
 	gasto(): Gasto;
 }

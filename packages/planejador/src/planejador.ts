@@ -61,6 +61,11 @@ export class Planejador {
 		return new Busca(this.#jogo, this.#fontes, situacao, politica).resolver(pedido);
 	}
 
+	/** Um plano só para vários itens, com as viagens juntas. O que um pedido separou, outro não usa como ingrediente. */
+	planejarVarios(pedidos: readonly Pedido[], situacao: Situacao, politica: Politica = {}): Passo[] {
+		return new Busca(this.#jogo, this.#fontes, situacao, politica).resolverVarios(pedidos);
+	}
+
 	/** Quantas vezes a receita pode ser feita só com o que está no inventário. */
 	maximoPossivel(receita: Receita, inventario: ReadonlyMap<string, number>, politica: Politica = {}): number {
 		let vezes = 0;
@@ -117,6 +122,18 @@ class Busca {
 			this.#produzir(item, resta, new Set());
 			this.#fazerReserva(item);
 		}
+		return juntarColetas(this.#passos);
+	}
+
+	resolverVarios(pedidos: readonly Pedido[]): Passo[] {
+		const faltas: [string, number][] = [];
+		// Separa tudo antes de fabricar: senão a escada do telhado levaria as tábuas da parede.
+		for (const { tipo, item, quantidade } of pedidos) {
+			const tem = tipo === "ter" ? Math.min(quantidade, this.#livre.get(item) ?? 0) : 0;
+			this.#livre.set(item, (this.#livre.get(item) ?? 0) - tem);
+			if (quantidade > tem) faltas.push([item, quantidade - tem]);
+		}
+		for (const [item, falta] of faltas) this.#usar(item, falta, new Set());
 		return juntarColetas(this.#passos);
 	}
 

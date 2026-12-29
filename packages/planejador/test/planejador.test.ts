@@ -159,3 +159,13 @@ test("com o jogo de verdade, nunca desiste do que dá para conseguir, seja qual 
 		}
 	}
 });
+
+test("vários itens num plano só: uma viagem de madeira, e o separado para um não vira ingrediente do outro", () => {
+	const s = situacao({ oak_planks: 10, crafting_table: 1 });
+	const pedidos = [{ tipo: "ter", item: "oak_planks", quantidade: 20 }, { tipo: "ter", item: "stick", quantidade: 8 }] as const;
+	const passos = new Planejador(mini).planejarVarios(pedidos, s);
+	assert.equal(passos.filter((p) => p.tipo === "coletar").length, 1);
+	const inv = simular(passos, s);
+	assert.ok(inv.get("oak_planks")! >= 20 && inv.get("stick")! >= 8, JSON.stringify([...inv]));
+	assert.deepEqual(new Planejador(mini).planejarVarios(pedidos, { inventario: inv }), []);
+});

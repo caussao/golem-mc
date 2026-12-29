@@ -3,7 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { lerConfigIA, type SemIAMotivo, SemIA } from "../src/index.ts";
+import { conferirOrdens } from "../src/conferir.ts";
+import { lerConfigIA, type Ordem, type SemIAMotivo, SemIA } from "../src/index.ts";
 import { certo, CHAVE, criar, derruba, erro, fala, mensagem, mudo, revisao, servidor, situacao } from "./falso.ts";
 
 const semIA = (motivo: SemIAMotivo) => (e: unknown) => {
@@ -175,9 +176,18 @@ test("corpo quebrado vira resposta-invalida", async (t) => {
 	await assert.rejects(criar(s.baseURL).entender(fala("oi")), semIA("resposta-invalida"));
 });
 
+test("obras: valores fora da lista somem, andares ficam de 1 a 3 e a IA nunca aprova", async (t) => {
+	const construir = (pedido: object, onde?: string) => ({ tipo: "trabalho", tarefa: { tipo: "construir", pedido, ...(onde === undefined ? {} : { onde }) } });
+	const s = await servidor(t, ordens(construir({ estilo: "campo", madeira: "oak", andares: 9 }, "mina velha"), { tipo: "trabalho", tarefa: { tipo: "reparar", nome: "cabana" } }));
+	assert.deepEqual(await criar(s.baseURL).entender(fala("faz um lar")), [construir({ estilo: "campo", madeira: "oak", andares: 3 }, "mina velha"), { tipo: "trabalho", tarefa: { tipo: "reparar", nome: "cabana" } }]);
+	const conhecido = { conhece: () => true };
+	assert.deepEqual(conferirOrdens([construir({ estilo: "gotico", tamanho: "GRANDE", madeira: "minecraft:spruce", parede: "tnt", andares: 0 }), { tipo: "aprovar", id: 3 }] as Ordem[], "", conhecido),
+		[construir({ tamanho: "grande", madeira: "spruce", andares: 1 })]);
+});
+
 test("prazo: corta na hora e guarda o pior caso, porque a API pode cobrar", async (t) => {
 	const s = await servidor(t, mudo);
-	const c = criar(s.baseURL, { config: { prazos: { triagem: 0.3, estrategista: 60 } } });
+	const c = criar(s.baseURL, { config: { prazos: { triagem: 0.3, estrategista: 60, arquiteto: 300 } } });
 	const comeco = performance.now();
 	await assert.rejects(c.entender(fala("oi")), semIA("prazo"));
 	assert.ok(performance.now() - comeco < 1500);
@@ -188,7 +198,7 @@ test("prazo: corta na hora e guarda o pior caso, porque a API pode cobrar", asyn
 test("espera longa pedida pela API não vira prazo nem gasto", async (t) => {
 	const s = await servidor(t, erro(429, "rate_limit_error", { "retry-after": "120" }));
 	let agora = 1e12;
-	const c = criar(s.baseURL, { agora: () => agora, config: { prazos: { triagem: 0.3, estrategista: 60 } } });
+	const c = criar(s.baseURL, { agora: () => agora, config: { prazos: { triagem: 0.3, estrategista: 60, arquiteto: 300 } } });
 	await assert.rejects(c.entender(fala("oi")), semIA("fora-do-ar"));
 	assert.equal(c.gasto().total, 0);
 	agora += 119_000;
@@ -263,8 +273,8 @@ test("a segunda tentativa também respeita o teto", async (t) => {
 
 test("configuração: padrões, valores próprios e erros claros", () => {
 	assert.deepEqual(lerConfigIA(undefined), {
-		ligada: true, modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6" }, esforco: { triagem: "low", estrategista: "low" },
-		tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 }, prazos: { triagem: 15, estrategista: 60 },
+		ligada: true, modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6", arquiteto: "claude-opus-5-6" }, esforco: { triagem: "low", estrategista: "low", arquiteto: "xhigh" },
+		tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 }, prazos: { triagem: 15, estrategista: 60, arquiteto: 300 },
 	});
 	const c = lerConfigIA({ ligada: false, tetos: { dia: 3 }, modelos: { estrategista: "claude-sonnet-5-6" } });
 	assert.deepEqual([c.ligada, c.tetos.dia, c.tetos.hora, c.modelos.estrategista], [false, 3, 1, "claude-sonnet-5-6"]);

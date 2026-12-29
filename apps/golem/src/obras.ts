@@ -1,0 +1,388 @@
+import { createHash } from "node:crypto";
+import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
+import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, validar, type Vista } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { avancarObra, type Contexto, distancia, escolherTerreno, Falha, type MeiosDaObra } from "@golem/habilidades";
+import { preferencias } from "@golem/memoria";
+import type { Dono, Trabalho } from "./fila.ts";
+import { combinaComObra } from "./lugares.ts";
+import { nomeDaObra, nomeEmPortugues } from "./nomes.ts";
+
+/** Tudo o que faz uma obra andar. Os testes trocam o que precisam. */
+export interface Ferramentas extends Oficina {
+	completar: typeof completar;
+	plantaDoEstilo: typeof plantaDoEstilo;
+	escolherTerreno: typeof escolherTerreno;
+	avancarObra: typeof avancarObra;
+}
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra };
+
+/** `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação. */
+export type ObraGuardada = Obra & { frase: string; avisada?: boolean };
+type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
+type Onde = Pos & { dimensao: string };
+
+/** Tentar de novo daria no mesmo. */
+export class ObraInviavel extends Falha {}
+
+const MUITOS_BLOCOS = 700;
+const LADO_GRANDE = 20;
+/** Juntar material também leva tempo, mas não tanto. */
+const PACIENCIA = 60 * 60_000;
+/** Entre uma tentativa e outra, quando o aviso não saiu. */
+const AVISAR_DE_NOVO = 10_000;
+const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"];
+const FASES: Readonly<Record<FaseDaObra | "parada", string>> = { projetando: "fazendo o projeto", "esperando-ok": "esperando aprovação", erguendo: "erguendo", pronta: "pronta", parada: "parada" };
+
+export const porcento = (o: Obra) => (o.total ? Math.floor((100 * (o.certos ?? 0)) / o.total) : undefined);
+
+/** As construções pedidas pelos donos: do desenho, feito ao lado do trabalho, até os reparos. */
+export class Obras {
+	readonly #ctx: Contexto;
+	readonly #ferramentas: Ferramentas;
+	readonly #cerebro: Cerebro | undefined;
+	readonly #principal: Dono | undefined;
+	/** Chamada quando há o que fazer com um projeto, ou quando ele não deu certo. */
+	readonly #acordar: () => void;
+	/** Avisos saindo agora, ou que não saíram: quando tentar de novo. */
+	readonly #avisando = new Map<number, number>();
+	readonly #itens = new Map<number, ObraGuardada>();
+	#proximo = 1;
+	/** Tempo de trabalho desde o último bloco certo. */
+	readonly #semAvanco = new Map<number, { certos: number; ms: number }>();
+	readonly #desenhando = new Map<number, AbortController>();
+	readonly #semProjeto = new Map<number, string>();
+	/** O último desenho gravado de cada obra. É grande, e só vai para o disco de novo se for trocado. */
+	readonly #gravado = new Map<number, Desenho>();
+	readonly #previas = new WeakMap<Projeto, Map<Vista, Buffer>>();
+	readonly #versoes = new WeakMap<Projeto, string>();
+
+	constructor(o: { ctx: Contexto; ferramentas?: Partial<Ferramentas> | undefined; cerebro?: Cerebro | undefined; principal: Dono | undefined; acordar: () => void }) {
+		this.#ctx = o.ctx;
+		this.#ferramentas = { ...REAIS, ...o.ferramentas };
+		this.#cerebro = o.cerebro;
+		this.#principal = o.principal;
+		this.#acordar = o.acordar;
+		const { memoria } = o.ctx;
+		const salvo = memoria.guardado<{ ids: number[]; proximo: number }>("obras");
+		this.#proximo = salvo?.proximo ?? 1;
+		for (const id of salvo?.ids ?? []) {
+			const leve = memoria.guardado<ObraGuardada | null>(`obra:${id}`);
+			if (!leve) continue;
+			const desenho = memoria.guardado<Desenho | null>(`obra:${id}:desenho`) ?? {};
+			this.#itens.set(id, { ...leve, ...desenho });
+			this.#gravado.set(id, desenho);
+		}
+	}
+
+	/** Ao abrir: esquece o que nem começou e ninguém mais pede, e volta a desenhar o que falta. */
+	retomar(fila: readonly Trabalho[]): void {
+		for (const o of this.lista) {
+			const pedida = fila.some((t) => t.obra === o.id);
+			if (!pedida && o.comecou === undefined) this.parar(o.id);
+			else if (pedida && !o.projeto) this.#projetar(o);
+			else if (pedida) this.#pedirAprovacao(o);
+		}
+	}
+
+	/** Da mais nova para a mais antiga. */
+	get lista(): ObraGuardada[] {
+		return [...this.#itens.values()].reverse();
+	}
+
+	achar(id: number | undefined): ObraGuardada | undefined {
+		return id === undefined ? undefined : this.#itens.get(id);
+	}
+
+	pode(quem: Dono, o: Obra): boolean {
+		return o.dono === quem.uuid || quem.uuid === this.#principal?.uuid;
+	}
+
+	/** Registra o pedido e já começa a desenhar, mesmo que ele esteja ocupado com outra coisa. */
+	criar(autor: Dono, pedido: PedidoDeObra, frase: string, onde: Onde): ObraGuardada {
+		const base = nomeDaObra(pedido);
+		const usados = new Set(this.lista.map((o) => o.nome));
+		let nome = base;
+		for (let i = 2; usados.has(nome); i++) nome = `${base} ${i}`;
+		const { dimensao, x, y, z } = onde;
+		const o: ObraGuardada = {
+			id: this.#proximo++, dono: autor.uuid, nomeDoDono: autor.nome, nome, pedido, frase, fase: "projetando", desenho: "estilo",
+			perto: { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }, dimensao,
+		};
+		this.#itens.set(o.id, o);
+		this.#gravarLista();
+		this.salvar(o);
+		this.#projetar(o);
+		return o;
+	}
+
+	salvar(o: ObraGuardada): void {
+		// Cancelada enquanto ele trabalhava nela.
+		if (this.#itens.get(o.id) !== o) return;
+		const { memoria } = this.#ctx;
+		const { projeto, alicerce, chao, ...leve } = o;
+		const antes = this.#gravado.get(o.id);
+		if (projeto !== antes?.projeto || alicerce !== antes?.alicerce || chao !== antes?.chao) {
+			const desenho: Desenho = { ...(projeto ? { projeto } : {}), ...(alicerce ? { alicerce } : {}), ...(chao ? { chao } : {}) };
+			memoria.guardar(`obra:${o.id}:desenho`, desenho);
+			this.#gravado.set(o.id, desenho);
+		}
+		memoria.guardar(`obra:${o.id}`, leve);
+	}
+
+	/** A vez passa para o próximo pedido: falta o projeto ou a aprovação, e o corpo não tem o que fazer aqui. */
+	espera(t: Trabalho): boolean {
+		const o = this.achar(t.obra);
+		return o !== undefined && (this.#desenhando.has(o.id) || o.fase === "esperando-ok");
+	}
+
+	/** Já tem lugar no mundo e está subindo. */
+	erguendo(t: Trabalho): boolean {
+		const o = this.achar(t.obra);
+		return o?.fase === "erguendo" && o.comecou !== undefined;
+	}
+
+	/** Uma obra grande só começa com a palavra de um dono. Não depende do terreno, então ele pode estar em outra obra. */
+	#pedirAprovacao(o: ObraGuardada): void {
+		if (o.fase !== "projetando" || o.origem || !grande(o)) return;
+		o.fase = "esperando-ok";
+		this.salvar(o);
+	}
+
+	/**
+	 * Conta a quem pediu que o projeto espera a aprovação. Pode ser chamada a toda hora: só fala o que ainda não
+	 * foi dito, e o que não saiu, ou ficou por dizer quando o programa fechou, sai depois.
+	 */
+	avisarProjetos(fila: readonly Trabalho[], dizer: (t: Trabalho, texto: string) => Promise<void>): void {
+		for (const t of fila) {
+			const o = this.achar(t.obra);
+			// As que já têm terreno vêm de uma versão que avisava depois de escolhê-lo.
+			if (!o || o.fase !== "esperando-ok" || o.avisada || o.origem || (this.#avisando.get(o.id) ?? 0) > Date.now()) continue;
+			this.#avisando.set(o.id, Infinity);
+			dizer(t, `o projeto está pronto: ${o.nome}, ${resumo(o.projeto!)}. A prévia está no painel. Diga "pode construir" para eu começar, ou "cancela ${t.id}".`).then(() => {
+				o.avisada = true;
+				this.salvar(o);
+				this.#avisando.delete(o.id);
+			}).catch((e) => {
+				this.#avisando.set(o.id, Date.now() + AVISAR_DE_NOVO);
+				this.#ctx.registrar(`aviso: ${(e as Error).message}`);
+			});
+		}
+	}
+
+	/** O próximo pedaço da obra. */
+	async avancar(t: Trabalho, meios: Omit<MeiosDaObra, "salvar">): Promise<"pronto" | "andou" | "esperando"> {
+		const o = this.achar(t.obra);
+		if (!o) throw new ObraInviavel("não lembro mais dessa obra");
+		const semProjeto = this.#semProjeto.get(o.id);
+		if (semProjeto !== undefined) throw new ObraInviavel(`não consegui um projeto que servisse: ${semProjeto}`);
+		if (o.fase === "esperando-ok") return "esperando";
+		if (!o.projeto) {
+			this.#projetar(o);
+			return "esperando";
+		}
+		const e = await this.#ctx.corpo.estado();
+		if (e.dimensao !== o.dimensao) throw new Falha("a obra fica em outra dimensão, e ainda não sei trocar de dimensão");
+		if (!o.origem) {
+			const { projeto, origem, alicerce, chao } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto);
+			// Cancelada enquanto ele procurava o lugar.
+			if (this.achar(o.id) !== o) return "andou";
+			Object.assign(o, { projeto, origem, alicerce, chao });
+			this.#comecar(o);
+			this.salvar(o);
+			return "andou";
+		}
+		if (o.fase !== "erguendo") {
+			this.#comecar(o);
+			this.salvar(o);
+		}
+		const comeco = Date.now();
+		const r = await this.#ferramentas.avancarObra(this.#ctx, o, { ...meios, salvar: () => this.salvar(o) });
+		const antes = this.#semAvanco.get(o.id);
+		const certos = o.certos ?? 0;
+		const ms = antes && certos <= antes.certos ? antes.ms + Date.now() - comeco : 0;
+		this.#semAvanco.set(o.id, { certos, ms });
+		if (r !== "pronto" && ms > PACIENCIA) throw new ObraInviavel("faz uma hora que trabalho nela sem conseguir pôr mais nenhum bloco");
+		return r;
+	}
+
+	#comecar(o: ObraGuardada): void {
+		o.fase = "erguendo";
+		o.comecou ??= Date.now();
+		this.#lembrar(o);
+	}
+
+	/** Só chega aqui a palavra de um dono: a ordem de aprovar não existe para a IA. */
+	aprovar(o: ObraGuardada): void {
+		// Sem terreno, só começa de verdade quando chegar a vez dela.
+		if (o.origem) this.#comecar(o);
+		else o.fase = "erguendo";
+		this.salvar(o);
+	}
+
+	concluir(o: ObraGuardada): string {
+		o.fase = "pronta";
+		o.terminou = Date.now();
+		this.salvar(o);
+		this.#lembrar(o);
+		const p = porcento(o);
+		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.`;
+	}
+
+	/** O pedido saiu da fila antes do fim. Devolve o que ficou, para contar a quem pediu. */
+	parar(id: number | undefined): string {
+		const o = this.achar(id);
+		if (!o) return "";
+		this.#desenhando.get(o.id)?.abort();
+		this.#desenhando.delete(o.id);
+		this.#semProjeto.delete(o.id);
+		this.#semAvanco.delete(o.id);
+		this.#avisando.delete(o.id);
+		this.#ctx.separado = undefined;
+		if (o.comecou === undefined) {
+			this.#itens.delete(o.id);
+			this.#gravado.delete(o.id);
+			this.#gravarLista();
+			this.#ctx.memoria.guardar(`obra:${o.id}`, null);
+			this.#ctx.memoria.guardar(`obra:${o.id}:desenho`, null);
+			return "";
+		}
+		// Um reparo largado no meio não desfaz a obra.
+		if (o.terminou !== undefined) o.fase = "pronta";
+		this.salvar(o);
+		const p = porcento(o);
+		return o.fase === "pronta" ? "" : `A obra (${o.nome}) ficou parada${p === undefined ? "" : ` em ${p}%`}. Para eu voltar nela, diga "termina a ${o.nome}".`;
+	}
+
+	/** Uma obra que já tem lugar no mundo, pelo nome ou a mais próxima. As que `quem` pode mandar vêm antes. */
+	procurar(nome: string | undefined, quem: Dono, perto: Onde): ObraGuardada | undefined {
+		return this.lista.filter((o) => o.origem && o.comecou !== undefined && (nome === undefined || combinaComObra(nome, o.nome, o.nomeDoDono)))
+			.sort((a, b) => Number(this.pode(quem, b)) - Number(this.pode(quem, a))
+				|| Number(b.dimensao === perto.dimensao) - Number(a.dimensao === perto.dimensao)
+				|| distancia(a.origem!, perto) - distancia(b.origem!, perto))[0];
+	}
+
+	/** `parada`: começou, não terminou e ninguém mais está pedindo. */
+	fase(o: Obra, naFila: boolean): FaseDaObra | "parada" {
+		return o.fase === "erguendo" && !naFila ? "parada" : o.fase;
+	}
+
+	descrever(o: Obra, naFila: boolean): string {
+		const p = porcento(o);
+		const fase = this.fase(o, naFila);
+		// O terreno só se escolhe indo lá, quando chegar a vez.
+		if (fase === "projetando" && o.projeto) return `${o.nome}: projeto pronto, esperando a vez`;
+		return `${o.nome}: ${FASES[fase]}${p === undefined || fase === "projetando" || fase === "esperando-ok" ? "" : ` (${p}%)`}`;
+	}
+
+	/** Muda quando o desenho muda. */
+	versao(p: Projeto): string {
+		let v = this.#versoes.get(p);
+		if (!v) this.#versoes.set(p, (v = createHash("sha256").update(JSON.stringify([p.tamanho, p.blocos])).digest("hex").slice(0, 12)));
+		return v;
+	}
+
+	previa(id: number, vista: Vista): Buffer | undefined {
+		const projeto = this.achar(id)?.projeto;
+		if (!projeto) return undefined;
+		let vistas = this.#previas.get(projeto);
+		if (!vistas) this.#previas.set(projeto, (vistas = new Map()));
+		let png = vistas.get(vista);
+		if (!png) vistas.set(vista, (png = this.#ferramentas.paraPng(this.#ferramentas.desenhar(projeto, vista))));
+		return png;
+	}
+
+	/** O programa vai fechar: os desenhos pela metade recomeçam na próxima vez. */
+	desistir(): void {
+		for (const c of this.#desenhando.values()) c.abort();
+	}
+
+	#gravarLista(): void {
+		this.#ctx.memoria.guardar("obras", { ids: [...this.#itens.keys()], proximo: this.#proximo });
+	}
+
+	#lembrar(o: ObraGuardada): void {
+		const { entrada } = o.projeto!;
+		this.#ctx.memoria.lembrar({
+			tipo: "construcao", chave: o.nome, dimensao: o.dimensao, celula: `obra ${o.id}`,
+			x: o.origem!.x + entrada.x + 0.5, y: o.origem!.y + entrada.y, z: o.origem!.z + entrada.z + 0.5,
+			dados: { obra: o.id, dono: o.nomeDoDono, pronta: o.terminou !== undefined },
+		});
+	}
+
+	#projetar(o: ObraGuardada): void {
+		if (this.#desenhando.has(o.id)) return;
+		const parar = new AbortController();
+		this.#desenhando.set(o.id, parar);
+		void (async () => {
+			try {
+				const { projeto, desenho } = await this.#desenhar(o, parar.signal);
+				if (parar.signal.aborted) return;
+				Object.assign(o, { projeto, desenho });
+				this.salvar(o);
+				this.#pedirAprovacao(o);
+				this.#ctx.registrar(`projeto pronto (${desenho}): ${o.nome}, ${resumo(projeto)}`);
+			} catch (e) {
+				if (!parar.signal.aborted) this.#semProjeto.set(o.id, (e as Error).message);
+			} finally {
+				if (this.#desenhando.get(o.id) === parar) this.#desenhando.delete(o.id);
+				if (!parar.signal.aborted && o.fase !== "esperando-ok") this.#acordar();
+			}
+		})();
+	}
+
+	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
+		const { memoria, registrar } = this.#ctx;
+		const madeira = this.#madeiraDaRegiao(o);
+		if (this.#cerebro) {
+			try {
+				const planta = await this.#cerebro.projetar({ de: o.nomeDoDono, frase: o.frase, pedido: o.pedido, madeiraDaRegiao: madeira, preferencias: preferencias(memoria) }, sinal);
+				return { projeto: this.#conferido(() => planta), desenho: "arquiteto" };
+			} catch (e) {
+				if (sinal.aborted) throw e;
+				registrar(`projeto sem IA (${e instanceof SemIA ? `${e.motivo}: ` : ""}${(e as Error).message}): uso um estilo pronto`);
+			}
+		}
+		// Uma escolha que não fecha com o estilo não pode deixar a pessoa sem casa.
+		const { estilo, tamanho, andares } = o.pedido;
+		const tentativas = [o.pedido, { estilo, tamanho, andares }, { estilo }].map((p) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PedidoDeObra);
+		let motivo: unknown;
+		for (const p of tentativas) {
+			try {
+				return { projeto: this.#conferido(() => this.#ferramentas.plantaDoEstilo(this.#ferramentas.completar(p, madeira))), desenho: "estilo" };
+			} catch (e) {
+				motivo ??= e;
+			}
+		}
+		throw motivo;
+	}
+
+	#conferido(planta: () => Parameters<Ferramentas["gerar"]>[0]): Projeto {
+		const projeto = this.#ferramentas.gerar(planta());
+		const [problema] = this.#ferramentas.validar(projeto);
+		if (problema) throw new Error(problema);
+		return projeto;
+	}
+
+	/** A árvore que mais há por perto, pelo que ele já viu. */
+	#madeiraDaRegiao(o: Obra): string {
+		const achados = this.#ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...o.perto, dimensao: o.dimensao }, limite: 12, raio: 160 });
+		const soma = new Map<string, number>();
+		for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
+		return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
+	}
+}
+
+const grande = (o: Obra) =>
+	o.pedido.tamanho === "grande" || o.projeto!.blocos.length > MUITOS_BLOCOS || Math.max(o.projeto!.tamanho.x, o.projeto!.tamanho.z) > LADO_GRANDE;
+
+function resumo(p: Projeto): string {
+	const principais = [...materiais(p.blocos)].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([i, n]) => `${n} ${nomeEmPortugues(i, n)}`);
+	return `${p.tamanho.x} por ${p.tamanho.z} e ${p.tamanho.y} de altura, ${p.blocos.length} blocos (${principais.join(", ")})`;
+}
+
+/** O que falta juntar. Só dá para saber antes de começar: depois, parte já está na parede. */
+export function faltaJuntar(o: Obra, tem: ReadonlyMap<string, number>): Record<string, number> | undefined {
+	if (!o.projeto || o.comecou !== undefined) return undefined;
+	return Object.fromEntries([...materiais(o.projeto.blocos)].map(([i, n]) => [i, n - (tem.get(i) ?? 0)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
+}

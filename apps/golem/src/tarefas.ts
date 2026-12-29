@@ -4,7 +4,7 @@ import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import type { Andamento, Dono } from "./fila.ts";
 import { acharDestino } from "./lugares.ts";
-import { acharLugarComum, nomeEmPortugues } from "./nomes.ts";
+import { acharLugarComum, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
 
 /** `esperando`: só falta o que ainda está na fornalha. */
 export type Avanco = "pronto" | "andou" | "esperando";
@@ -20,6 +20,8 @@ export function descreverTarefa(t: Tarefa): string {
 		case "guardar": return "guardar as coisas no baú";
 		case "dormir": return "dormir";
 		case "vir": return "voltar até você";
+		case "construir": return `construir uma ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
+		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 	}
 }
 
@@ -34,6 +36,8 @@ export interface Meios {
 	/** Um passo do planejador rumo ao pedido. */
 	avancar(pedido: Pedido): Promise<Avanco>;
 	salvar(): void;
+	/** O próximo pedaço da construção. Só existe para pedido de dono. */
+	obra?(): Promise<Avanco>;
 }
 
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
@@ -92,6 +96,10 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			if (!autor) throw new Falha("não há até quem voltar");
 			await chegarPerto(ctx, autor);
 			return "pronto";
+		case "construir":
+		case "reparar":
+			if (!meios.obra) throw new Falha("só construo quando um dono pede");
+			return meios.obra();
 	}
 }
 

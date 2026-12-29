@@ -7,11 +7,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Ajustes, Ordem } from "@golem/cerebro";
+import { completar, type Planta, plantaDoEstilo } from "@golem/construcao";
 
 export interface Chamada {
 	quando: number;
-	/** `revisao` é a que ele faz sozinho; as outras duas vêm da frase de um dono. */
-	tipo: "triagem" | "ordens" | "revisao";
+	/** `revisao` é a que ele faz sozinho; as outras vêm da frase de um dono. `visita`: o Arquiteto olhando as imagens. */
+	tipo: "triagem" | "ordens" | "revisao" | "projeto" | "visita";
 	frase?: string;
 	noRoteiro: boolean;
 	resposta: number;
@@ -27,6 +28,8 @@ export class IADeMentira {
 	/** Uma frase marcada com `complexa` passa primeiro pela triagem, como aconteceria com a de verdade. */
 	readonly roteiro: Map<string, Ordem[] | { complexa: Ordem[] }>;
 	revisao: Ajustes = NADA_A_MUDAR;
+	/** O que o Arquiteto desenha. Sem nada aqui, uma cabana pequena no material pedido. */
+	planta: Planta | undefined;
 	/** Quanto demora para responder. */
 	atraso = 300;
 	/** Com um número, responde sempre esse erro HTTP. */
@@ -77,33 +80,58 @@ export class IADeMentira {
 		const campos = pedido.output_config?.format?.schema?.properties;
 		if (!pedido.model || !pedido.max_tokens || !Array.isArray(pedido.messages) || !campos) return falhar(400, "invalid_request_error", "pedido incompleto");
 
-		const tipo: Chamada["tipo"] = "pesos" in campos ? "revisao" : "complexa" in campos ? "triagem" : "ordens";
-		const frase = tipo === "revisao" ? undefined : lerFrase(pedido);
-		const combinado = frase === undefined ? undefined : this.roteiro.get(frase);
-		this.chamadas.push({ quando: Date.now(), tipo, ...(frase === undefined ? {} : { frase }), noRoteiro: tipo === "revisao" || combinado !== undefined, resposta: this.erro ?? 200 });
+		const tipo: Chamada["tipo"] = "pesos" in campos ? "revisao" : "elementos" in campos ? "projeto" : "boa" in campos ? "visita" : "complexa" in campos ? "triagem" : "ordens";
+		const dados = lerDados(pedido);
+		const frase = tipo === "revisao" ? undefined : dados.frase;
+		const combinado = frase === undefined ? undefined : this.roteiro.get(frase) ?? lerConstrucao(frase);
+		this.chamadas.push({ quando: Date.now(), tipo, ...(frase === undefined ? {} : { frase }), noRoteiro: !["triagem", "ordens"].includes(tipo) || combinado !== undefined, resposta: this.erro ?? 200 });
 
 		await new Promise((ok) => setTimeout(ok, this.atraso));
 		if (this.erro) return falhar(this.erro, this.erro === 529 ? "overloaded_error" : "api_error", "fora do ar de propósito");
 
 		const ordens = Array.isArray(combinado) ? combinado : combinado?.complexa ?? [{ tipo: "responder", texto: "Não entendi." } satisfies Ordem];
 		const conteudo = tipo === "revisao" ? this.revisao
+			: tipo === "projeto" ? this.planta ?? plantaDoEstilo(completar({ estilo: "cabana", tamanho: "pequena", madeira: dados.pedido?.madeira ?? dados.madeira_da_regiao }))
+			: tipo === "visita" ? { boa: true }
 			: tipo === "ordens" ? { ordens }
 			: combinado && !Array.isArray(combinado) ? { complexa: true, ordens: [] } : { complexa: false, ordens };
 		const texto = JSON.stringify(conteudo);
-		json(res, 200, {
+		const mensagem = {
 			id: `msg_mentira_${this.chamadas.length}`, type: "message", role: "assistant", model: pedido.model,
 			content: [{ type: "text", text: texto, citations: null }], stop_reason: "end_turn", stop_sequence: null,
-			usage: { input_tokens: Math.ceil(JSON.stringify(pedido).length / 4), output_tokens: Math.ceil(texto.length / 4), cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
-		});
+			usage: { input_tokens: Math.ceil(JSON.stringify(pedido, (nome, v) => (nome === "data" ? "" : v)).length / 4), output_tokens: Math.ceil(texto.length / 4), cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+		};
+		if (pedido.stream) fluir(res, mensagem);
+		else json(res, 200, mensagem);
 	}
 }
 
-/** A frase do dono vai dentro do JSON que o cérebro monta. */
-function lerFrase(pedido: Pedido): string | undefined {
+/** O que o dono disse vai dentro do JSON que o cérebro monta. */
+function lerDados(pedido: Pedido): Pedido {
 	const conteudo = pedido.messages.at(-1)?.content;
 	const texto: string = typeof conteudo === "string" ? conteudo : (conteudo ?? []).map((b: Pedido) => b.text ?? "").join("\n");
 	const json = /<dados>\s*([\s\S]*?)\s*<\/dados>/.exec(texto)?.[1] ?? "{}";
-	return (JSON.parse(json) as { frase?: string }).frase;
+	return JSON.parse(json) as Pedido;
+}
+
+/** Frase de obra que o código do Golem não leu sozinho. */
+function lerConstrucao(frase: string): Ordem[] | undefined {
+	const [, obra] = /\b(?:fa[zç]a?|fazer|constr\w+|ergu\w+|quer\w+|levant\w+|mont\w+)\b.*\b(casa|cabana|torre)\b/i.exec(frase) ?? [];
+	const estilo = obra?.toLowerCase();
+	return estilo === undefined ? undefined : [{ tipo: "trabalho", tarefa: { tipo: "construir", pedido: estilo === "casa" ? {} : { estilo: estilo as "cabana" | "torre" } } }];
+}
+
+/** A mesma resposta em pedaços, como a API manda com `stream`. */
+function fluir(res: ServerResponse, { content: [bloco], stop_reason, stop_sequence, usage, ...resto }: Pedido): void {
+	const enviar = (type: string, corpo: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...corpo })}\n\n`);
+	res.writeHead(200, { "content-type": "text/event-stream", "request-id": "req_mentira" });
+	enviar("message_start", { message: { ...resto, content: [], stop_reason: null, stop_sequence: null, usage: { ...usage, output_tokens: 1 } } });
+	enviar("content_block_start", { index: 0, content_block: { ...bloco, text: "" } });
+	for (let i = 0; i < bloco.text.length; i += 500) enviar("content_block_delta", { index: 0, delta: { type: "text_delta", text: bloco.text.slice(i, i + 500) } });
+	enviar("content_block_stop", { index: 0 });
+	enviar("message_delta", { delta: { stop_reason, stop_sequence }, usage: { output_tokens: usage.output_tokens } });
+	enviar("message_stop", {});
+	res.end();
 }
 
 function json(res: ServerResponse, codigo: number, corpo: unknown): void {

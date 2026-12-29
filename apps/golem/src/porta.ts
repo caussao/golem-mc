@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
+import type { Vista } from "@golem/construcao";
 import type { Aviso, Central, Retrato } from "./central.ts";
 
 const PORTA = 25680;
@@ -17,6 +18,8 @@ const PRAZO_DO_RETRATO_MS = 15_000;
 
 /** O que fica em `data/porta.json` enquanto o Golem está ligado. */
 export interface ArquivoDaPorta { endereco: string; token: string }
+
+const PREVIA = /^GET \/obras\/(\d{1,9})\/(nordeste|sudeste|sudoeste|noroeste|planta)\.png$/;
 
 class Recusa extends Error {
 	readonly codigo: number;
@@ -68,6 +71,13 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 			return;
 		}
 		if (!timingSafeEqual(resumo(req.headers.authorization ?? ""), esperado)) throw new Recusa(401, "token ausente ou errado");
+		const previa = PREVIA.exec(rota);
+		if (previa) {
+			const png = central.previa(Number(previa[1]), previa[2] as Vista);
+			if (!png) throw new Recusa(404, "essa obra ainda não tem projeto");
+			res.writeHead(200, { "content-type": "image/png", "content-length": png.length }).end(png);
+			return;
+		}
 		switch (rota) {
 			case "GET /retrato":
 				// Vários painéis abertos dividem a mesma consulta ao jogo.
@@ -179,7 +189,7 @@ async function lerPainel(): Promise<{ html: string; politica: string }> {
 	return {
 		html,
 		politica: [
-			"default-src 'none'", `script-src ${permitir("script")}`, `style-src ${permitir("style")}`, "connect-src 'self'", "img-src data:",
+			"default-src 'none'", `script-src ${permitir("script")}`, `style-src ${permitir("style")}`, "connect-src 'self'", "img-src data: blob:",
 			"base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'",
 		].join("; "),
 	};

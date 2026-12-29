@@ -1,16 +1,19 @@
-import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA } from "@golem/cerebro";
+import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, ErroDaPonte, type Estado, type Fala } from "@golem/corpo";
 import {
 	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
 	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, tenho, texto,
 } from "@golem/habilidades";
-import { aprender, despreferir, esquecerMarcado, licoes, marcar, type Memoria, preferencias, preferir } from "@golem/memoria";
+import type { Vista } from "@golem/construcao";
+import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
-import type { Aviso, Central, Retrato } from "./central.ts";
+import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
-import { dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { faltaParaMeta, necessidades } from "./necessidades.ts";
+import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
+import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
+import { comidaParaObra, faltaParaMeta, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
+import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
@@ -26,7 +29,7 @@ const lote = (item: string) => (item.endsWith("_log") ? 6 : item === "coal" ? 8 
 
 /** O chat do jogo corta em 256 caracteres. */
 const LINHA = 240;
-const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base.";
+const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base, faz uma cabana aqui.";
 const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 	desligada: "minha IA está desligada", "sem-acesso": "minha IA está sem acesso", teto: "minha IA chegou ao limite de gasto",
 	prazo: "a IA demorou demais", "fora-do-ar": "a IA está fora do ar", recusada: "a IA não quis responder isso", "resposta-invalida": "não entendi a resposta da IA",
@@ -36,6 +39,10 @@ const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo">> = { para: "corpo", vem: "corpo", segue: "corpo", continua: "corpo", modo: "modo" };
 /** Quantas vezes ele pode morrer, ou esbarrar no mesmo erro, antes de desistir de um pedido. */
 const MAX_TROPECOS = 4;
+/** Uma obra leva até uma hora: tropeça mais, e a conta zera quando ela avança. */
+const MAX_NA_OBRA = 12;
+/** Quantas obras cabem no painel. */
+const OBRAS_NO_PAINEL = 8;
 
 /** Não diz nada sobre a tarefa: foi interrompida, ou o jogo está fora do ar. */
 const passageiro = (e: unknown) => e instanceof Interrompida || (e instanceof ErroDaPonte && e.codigo === "inacessivel");
@@ -53,6 +60,8 @@ export interface OpcoesGerente {
 	nome?: string;
 	/** Entre uma revisão da IA e outra, em ms. */
 	intervaloRevisao?: number;
+	/** Troca partes de como se constrói. Para os testes. */
+	obras?: Partial<Ferramentas>;
 }
 
 /**
@@ -62,6 +71,7 @@ export interface OpcoesGerente {
 export class Gerente implements Central {
 	readonly ctx: ContextoVivo;
 	readonly fila: Fila;
+	readonly #obras: Obras;
 	readonly donos: readonly Dono[];
 	readonly #nome: string;
 	readonly #cerebro: Cerebro | undefined;
@@ -105,6 +115,13 @@ export class Gerente implements Central {
 		this.ctx.usarReflexo(new Reflexos(this.ctx).agir);
 		this.fila = new Fila(o.memoria);
 		this.donos = o.donos;
+		this.#obras = new Obras({
+			ctx: this.ctx, ferramentas: o.obras, cerebro: o.cerebro, principal: o.donos[0],
+			// Só tira do lugar quem está à toa ou cuidando da própria vida.
+			acordar: () => {
+				if (this.#fazendo === undefined && !this.#pausado && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("projeto pronto");
+			},
+		});
 		this.#nome = o.nome ?? "Golem";
 		this.#cerebro = o.cerebro;
 		this.#revisor = o.cerebro && new Revisor({ cerebro: o.cerebro, memoria: o.memoria, registrar, ...(o.intervaloRevisao ? { intervalo: o.intervaloRevisao } : {}) });
@@ -123,11 +140,13 @@ export class Gerente implements Central {
 		this.#encerrar = true;
 		this.#esquecerFrases();
 		this.#revisor?.desistir();
+		this.#obras.desistir();
 		this.ctx.interromper("encerrando");
 	}
 
 	async rodar(): Promise<void> {
 		await this.ctx.corpo.ouvir();
+		this.#obras.retomar(this.fila.itens);
 		const escuta = this.#escutar();
 		try {
 			await recuperarItensPresos(this.ctx).catch((e) => this.ctx.registrar(`não consegui conferir o cursor: ${(e as Error).message}`));
@@ -148,6 +167,7 @@ export class Gerente implements Central {
 					const dono = this.#quem(f);
 					if (dono) this.#atenderNoChat(dono, f.texto);
 				}
+				this.#obras.avisarProjetos(this.fila.itens, (t, texto) => this.#dizer(t.autor, texto, t.via));
 				this.#revisor?.talvez((motivo) => this.#paraRevisar(motivo), () => this.#livre());
 			} catch (e) {
 				this.ctx.registrar(`escuta: ${(e as Error).message}`);
@@ -222,14 +242,56 @@ export class Gerente implements Central {
 			inventario: Object.fromEntries(contar(itens)),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: t.texto, atual: t.id === this.#emMaos()?.id })),
 			metas: Object.fromEntries(Object.entries(metas(this.ctx.memoria)).map(([i, m]) => [i, m.quantidade])),
+			obras: this.#retratoDasObras(contar(itens)),
 			...(this.#cerebro ? { gasto: this.#cerebro.gasto() } : {}),
 			donos: this.donos.map((d) => d.nome),
 		};
 	}
 
-	/** O pedido em execução ou, entre um e outro, o próximo. */
+	previa(obra: number, vista: Vista): Buffer | undefined {
+		return this.#obras.previa(obra, vista);
+	}
+
+	#retratoDasObras(tem: ReadonlyMap<string, number>): RetratoDaObra[] {
+		const pedido = (o: { id: number }) => this.fila.itens.find((t) => t.obra === o.id)?.id;
+		return this.#obras.lista.sort((a, b) => Number(pedido(b) !== undefined) - Number(pedido(a) !== undefined)).slice(0, OBRAS_NO_PAINEL).map((o) => {
+			const id = pedido(o);
+			const p = o.comecou === undefined ? undefined : porcento(o);
+			const faltam = faltaJuntar(o, tem);
+			return {
+				id: o.id, nome: o.nome, dono: o.nomeDoDono, fase: this.#obras.fase(o, id !== undefined),
+				...(id === undefined ? {} : { pedido: id }), ...(p === undefined ? {} : { porcento: p }), ...(faltam ? { faltam } : {}),
+				...(o.projeto ? { previa: this.#obras.versao(o.projeto) } : {}),
+			};
+		});
+	}
+
+	/** O pedido em execução ou, entre um e outro, o próximo. O que espera projeto ou aprovação não conta. */
 	#emMaos(): Trabalho | undefined {
-		return this.fila.itens.find((t) => t.id === this.#fazendo) ?? this.fila.atual;
+		return this.fila.itens.find((t) => t.id === this.#fazendo) ?? this.fila.itens.find((t) => !this.#obras.espera(t));
+	}
+
+	/** Os pedidos de obra que `dono` pode aprovar agora. */
+	#paraAprovar(dono: Dono): Trabalho[] {
+		return this.fila.itens.filter((t) => {
+			const o = this.#obras.achar(t.obra);
+			return o?.fase === "esperando-ok" && this.#obras.pode(dono, o);
+		});
+	}
+
+	#contextoDaFrase(dono: Dono): ContextoDaFrase {
+		const esperam = this.#paraAprovar(dono);
+		const { memoria } = this.ctx;
+		return {
+			espera: esperam.some((t) => this.#obras.achar(t.obra)!.dono === dono.uuid) ? "minha" : esperam.length > 0 ? "de-outro" : undefined,
+			lugar: (nome) => marcados(memoria).some((l) => radical(l.chave) === radical(nome)) || (radical(nome) === "base" && Boolean(memoria.guardado("base"))),
+		};
+	}
+
+	/** A fila em texto, com a fase das obras: é o que a pessoa e a IA leem. */
+	#textoDaFila(t: Trabalho): string {
+		const o = this.#obras.achar(t.obra);
+		return o ? `${t.texto} [${this.#obras.descrever(o, true)}]` : t.texto;
 	}
 
 	async #atender(dono: Dono, frase: string, via: Via): Promise<string> {
@@ -237,7 +299,7 @@ export class Gerente implements Central {
 		const quando = Date.now();
 		const mudouDeIdeia = (sobre: string) => (this.#ultima.get(sobre) ?? 0) > chegada;
 		const cancelou = () => mudouDeIdeia(`cancela ${dono.uuid}`);
-		let ordens = lerOrdem(frase, this.ctx.jogo);
+		let ordens = lerOrdem(frase, this.ctx.jogo, this.#contextoDaFrase(dono));
 		this.ctx.registrar(`${dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
 		let daIA = false;
 		if (!ordens) {
@@ -256,6 +318,8 @@ export class Gerente implements Central {
 			}
 			if (parar.signal.aborted) return cancelou() ? `deixei de lado: ${frase}.` : "";
 			daIA = true;
+			// Aprovar uma obra é só dos donos, com as palavras deles.
+			ordens = ordens.filter((o) => o.tipo !== "aprovar");
 			this.ctx.registrar(`a IA entendeu: ${ordens.map((o) => (o.tipo === "trabalho" ? descreverTarefa(o.tarefa) : o.tipo)).join("; ")}`);
 		}
 		const respostas: string[] = [];
@@ -282,7 +346,7 @@ export class Gerente implements Central {
 			}
 			trabalhou ||= o.tipo === "trabalho";
 			const descrita = daIA || ordens.length > 1;
-			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via, quando);
+			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via, quando, frase);
 			if (r) respostas.push(r);
 		}
 		return respostas.join(" ") || "certo.";
@@ -292,7 +356,7 @@ export class Gerente implements Central {
 		for (const [c, dono] of this.#pensando) if (!de || dono.uuid === de.uuid) c.abort();
 	}
 
-	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via, quando: number): Promise<string> {
+	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via, quando: number, frase: string): Promise<string> {
 		const { memoria, corpo, jogo } = this.ctx;
 		switch (ordem.tipo) {
 			case "para": {
@@ -322,16 +386,40 @@ export class Gerente implements Central {
 				return "vou com você. Diga \"para\" quando quiser que eu fique.";
 			case "status": {
 				const e = await corpo.estado();
-				return `${this.#pausado ? "parado" : this.#atividade}. Vida ${Math.ceil(e.vida)}, fome ${e.fome}, em ${texto(e)}, modo ${this.#modo === "autonomo" ? "autônomo" : "ajudante"}.`;
+				const obras = this.#obras.lista.map((o) => [o, this.fila.itens.some((t) => t.obra === o.id)] as const).filter(([o, naFila]) => naFila || this.#obras.fase(o, naFila) === "parada");
+				const dasObras = obras.length === 0 ? "" : ` Obras: ${obras.slice(0, 3).map(([o, naFila]) => this.#obras.descrever(o, naFila)).join("; ")}.`;
+				return `${this.#pausado ? "parado" : this.#atividade}.${dasObras} Vida ${Math.ceil(e.vida)}, fome ${e.fome}, em ${texto(e)}, modo ${this.#modo === "autonomo" ? "autônomo" : "ajudante"}.`;
 			}
 			case "fila":
-				return this.fila.itens.length === 0 ? "a fila está vazia." : this.fila.itens.map((t) => `#${t.id} ${t.texto} (${t.autor.nome})`).join("; ");
+				return this.fila.itens.length === 0 ? "a fila está vazia." : this.fila.itens.map((t) => `#${t.id} ${this.#textoDaFila(t)} (${t.autor.nome})`).join("; ");
 			case "cancela": {
 				if (ordem.id === undefined) this.#esquecerFrases(dono);
 				const atual = this.#fazendo;
 				const saiu = this.fila.cancelar(dono, this.donos[0], ordem.id);
 				if (saiu.some((t) => t.id === atual)) this.ctx.interromper("cancelado");
-				return saiu.length === 0 ? "não achei um pedido seu para cancelar." : `cancelei ${saiu.map((t) => `#${t.id}`).join(", ")}.`;
+				const ficou = saiu.map((t) => this.#obras.parar(t.obra)).filter(Boolean);
+				return saiu.length === 0 ? "não achei um pedido seu para cancelar." : [`cancelei ${saiu.map((t) => `#${t.id}`).join(", ")}.`, ...ficou].join(" ");
+			}
+			case "aprovar": {
+				const minhas = this.#paraAprovar(dono);
+				let t = ordem.id === undefined ? undefined : this.fila.itens.find((x) => x.id === ordem.id);
+				if (ordem.id === undefined) {
+					const suas = minhas.filter((x) => x.autor.uuid === dono.uuid);
+					const escolha = suas.length > 0 ? suas : minhas;
+					if (escolha.length === 0) return "não há obra esperando a sua aprovação.";
+					if (escolha.length > 1) return `há mais de uma obra esperando. Diga ${escolha.map((x) => `"aprova ${x.id}" (${this.#obras.achar(x.obra)!.nome})`).join(" ou ")}.`;
+					t = escolha[0];
+				}
+				const o = this.#obras.achar(t?.obra);
+				if (!t || !o) return `o pedido #${ordem.id} não é uma obra.`;
+				if (!this.#obras.pode(dono, o)) return `essa obra é de ${o.nomeDoDono}: a aprovação tem de vir de ${o.nomeDoDono} ou de ${this.donos[0]!.nome}.`;
+				if (o.fase === "projetando") return "o projeto ainda não está pronto. Aviso quando estiver.";
+				if (o.fase !== "esperando-ok") return "essa obra já foi aprovada.";
+				this.#obras.aprovar(o);
+				if (this.#fazendo === undefined) this.ctx.interromper("obra aprovada");
+				const ocupado = this.#emMaos();
+				return this.#pausado ? `aprovada: ${o.nome}. Estou parado; diga "continua" para eu começar.`
+					: ocupado && ocupado.id !== t.id ? `aprovada: ${o.nome}. Começo depois do pedido de ${ocupado.autor.nome}.` : `aprovada: ${o.nome}. Começando.`;
 			}
 			case "modo":
 				this.#modo = ordem.modo;
@@ -340,14 +428,24 @@ export class Gerente implements Central {
 				if (this.#fazendo === undefined) this.ctx.interromper("mudou de modo");
 				return ordem.modo === "ajudante" ? "modo ajudante: fico por perto esperando pedidos." : "modo autônomo: sem pedidos, cuido da minha vida.";
 			case "trabalho": {
+				const { tarefa } = ordem;
+				const obra = tarefa.tipo === "construir" || tarefa.tipo === "reparar" ? await this.#prepararObra(dono, tarefa, frase) : undefined;
+				if (typeof obra === "string") return obra;
 				const ocupado = this.fila.itens.find((t) => t.id === this.#fazendo);
-				const novo = this.fila.entrar(dono, nome, ordem.tarefa, via, quando, this.#fazendo);
-				const lugar = this.fila.itens.indexOf(novo);
+				const novo = this.fila.entrar(dono, nome, tarefa, via, quando, this.#fazendo);
+				if (obra) {
+					novo.obra = obra();
+					this.fila.salvar();
+				}
+				// O que espera projeto ou aprovação não segura ninguém.
+				const antes = this.fila.itens.slice(0, this.fila.itens.indexOf(novo)).filter((t) => !this.#obras.espera(t));
+				const lugar = antes.length;
 				const seguia = this.#seguindo;
 				this.#seguindo = undefined;
 				if (!ocupado || this.#plantado || seguia) this.ctx.interromper("pedido novo");
 				if (this.#pausado) return `anotei: ${nome}. Estou parado; diga "continua" para eu começar.`;
-				return lugar === 0 ? `anotei: ${nome}. Começando.` : `anotei: ${nome}. É o ${lugar + 1}º da fila; agora estou no pedido de ${(ocupado ?? this.fila.atual!).autor.nome}.`;
+				if (tarefa.tipo === "construir") return `anotei: ${nome}. Já estou fazendo o projeto${lugar === 0 ? "" : `; antes da obra, termino o que está na frente (${lugar})`}.`;
+				return lugar === 0 ? `anotei: ${nome}. Começando.` : `anotei: ${nome}. É o ${lugar + 1}º da fila; agora estou no pedido de ${(ocupado ?? antes[0]!).autor.nome}.`;
 			}
 			case "manter": {
 				if (!jogo.conhece(ordem.item)) return `não conheço ${ordem.item}.`;
@@ -358,10 +456,8 @@ export class Gerente implements Central {
 				return dizerOnde(this.ctx, ordem.procurar, await corpo.estado());
 			case "marcar": {
 				// "Aqui" é onde está quem falou, se der para ver; senão, onde ele mesmo está.
-				const e = await corpo.estado();
-				const autor = (await corpo.entidades(96, ["player"])).find((p) => p.uuid === dono.uuid);
-				const onde = autor ?? e;
-				marcar(memoria, ordem.nome, { dimensao: e.dimensao, x: onde.x, y: onde.y, z: onde.z }, dono.nome);
+				const { autor, onde } = await this.#ondeEsta(dono);
+				marcar(memoria, ordem.nome, onde, dono.nome);
 				return `marquei "${ordem.nome}" em ${texto(onde)}${autor ? "" : ", onde eu estou"}.`;
 			}
 			case "esquecer":
@@ -374,9 +470,32 @@ export class Gerente implements Central {
 		}
 	}
 
+	/** Onde está quem falou; se não der para ver, onde ele mesmo está. */
+	async #ondeEsta(dono: Dono) {
+		const { corpo } = this.ctx;
+		const e = await corpo.estado();
+		const autor = (await corpo.entidades(96, ["player"])).find((p) => p.uuid === dono.uuid);
+		const { x, y, z } = autor ?? e;
+		return { autor, onde: { dimensao: e.dimensao, x, y, z } };
+	}
+
+	/** Um texto diz por que não dá. A função registra a obra e devolve o número dela: só vale chamar com o pedido já na fila. */
+	async #prepararObra(dono: Dono, tarefa: Extract<Tarefa, { tipo: "construir" | "reparar" }>, frase: string): Promise<string | (() => number)> {
+		const { onde } = await this.#ondeEsta(dono);
+		if (tarefa.tipo === "construir") {
+			const lugar = tarefa.onde === undefined ? onde : acharDestino(this.ctx, tarefa.onde, await this.ctx.corpo.estado());
+			return lugar ? () => this.#obras.criar(dono, tarefa.pedido, frase, lugar).id : `não sei onde fica ${tarefa.onde}. Vá até lá e diga "marca aqui como ${tarefa.onde}".`;
+		}
+		const o = this.#obras.procurar(tarefa.nome, dono, onde);
+		if (!o) return `não lembro de ter feito ${tarefa.nome ?? "nenhuma obra"}.`;
+		if (!this.#obras.pode(dono, o)) return `a obra (${o.nome}) é de ${o.nomeDoDono}: só ${o.nomeDoDono} ou ${this.donos[0]!.nome} pode pedir isso.`;
+		const pedido = this.fila.itens.find((t) => t.obra === o.id);
+		return pedido ? `essa obra já está na fila: #${pedido.id}.` : () => o.id;
+	}
+
 	/** Sem pedidos e no modo autônomo: a única hora em que a IA pode opinar sobre a vida dele. */
 	#livre(): boolean {
-		return !this.#encerrar && !this.#pausado && this.#modo === "autonomo" && this.fila.itens.length === 0;
+		return !this.#encerrar && !this.#pausado && this.#modo === "autonomo" && this.fila.itens.every((t) => this.#obras.espera(t));
 	}
 
 	async #paraIA(): Promise<SituacaoIA> {
@@ -386,7 +505,7 @@ export class Gerente implements Central {
 			modo: this.#modo, atividade: this.#pausado ? "parado" : this.#atividade, vida: Math.ceil(e.vida), fome: e.fome, dimensao: e.dimensao,
 			posicao: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) },
 			inventario: Object.fromEntries(await tenho(ctx)),
-			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: t.texto })),
+			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: this.#textoDaFila(t) })),
 			lugares: lugaresParaIA(ctx, e), preferencias: preferencias(ctx.memoria),
 		};
 	}
@@ -425,7 +544,7 @@ export class Gerente implements Central {
 			// Pedido parado na fornalha dá a vez ao próximo.
 			for (const t of [...this.fila.itens]) {
 				// Pode ter sido cancelado enquanto ele olhava o anterior.
-				if (this.fila.itens.includes(t) && await this.#trabalhar(t) !== "esperando") return;
+				if (this.fila.itens.includes(t) && !this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
 			}
 			if (await this.#manter()) return;
 			if (this.#modo === "ajudante") {
@@ -552,12 +671,30 @@ export class Gerente implements Central {
 		const nome = `${t.texto} (${t.autor.nome})`;
 		this.#atividade = nome;
 		this.#fazendo = t.id;
+		const obra = this.#obras.achar(t.obra);
+		const certos = obra?.certos ?? 0;
 		try {
-			const r = await fazerTarefa(ctx, t, t.autor, { avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar() });
+			if (this.#obras.erguendo(t) && await this.#comerNaObra(nome)) return "andou";
+		} catch (e) {
+			this.#fazendo = undefined;
+			throw e;
+		}
+		try {
+			const r = await fazerTarefa(ctx, t, t.autor, {
+				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(),
+				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome) }),
+			});
 			if (r === "esperando") return r;
+			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
+				delete t.mortes;
+				this.fila.salvar();
+			}
 			if (r === "pronto") {
+				// Cancelado no último instante: quem cancelou já teve a resposta.
+				if (!this.fila.itens.includes(t)) return r;
 				this.fila.sair(t.id);
-				await this.#dizer(t.autor, `pronto: ${t.texto}.`, t.via);
+				const como = obra ? ` ${this.#obras.concluir(obra)}` : "";
+				await this.#dizer(t.autor, `pronto: ${t.texto}.${como}`, t.via);
 			} else if (t.falhas > 0 || t.erros) {
 				t.falhas = 0;
 				delete t.erros;
@@ -567,14 +704,18 @@ export class Gerente implements Central {
 			return r;
 		} catch (e) {
 			if (passageiro(e)) throw e;
+			const naObra = this.#obras.erguendo(t);
+			const desistir = async (texto: string) => {
+				this.fila.sair(t.id);
+				await this.#dizer(t.autor, `${texto} ${this.#obras.parar(t.obra)}`.trim(), t.via);
+			};
 			if (!(e instanceof Falha || e instanceof SemPlano)) {
 				if (e instanceof Morreu) t.mortes = (t.mortes ?? 0) + 1;
 				else t.erros = (t.erros ?? 0) + 1;
 				this.fila.salvar();
-				if (Math.max(t.mortes ?? 0, t.erros ?? 0) >= MAX_TROPECOS) {
-					this.fila.sair(t.id);
+				if (Math.max(t.mortes ?? 0, t.erros ?? 0) >= (naObra ? MAX_NA_OBRA : MAX_TROPECOS)) {
 					const motivo = e instanceof Morreu ? `já morri ${t.mortes} vezes tentando` : (e as Error).message;
-					await this.#dizer(t.autor, `desisti: ${t.texto}. Motivo: ${motivo}.`, t.via).catch(() => undefined);
+					await desistir(`desisti: ${t.texto}. Motivo: ${motivo}.`).catch(() => undefined);
 				}
 				throw e;
 			}
@@ -582,13 +723,32 @@ export class Gerente implements Central {
 			this.fila.salvar();
 			await this.#registrarFalha(e);
 			// Só o que se consegue tentando de novo merece insistência.
-			if (e instanceof SemPlano || t.falhas >= (t.tarefa.tipo === "obter" ? MAX_FALHAS : 2)) {
-				this.fila.sair(t.id);
-				await this.#dizer(t.autor, `não consegui: ${t.texto}. Motivo: ${e.message}.`, t.via);
-			}
+			const limite = naObra ? MAX_NA_OBRA : t.tarefa.tipo === "obter" ? MAX_FALHAS : 2;
+			if (e instanceof ObraInviavel || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
 			return "andou";
 		} finally {
 			this.#fazendo = undefined;
+		}
+	}
+
+	/** Devolve `true` se usou a vez com comida. Não achar comida não é falha da obra: ele continua e tenta de novo depois. */
+	async #comerNaObra(nome: string): Promise<boolean> {
+		const { ctx } = this;
+		const chave = "comida na obra";
+		if ((this.#adiar.get(chave) ?? 0) > Date.now()) return false;
+		const fazer = comidaParaObra(await tenho(ctx), await ctx.corpo.estado());
+		if (!fazer) return false;
+		this.#atividade = `${nome}: buscando comida`;
+		try {
+			if ("pedido" in fazer) return await this.#avancar(fazer.pedido, `${nome}, comida`) === "andou";
+			await fazer.acao(ctx);
+			return true;
+		} catch (e) {
+			if (passageiro(e)) throw e;
+			this.#adiar.set(chave, Date.now() + 180_000);
+			if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
+			await this.#registrarFalha(e);
+			return true;
 		}
 	}
 
@@ -651,22 +811,27 @@ export class Gerente implements Central {
 		if (fogo) await this.#buscar(fogo);
 	}
 
-	/** Executa o próximo passo possível do pedido, contando com o que já está no fogo. */
-	async #avancar(pedido: Pedido, nome: string): Promise<Avanco> {
+	/** Traz um pouco a mais do que sempre volta a faltar; o item pedido vem na quantidade exata. */
+	#avancar(pedido: Pedido, nome: string): Promise<Avanco> {
+		return this.#darPasso([pedido], nome, (item) => (item === pedido.item ? 1 : lote(item)));
+	}
+
+	/** Executa o próximo passo possível rumo a todos os pedidos, contando com o que já está no fogo. */
+	async #darPasso(pedidos: readonly Pedido[], nome: string, minimo: (item: string) => number = () => 1): Promise<Avanco> {
 		const s = await this.situacao();
 		const tem = s.inventario;
-		if (pedido.tipo === "ter" && (tem.get(pedido.item) ?? 0) >= pedido.quantidade) return "pronto";
+		if (pedidos.every((p) => p.tipo === "ter" && (tem.get(p.item) ?? 0) >= p.quantidade)) return "pronto";
 		const fogo = fornadas(this.ctx);
 		const contando = new Map(tem);
 		for (const f of fogo) contando.set(f.item, (contando.get(f.item) ?? 0) + f.quantidade);
-		const passos = this.#planejador.planejar(pedido, { ...s, inventario: contando }, POLITICA);
+		const agora = { ...s, inventario: contando };
+		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
 		const passo = fogo.length > 0 ? primeiroPossivel(passos, tem) : passos[0];
 		if (!passo) return fogo.length > 0 ? "esperando" : "pronto";
 		this.#atividade = `${nome}: ${descrever(passo)}`;
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
-		// O que o dono pediu vem na quantidade exata.
-		const viagem = passo.tipo === "coletar" && passo.item !== pedido.item ? { ...passo, quantidade: Math.max(passo.quantidade, lote(passo.item)) } : passo;
+		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.max(passo.quantidade, minimo(passo.item)) } : passo;
 		await executarPasso(this.ctx, viagem);
 		return "andou";
 	}

@@ -1,3 +1,5 @@
+import { ESTILOS, TAMANHOS } from "@golem/construcao";
+
 /** Formatos que a IA é obrigada a seguir. Cada nome aqui é um campo de `contrato.ts`. */
 
 type Esquema = { [campo: string]: unknown };
@@ -21,6 +23,23 @@ const BICHOS = [
 
 const item = texto("Nome do item no jogo, em inglês, como iron_ingot");
 const entregar = caso("entregar", { item, quantidade: inteiro("Sem quantidade, entrega tudo o que tiver") }, ["quantidade"]);
+/** Espécies que dão tábua e crescem na superfície. */
+export const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"] as const;
+/** `planks` e `log` usam a madeira da obra. */
+export const PAREDES = ["planks", "log", "cobblestone", "stone_bricks", "sandstone", "bricks"] as const;
+const opcao = (valores: readonly string[], description: string): Esquema => ({ type: "string", enum: valores, description });
+const construir = caso("construir", {
+	pedido: objeto({
+		estilo: opcao(ESTILOS, "campo serve também para medieval; deserto, para arenito"),
+		tamanho: opcao(TAMANHOS, "Só se o dono disse"),
+		madeira: opcao(MADEIRAS, "Só se o dono disse"),
+		parede: opcao(PAREDES, "Só se o dono disse"),
+		andares: inteiro("De 1 a 3, só se o dono disse"),
+	}, ["estilo", "tamanho", "madeira", "parede", "andares"]),
+	onde: texto("Nome dado por um dono, só se a obra não for onde está quem falou"),
+}, ["onde"]);
+const reparar = caso("reparar", { nome: texto("Como o dono chamou a obra. Sem nome, a mais próxima") }, ["nome"]);
+
 /** `propria`: tarefa que ele mesmo inventou, sem ninguém para receber. */
 const tarefa = (propria: boolean): Esquema => ({
 	anyOf: [
@@ -29,7 +48,7 @@ const tarefa = (propria: boolean): Esquema => ({
 			item, quantidade: inteiro("1 ou mais"),
 			...(propria ? {} : { entregar: { type: "boolean", description: "true se quem pediu quer receber" } }),
 		}),
-		...(propria ? [] : [entregar]),
+		...(propria ? [] : [entregar, construir, reparar]),
 		caso("ir", { lugar: texto("Nome dado por um dono, ou o tipo em inglês: village, iron_ore, base") }),
 		caso("cacar", { bicho: { type: "string", enum: BICHOS }, quantidade: inteiro("1 ou mais") }),
 		caso("explorar", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês") }, ["procurar"]),
@@ -61,6 +80,14 @@ export const ESQUEMA_AJUSTES = objeto({
 	projeto: objeto({ nome: texto("Curto, em português"), tarefas: lista(tarefa(true), "De 1 a 5, em ordem") }),
 	motivo: texto("Uma frase curta em português"),
 }, ["projeto"]);
+
+/** O que o Arquiteto diz depois de ver as imagens. O `$defs` da planta sobe para a raiz, onde os `$ref` o procuram. */
+export function esquemaDaVisita({ $defs, ...planta }: Esquema): Esquema {
+	return {
+		...objeto({ boa: { type: "boolean", description: "true se a obra já está bonita e completa; então não mande planta" }, planta }, ["planta"]),
+		...($defs === undefined ? {} : { $defs }),
+	};
+}
 
 /** Confere a resposta contra o esquema. Entende só o que os esquemas acima usam. */
 export function segue(e: Esquema, v: unknown): boolean {

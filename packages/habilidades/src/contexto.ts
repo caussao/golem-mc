@@ -31,6 +31,8 @@ export interface Contexto {
 	readonly evitar: Map<string, number>;
 	/** Quantas vezes seguidas saiu para explorar atrás do mesmo item. */
 	procura: { item: string; vezes: number };
+	/** Itens de uma obra em andamento: não são sobra para jogar fora. */
+	separado?: ReadonlySet<string> | undefined;
 }
 
 const EVITAR_MS = 20 * 60_000;
@@ -54,6 +56,7 @@ export class ContextoVivo implements Contexto {
 	readonly registrar: (texto: string) => void;
 	readonly evitar = new Map<string, number>();
 	procura = { item: "", vezes: 0 };
+	separado: ReadonlySet<string> | undefined;
 	#reflexo: Reflexo = async () => false;
 	#parar: string | undefined;
 	#dentroDoReflexo = false;

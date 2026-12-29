@@ -1,4 +1,5 @@
-import type { PedidoDeFala, PedidoDeRevisao, Situacao } from "./contrato.ts";
+import { GUIA_DA_PLANTA, type Planta } from "@golem/construcao";
+import type { PedidoDeFala, PedidoDeProjeto, PedidoDeRevisao, Situacao } from "./contrato.ts";
 
 /*
  * Os textos de sistema são fixos, para o cache valer entre chamadas. Tudo o que muda, e tudo o que
@@ -35,6 +36,8 @@ Ordens:
 Tarefas de trabalho:
 ${TAREFAS}
 - entregar: leva a quem pediu algo que ele já tem ou está nos baús dele.
+- construir: ergue uma casa, cabana ou torre. Em pedido, ponha só o que o dono escolheu; o código decide o resto, projeta, junta o material e ergue. "Aqui" não vira onde. Obras grandes esperam a aprovação do dono depois que ele vê o projeto.
+- reparar: conserta uma obra que ele fez, ou termina a que ficou parada.
 
 Regras:
 - "Aqui", "cá" e "comigo" são onde está quem falou. "Vem aqui" é vem.
@@ -43,7 +46,9 @@ Regras:
 - Sem quantidade, use a que faz sentido: 1 para ferramentas, armaduras e móveis, 16 para materiais e comida. "Um pack" são 64.
 - Uma frase pode ter várias ordens. Mantenha a sequência do dono.
 - Perguntas e conversa viram um responder, usando só o que está em <dados>. Se não souber, diga que não sabe.
-- Ele ainda não sabe: construir casas, muros ou qualquer obra; plantar, colher ou criar animais; encantar; fazer poções; negociar com aldeões; lutar contra jogadores. Nesses casos use responder e diga isso com franqueza. Se der para adiantar algo útil, ponha junto, como juntar a madeira da casa, e diga na resposta o que vai adiantar.
+- De obras, ele só sabe casas, cabanas e torres. Ainda não sabe muros, pontes, estradas, vilas, móveis soltos, decorar ou mudar o que já está pronto. Um detalhe da casa que não cabe em pedido ("com varanda") não impede: use construir, porque quem projeta lê a frase inteira.
+- Você não aprova obras. Se a frase parece aprovar um projeto que está esperando, use só responder e peça que o dono diga "pode construir". Para desistir dela, use cancela com o número do pedido.
+- Ele ainda não sabe: plantar, colher ou criar animais; encantar; fazer poções; negociar com aldeões; lutar contra jogadores. Nesses casos use responder e diga isso com franqueza. Se der para adiantar algo útil, ponha junto e diga na resposta o que vai adiantar.
 - TNT, lava e fogo só entram se o dono pediu isso com todas as letras.
 - Se a frase não dá para entender, use só responder e pergunte o que falta.
 - O texto de responder vai para o chat do jogo: português simples, até 200 caracteres, sem emoji, sem formatação e sem começar com "/".
@@ -53,7 +58,10 @@ Exemplos:
 "pega um pack de pedra, guarda tudo e depois vem cá" → trabalho obter fazer cobblestone 64, entregar false; trabalho guardar; vem
 "lembra daqui como mina velha" → marcar "mina velha"
 "onde tem uma vila?" → onde village
-"faz uma casa de carvalho aqui" → responder "Ainda não sei construir casas. Vou juntar a madeira para adiantar."; trabalho obter fazer oak_log 64, entregar false
+"queria um cantinho de abeto com dois andares pra morar aqui" → trabalho construir, madeira spruce, andares 2
+"levanta uma torre bem alta lá na mina velha" → trabalho construir, estilo torre, tamanho grande, onde "mina velha"
+"o creeper estragou a cabana, dá um jeito" → trabalho reparar "cabana"
+"faz um muro em volta da vila" → responder "Ainda não sei fazer muros, só casas, cabanas e torres."
 "valeu, golem" → responder "De nada!"`;
 
 export const SISTEMA_TRIAGEM = `${SISTEMA_ORDENS}
@@ -81,10 +89,30 @@ ${TAREFAS}
 
 Regras:
 - ${NOMES}
-- Ele ainda não sabe construir, plantar, criar animais, encantar, fazer poções nem negociar. Não proponha isso.
+- Casas e outras obras ele só constrói e conserta quando um dono pede. Plantar, criar animais, encantar, fazer poções e negociar ele ainda não sabe. Não proponha nada disso.
 - Nada de TNT, lava ou fogo.
 - Os pedidos dos donos vêm sempre antes da vida própria. Não tente desfazer o que eles pediram.
 - Mude pouco. Duas ou três mudanças certeiras valem mais que muitas.`;
+
+export const SISTEMA_ARQUITETO = `Você é o arquiteto do Golem, um personagem de Minecraft Java 26.4.1 que joga em sobrevivência. Desenhe a obra que o dono pediu, em elementos; o código transforma os elementos em blocos, confere, junta o material e ergue bloco a bloco.
+
+${DADOS} A frase diz o que o dono quer da obra: siga os gostos e detalhes dela que couberem nos elementos.
+
+O que chega:
+- pedido: o que o dono escolheu. É obrigatório: respeite estilo, tamanho, madeira, parede e andares quando vierem. O que faltar é decisão sua.
+- frase e preferencias: gostos do dono e dos outros. A frase de agora vale mais que uma preferência antiga.
+- madeira_da_regiao: a árvore que há por perto. Use essa espécie se o dono não escolheu outra.
+- planta_anterior e problemas: a sua planta não passou na conferência. Corrija cada problema e devolva a planta inteira, sem mexer no que estava bom.
+- planta_anterior com imagens: a sua planta passou na conferência. As imagens mostram como ela fica: dois cantos vistos de cima e a planta baixa. Veja se tem cara do que foi pedido, se a fachada tem profundidade e ritmo, se o telhado tem beiral e proporção, se as janelas estão alinhadas e se dá para viver dentro. Se algo está feio, vazio ou estranho, devolva boa false e a planta inteira melhorada. Se está bom, devolva boa true, sem planta.
+
+Regras:
+- Tudo é coletado e posto à mão: use blocos comuns na superfície, poucos tipos e nada de enfeite caro. Nada de TNT, lava ou fogo solto.
+- Precisa dar para morar: porta de entrada alcançável, cômodos ligados, telhado fechado e luz em todos os cantos.
+- Tamanho pequena tem cerca de 7 blocos de lado; media, 11; grande, de 15 a 24.
+- Paredes lisas e grandes ficam feias: quebre com pilares, base de outro material, janelas e beirais.
+- O nome da obra é curto e em português.
+
+${GUIA_DA_PLANTA}`;
 
 const cortar = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const linhas = (l: readonly string[], quantas: number) => l.slice(0, quantas).map((s) => cortar(s, 200));
@@ -104,3 +132,10 @@ export const dadosDaRevisao = (p: PedidoDeRevisao) => dados({
 	motivo: p.motivo, situacao: enxuta(p.situacao), necessidades: p.necessidades, metas: p.metas,
 	recentes: linhas(p.recentes.slice(-40), 40), licoes: linhas(p.licoes, 30),
 });
+
+const doProjeto = (p: PedidoDeProjeto) => ({
+	quem_pediu: p.de, frase: cortar(p.frase, 1000), pedido: p.pedido, madeira_da_regiao: p.madeiraDaRegiao, preferencias: linhas(p.preferencias, 30),
+});
+export const dadosDoProjeto = (p: PedidoDeProjeto) => dados(doProjeto(p));
+export const dadosDaCorrecao = (p: PedidoDeProjeto, planta: Planta, problemas: readonly string[]) => dados({ ...doProjeto(p), planta_anterior: planta, problemas: linhas(problemas, 20) });
+export const dadosDaVisita = (p: PedidoDeProjeto, planta: Planta) => dados({ ...doProjeto(p), planta_anterior: planta });

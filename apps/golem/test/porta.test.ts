@@ -23,7 +23,11 @@ class CentralDeMentira implements Central {
 			nome: "Golem", modo: "ajudante", pausado: false, atividade: "minerando iron_ore", mortes: 1,
 			corpo: { vida: 17.5, fome: 14, dimensao: "overworld", x: 10.7, y: 64, z: -3.2 },
 			inventario: { iron_ingot: 3 }, fila: [{ id: 1, autor: "Ana", texto: "pega 6 ferros", atual: true }], metas: {}, donos: ["Ana", "Beto"],
+			obras: [{ id: 4, nome: "cabana", dono: "Ana", fase: "esperando-ok", pedido: 2, previa: "abc" }],
 		};
+	}
+	previa(obra: number, vista: string): Buffer | undefined {
+		return obra === 4 ? Buffer.from(`png ${vista}`) : undefined;
 	}
 	async pedir(dono: { nome: string }, frase: string): Promise<string> {
 		this.pedidos.push(`${dono.nome}: ${frase}`);
@@ -58,6 +62,15 @@ async function abrir(t: TestContext) {
 	});
 	return { central, porta, ligar, arquivo, token, autorizado, pedir };
 }
+
+test("a prévia da obra sai em PNG, só com o token e só nas vistas que existem", async (t) => {
+	const { porta, autorizado } = await abrir(t);
+	const ver = (rota: string, headers: Record<string, string> = autorizado) => fetch(`${porta.endereco}${rota}`, { headers });
+	const r = await ver("/obras/4/sudoeste.png");
+	assert.deepEqual([r.status, r.headers.get("content-type"), await r.text()], [200, "image/png", "png sudoeste"]);
+	assert.equal((await ver("/obras/4/sudoeste.png", {})).status, 401);
+	for (const rota of ["/obras/5/planta.png", "/obras/4/teto.png", "/obras/4/planta.jpg", "/obras/-1/planta.png", "/obras/4/../planta.png", "/obras/4/planta.png?x=1"]) assert.equal((await ver(rota)).status, 404, rota);
+});
 
 /** `fetch` não deixa trocar o `Host`. */
 const comHost = (endereco: string, headers: Record<string, string>, path = "/retrato") => new Promise<number>((ok, falhou) => {

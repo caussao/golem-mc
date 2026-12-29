@@ -1,4 +1,5 @@
 import { lugarComum, radical, semAcento } from "@golem/memoria";
+import type { Estilo, PedidoDeObra } from "@golem/construcao";
 import type { Jogo } from "@golem/planejador";
 
 /** Itens de nome próprio: id → nomes, com o que ele usa nas respostas na frente. O que é "peça de material" é montado abaixo. */
@@ -147,6 +148,20 @@ const BICHOS: Readonly<Record<string, string>> = {
 	guardian: "guardião", shulker: "shulker", pillager: "saqueador", vindicator: "vingador", ravager: "devastador", breeze: "breeze",
 };
 const BICHO_POR_NOME = new Map(Object.entries(BICHOS).flatMap(([id, nomes]) => [id, ...nomes.split("|")].map((n) => [radical(n), id] as const)));
+
+const MADEIRA_POR_NOME = new Map(Object.entries(MADEIRAS).filter(([m]) => !/^(?:jungle|mangrove|bamboo|crimson|warped)$/.test(m)).flatMap(([m, nomes]) => nomes.split("|").map((n) => [radical(n), m] as const)));
+/** Espécie de árvore: "carvalho escuro" → `dark_oak`. */
+export const acharMadeira = (texto: string): string | undefined => MADEIRA_POR_NOME.get(radical(texto));
+/** "de carvalho", para compor o nome de uma obra. */
+export const nomeDaMadeira = (id: string): string => MADEIRAS[id as keyof typeof MADEIRAS]?.split("|")[0] ?? id.replaceAll("_", " ");
+
+const ESTILOS: Readonly<Record<Estilo, string>> = { cabana: "cabana", campo: "casa de campo", pedra: "casa de pedra", moderna: "casa moderna", torre: "torre", deserto: "casa do deserto" };
+const PAREDES: Readonly<Record<string, string>> = { log: "troncos", cobblestone: "pedra", stone_bricks: "tijolos de pedra", bricks: "tijolos", sandstone: "arenito" };
+/** Como a obra é chamada depois: "cabana de carvalho". Sempre no feminino. */
+export function nomeDaObra({ estilo, madeira, parede }: PedidoDeObra): string {
+	const material = madeira ? nomeDaMadeira(madeira) : parede && PAREDES[parede];
+	return `${estilo ? ESTILOS[estilo] : "casa"}${material ? ` de ${material}` : ""}`;
+}
 
 const semArtigo = (t: string) => t.trim().replace(/^(?:[ao]s?|uma?|un?s|umas) (?=\S)/i, "");
 

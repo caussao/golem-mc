@@ -1,6 +1,7 @@
 import type { Modo, Ordem, Tarefa } from "@golem/cerebro";
 import { lugarComum, semAcento } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
+import { type Contexto, lerAprovacao, lerObra } from "./frases-de-obra.ts";
 import { acharBicho, acharItem, itensComNome } from "./nomes.ts";
 
 export type { Modo, Ordem };
@@ -48,7 +49,7 @@ const NEGA = /\b(?:nao|nunca|jamais|nem|nada)\b/;
 const FORA_DE_NOME = /\b(?:E|ou|que|se|quando|enquanto|ate|pra|para|pro|com|sem|nao|mais|menos|tudo|nada|isso|isto|aquilo|voce|vc|eu|mim|comigo|ele|ela|eles|elas|agora|depois|antes|onde|aqui|ali|la|ca|perto|pedido|pedidos|ordem|tarefa|trabalho|modo|blocos?|direcao)\b/;
 const COMECO_VAGO = /^(?:(?:frente|tras|cima|baixo|lado|direita|esquerda|norte|sul|leste|oeste|fora|dentro|longe|nether|end|inferno)\b|\d)/;
 const INFINITIVO = /\b(?!(?:mar|bar|altar|pomar|lugar|lar|colher|mulher)\b)\w{2,}(?:ar|er|ir)\b/;
-const PALAVRA_DE_LUGAR = /^(?:minha |nossa )?(?:mina|casa|casinha|fazenda|torre|ponte|castelo|horta|plantacao|caverna|loja|porto|templo|deposito|armazem|quarto|farm|cidade|ilha|acampamento|entrada|jardim|celeiro|estabulo)\b/;
+const PALAVRA_DE_LUGAR = /^(?:minha |nossa )?(?:mina|casa|casinha|fazenda|torre|ponte|castelo|horta|plantacao|caverna|loja|porto|templo|deposito|armazem|quarto|farm|cidade|ilha|acampamento|entrada|jardim|celeiro|estabulo|cabana|cabaninha|chale|sobrado|mansao|obra)\b/;
 
 interface Contagem { n: number | undefined; resto: string; definido: boolean }
 
@@ -66,7 +67,7 @@ function contar(texto: string): Contagem | undefined {
 }
 
 /** Uma ordem só, já em minúsculas e sem acento. */
-function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string): Ordem[] | undefined {
+function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string, ctx: Contexto): Ordem[] | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
 	let m: RegExpExecArray | null;
 
@@ -90,6 +91,11 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string):
 	const nomeLivre = (n: string) => n.split(" ").length <= 5 && /[a-z]{2}/.test(n) && !FORA_DE_NOME.test(n) && !COMECO_VAGO.test(n) && !INFINITIVO.test(n);
 	const conhecido = (n: string) => itensComNome(n).length > 0 || acharItem(n, jogo) !== undefined || acharBicho(n) !== undefined;
 	const semArtigo = (n: string) => n.replace(/^(?:[ao]s?) (?=\S)/, "");
+	// "A casa" pode ser a base ou uma casa que ele construiu: quem decide é quem conhece as obras.
+	const chaveDoLugar = (n: string) => (n === "casa" ? n : lugarComum(n)?.chave);
+
+	const obra = lerObra(f, ctx, comoEscrito, nomeLivre);
+	if (obra) return obra;
 
 	if ((m = new RegExp(`^(?:lembra|lembre|lembrar|marca|marque|marcar|salva|salve|salvar|guarda|guarde|grava|grave|anota|anote)(?: (?:se )?de)? ${AQUI} (?:como(?: sendo)? )?(.+)$`).exec(f)
 		?? new RegExp(`^(?:chama|chame|chamar) ${AQUI} de (.+)$`).exec(f)
@@ -110,7 +116,7 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string):
 		?? /^(tem) (?:algum|alguma|uma?) (.+) (?:por aqui|por perto|aqui perto)$/.exec(f))) {
 		const alvo = m[2]!;
 		if (/^(?:madeira|arvore|tronco)s?$/.test(alvo)) return [{ tipo: "onde", procurar: "log" }];
-		const chave = lugarComum(alvo)?.chave ?? acharItem(alvo, jogo) ?? acharBicho(alvo);
+		const chave = chaveDoLugar(alvo) ?? acharItem(alvo, jogo) ?? acharBicho(alvo);
 		if (chave) return [{ tipo: "onde", procurar: chave }];
 		return nomeLivre(alvo) && (/^(?:fica|E|eh)$/.test(m[1] ?? "") || PALAVRA_DE_LUGAR.test(alvo)) ? [{ tipo: "onde", procurar: comoEscrito(alvo) }] : undefined;
 	}
@@ -122,8 +128,8 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string):
 	}
 
 	if ((m = new RegExp(`^(?:vai|va|ir|volta|volte|voltar|retorna|retorne|retornar|corre|corra)(?: la)?(?: de volta)? (?:pra|pro|para|ate|na|no|a|ao)(?: (?:uma?|[ao]))? (.+?)${maisPerto}$`).exec(f))) {
-		const l = lugarComum(m[1]!);
-		if (l) return tarefa({ tipo: "ir", lugar: l.chave });
+		const chave = chaveDoLugar(m[1]!);
+		if (chave) return tarefa({ tipo: "ir", lugar: chave });
 		return nomeLivre(m[1]!) && !conhecido(m[1]!) ? tarefa({ tipo: "ir", lugar: comoEscrito(m[1]!) }) : undefined;
 	}
 
@@ -202,10 +208,12 @@ const NA_HORA = new Set<Ordem["tipo"]>(["para", "continua", "segue", "marcar", "
  * O que a frase manda fazer, sem IA. `undefined`: não deu para ter certeza, e aí a IA lê a frase.
  * Frase com várias ordens só vale se todas forem entendidas.
  */
-export function lerOrdem(frase: string, jogo: Jogo): Ordem[] | undefined {
+export function lerOrdem(frase: string, jogo: Jogo, ctx: Contexto = {}): Ordem[] | undefined {
 	const original = frase.normalize("NFC").trim();
 	// Conta, porcentagem, número quebrado ou negativo e comando com barra não são frase comum.
 	if (original.length > 200 || /[%+*=<>$\\/]|\d[.,]\d|(?:^|\s)-\d/.test(original)) return undefined;
+	const aprova = lerAprovacao(semAcento(original), ctx);
+	if (aprova) return aprova;
 	// Troca letra por letra, para achar depois o nome como foi escrito. "É" sozinho vira "E", que não se confunde com o "e" que junta duas ordens.
 	const texto = [...original].map((c) => { const s = semAcento(c); return s.length === 1 ? s : " "; }).join("")
 		.replace(/\be\b/g, (s, i: number) => (/é/i.test(original[i]!) ? "E" : s))
@@ -235,7 +243,7 @@ export function lerOrdem(frase: string, jogo: Jogo): Ordem[] | undefined {
 		}
 		const verbo = VERBO.exec(parte)?.[0];
 		const repete = !verbo && serie && new RegExp(`^(?:${NUM}|mei[oa]) `).test(parte);
-		const novas = lerParte(repete ? `${serie!.verbo} ${parte}` : parte, jogo, comoEscrito);
+		const novas = lerParte(repete ? `${serie!.verbo} ${parte}` : parte, jogo, comoEscrito, ctx);
 		if (!novas) return undefined;
 		if (!repete) serie = verbo ? { verbo, desde: ordens.length } : undefined;
 		const trabalhou = ordens.some((o) => o.tipo === "trabalho");

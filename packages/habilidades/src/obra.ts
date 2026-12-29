@@ -1,0 +1,379 @@
+import { type Conferencia, itemDe, type Obra, type ParteDaObra } from "@golem/construcao";
+import type { Pilha, Pos } from "@golem/corpo";
+import type { Pedido } from "@golem/planejador";
+import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
+import { arrumarBarra, BLOCOS_COMUNS, segurar, separarAndaime, tenho } from "./inventario.ts";
+import { apanhar, quebrar } from "./minerar.ts";
+import { aguardarTrajeto, centralizar, irPara } from "./mover.ts";
+import { proteger } from "./protegidas.ts";
+
+export interface MeiosDaObra {
+	/** Um passo do planejador rumo a todos os pedidos juntos (`planejarVarios`): o que um pede, outro não gasta. */
+	avancar(pedidos: readonly Pedido[]): Promise<"pronto" | "andou" | "esperando">;
+	/** Grava a obra em disco. */
+	salvar(): void;
+}
+
+/** Terra ou pedra sempre à mão, para o andaime. */
+const ANDAIME = 32;
+/** Espaços do inventário que um lote de material pode ocupar. */
+const ESPACOS = 20;
+/** Depois disso devolve o controle, para o gerente cuidar da fome e ouvir a fila. */
+const TURNO_MS = 45_000;
+/** Tentativas por bloco antes de deixá-lo por último. */
+const MAX_FALHAS = 4;
+/** Idas a um posto sem que nenhum bloco a mais fique certo. */
+const MAX_VOLTAS = 12;
+const ACEITAVEL = 0.98;
+const EMPILHA_UM = /_bed$|_boat$|^(cake|water_bucket|lava_bucket)$/;
+
+/** O que falta trazer para a próxima etapa. Fica só na memória: relendo a obra, refaz-se a conta. */
+const lotes = new WeakMap<Obra, Pedido[]>();
+const canteiros = new WeakMap<object, Canteiro>();
+
+const noMundo = (obra: Obra, p: Pos): Pos => ({ x: obra.origem!.x + p.x, y: obra.origem!.y + p.y, z: obra.origem!.z + p.z });
+
+async function ler(ctx: Contexto, c: Canteiro, celulas: Iterable<Pos>): Promise<void> {
+	let parte: Pos[] = [];
+	const enviar = async () => {
+		for (const b of await ctx.corpo.blocos(parte)) c.anotar(b);
+		parte = [];
+	};
+	for (const p of celulas) if (parte.push(p) === 500) await enviar();
+	if (parte.length > 0) await enviar();
+}
+
+/** Pedaços de no máximo este lado: o que se enxerga e se lê de uma vez sem demora. */
+const LADO = 48;
+const LADO_INTEIRO = 64;
+
+/** Divide o terreno de uma obra enorme em pedaços parecidos. Obras comuns ficam inteiras. */
+export function dividir(tamanho: Pos): ParteDaObra[] | undefined {
+	if (Math.max(tamanho.x, tamanho.z) <= LADO_INTEIRO) return undefined;
+	const cortes = (lado: number) => {
+		const n = Math.ceil(lado / LADO);
+		return Array.from({ length: n }, (_, i) => [Math.round(i * lado / n), Math.round((i + 1) * lado / n)] as const);
+	};
+	return cortes(tamanho.z).flatMap(([z0, z1]) => cortes(tamanho.x).map(([x0, x1]) => ({ x: x0, z: z0, largura: x1 - x0, fundo: z1 - z0 })));
+}
+
+/** Chega perto o bastante para enxergar a obra inteira, ou a parte dela. */
+async function aproximar(ctx: Contexto, obra: Obra, parte?: ParteDaObra): Promise<void> {
+	if (parte) {
+		const meio = centro(noMundo(obra, { x: parte.x + parte.largura / 2, y: 1, z: parte.z + parte.fundo / 2 }));
+		const e = await ctx.corpo.estado();
+		if (e.dimensao !== obra.dimensao) throw new Falha(`a obra fica em outra dimensão (${obra.dimensao})`);
+		if (noPlano(e, meio) > Math.max(parte.largura, parte.fundo) / 2 + 3) await irPara(ctx, meio, { alcance: 6, prazo: 120 + distancia(e, meio) });
+		return;
+	}
+	const porta = centro(noMundo(obra, obra.projeto!.entrada));
+	const e = await ctx.corpo.estado();
+	if (e.dimensao !== obra.dimensao) throw new Falha(`a obra fica em outra dimensão (${obra.dimensao})`);
+	const { tamanho } = obra.projeto!;
+	const meio = noMundo(obra, { x: tamanho.x / 2, y: 0, z: tamanho.z / 2 });
+	if (noPlano(e, meio) > Math.max(tamanho.x, tamanho.z) / 2 + 3 || Math.abs(e.y - meio.y) > tamanho.y + 3) await irPara(ctx, porta, { alcance: 4, prazo: 120 + distancia(e, porta) });
+}
+
+/** Compara a obra com o mundo. Vai até lá, se for preciso. */
+export async function conferirObra(ctx: Contexto, obra: Obra): Promise<Conferencia> {
+	const soma: Conferencia = { total: 0, certos: 0, faltam: [], sobram: [] };
+	for (const parte of dividir(obra.projeto!.tamanho) ?? [undefined]) {
+		await aproximar(ctx, obra, parte);
+		const c = new Canteiro(obra, parte);
+		await ler(ctx, c, c.celulas());
+		const r = c.conferir();
+		soma.total += r.total;
+		soma.certos += r.certos;
+		soma.faltam.push(...r.faltam);
+		soma.sobram.push(...r.sobram);
+	}
+	return soma;
+}
+
+/** O próximo pedaço da obra: buscar material, limpar, pôr blocos, tirar o andaime. Também serve para reparar. */
+export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra): Promise<"pronto" | "andou" | "esperando"> {
+	if (!obra.projeto || !obra.origem) throw new Falha("a obra ainda não tem projeto ou terreno");
+	const { tamanho, blocos } = obra.projeto;
+	ctx.separado = new Set([...blocos.map((b) => itemDe(b.estado).item), "sand", "red_sand", "clay_ball", "cobblestone"]);
+	proteger(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
+	obra.comecou ??= Date.now();
+	obra.partes ??= dividir(tamanho);
+	if (!obra.partes) return avancarParte(ctx, obra, meios);
+	// Um reparo confere todas de novo.
+	if (obra.partes.every((p) => p.pronta)) for (const p of obra.partes) delete p.pronta;
+	const parte = obra.partes.find((p) => !p.pronta)!;
+	const r = await avancarParte(ctx, obra, meios, parte);
+	if (r !== "pronto") return r;
+	parte.pronta = true;
+	const acabou = obra.partes.every((p) => p.pronta);
+	if (acabou) obra.terminou = Date.now();
+	meios.salvar();
+	return acabou ? "pronto" : "andou";
+}
+
+async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte?: ParteDaObra): Promise<"pronto" | "andou" | "esperando"> {
+	const { tamanho } = obra.projeto!;
+	/** Onde fica anotado o andamento: na própria obra ou na parte dela. */
+	const ficha: { limpo?: boolean; certos?: number; total?: number } = parte ?? obra;
+	if (!ficha.limpo && !lotes.has(obra)) {
+		// Centenas de blocos por cavar e cortar: com as mãos, cada um levaria o triplo do tempo.
+		const tem = [...(await tenho(ctx)).keys()];
+		const faltam = ["pickaxe", "axe", "shovel"].filter((f) => !tem.some((i) => i.endsWith(`_${f}`) && !/^(wooden|golden)_/.test(i)));
+		if (faltam.length > 0) lotes.set(obra, faltam.map((f) => ({ tipo: "ter", item: `stone_${f}`, quantidade: 1 })));
+	}
+	const lote = lotes.get(obra);
+	if (lote) {
+		const r = await meios.avancar(lote);
+		if (r !== "pronto") return r;
+		lotes.delete(obra);
+	}
+	await aproximar(ctx, obra, parte);
+	let c = canteiros.get(ficha);
+	if (!c) canteiros.set(ficha, c = new Canteiro(obra, parte));
+	await ler(ctx, c, c.celulas());
+	if (!c.lido) throw new Falha("a obra está fora do que eu enxergo");
+	const comeco = Date.now();
+	const antes = c.conferir().certos;
+	let limpou = 0;
+	let marca = { certos: antes, limpou: 0, voltas: 0 };
+	for (;;) {
+		const { certos, total, faltam } = c.conferir();
+		marca = certos > marca.certos || limpou > marca.limpou ? { certos, limpou, voltas: 0 } : { ...marca, voltas: marca.voltas + 1 };
+		if (certos !== ficha.certos || total !== ficha.total) {
+			ficha.certos = certos;
+			ficha.total = total;
+			if (parte) {
+				obra.certos = obra.partes!.reduce((s, p) => s + (p.certos ?? 0), 0);
+				obra.total = obra.projeto!.blocos.length;
+			}
+			meios.salvar();
+		}
+		if (Date.now() - comeco > TURNO_MS && (certos > antes || limpou > 0)) return "andou";
+		const p = c.pendencias();
+		if (!ficha.limpo && p.limpar.length === 0) {
+			ficha.limpo = true;
+			c.limpo = true;
+			meios.salvar();
+			continue;
+		}
+		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS;
+		const itens = await tenho(ctx);
+		// Andaime se faz com o que sobra da obra.
+		const precisa = new Map<string, number>();
+		for (const t of [...p.estrutura, ...p.mobilia]) if (t.fazer === "por") precisa.set(t.item, (precisa.get(t.item) ?? 0) + 1);
+		const sobras = BLOCOS_COMUNS.map((i) => [i, Math.max(0, (itens.get(i) ?? 0) - (precisa.get(i) ?? 0))] as const);
+		const andaime = sobras.reduce((s, [, n]) => s + n, 0);
+		c.andaime = sobras.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+		const daMao = (ts: readonly Tarefinha[]) => ts.filter((t) => vivo(t) && (t.fazer === "tirar" || (itens.get(t.item) ?? 0) > 0));
+		const etapa = p.limpar.some(vivo) ? daVez(p.limpar.filter(vivo), true)
+			: p.estrutura.some(vivo) ? daMao(daVez(p.estrutura.filter(vivo)))
+			: p.andaime.some(vivo) ? daVez(p.andaime.filter(vivo), true)
+			: daMao(p.mobilia);
+		const falta = [...p.estrutura, ...p.mobilia].filter(vivo);
+		if (etapa.length === 0 && falta.length === 0) {
+			// O que resta não deu certo de jeito nenhum.
+			if (faltam.length > 0) ctx.registrar(`ficaram por fazer: ${faltam.slice(0, 5).map((b) => `${b.estado} em ${texto(noMundo(obra, b))}`).join("; ")}`);
+			canteiros.delete(ficha);
+			ctx.separado = undefined;
+			if (certos < total * ACEITAVEL) throw new Falha(`não consegui pôr ${total - certos} dos ${total} blocos`);
+			if (!parte) obra.terminou = Date.now();
+			meios.salvar();
+			return "pronto";
+		}
+		const buscar = async () => {
+			const pedidos = proximoLote(falta, itens, (await ctx.corpo.inventario()).length, andaime);
+			ctx.registrar(`falta material: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
+			lotes.set(obra, pedidos);
+			await descerParaSair(ctx, c, obra);
+			return "andou" as const;
+		};
+		if (etapa.length === 0) return buscar();
+		if (marca.voltas > MAX_VOLTAS) {
+			ctx.registrar(`trabalhando sem render em ${texto(etapa[0]!)}: deixo isso por último`);
+			for (const t of etapa) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
+			marca = { ...marca, voltas: 0 };
+		}
+		const limite = Math.min(andaime - 1, tamanho.y + 4);
+		const e = await ctx.corpo.estado();
+		const posto = c.melhorPosto(pes(e), etapa, limite);
+		if (!posto) {
+			if (await apoiar(ctx, c, pes(e), etapa)) continue;
+			// O bloco que serviria de apoio é da obra, e o material dele acabou.
+			if (falta.some((t) => t.fazer === "por" && !itens.get(t.item))) return buscar();
+			if (p.limpar.length === 0 && andaime < 12) {
+				lotes.set(obra, [{ tipo: "ter", item: "dirt", quantidade: (itens.get("dirt") ?? 0) + ANDAIME }]);
+				return "andou";
+			}
+			await soltar(ctx, c, obra, etapa);
+			continue;
+		}
+		const inicio = Date.now();
+		const feitas = await trabalharNoPosto(ctx, c, posto);
+		limpou += feitas;
+		ctx.registrar(`obra ${certos}/${total}: ${feitas} de ${posto.tarefas.length} em ${texto(posto.pe)}${posto.subir ? `, andaime ${posto.subir}` : ""}, ${((Date.now() - inicio) / 1000).toFixed(1)} s`);
+	}
+}
+
+/** O material das próximas camadas, até encher a mochila. */
+export function proximoLote(falta: readonly Tarefinha[], itens: ReadonlyMap<string, number>, ocupados: number, andaime: number): Pedido[] {
+	const precisa = new Map<string, number>();
+	const pilha = (i: string) => (EMPILHA_UM.test(i) ? 1 : 64);
+	const espacos = () => [...precisa].reduce((s, [i, n]) => s + Math.ceil(n / pilha(i)), 0);
+	const jaOcupa = [...itens].reduce((s, [i, n]) => s + (falta.some((t) => t.item === i) ? Math.ceil(n / pilha(i)) : 0), 0);
+	const cabem = Math.max(6, Math.min(ESPACOS, 36 - (ocupados - jaOcupa) - 5));
+	for (const t of falta) {
+		if (t.fazer === "tirar") continue;
+		precisa.set(t.item, (precisa.get(t.item) ?? 0) + (/type=double/.test(t.estado) ? 2 : 1));
+		if (espacos() > cabem) {
+			precisa.set(t.item, precisa.get(t.item)! - 1);
+			break;
+		}
+	}
+	const pedidos: Pedido[] = [...precisa].filter(([, n]) => n > 0).map(([item, quantidade]) => ({ tipo: "ter", item, quantidade }));
+	if (andaime < ANDAIME) pedidos.push({ tipo: "ter", item: "dirt", quantidade: (precisa.get("dirt") ?? 0) + ANDAIME });
+	return pedidos;
+}
+
+/** Vai ao posto e faz tudo o que alcança dali. Devolve quantas tarefas deram certo. */
+async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promise<number> {
+	const contra = (ts: readonly Tarefinha[]) => { for (const t of ts) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1); };
+	if (!(await chegar(ctx, c, posto))) {
+		const n = await ctx.corpo.navegacao();
+		ctx.registrar(`não cheguei a ${texto(posto.pe)} (descer ${posto.descer}, subir ${posto.subir}): estou em ${texto(await ctx.corpo.estado())}, ${n.estado} ${n.movimento}`);
+		contra(posto.tarefas);
+		return 0;
+	}
+	let feitas = 0;
+	const mexidas = new Map<string, Pos>();
+	// De baixo para cima e, na mesma altura, por item: troca menos o que está na mão. Ao tirar, de cima para baixo.
+	const lista = [...posto.tarefas].sort((a, b) => (a.fazer === "tirar" ? b.y - a.y : a.y - b.y) || (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
+	for (let voltas = 0, restam = lista; restam.length > 0 && voltas < 6; voltas++) {
+		const depois: Tarefinha[] = [];
+		for (const t of restam) {
+			// Cada pedido espera um quadro do jogo; juntos, esperam o mesmo.
+			const [e, pilhas] = await Promise.all([ctx.corpo.estado(), ctx.corpo.inventario()]);
+			const aqui = pes(e);
+			// Um reflexo pode tê-lo tirado dali.
+			if (distancia(aqui, posto.pe) > 1.6) return feitas;
+			if (t.fazer === "por" && c.apoios(t).length === 0) {
+				depois.push(t);
+				continue;
+			}
+			if (!c.alcanca(aqui, t)) continue;
+			const ok = t.fazer === "tirar" ? await quebrar(ctx, t) : await por(ctx, c, t, e.espaco, pilhas);
+			mexidas.set(chave(t), t);
+			if (/_door|_bed/.test(t.estado)) for (const [x, y, z] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const) mexidas.set(`${t.x + x},${t.y + y},${t.z + z}`, { x: t.x + x, y: t.y + y, z: t.z + z });
+			if (t.fazer === "tirar") await ler(ctx, c, [t]);
+			if (ok) feitas++;
+			else contra([t]);
+			if (await ctx.respirar(0)) return feitas;
+		}
+		if (depois.length === restam.length) break;
+		restam = depois;
+	}
+	// O servidor pode ter desfeito um bloco que o jogo daqui já mostrava.
+	await ctx.respirar(120);
+	await ler(ctx, c, mexidas.values());
+	if (posto.tarefas.some((t) => t.fazer === "tirar") && (await tenho(ctx)).size < 34) await apanhar(ctx, undefined, 3);
+	return feitas;
+}
+
+async function por(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas: readonly Pilha[]): Promise<boolean> {
+	if (!pilhas.some((p) => p.item === t.item)) return false;
+	if (!pilhas.some((p) => p.item === t.item && p.espaco === mao)) await segurar(ctx, t.item);
+	const r = await ctx.corpo.colocar(t, t.estado);
+	if (!r.aceito) {
+		ctx.registrar(`não deu para pôr ${t.estado} em ${texto(t)}: ${r.motivo}`);
+		return false;
+	}
+	return esperarAte(ctx, 600, async () => {
+		const [b] = await ctx.corpo.blocos([t]);
+		if (b) c.anotar(b);
+		return b !== undefined && !b.ar && b.altura >= 0 && b.id === t.estado.split("[")[0];
+	});
+}
+
+/** Desce do andaime, anda e, se for o caso, sobe em outro. */
+async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto): Promise<boolean> {
+	for (let i = 0; i < descer; i++) if (!(await descerUm(ctx, c))) return false;
+	const base = { ...pe, y: pe.y - subir };
+	const la = async (p: Pos) => {
+		const e = await ctx.corpo.estado();
+		return pes(e).x === p.x && pes(e).z === p.z && Math.abs(e.y - p.y) < 0.8;
+	};
+	if (!(await la(base))) {
+		if (!(await ctx.corpo.ir(centroDoPe(base), { alcance: 0.6, cavar: false, empilhar: false, correr: false, segundos: 25 }))) return false;
+		await aguardarTrajeto(ctx, 25);
+		await esperarAte(ctx, 600, async () => (await ctx.corpo.estado()).noChao);
+	}
+	if (distancia(pes(await ctx.corpo.estado()), base) > 1.1) return false;
+	await centralizar(ctx, pes(await ctx.corpo.estado()));
+	if (subir === 0) return true;
+	if (!(await la(base))) return false;
+	await arrumarBarra(ctx);
+	await separarAndaime(ctx, c.andaime);
+	const foi = await ctx.corpo.ir(centroDoPe(pe), { alcance: 0.6, cavar: false, empilhar: true, segundos: 8 + subir * 3 });
+	if (foi) await aguardarTrajeto(ctx, 8 + subir * 3);
+	await esperarAte(ctx, 600, async () => (await ctx.corpo.estado()).noChao);
+	const agora = pes(await ctx.corpo.estado());
+	await ler(ctx, c, Array.from({ length: subir + 2 }, (_, i) => ({ ...base, y: base.y + i })));
+	return foi && distancia(agora, pe) <= 1.1;
+}
+
+const centroDoPe = (p: Pos): Pos => ({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 });
+
+/** Cava o andaime sob os pés e cai um bloco. */
+async function descerUm(ctx: Contexto, c: Canteiro): Promise<boolean> {
+	const p = pes(await ctx.corpo.estado());
+	const baixo = { ...p, y: p.y - 1 };
+	if (!c.ehAndaime(baixo)) return true;
+	if (!(await quebrar(ctx, baixo))) return false;
+	await ler(ctx, c, [baixo]);
+	return esperarAte(ctx, 1200, async () => {
+		const e = await ctx.corpo.estado();
+		return e.noChao && pes(e).y < p.y;
+	});
+}
+
+/** Quem vai buscar material sai do alto antes: o navegador não sabe descer de um poste. */
+async function descerParaSair(ctx: Contexto, c: Canteiro, obra: Obra): Promise<void> {
+	const porta = noMundo(obra, obra.projeto!.entrada);
+	const e = await ctx.corpo.estado();
+	const caminho = c.alcancaveis(pes(e));
+	const saida = [...caminho].map(([i, v]) => ({ p: c.posicao(i), ...v })).filter((x) => Math.abs(x.p.y - porta.y) <= 1 && distancia(x.p, porta) < 4)
+		.sort((a, b) => a.custo - b.custo)[0];
+	if (saida) await chegar(ctx, c, { pe: saida.p, descer: saida.descer, subir: 0, tarefas: [] });
+}
+
+/** Nada tem onde encostar: põe um bloco de apoio, que depois sai com o andaime. */
+async function apoiar(ctx: Contexto, c: Canteiro, de: Pos, tarefas: readonly Tarefinha[]): Promise<boolean> {
+	const item = c.andaime;
+	if (!(await tenho(ctx)).get(item)) return false;
+	for (const t of tarefas) {
+		if (t.fazer !== "por" || c.apoios(t).length > 0) continue;
+		const onde = c.apoioProvisorio(t);
+		if (!onde) continue;
+		const posto = c.melhorPosto(de, [{ ...onde, fazer: "por", estado: item, item, peso: 1 }], 12);
+		if (posto && await trabalharNoPosto(ctx, c, posto) > 0) {
+			// Já, antes que o apoio seja visto como bloco fora do lugar.
+			const agora = c.melhorPosto(pes(await ctx.corpo.estado()), [t], 12);
+			if (agora) await trabalharNoPosto(ctx, c, agora);
+			return true;
+		}
+		c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
+	}
+	return false;
+}
+
+/** Fechou-se dentro da própria obra, ou no alto sem descida: abre caminho até a porta. O buraco conta como bloco que falta. */
+async function soltar(ctx: Contexto, c: Canteiro, obra: Obra, tarefas: readonly Tarefinha[]): Promise<void> {
+	const porta = centroDoPe(noMundo(obra, obra.projeto!.entrada));
+	const e = await ctx.corpo.estado();
+	for (const t of tarefas) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
+	if (distancia(e, porta) < 2.5 || noPlano(e, porta) > 32) return;
+	const [t] = tarefas;
+	ctx.registrar(`em ${texto(e)}, sem lugar de onde ${t!.fazer} ${t!.estado} em ${texto(t!)} e mais ${tarefas.length - 1}; voltando para a porta`);
+	if (await ctx.corpo.ir(porta, { alcance: 1.2, cavar: true, empilhar: true, segundos: 40 })) await aguardarTrajeto(ctx, 40);
+	await ler(ctx, c, c.celulas());
+}

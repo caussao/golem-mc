@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { girar, type Projeto } from "@golem/construcao";
+import { cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
+import { cabana } from "./cabana.ts";
+import { erguer } from "./erguer.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+test("ergue uma cabana inteira, com telhado e móveis, e não deixa andaime", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { r, obra, ctx } = await erguer(m, cabana());
+	const resumo = `${ctx.diario.join("\n")}\n${m.recusas.slice(0, 10).join("\n")}\n${obra.certos}/${obra.total} postos ${m.postos} passos ${m.passos} soltou ${m.soltou}`;
+	assert.equal(r, "pronto", resumo);
+	assert.equal(obra.certos, obra.total, resumo);
+	assert.equal(m.soltou, 0, resumo);
+	assert.ok(m.recusas.length < 10, resumo);
+	const o = obra.origem!;
+	for (const [c, e] of m.mundo) {
+		const [x, y, z] = c.split(",").map(Number) as [number, number, number];
+		if (/dirt|cobblestone/.test(e) && y > 63) assert.ok(obra.projeto!.blocos.some((b) => b.x + o.x === x && b.y + o.y === y && b.z + o.z === z), `andaime em ${c}`);
+	}
+});
+
+test("em terreno torto nivela, põe alicerce e ainda fecha tudo", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 65, z: 0.5 }, (x, z) => 63 + Math.round(Math.sin(x / 5) * 1.2 + Math.cos(z / 6)));
+	const { r, obra, ctx } = await erguer(m, girar(cabana(), 1));
+	assert.equal(r, "pronto", ctx.diario.join("\n"));
+	assert.equal(obra.certos, obra.total);
+});
+
+test("sem lugar seco e plano, avisa em vez de construir torto", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, (x) => 63 + ((x % 2) + 2) % 2 * 8);
+	await assert.rejects(escolherTerreno(m.contexto(), cabana(), m.eu), /não achei/);
+});
+
+test("um morro mais alto que a leitura não vira andaime", () => {
+	const bloco = (y: number, id: string) => ({ x: 0, y, z: 0, carregado: true, id, estado: id, ar: id === "air", altura: id === "air" ? 0 : 1, dureza: 1 });
+	assert.ok(lerColuna([bloco(80, "dirt"), bloco(79, "dirt")]).y > 100);
+	assert.deepEqual(lerColuna([bloco(80, "air"), bloco(79, "oak_log"), bloco(78, "dirt")]), { y: 78, ruim: false, arvore: 1 });
+});
+
+test("o lote enche a mochila sem passar do que cabe", () => {
+	const falta = Array.from({ length: 3000 }, (_, i) => ({ x: i, y: Math.floor(i / 300), z: 0, fazer: "por" as const, estado: "oak_planks", item: i % 3 ? "oak_planks" : "cobblestone", peso: 1 }));
+	const lote = proximoLote(falta, new Map([["iron_pickaxe", 1]]), 10, 40);
+	assert.ok(lote.reduce((s, p) => s + Math.ceil(p.quantidade / 64), 0) <= 21);
+	assert.deepEqual(lote.map((p) => p.item).sort(), ["cobblestone", "oak_planks"]);
+});
+
+test("percebe quando o caminho passa por uma construção", () => {
+	const casa = [{ dimensao: "overworld", min: { x: 0, y: 64, z: 0 }, max: { x: 8, y: 70, z: 8 } }];
+	assert.ok(cruza(casa, { x: -10, y: 64, z: 4 }, { x: 20, y: 64, z: 4 }));
+	assert.ok(cruza(casa, { x: 4, y: 64, z: 4 }, { x: 40, y: 64, z: 40 }));
+	assert.ok(!cruza(casa, { x: -10, y: 64, z: -20 }, { x: 20, y: 64, z: -20 }));
+	assert.ok(!cruza(casa, { x: 4, y: 30, z: 4 }, { x: 5, y: 32, z: 4 }));
+});
+
+test("obra com mais de 64 blocos de lado sobe em partes, sem uma desmanchar a outra", async () => {
+	const muro: Projeto = { ...cabana(), nome: "muralha", tamanho: { x: 100, y: 4, z: 9 }, blocos: [], vazios: [], entrada: { x: 50, y: 1, z: 2, rumo: "south" } };
+	for (let x = 0; x < 100; x++) for (let y = 0; y < 4; y++) muro.blocos.push({ x, y, z: 4, estado: x % 9 ? "cobblestone" : "oak_log[axis=y]" });
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { r, obra, ctx } = await erguer(m, muro, 80);
+	assert.equal(r, "pronto", ctx.diario.join("\n"));
+	assert.equal(obra.partes?.length, 3);
+	const o = obra.origem!;
+	const errados = obra.projeto!.blocos.filter((b) => m.estado({ x: b.x + o.x, y: b.y + o.y, z: b.z + o.z }) !== b.estado);
+	assert.equal(errados.length, 0, JSON.stringify(errados.slice(0, 5)));
+	assert.equal(obra.certos, obra.total);
+});

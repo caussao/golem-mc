@@ -5,6 +5,7 @@ import {
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
+import { dentroDe, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -14,11 +15,12 @@ export const vizinhos = (p: Pos) => LADOS.map(([x, y, z]) => mais(p, x, y, z));
 /** Quebra um bloco ao alcance com a melhor ferramenta da barra. */
 export async function quebrar(ctx: Contexto, alvo: Pos): Promise<boolean> {
 	for (let tentativa = 0; tentativa < 3; tentativa++) {
-		const [b] = await ctx.corpo.blocos([alvo], true);
+		// Cada pedido espera um quadro do jogo; juntos, esperam o mesmo.
+		const [[b], e, pilhas] = await Promise.all([ctx.corpo.blocos([alvo], true), ctx.corpo.estado(), ctx.corpo.inventario()]);
 		if (!b?.carregado) return false;
 		if (b.ar) return true;
-		if (b.dureza < 0 || distancia(olhos(await ctx.corpo.estado()), centro(alvo)) > ALCANCE + 0.9) return false;
-		const espaco = espacoParaQuebrar(ctx, await ctx.corpo.inventario(), b);
+		if (b.dureza < 0 || distancia(olhos(e), centro(alvo)) > ALCANCE + 0.9) return false;
+		const espaco = espacoParaQuebrar(ctx, pilhas, b);
 		if (espaco !== undefined) await ctx.corpo.selecionar(espaco);
 		await ctx.corpo.olhar(centro(alvo));
 		await ctx.corpo.quebrar(alvo);
@@ -168,6 +170,7 @@ export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: rea
 
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
+	const obras = protegidas(ctx, e.dimensao);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt");
 	for (const raio of [1, 3, 7]) {
 		const v = await ctx.corpo.varrer(raio, blocos, 200);
@@ -177,7 +180,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		const melhores = v.achados
-			.filter((b) => !pular.has(chave(b)) && !casas.some((c) => distancia(c, b) < 10))
+			.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
 		// Debaixo d'água e sem pé, um bloco demora até 25 vezes mais: vale andar bem mais por um seco.

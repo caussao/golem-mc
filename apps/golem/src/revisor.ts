@@ -75,7 +75,7 @@ export class Revisor {
 		}
 		// Um projeto por vez: o que está pela metade termina antes.
 		if (a.projeto && !projeto(this.#memoria)) {
-			const passos = a.projeto.tarefas.filter((t) => t.tipo !== "entregar" && t.tipo !== "vir").map((t): Andamento => ({ tarefa: t.tipo === "obter" ? { ...t, entregar: false } : t, falhas: 0 }));
+			const passos = a.projeto.tarefas.filter((t) => !["entregar", "vir", "construir", "reparar"].includes(t.tipo)).map((t): Andamento => ({ tarefa: t.tipo === "obter" ? { ...t, entregar: false } : t, falhas: 0 }));
 			if (passos.length > 0) {
 				this.#memoria.guardar("projeto", { nome: a.projeto.nome, passos } satisfies Projeto);
 				this.#registrar(`projeto novo: ${a.projeto.nome}`);

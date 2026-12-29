@@ -52,6 +52,29 @@ export async function arrumarBarra(ctx: Contexto): Promise<void> {
 	}
 }
 
+/** O navegador empilha o primeiro bloco comum que achar na barra: deixa lá só o que pode ser gasto. */
+export async function separarAndaime(ctx: Contexto, item: string): Promise<void> {
+	let pilhas = await ctx.corpo.inventario();
+	const trocar = async (a: number, b: number) => {
+		await ctx.corpo.trocar(a, b);
+		await ctx.respirar(60);
+		pilhas = await ctx.corpo.inventario();
+	};
+	const atual = pilhas.find((p) => p.espaco === BARRA.blocos);
+	if (atual?.item !== item) {
+		const [fonte] = pilhas.filter((p) => p.item === item).sort((a, b) => b.quantidade - a.quantidade);
+		if (fonte) await trocar(BARRA.blocos, fonte.espaco);
+	}
+	for (let s = 0; s < 9; s++) {
+		const p = pilhas.find((x) => x.espaco === s);
+		if (!p || p.item === item || !BLOCOS_COMUNS.includes(p.item)) continue;
+		const ocupados = new Map(pilhas.map((x) => [x.espaco, x.item]));
+		const fora = Array.from({ length: 27 }, (_, i) => i + 9);
+		const destino = fora.find((x) => !ocupados.has(x)) ?? fora.find((x) => !BLOCOS_COMUNS.includes(ocupados.get(x)!));
+		if (destino !== undefined) await trocar(s, destino);
+	}
+}
+
 /** Um espaço da barra que não se gasta ao quebrar: vazio ou com um item comum. */
 export function espacoSemDesgaste(pilhas: readonly Pilha[]): number | undefined {
 	const gasta = new Set(pilhas.filter((p) => p.resistencia !== undefined).map((p) => p.espaco));
@@ -92,8 +115,9 @@ export async function abrirEspaco(ctx: Contexto, livres = 4): Promise<void> {
 	let pilhas = await ctx.corpo.inventario();
 	if (36 - pilhas.length >= livres) return;
 	const total = contar(pilhas);
-	const sobra = pilhas.filter((p) => LIXO.includes(p.item) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves"));
+	const sobra = pilhas.filter((p) => !ctx.separado?.has(p.item) && (LIXO.includes(p.item) || p.item.endsWith("_sapling") || p.item.endsWith("_leaves")));
 	for (const item of BLOCOS_COMUNS) {
+		if (ctx.separado?.has(item)) continue;
 		let excesso = (total.get(item) ?? 0) - 128;
 		for (const p of pilhas.filter((x) => x.item === item && x.espaco !== BARRA.blocos)) {
 			if (excesso < p.quantidade) break;

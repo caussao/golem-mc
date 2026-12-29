@@ -22,6 +22,22 @@ test("preços: cache, saída e a virada dos 100 mil tokens do Haiku", () => {
 	assert.ok(piorCaso("claude-opus-5-6", "x".repeat(4000), 4000) > custo("claude-opus-5-6", uso(4000, 4000)));
 });
 
+test("pior caso: imagem custa pelos pixels, e não pelo tamanho do arquivo", () => {
+	const png = (largura: number, altura: number) => {
+		const b = Buffer.alloc(300_000);
+		b.write("\x89PNG", "latin1");
+		b.writeUInt32BE(largura, 16);
+		b.writeUInt32BE(altura, 20);
+		return { type: "image", source: { type: "base64", media_type: "image/png", data: b.toString("base64") } };
+	};
+	const so = (...imagens: object[]) => piorCaso("claude-opus-5-6", { imagens }, 0);
+	const semImagem = so();
+	const tokens = (x: number) => (x - semImagem) / 8e-6;
+	assert.ok(Math.abs(tokens(so(png(280, 560))) - 200) < 20, `${tokens(so(png(280, 560)))}`);
+	assert.ok(Math.abs(tokens(so(png(8000, 8000))) - 4784) < 20, "a API reduz a imagem grande");
+	assert.ok(Math.abs(tokens(so({ type: "image", source: { type: "base64", media_type: "image/png", data: "bm90" } })) - 4784) < 20, "sem cabeçalho, conta o máximo");
+});
+
 test("tetos por hora, por dia e da vida própria, com a virada de cada um", () => {
 	let agora = 1e12;
 	const c = new Caixa({ arquivo: join(pasta(), "gasto.json"), tetos, agora: () => agora });

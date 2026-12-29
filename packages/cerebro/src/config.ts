@@ -1,8 +1,8 @@
 import type { Tetos } from "./contrato.ts";
 import { MODELOS } from "./precos.ts";
 
-/** `triagem` entende frases simples; `estrategista` cuida das difíceis e das revisões. */
-export type Papel = "triagem" | "estrategista";
+/** `triagem` entende frases simples; `estrategista` cuida das difíceis e das revisões; `arquiteto` desenha as obras. */
+export type Papel = "triagem" | "estrategista" | "arquiteto";
 const ESFORCOS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Esforco = (typeof ESFORCOS)[number];
 
@@ -18,10 +18,10 @@ export interface ConfigIA {
 
 const PADRAO: ConfigIA = {
 	ligada: true,
-	modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6" },
-	esforco: { triagem: "low", estrategista: "low" },
+	modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6", arquiteto: "claude-opus-5-6" },
+	esforco: { triagem: "low", estrategista: "low", arquiteto: "xhigh" },
 	tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 },
-	prazos: { triagem: 15, estrategista: 60 },
+	prazos: { triagem: 15, estrategista: 60, arquiteto: 300 },
 };
 
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */

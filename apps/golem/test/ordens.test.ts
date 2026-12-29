@@ -110,12 +110,12 @@ const NAO_ENTENDE = [
 	// Tem mais coisa na frase
 	"pega 6 ferros do baú do João", "entrega o ferro pro João", "vai pra mina pegar ferro", "faz uma casa perto do rio", "quando tiver 6 ferros vem aqui", "pega 6 ferros ou 3 ouros", "mata 3 vacas menos a minha", "quem pegou meus 6 ferros?", "como faz 3 tochas?",
 	// Uma parte que não deu para entender derruba a frase
-	"pega 6 ferros e faz uma casa", "vem aqui e conta uma piada",
+	"pega 6 ferros e faz um castelo", "vem aqui e conta uma piada",
 	// Sairiam fora de ordem
 	"para e pega 6 ferros", "vai pra vila e lembra daqui como vila nova",
 	// Pode ser de alguém
 	"mata o João", "mata o aldeão", "mata 1 gato",
-	"faz uma casa", "esquece o ferro", "guarda 3 ferros no baú", "oi", "tudo bem?", "gosto de você", "prefiro que você fique longe", "/kill", "",
+	"esquece o ferro", "guarda 3 ferros no baú", "oi", "tudo bem?", "gosto de você", "prefiro que você fique longe", "/kill", "",
 ];
 
 test("frases comuns viram as ordens certas", () => {

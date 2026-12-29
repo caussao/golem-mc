@@ -1,58 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
-import { type Ajustes, type Cerebro, type Ordem, SemIA } from "@golem/cerebro";
-import type { Corpo, Fala } from "@golem/corpo";
-import { Memoria } from "@golem/memoria";
-import { Jogo } from "@golem/planejador";
-import { Gerente, type OpcoesGerente } from "../src/gerente.ts";
-import type { Modo } from "../src/ordens.ts";
+import { type Ajustes, type Ordem, SemIA } from "@golem/cerebro";
 import { metas, projeto } from "../src/revisor.ts";
-
-const donos = [{ nome: "Ana", uuid: "a" }, { nome: "Beto", uuid: "b" }];
-
-/** Um corpo parado em um mundo vazio. Anota tudo o que mexeria no jogo. */
-function mundoVazio() {
-	const acoes: string[] = [];
-	const ditos: string[] = [];
-	const falas: Fala[] = [];
-	const fixos: Record<string, unknown> = {
-		estado: { x: 0.5, y: 64, z: 0.5, vida: 20, vidaMaxima: 20, fome: 20, ar: 300, dimensao: "overworld", noChao: true, naAgua: false, usando: false, espaco: 0 },
-		inventario: [], blocos: [], entidades: [], ir: false,
-		varrer: { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] },
-		navegacao: { ativa: false, estado: "", restante: 0, distancia: 0, movimento: "" },
-		janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },
-	};
-	/** Respostas que um teste troca no meio do caminho. */
-	const trocar: Record<string, () => unknown> = {};
-	const corpo = new Proxy({}, {
-		get: (_, nome: string) => async (...args: unknown[]) => {
-			if (trocar[nome]) return trocar[nome]();
-			if (nome === "ouvir") return falas.splice(0);
-			if (nome === "falar") return void ditos.push(String(args[0]));
-			if (["ir", "quebrar", "colocar", "atacar", "teclas"].includes(nome)) acoes.push(nome);
-			return fixos[nome];
-		},
-	}) as Corpo;
-	return { corpo, acoes, ditos, fixos, trocar, dizer: (de: string, texto: string, uuid?: string) => falas.push({ de, texto, sistema: false, ...(uuid ? { uuid } : {}) }) };
-}
-
-async function comGerente(modo: Modo, ms: number, roteiro: (m: ReturnType<typeof mundoVazio>, g: Gerente, memoria: Memoria) => Promise<void>, extras: Partial<OpcoesGerente> = {}) {
-	const m = mundoVazio();
-	const memoria = new Memoria(":memory:");
-	const g = new Gerente({ corpo: m.corpo, memoria, jogo: new Jogo([], new Map(), new Map()), donos, modo, ...extras });
-	const rodando = g.rodar();
-	try {
-		await dormir(100);
-		await roteiro(m, g, memoria);
-		await dormir(ms);
-	} finally {
-		g.encerrar();
-		await rodando;
-		memoria.fechar();
-	}
-	return m;
-}
+import { cerebroFalso, comGerente, donos } from "./mundo.ts";
 
 test("ajudante sem pedidos não sai do lugar", async () => {
 	const m = await comGerente("ajudante", 1500, async () => {});
@@ -81,16 +32,6 @@ test("quem não é dono é ignorado; dono manda parar e trocar de modo", async (
 	assert.match(m.ditos[1]!, /^Beto, modo ajudante/);
 });
 
-/** Um cérebro com respostas prontas. Conta as chamadas. */
-function cerebroFalso(entender: (frase: string, sinal?: AbortSignal) => Promise<Ordem[]>, rever?: () => Promise<Ajustes>) {
-	const chamadas = { entender: 0, rever: 0 };
-	const cerebro: Cerebro = {
-		entender: (p, sinal) => { chamadas.entender++; return entender(p.frase, sinal); },
-		rever: () => { chamadas.rever++; return rever ? rever() : Promise.reject(new SemIA("fora-do-ar")); },
-		gasto: () => ({ hora: 0, dia: 0, vidaPropriaDia: 0, total: 0, chamadas: 0, tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 } }),
-	};
-	return { cerebro, chamadas };
-}
 const LIVRE = "xablau, dá um jeito nisso aí pra gente";
 
 test("frase livre vira ordens pela IA; as conhecidas nem chegam a ela", async () => {

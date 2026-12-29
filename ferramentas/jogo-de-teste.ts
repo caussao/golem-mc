@@ -265,6 +265,7 @@ export class MundoDeTeste {
 	readonly pastaDoCliente: string;
 	readonly jogadores = new Map<string, JogadorDeRede>();
 	corpo!: CorpoMcpFabric;
+	#ponte!: Ponte;
 	readonly #diario: WriteStream;
 	readonly #inicio = Date.now();
 	#servidor: ChildProcess | undefined;
@@ -293,6 +294,7 @@ export class MundoDeTeste {
 				for (const ouvir of m.#ouvintes) ouvir(l);
 			});
 			const ponte = await prepararCliente(m.pastaDoCliente, 25620 + o.vaga, 8);
+			m.#ponte = ponte;
 			m.corpo = new CorpoMcpFabric(ponte);
 			m.#cliente = abrirClientes([`Mundo${o.vaga}`]);
 			for (const nome of o.jogadores) m.jogadores.set(nome, await JogadorDeRede.entrar(nome, 25600 + o.vaga));
@@ -308,6 +310,11 @@ export class MundoDeTeste {
 	/** Escreve no diário, com os segundos desde o começo. */
 	anotar(texto: string): void {
 		this.#diario.write(`${((Date.now() - this.#inicio) / 1000).toFixed(1).padStart(6)}  ${texto}\n`);
+	}
+
+	/** O que o jogo do Golem mostra agora, em PNG. */
+	async foto(): Promise<Buffer> {
+		return Buffer.from((await this.#ponte.chamar<{ base64: string }>("vision.screenshot")).base64, "base64");
 	}
 
 	jogador(nome: string): JogadorDeRede {

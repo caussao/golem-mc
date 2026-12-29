@@ -4,5 +4,5 @@
 	"private": true,
 	"type": "module",
 	"exports": "./src/index.ts",
-	"dependencies": { "@golem/corpo": "0.1.0", "@golem/memoria": "0.1.0", "@golem/planejador": "0.1.0" }
+	"dependencies": { "@golem/construcao": "0.1.0", "@golem/corpo": "0.1.0", "@golem/memoria": "0.1.0", "@golem/planejador": "0.1.0" }
 }

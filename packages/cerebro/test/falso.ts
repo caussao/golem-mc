@@ -21,6 +21,7 @@ export interface Pedido {
 		model: string; max_tokens: number;
 		system: { text: string; cache_control?: unknown }[];
 		messages: { role: string; content: string }[];
+		stream?: boolean;
 		output_config: { effort: string; format: { type: string; schema: Record<string, unknown> } };
 	};
 }
@@ -35,6 +36,22 @@ export const mensagem = (texto: string, stop_reason = "end_turn", usage: Uso = U
 	content: [{ type: "thinking", thinking: "", signature: "x" }, ...(texto ? [{ type: "text", text: texto }] : [])],
 });
 export const certo = (valor: unknown, usage?: Uso) => mensagem(JSON.stringify(valor), "end_turn", usage);
+/** A resposta em pedaços, como a API manda com `stream`. `corta`: a conexão cai no meio. */
+export const fluxo = (valor: unknown, { stop_reason = "end_turn", usage = USO, corta = false } = {}): Resposta => (r) => {
+	const enviar = (type: string, corpo: object) => r.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...corpo })}\n\n`);
+	r.writeHead(200, { "content-type": "text/event-stream" });
+	enviar("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, stop_sequence: null, usage: { ...usage, output_tokens: 1 } } });
+	enviar("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "", signature: "" } });
+	enviar("content_block_stop", { index: 0 });
+	if (corta) return void setTimeout(() => r.socket?.destroy(), 30);
+	enviar("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
+	const texto = JSON.stringify(valor);
+	for (let i = 0; i < texto.length; i += 50) enviar("content_block_delta", { index: 1, delta: { type: "text_delta", text: texto.slice(i, i + 50) } });
+	enviar("content_block_stop", { index: 1 });
+	enviar("message_delta", { delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } });
+	enviar("message_stop", {});
+	r.end();
+};
 export const erro = (status: number, type: string, cabecalhos?: Record<string, string>): Resposta => (r) =>
 	json(r, status, { type: "error", error: { type, message: "não deu" } }, cabecalhos);
 /** Nunca responde. */

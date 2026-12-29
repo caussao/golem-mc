@@ -1,0 +1,123 @@
+import type { Ordem, Tarefa } from "@golem/cerebro";
+import type { Estilo, PedidoDeObra, Tamanho } from "@golem/construcao";
+import { acharMadeira } from "./nomes.ts";
+
+/** O que só se sabe fora da frase: um "ok" sozinho não diz nada, e "na mina velha" pode não ser um lugar. */
+export interface Contexto {
+	/** Há obra esperando a aprovação: de quem falou, ou de outro dono e quem falou é o principal. */
+	espera?: "minha" | "de-outro" | undefined;
+	/** Um dono batizou esse lugar? */
+	lugar?: (nome: string) => boolean;
+}
+
+const OBRA = "casa|casinha|casarao|mansao|sobrado|cabana|cabaninha|chale|torre|torrezinha";
+/** Palavras com que uma obra pronta é chamada. */
+export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|obra|construcao)\\b`);
+const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
+	casa: {}, casinha: { tamanho: "pequena" }, casarao: { tamanho: "grande" }, mansao: { tamanho: "grande" }, sobrado: { andares: 2 },
+	cabana: { estilo: "cabana" }, cabaninha: { estilo: "cabana", tamanho: "pequena" }, chale: { estilo: "cabana" },
+	torre: { estilo: "torre" }, torrezinha: { estilo: "torre", tamanho: "pequena" },
+};
+const TAMANHO: readonly (readonly [RegExp, Tamanho])[] = [
+	[/^(?:bem |muito )?(?:pequen(?:a|o|inha|inho)|simplesinha)(?= |$)/, "pequena"],
+	[/^(?:de tamanho )?medi[ao](?= |$)/, "media"],
+	[/^(?:bem |muito )?(?:grande|grandona|enorme|gigante)(?= |$)/, "grande"],
+];
+const ESTILO: readonly (readonly [RegExp, Estilo])[] = [
+	[/^(?:(?:em|no|de) estilo )?(?:modern[ao]|modernista)(?= |$)/, "moderna"],
+	[/^(?:(?:em|no|de) estilo )?medieval(?= |$)|^de (?:campo|fazenda)(?= |$)/, "campo"],
+	[/^(?:de|do|no|em estilo) deserto(?= |$)/, "deserto"],
+];
+/** Do nome mais longo para o mais curto: "tijolos de pedra" não é "tijolos". */
+const PAREDE: readonly (readonly [RegExp, string])[] = [
+	[/^de tijolos? de pedra(?= |$)/, "stone_bricks"], [/^de tijolos?(?= |$)/, "bricks"], [/^de (?:pedregulho|pedras?)(?= |$)/, "cobblestone"],
+	[/^de arenito(?= |$)/, "sandstone"], [/^de (?:troncos?|toras?)(?= |$)/, "log"], [/^de (?:madeira|tabuas?)(?! de)(?= |$)/, "planks"],
+];
+const ANDARES: Readonly<Record<string, number>> = { "1": 1, um: 1, "2": 2, dois: 2, "3": 3, tres: 3 };
+
+const FAZER = "faz|faca|fazer|constroi|construa|construir|constroe|ergue|erga|erguer|levanta|levante|levantar|monta|monte|montar";
+const PRA_MIM = "(?:pra|para) (?:mim|a gente|nos)";
+const PEDE = new RegExp(`^(?:me )?(?:(?:${FAZER})|(?:eu )?(?:quero|queria|preciso de)(?: (?:${FAZER}))?)(?: me| ${PRA_MIM})? (?:uma?|outr[ao]) ((?:pequen[ao]|grande|enorme) )?(${OBRA})(?: (.+))?$`);
+const REPARA = /^(?:conserta|conserte|consertar|repara|repare|reparar|arruma|arrume|arrumar|restaura|restaure|restaurar|termina|termine|terminar|acaba|acabe|continua|continue) (?:[ao]|(?:a )?minha|ess[ae]|est[ae]|aquel[ae]) (.+)$/;
+
+/** `undefined`: não é frase de obra, ou tem algo que só a IA entende. */
+export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) => string, nomeLivre: (nome: string) => boolean): Ordem[] | undefined {
+	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
+	const reparo = REPARA.exec(f)?.[1];
+	if (reparo && NOME_DE_OBRA.test(reparo)) {
+		if (/^(?:obra|construcao)$/.test(reparo)) return tarefa({ tipo: "reparar" });
+		return nomeLivre(reparo) ? tarefa({ tipo: "reparar", nome: comoEscrito(reparo) }) : undefined;
+	}
+	const m = PEDE.exec(f);
+	if (!m) return undefined;
+	const pedido: PedidoDeObra = { ...TIPOS[m[2]!] };
+	let onde: string | undefined;
+	let resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();
+	/** Dizer duas vezes a mesma coisa, de jeitos diferentes, é assunto para a IA. */
+	const por = <C extends keyof PedidoDeObra>(campo: C, valor: PedidoDeObra[C]) => {
+		if (pedido[campo] !== undefined && pedido[campo] !== valor) return false;
+		pedido[campo] = valor;
+		return true;
+	};
+	const comer = (regra: RegExp) => {
+		const achou = regra.exec(resto);
+		if (achou) resto = resto.slice(achou[0].length).trim();
+		return achou;
+	};
+	while (resto) {
+		if (comer(new RegExp(`^(?:aqui(?: perto)?|por aqui|perto (?:daqui|de mim)|n?ess?t?e lugar|${PRA_MIM})(?= |$)`))) continue;
+		const tamanho = TAMANHO.find(([r]) => comer(r));
+		if (tamanho) {
+			if (!por("tamanho", tamanho[1])) return undefined;
+			continue;
+		}
+		const estilo = ESTILO.find(([r]) => comer(r));
+		if (estilo) {
+			if (!por("estilo", estilo[1])) return undefined;
+			continue;
+		}
+		const andares = comer(/^(?:de|com) (\d|um|dois|tres) (?:andar(?:es)?|pisos?|pavimentos?)(?= |$)/);
+		if (andares) {
+			const n = ANDARES[andares[1]!];
+			if (n === undefined || !por("andares", n)) return undefined;
+			continue;
+		}
+		if (comer(/^terrea(?= |$)/)) {
+			if (!por("andares", 1)) return undefined;
+			continue;
+		}
+		const parede = PAREDE.find(([r]) => comer(r))?.[1];
+		if (parede) {
+			// Casa de pedra e casa de arenito são estilos prontos; cabana e torre só mudam a parede.
+			const deEstilo = pedido.estilo ? undefined : parede === "cobblestone" ? "pedra" : parede === "sandstone" ? "deserto" : undefined;
+			if (!(deEstilo ? por("estilo", deEstilo) : por("parede", parede))) return undefined;
+			continue;
+		}
+		const madeira = comer(/^(?:de|em) (?:madeira de )?(carvalho (?:escuro|palido)|\w+)(?= |$)/);
+		const especie = madeira && acharMadeira(madeira[1]!);
+		if (especie) {
+			if (!por("madeira", especie)) return undefined;
+			continue;
+		}
+		const lugar = madeira ? undefined : /^(?:na|no|em|la na|la no) (.+)$/.exec(resto)?.[1];
+		if (!lugar || !ctx.lugar?.(lugar)) return undefined;
+		onde = comoEscrito(lugar);
+		resto = "";
+	}
+	return tarefa({ tipo: "construir", pedido, ...(onde ? { onde } : {}) });
+}
+
+const ANTES = "(?:(?:golem|sim|ok|okay|ta bom|beleza|blz|perfeito|gostei|legal|certo|fechado) )*";
+const SO_OK = /^(?=.*(?:ok|sim|pode|ta bom))(?:(?:ok|okay|sim|pode|pode sim|ta bom|por favor|golem)(?: |$))+$/;
+const LIBERA = new RegExp(`^${ANTES}(?:(?:pode|podem) (?:construir|comecar|erguer|levantar|fazer)(?: (?:a|essa|esta|minha) (?:${OBRA}|obra|construcao))?(?: (?:sim|agora|ja))?|(?:esta |ta )?aprovad[ao]|aprovo|aprova|aprove|manda ver)(?: por favor| golem)?$`);
+const LIBERA_NUMERO = /^(?:pode (?:construir|comecar)|aprova|aprovo|aprove|aprovad[ao])(?: [oa])?(?: (?:pedido|obra|projeto))?(?: numero)? ?#? ?(\d{1,6})$/;
+
+/** `frase` inteira, já em minúsculas, sem acento e sem pontuação. Pergunta não aprova nada. */
+export function lerAprovacao(frase: string, ctx: Contexto): Ordem[] | undefined {
+	if (frase.includes("?")) return undefined;
+	const f = frase.replace(/[^a-z0-9# ]+/g, " ").replace(/ +/g, " ").trim();
+	const numero = LIBERA_NUMERO.exec(f)?.[1];
+	if (numero) return [{ tipo: "aprovar", id: Number(numero) }];
+	const vale = ctx.espera === "minha" ? SO_OK.test(f) || LIBERA.test(f) : ctx.espera === "de-outro" && LIBERA.test(f);
+	return vale ? [{ tipo: "aprovar" }] : undefined;
+}

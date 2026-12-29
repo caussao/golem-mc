@@ -1,10 +1,29 @@
 import type { Estado, Pos } from "@golem/corpo";
 import { type Contexto, distancia, itensDoBau, meusBaus, texto } from "@golem/habilidades";
-import { type Achado, acharLugar, type Lugar, marcados } from "@golem/memoria";
+import { type Achado, acharLugar, confianca, type Lugar, marcados, radical } from "@golem/memoria";
+import { NOME_DE_OBRA } from "./frases-de-obra.ts";
 import { acharLugarComum, nomeEmPortugues } from "./nomes.ts";
 
-/** Procura pelo nome que um dono deu e, depois, pelo que a coisa é. */
+/** "cabana", "a casa da Ana" e "cabana de carvalho" servem para a cabana de carvalho da Ana. */
+export function combinaComObra(termo: string, nome: string, dono: string): boolean {
+	const pedido = radical(termo).split(" ").filter((p) => !/^(?:a|o|minha|nossa|sua|meu)$/.test(p));
+	if (!NOME_DE_OBRA.test(pedido.join(" "))) return false;
+	const dela = new Set([...radical(nome).split(" "), ...radical(dono).split(" "), "obra", "construcao", ...(nome.startsWith("torre") ? [] : ["casa", "casinha"])]);
+	return pedido.every((p) => dela.has(p));
+}
+
+function acharObra(ctx: Contexto, termo: string, e: Estado): Achado | undefined {
+	const exato = (l: Lugar) => Number(radical(l.chave) === radical(termo));
+	return ctx.memoria.todos("construcao", e.dimensao)
+		.filter((l) => l.dados.obra !== undefined && combinaComObra(termo, l.chave, String(l.dados.dono ?? "")))
+		.map((l) => ({ ...l, distancia: distancia(l, e), confianca: confianca(l, Date.now()) }))
+		.sort((a, b) => exato(b) - exato(a) || a.distancia - b.distancia)[0];
+}
+
+/** Procura pelo nome que um dono deu, pelas obras que ele fez e, depois, pelo que a coisa é. */
 export function acharDestino(ctx: Contexto, termo: string, e: Estado): Achado | undefined {
+	const obra = acharObra(ctx, termo, e);
+	if (obra && !marcados(ctx.memoria, e.dimensao).some((l) => radical(l.chave) === radical(termo))) return obra;
 	const comum = acharLugarComum(termo) ?? termo;
 	const chaves = comum.endsWith("_ore") && !comum.startsWith("deepslate_") ? [comum, `deepslate_${comum}`] : [comum];
 	return [termo, ...chaves].flatMap((c) => acharLugar(ctx.memoria, c, e, 1))
@@ -30,6 +49,7 @@ export async function dizerOnde(ctx: Contexto, termo: string, e: Estado): Promis
 		if (b) return `${nomeEmPortugues(termo)}: em ${texto(b)}, a ${Math.round(distancia(b, e))} blocos.`;
 	}
 	if (!l) return `ainda não vi ${nomeEmPortugues(termo)}. Posso procurar: "procura ${nomeEmPortugues(termo)}".`;
+	if (l.dados.obra !== undefined) return `${l.chave}: em ${texto(l)}, a ${Math.round(l.distancia)} blocos${l.dados.pronta ? "" : ", ainda em obras"}.`;
 	const quanto = l.quantidade > 1 ? `, uns ${l.quantidade}` : "";
 	const quando = l.tipo === "marcado" ? "" : `, visto ${haQuanto(Date.now() - l.vistoUltimo)}`;
 	return `${nomeEmPortugues(termo)}: ${l.tipo === "marcado" ? "em" : "perto de"} ${texto(l)}, a ${Math.round(l.distancia)} blocos${quanto}${quando}.`;
@@ -44,6 +64,7 @@ export function lugaresParaIA(ctx: Contexto, e: Estado): string[] {
 	return [
 		...(base?.dimensao === e.dimensao ? [linha("base", base)] : []),
 		...perto(marcados(memoria, e.dimensao), 15).map((l) => linha(`"${l.chave}" (nome dado por um dono)`, l)),
+		...perto(memoria.todos("construcao", e.dimensao).filter((l) => l.dados.obra !== undefined), 10).map((l) => linha(`"${l.chave}" (obra que ele fez para ${String(l.dados.dono)}${l.dados.pronta ? "" : ", ainda não terminada"})`, l)),
 		...perto(memoria.todos("estrutura", e.dimensao), 5).map((l) => linha(l.chave, l)),
 		...perto(meusBaus(ctx, e.dimensao), 4).map((l) => `${linha("baú", l)}: ${[...itensDoBau(l)].map(([i, n]) => `${n} ${i}`).join(", ") || "vazio"}`),
 	];

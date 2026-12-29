@@ -2,6 +2,7 @@ import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
 import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
+import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
 const TRECHO = 40;
@@ -126,6 +127,7 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 	const fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
 	let melhor = Infinity;
+	let obras: ReturnType<typeof protegidas> | undefined;
 	/** Onde um pulo não subiu da última vez. */
 	let degrau: Pos | undefined;
 	for (;;) {
@@ -144,7 +146,9 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		let partiu = false;
 		for (const c of pontosDePassagem(e, destino, alcance, falhas)) {
 			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
-			if (await ctx.corpo.ir(c.p, { ...o, alcance: c.alcance, segundos: 60 })) {
+			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
+			const inteira = cruza(obras ??= protegidas(ctx, e.dimensao), e, c.p);
+			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), alcance: c.alcance, segundos: 60 })) {
 				partiu = true;
 				break;
 			}
@@ -190,13 +194,15 @@ const LADOS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 /** Cava um degrau na parede ao lado, o espaço do corpo acima dele, e sobe. */
 async function subirDegrau(ctx: Contexto, destino: Pos): Promise<boolean> {
 	const { corpo } = ctx;
-	const p = pes(await corpo.estado());
+	const e = await corpo.estado();
+	const p = pes(e);
+	const obras = protegidas(ctx, e.dimensao);
 	for (const [dx, dz] of [...LADOS].sort((a, b) => noPlano(mais(p, a[0], 0, a[1]), destino) - noPlano(mais(p, b[0], 0, b[1]), destino))) {
 		const pe = mais(p, dx, 0, dz);
 		const [base, ...espaco] = await corpo.blocos([pe, mais(p, 0, 2, 0), mais(pe, 0, 2, 0), mais(pe, 0, 1, 0)], true);
 		if (!temBloco(base)) continue;
 		const fechados = espaco.filter((b) => b.altura > 0);
-		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id))) continue;
+		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id) || obras.some((c) => dentroDe(c, b)))) continue;
 		if ((await corpo.blocos(fechados.flatMap(vizinhos))).some((b) => b.id === "lava")) continue;
 		let livre = true;
 		for (const b of fechados) livre &&= await quebrar(ctx, b);
@@ -222,6 +228,7 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 	const { corpo } = ctx;
 	const e = await corpo.estado();
 	const p = pes(e);
+	const obras = protegidas(ctx, e.dimensao);
 	const lados = [...LADOS].sort((a, b) => noPlano(mais(p, a[0], 0, a[1]), destino) - noPlano(mais(p, b[0], 0, b[1]), destino));
 	for (let i = 0; i < lados.length; i++) {
 		const [dx, dz] = lados[(i + vez - 1) % lados.length]!;
@@ -231,7 +238,7 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		// Precisa haver chão, ou água, a uma queda que não machuca.
 		if (coluna.some((b) => b.id === "lava") || !coluna.slice(2).some((b) => temBloco(b) || b.id === "water")) continue;
 		const fechados = caminho.filter((b) => b.altura > 0);
-		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id))) continue;
+		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id) || obras.some((c) => dentroDe(c, b)))) continue;
 		if ((await corpo.blocos(fechados.flatMap(vizinhos))).some((b) => b.id === "lava")) continue;
 		let livre = true;
 		for (const b of [...fechados].reverse()) livre &&= await quebrar(ctx, b);
