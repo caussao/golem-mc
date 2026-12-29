@@ -445,10 +445,52 @@ Limites conhecidos:
 
 **Prova:** uma fazenda se mantém por 10 dias do jogo e sobra comida.
 
+**Resultado (29/12/2026): parcial, 5 dos 10 dias.** Do zero, no modo normal, a plantação ficou pronta em 9 minutos. No dia 5 havia 44 pés de trigo, 75 pontos de comida na mochila e 15 pães. Os primeiros dias foram de fome, por erros já corrigidos, e a prova foi parada e retomada para receber os consertos; os 10 dias sem mexer ainda faltam. `npm run prova:fazenda -- --vaga 4 --semente 401 --continuar` segue de onde parou.
+
+Na versão rápida, com material dado: duas colheitas com replantio e um cercado em que nasceu filhote.
+
+Como ficou:
+
+- **Pedido:** `@golem faz uma plantação aqui`, `@golem faz um cercado pras vacas`, `@golem colhe o trigo`. A plantação e o cercado são obras como as outras, com projeto, material e conferência.
+- **Rotina em código:** colhe só o pé maduro, replanta na hora, faz pão, junta mais semente quando há lugar vazio, e dá trigo aos bichos para nascerem filhotes. Sempre deixa um casal.
+- **Conta o que já está no fogo** antes de caçar mais.
+
+O que as provas no jogo ensinaram, já corrigido:
+
+- **A água caía na beirada do poço.** Agora ele mira na parede do outro lado e confere se o balde esvaziou.
+- **A vaca saía junto com ele.** Ele voltava para a porteira com trigo na mão, e ela seguia. Agora guarda a isca antes de sair.
+- **A mochila cheia travava tudo.** A bancada não tinha onde entregar e o baú também estava cheio. Agora ele joga fora o lixo antes de fabricar e põe outro baú quando o dele enche.
+
+Limites conhecidos:
+
+- No modo ajudante, a plantação só é cuidada quando alguém pede. No autônomo, ele cuida sozinho.
+- Só trigo é replantado e transformado em comida. As outras plantas não foram provadas no jogo.
+
 ### Fase 5: vida própria
 - Todas as necessidades, projetos propostos pela IA, diário, regras do que exige permissão.
 
 **Prova:** 8 horas sozinho, sem ficar preso por mais de 5 minutos, sem tocar em área protegida e dentro do teto de gasto.
+
+**Resultado (29/12/2026): parcial, 4,4 das 8 horas.** Sozinho e do zero, ele fez armadura de ferro completa e escudo, uma plantação e uma casa de 304 blocos. Não tocou na área protegida nenhuma vez. A maior parada foi de 4,6 minutos. Morreu 15 vezes, seis delas afogado; na maioria, tentando chegar ao mesmo diamante embaixo d'água. Isso foi corrigido depois, e ainda não foi medido em uma rodada longa. A prova foi encerrada antes da hora.
+
+Como ficou:
+
+- **Vontades com nota, em código:** comida, sono, ferramentas, armadura, base, plantação, casa própria, estoque e passeio. A maior nota vira a próxima ação. A IA pode subir uma vontade ou propor um projeto, mas não baixar o que mantém ele vivo.
+- **Diário** com conquistas, mortes e lugares novos, e um resumo por dia do jogo.
+- **Áreas protegidas** valem para tudo: cavar, pegar de baú, usar bancada e caçar o bicho de um cercado.
+- **Vigia:** parado por 100 segundos sem motivo, ele larga o que fazia e tenta outra coisa.
+
+O que as provas no jogo ensinaram, já corrigido:
+
+- **Ele usava a bancada de dentro da área protegida.** A proteção barrou, mas ele insistia. Agora nem considera.
+- **Ele não sabia a hora.** A ponte não informa. O `golem-cliente` agora diz a hora do mundo, como quem olha o céu, e os passeios longos ficam para o dia enquanto ele não tem armadura.
+- **Repetia "não tenho fornalha"** por lembrar de uma que já tinha levado embora.
+- **À noite, sem armadura,** ele junta pedra e minério antes de madeira e caça.
+
+Limites conhecidos:
+
+- **Com pouca vida e sem comida, ele prefere arriscar a esperar.** Morrer custa pouco, porque ele renasce com tudo, então ainda morre algumas vezes na primeira hora.
+- **A IA de verdade não participou.** As revisões vieram de uma IA de mentira; o gasto foi zero, e o teto de gasto só foi conferido nos testes de unidade.
 
 ### Fase 6: vila e equipe
 - Plano diretor, obras em sequência, estilo comum, aldeões.
@@ -461,7 +503,24 @@ Limites conhecidos:
 
 **Prova da equipe:** três Golems fazem a mesma vila em até metade do tempo de um só, sem bloco disputado; um deles é desligado no meio e a obra termina.
 
-**Situação:** o código está pronto e passa nos testes de unidade, inclusive um com três Golems em um mundo simulado, um deles desligado no meio de uma casa. **As duas provas no jogo ainda não foram rodadas** (`npm run prova:vila`).
+**Resultado (29/12/2026): a vila ficou pronta.** Três Golems, do zero, com noite e monstros, a pedido do terminal: 12 de 12 obras em 120 minutos (6 construções, praça, 4 trechos de rua, plantação). O servidor conferiu bloco por bloco: de 98,9% a 100% em cada obra, 16 de 16 luzes acesas. No meio, uma casa foi trocada por uma torre. Nunca houve dois na mesma obra.
+
+O que essa rodada não prova:
+
+- Ela foi parada e retomada duas vezes para receber consertos no código. Uma rodada do começo ao fim sem mexer ainda falta.
+- Quatro das seis construções saíram sem cama, por falta de ovelhas, e foram 46 mortes somando os três.
+- **A comparação de tempo não terminou.** Um Golem só tinha 2 obras prontas aos 81 minutos; os três tinham 5 aos 80. O dele usou código mais novo.
+- **Desligar um deles no meio** só foi provado no mundo simulado.
+
+O que as provas no jogo ensinaram, já corrigido:
+
+- **Cada jogo dá um nome diferente ao mesmo mundo,** e cada Golem acabava com um quadro só seu. Agora o quadro é um só por equipe.
+- **Mochila cheia de bolas de neve** fazia a bancada "não entregar". Ele joga o lixo fora antes de fabricar.
+- **A picareta quebrava no meio,** e ele seguia minerando com a mão, sem ganhar nada.
+- **Descia a montanha cavando por dentro** e se perdia em cavernas. Agora anda pela encosta.
+- **Atravessava o mapa** atrás de um bicho lembrado. Agora procura por perto primeiro.
+- **Atrás de madeira,** vai primeiro à mata certa que já conhece, e pega terra do chão para alcançar os galhos altos.
+- **Uma viagem à areia ou às ovelhas** rende para as próximas casas também.
 
 Como ficou:
 
@@ -483,7 +542,9 @@ Limites conhecidos:
 - **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, o Golem joga sem eles; ninguém deve dar OP a ele como atalho.
 - Combinar antes com o amigo se o raio-X é aceito.
 
-**Como ficou** (código e testes de unidade; as provas no jogo ainda não foram rodadas):
+**Resultado (29/12/2026): passou.** Ferramentas de ferro do zero em 36 minutos, sem raio-X, sem `/kill` nem `/tp`, com 2 mortes. O fiscal conferiu 74 vistas de minério e não reprovou nenhuma. Falta repetir as provas das fases 2 e 3 no modo justo e jogar no mundo do amigo.
+
+**Como ficou:**
 
 - **Filtro.** `CorpoJusto` fica entre as habilidades e a ponte. A linha de visão sai dos olhos até as faces do bloco, lendo os blocos do caminho em lotes de até 200, com orçamento de 300 ms por varredura e 120 ms por leitura avulsa ou de bichos. O que não couber no orçamento conta como não visto.
 - **Fronteira.** `blocos` responde sobre qualquer posição, porque andar, cavar e construir dependem disso. O que ele esconde é o tesouro: minério nunca visto vem disfarçado da rocha em volta, até durante a escavação.
@@ -498,6 +559,14 @@ Limites conhecidos:
 - Voz, instalação guiada, documentação, demonstração em vídeo, primeira versão pública.
 
 **Prova:** alguém de fora instala e recebe a primeira casa sem ajuda.
+
+**Situação (29/12/2026):** o código está pronto, e a prova ainda não foi feita, porque depende de uma pessoa de fora.
+
+- **Instalação guiada:** `npm run instalar` explica cada passo, pergunta antes de mexer e guarda o arquivo antigo. `npm run conferir` só olha e diz o que falta; rodado nesta máquina, apontou certo o que ainda não está instalado.
+- **`Golem.cmd`** liga o Golem com dois cliques.
+- **Voz:** `npm run conversar -- --voz` lê as respostas com a voz em português do Windows. Para falar com ele, o ditado do Windows (Win+H) escreve na conversa.
+
+Ainda não verificado: os downloads feitos pelo assistente, a compilação dos mods por ele, o duplo clique em `Golem.cmd` e a voz falando de verdade. O vídeo de demonstração não foi feito.
 
 ## 9. Quando fazer nosso próprio mod
 
