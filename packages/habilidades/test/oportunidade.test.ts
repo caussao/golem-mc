@@ -50,6 +50,7 @@ test("bicho no caminho: só com pouca comida, sem monstro por perto e sem estar 
 	assert.equal(await vale({ vivos: [vaca] }), true);
 	assert.equal(await vale({ vivos: [vaca], tem: [["cooked_beef", 16]] }), false);
 	assert.equal(await vale({ vivos: [vaca, { tipo: "zombie", especie: "hostile" }] }), false);
+	assert.equal(await vale({ vivos: [vaca, { tipo: "enderman", especie: "hostile" }] }), true, "enderman quieto não é perigo");
 	assert.equal(await vale({ vivos: [vaca], vida: 8 }), false);
 	assert.equal(await vale({ vivos: [vaca] }, false), false, "quem chamou não espera");
 	assert.equal(await vale({ vivos: [{ tipo: "sheep" }], tem: [["cooked_beef", 16]] }), true, "ainda falta lã para a cama");

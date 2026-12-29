@@ -1,4 +1,5 @@
 import type { Pos } from "@golem/corpo";
+import { hostil } from "./bravos.ts";
 import { type Contexto, distancia, Falha } from "./contexto.ts";
 import type { Fornada } from "./fornadas.ts";
 import { tenho } from "./inventario.ts";
@@ -31,7 +32,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
 	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : RAIO;
-	if ((await ctx.corpo.entidades(14, ["hostile"])).length > 0) return false;
+	if ((await ctx.corpo.entidades(14, ["hostile"])).some((x) => hostil(ctx.corpo, x))) return false;
 	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(1, UTEIS.flatMap((u) => u.blocos), 500)];
 	const perto = visto.achados.filter((b) => b.exposto && distancia(b, fogo.onde) <= raio);
 	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));

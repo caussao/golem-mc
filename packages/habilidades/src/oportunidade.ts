@@ -3,6 +3,7 @@ import { centro, chave, type Contexto, distancia, Falha, olhos, texto } from "./
 import { reservaDaArea } from "./equipe.ts";
 import { itensDoBau, meusBaus } from "./guardar.ts";
 import { COMIDAS } from "@golem/planejador";
+import { hostil } from "./bravos.ts";
 import { tenho } from "./inventario.ts";
 import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar } from "./minerar.ts";
 import { irPara } from "./mover.ts";
@@ -73,7 +74,7 @@ export class Oportunidades {
 		const e = await corpo.estado();
 		if (e.vida < 12 || e.naAgua) return false;
 		const [v, vivos, pilhas] = await Promise.all([corpo.varrer(1, BLOCOS, 200), corpo.entidades(14, ["passive", "hostile"]), corpo.inventario()]);
-		if (pilhas.length >= 34 || vivos.some((x) => x.especie === "hostile")) return false;
+		if (pilhas.length >= 34 || vivos.some((x) => x.especie === "hostile" && hostil(corpo, x))) return false;
 		const tem = await this.#tudoQueTenho(e.dimensao, e);
 		const falta = (itens: readonly string[], chega: number) => itens.reduce((s, i) => s + (tem.get(i) ?? 0), 0) < chega;
 		const perto = v.achados.filter((b) => {

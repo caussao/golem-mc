@@ -67,6 +67,8 @@ export interface Situacao {
 	dimensao: string;
 	posicao: { x: number; y: number; z: number };
 	inventario: Readonly<Record<string, number>>;
+	/** A armadura no corpo e o que leva na outra mão. Não aparecem no inventário. */
+	vestido?: readonly string[];
 	fila: readonly { id: number; autor: string; texto: string }[];
 	/** Lugares com nome e o que ele conhece por perto, um por linha. */
 	lugares: readonly string[];

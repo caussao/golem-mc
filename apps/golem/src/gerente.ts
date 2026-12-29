@@ -852,7 +852,7 @@ export class Gerente implements Central {
 		return {
 			porPerto, modo: this.#modo, atividade: this.#pausado ? "parado" : this.#atividade, vida: Math.ceil(e.vida), fome: e.fome, dimensao: e.dimensao,
 			posicao: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) },
-			inventario: Object.fromEntries(await tenho(ctx)),
+			inventario: Object.fromEntries(await tenho(ctx)), vestido: (await ctx.corpo.vestido().catch(() => [])).filter((v): v is string => v !== undefined),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: this.#textoDaFila(t) })),
 			lugares: lugaresParaIA(ctx, e), preferencias: preferencias(ctx.memoria),
 		};
