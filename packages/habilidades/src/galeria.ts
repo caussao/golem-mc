@@ -1,0 +1,354 @@
+import type { Bloco, Pilha, Pos } from "@golem/corpo";
+import { Planejador, SemPlano } from "@golem/planejador";
+import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
+import { executarPasso } from "./executar.ts";
+import { explorar } from "./explorar.ts";
+import { colocar } from "./fabricar.ts";
+import { abrirEspaco, arrumarBarra, BLOCOS_COMUNS, tenho } from "./inventario.ts";
+import { ALCANCE, apanhar, quebrar, temBloco, vizinhos } from "./minerar.ts";
+import { aguardarTrajeto, alturaEm, DE_ALGUEM, irPara } from "./mover.ts";
+import { dentroDe, protegidas } from "./protegidas.ts";
+import { abrigar, recuperar } from "./sobreviver.ts";
+
+/**
+ * Onde abrir o corredor para cada minério: a altura em que ele mais aparece, acima dos lagos de lava do
+ * fundo (que enchem as cavernas de -54 para baixo). `minimo`: mais fundo que isto já não há dele.
+ */
+const NIVEIS: Readonly<Record<string, { y: number; minimo: number }>> = {
+	coal: { y: 96, minimo: 5 }, copper: { y: 48, minimo: -10 }, iron: { y: 16, minimo: -20 }, lapis: { y: 0, minimo: -30 },
+	gold: { y: -16, minimo: -56 }, redstone: { y: -53, minimo: -58 }, diamond: { y: -53, minimo: -58 },
+};
+const minerioDe = (bloco: string) => /^(?:deepslate_)?(\w+)_ore$/.exec(bloco)?.[1];
+/** Dá para procurar estes blocos em galeria? Esmeralda só existe em montanha; o Nether tem outro terreno. */
+export const daParaGarimpar = (dimensao: string, blocos: readonly string[]) =>
+	dimensao === "overworld" && blocos.length > 0 && blocos.every((b) => (minerioDe(b) ?? "") in NIVEIS);
+
+const PRAZO_MS = 4 * 60_000;
+/** Abaixo da superfície, no mínimo: menos que isso é terra, areia e raiz. */
+const COBERTURA = 12;
+const ENTRE_RAMAIS = 4;
+const RAMAL = 6;
+const ENTRE_TOCHAS = 8;
+/** Usos de picareta que ele guarda para sair dali. */
+const RESERVA = 12;
+const VIDA_BAIXA = 8;
+const RUMOS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+const CAI = /^(gravel|sand|red_sand|suspicious_\w+|\w+_concrete_powder)$/;
+const LIQUIDO = /^(water|lava|bubble_column|kelp|kelp_plant|seagrass|tall_seagrass)$/;
+/** Já que está ali, leva. Os outros enchem a mochila sem servir para nada que ele faça. */
+const DE_PASSAGEM = /^(deepslate_)?(coal|iron|gold|diamond)_ore$/;
+
+/** O que fica na memória, para continuar de onde parou. */
+interface Galeria { dimensao: string; nivel: number; rumo: number; passos: number; ponta: Pos; trilha: Pos[] }
+const NOME = "galeria";
+
+const usos = (p: Pilha) => (p.resistencia === undefined ? 100 : p.resistencia - (p.desgaste ?? 0));
+/** Usos que ainda restam em todas as picaretas dele. */
+const usosDePicareta = async (ctx: Contexto) =>
+	(await ctx.corpo.inventario()).filter((p) => p.item.endsWith("_pickaxe")).reduce((s, p) => s + usos(p), 0);
+
+/** Está em uma galeria já começada? Dali não vale a pena subir para procurar na superfície. */
+export async function estaNaGaleria(ctx: Contexto): Promise<boolean> {
+	const g = ctx.memoria.guardado<Galeria | null>(NOME);
+	const e = await ctx.corpo.estado();
+	return g !== undefined && g !== null && g.dimensao === e.dimensao && distancia(g.ponta, e) < 32;
+}
+
+/** Picareta de reserva, bancada e gravetos: lá embaixo há pedra de sobra, mas nenhuma madeira. */
+async function prepararse(ctx: Contexto): Promise<void> {
+	const planejador = new Planejador(ctx.jogo);
+	for (let i = 0; i < 25; i++) {
+		const pilhas = await ctx.corpo.inventario();
+		const inventario = contar(pilhas);
+		const n = (item: string) => inventario.get(item) ?? 0;
+		// A que está no fim não conta como reserva.
+		const boas = pilhas.filter((p) => /^(stone|iron|diamond|netherite)_pickaxe$/.test(p.item) && usos(p) >= RESERVA * 3).length;
+		const pedido = boas < 2 ? { item: "stone_pickaxe", quantidade: n("stone_pickaxe") + 2 - boas }
+			: n("crafting_table") < 1 ? { item: "crafting_table", quantidade: 1 }
+			: n("stick") < 4 ? { item: "stick", quantidade: 4 }
+			// Sem carvão na mochila não faz tocha: buscá-lo podia ser justamente o motivo desta descida.
+			: n("torch") < 8 && n("coal") + n("charcoal") >= 2 ? { item: "torch", quantidade: n("torch") + 8 }
+			: undefined;
+		if (!pedido) return;
+		await abrirEspaco(ctx, 2);
+		const e = await ctx.corpo.estado();
+		const mesa = ctx.memoria.todos("estacao", e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
+		try {
+			const [passo] = planejador.planejar({ tipo: "ter", ...pedido }, { inventario, estacoes: { mesa } });
+			if (!passo) return;
+			await executarPasso(ctx, passo);
+		} catch (x) {
+			if (!(x instanceof SemPlano || x instanceof Falha)) throw x;
+			ctx.registrar(`desço sem ${pedido.item}: ${x.message}`);
+			return;
+		}
+	}
+}
+
+/** Por que não dá para abrir estas células, ou `undefined` se dá. */
+function impedimento(ctx: Contexto, dimensao: string, celulas: readonly Bloco[], emVolta: readonly Bloco[]): string | undefined {
+	const obras = protegidas(ctx, dimensao);
+	for (const b of celulas) {
+		if (!b.carregado) return "o mapa acaba ali";
+		if (obras.some((c) => dentroDe(c, b, 3))) return "é área protegida";
+		if (LIQUIDO.test(b.id) || b.id === "fire") return `há ${b.id} no caminho`;
+		if (b.altura > 0 && (b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id))) return `${b.id} no caminho`;
+	}
+	const liquido = emVolta.find((b) => LIQUIDO.test(b.id));
+	return liquido && `há ${liquido.id} atrás da parede`;
+}
+
+/** Abre as células, de cima para baixo, olhando atrás de cada parede antes. Cascalho que cai é tirado de novo. */
+async function abrir(ctx: Contexto, celulas: readonly Pos[]): Promise<boolean> {
+	const { dimensao } = await ctx.corpo.estado();
+	const minhas = new Set(celulas.map(chave));
+	const volta = celulas.flatMap(vizinhos).filter((p) => !minhas.has(chave(p)));
+	const acima = mais(celulas[0]!, 0, 1, 0);
+	let esperas = 0;
+	for (let vez = 0; vez < 24; vez++) {
+		const blocos = await ctx.corpo.blocos([...celulas, ...volta, acima]);
+		const [dentro, fora] = [blocos.slice(0, celulas.length), blocos.slice(celulas.length)];
+		const motivo = impedimento(ctx, dimensao, dentro, fora);
+		if (motivo) {
+			ctx.registrar(`não cavo em ${texto(celulas[0]!)}: ${motivo}`);
+			return false;
+		}
+		const fechada = dentro.find((b) => b.altura > 0);
+		if (!fechada) {
+			// O cascalho de cima leva um instante para cair. Se não caiu até agora, está preso.
+			if (!CAI.test(fora.at(-1)!.id) || ++esperas > 2) return true;
+			await ctx.respirar(400);
+			continue;
+		}
+		if (!(await quebrar(ctx, fechada))) return false;
+		esperas = 0;
+	}
+	return false;
+}
+
+/** Piso que não cede. Onde uma caverna passa por baixo, põe um bloco. */
+async function firmar(ctx: Contexto, piso: Pos): Promise<boolean> {
+	const [b, abaixo] = await ctx.corpo.blocos([piso, mais(piso, 0, -1, 0)]);
+	if (temBloco(b) && !(CAI.test(b!.id) && !temBloco(abaixo))) return true;
+	if (!b || b.altura > 0 || b.id === "lava") return false;
+	const itens = await tenho(ctx);
+	const material = BLOCOS_COMUNS.find((m) => (itens.get(m) ?? 0) > 0);
+	return material !== undefined && await colocar(ctx, piso, material);
+}
+
+const estaEm = async (ctx: Contexto, p: Pos) => {
+	const e = await ctx.corpo.estado();
+	return chave(pes(e)) === chave(p) && e.noChao;
+};
+
+/** Anda até a célula ao lado, já aberta. Com as teclas é mais rápido; se um reflexo atrapalhou, o navegador resolve. */
+async function andar(ctx: Contexto, para: Pos): Promise<boolean> {
+	const { corpo } = ctx;
+	const meio = centro(para);
+	if (distancia(await corpo.estado(), { ...meio, y: para.y }) < 2.2) {
+		await corpo.olhar({ ...meio, y: (await corpo.estado()).y + 1.6 });
+		await corpo.teclas({ frente: true });
+		try {
+			await esperarAte(ctx, 1500, async () => noPlano(await corpo.estado(), meio) < 0.25);
+		} finally {
+			await corpo.teclas({});
+		}
+		if (await esperarAte(ctx, 800, () => estaEm(ctx, para))) return true;
+	}
+	if (await corpo.ir({ ...meio, y: para.y }, { alcance: 0.6, cavar: false, empilhar: false, segundos: 10 })) await aguardarTrajeto(ctx, 10);
+	return estaEm(ctx, para);
+}
+
+/** Um passo da galeria: na horizontal ou um degrau abaixo. Nunca cava sob os próprios pés. */
+async function passo(ctx: Contexto, de: Pos, rumo: number, desce: boolean): Promise<Pos | undefined> {
+	const [dx, dz] = RUMOS[rumo % 4]!;
+	const para = mais(de, dx, desce ? -1 : 0, dz);
+	const celulas = [...(desce ? [mais(para, 0, 2, 0)] : []), mais(para, 0, 1, 0), para];
+	if (!(await abrir(ctx, celulas))) return undefined;
+	if (!(await firmar(ctx, mais(para, 0, -1, 0)))) {
+		ctx.registrar(`sem chão em ${texto(para)}`);
+		return undefined;
+	}
+	return await andar(ctx, para) ? para : undefined;
+}
+
+const VOLTA: Pos[] = [];
+for (let x = -2; x <= 2; x++) for (let y = -1; y <= 3; y++) for (let z = -2; z <= 2; z++) VOLTA.push({ x, y, z });
+
+/** Leva o que presta e está ao alcance da mão, sem tirar o chão de onde passa. */
+async function colherDePassagem(ctx: Contexto, p: Pos, perto: readonly Bloco[]): Promise<void> {
+	const eu = olhos(await ctx.corpo.estado());
+	const servem = perto.filter((b) => DE_PASSAGEM.test(b.id) && b.y >= p.y && distancia(eu, centro(b)) <= ALCANCE);
+	if (servem.length === 0) return;
+	let levou = false;
+	for (const b of await ctx.corpo.blocos(servem, true)) {
+		if (b.soltaItem === false || (await ctx.corpo.blocos(vizinhos(b))).some((v) => LIQUIDO.test(v.id))) continue;
+		levou = await quebrar(ctx, b) || levou;
+	}
+	if (levou) {
+		await ctx.respirar(300);
+		await apanhar(ctx, undefined, 4);
+	}
+}
+
+/** Sobe pela escada que abriu, sem precisar cavar. */
+async function sair(ctx: Contexto, g: Galeria): Promise<void> {
+	ctx.registrar("volto para a superfície pela galeria");
+	for (const p of [...g.trilha].reverse()) await irPara(ctx, centro(p), { alcance: 1.2, prazo: 60, cavar: false }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+}
+
+/** Um bom lugar para começar: longe da base, das obras e da água. */
+async function entrada(ctx: Contexto): Promise<Pos> {
+	for (let i = 0; ; i++) {
+		const e = await ctx.corpo.estado();
+		const base = ctx.memoria.guardado<(Pos & { dimensao: string }) | null>("base");
+		const perto = (base && base.dimensao === e.dimensao && noPlano(base, e) < 16)
+			|| protegidas(ctx, e.dimensao).some((c) => dentroDe({ ...c, min: { ...c.min, y: -64 }, max: { ...c.max, y: 320 } }, e, 10));
+		if (!perto && !e.naAgua && e.noChao) return pes(e);
+		if (i >= 3) throw new SemSaida("não achei onde abrir uma galeria");
+		await explorar(ctx);
+	}
+}
+
+/** Retoma a galeria deste nível, se estiver perto; senão começa outra. */
+async function retomar(ctx: Contexto, nivel: number, minimo: number): Promise<Galeria> {
+	const e = await ctx.corpo.estado();
+	const antiga = ctx.memoria.guardado<Galeria | null>(NOME);
+	if (antiga && antiga.dimensao === e.dimensao && antiga.ponta.y >= minimo && noPlano(antiga.ponta, e) < 80) {
+		// A que foi aberta mais acima, para outro minério, continua descendo.
+		antiga.nivel = Math.min(antiga.nivel, nivel);
+		if (await estaEm(ctx, antiga.ponta)) return antiga;
+		try {
+			await irPara(ctx, centro(antiga.ponta), { alcance: 0.6, prazo: 120 });
+			await andar(ctx, antiga.ponta);
+			if (await estaEm(ctx, antiga.ponta)) return antiga;
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(`não voltei à galeria: ${x.message}`);
+		}
+	}
+	const ponta = await entrada(ctx);
+	if (ponta.y < minimo) throw new Falha("já estou fundo demais para isso");
+	const superficie = alturaEm(e.dimensao, ponta) ?? ponta.y;
+	return { dimensao: e.dimensao, nivel: Math.min(nivel, superficie - COBERTURA), rumo: Math.floor(Math.random() * 4), passos: 0, ponta, trilha: [ponta] };
+}
+
+/**
+ * Procura minério às cegas, como um jogador: desce em escada até a altura certa e abre um corredor de dois
+ * blocos de altura, com ramais. Devolve `true` quando um dos `blocos` aparece à vista (a chave dele entra em
+ * `ja`, para não parar duas vezes no mesmo) e `false` se o tempo acabou ou a picareta está no fim.
+ */
+export async function garimpar(ctx: Contexto, blocos: readonly string[], ja: Set<string>, prazoMs = PRAZO_MS): Promise<boolean> {
+	const alvo = NIVEIS[minerioDe(blocos[0] ?? "") ?? ""];
+	if (!alvo) throw new Falha(`não sei em que altura procurar ${blocos.join("/")}`);
+	if (await usosDePicareta(ctx) < RESERVA * 4) await prepararse(ctx);
+	const g = await retomar(ctx, alvo.y, alvo.minimo);
+	const salvar = (ponta: Pos) => {
+		g.ponta = ponta;
+		ctx.memoria.guardar(NOME, g);
+	};
+	if (g.passos === 0) await prepararse(ctx);
+	// Os preparos podem tê-lo levado longe: a escada começa onde ele está.
+	if (g.passos === 0) g.trilha = [g.ponta = await entrada(ctx)];
+	const fim = Date.now() + prazoMs;
+	let p = g.ponta;
+	let sofreu = false;
+	let acabou = false;
+	ctx.registrar(p.y > g.nivel ? `desço até a altura ${g.nivel} para procurar ${blocos[0]}` : `continuo a galeria em ${texto(p)}`);
+
+	/** Olha as paredes que acabou de abrir e, de vez em quando, mais longe. */
+	const apareceu = async (longe: boolean): Promise<boolean> => {
+		const perto = await ctx.corpo.blocos(VOLTA.map((v) => mais(p, v.x, v.y, v.z)));
+		const vistos = perto.filter((b) => blocos.includes(b.id));
+		if (longe) vistos.push(...(await ctx.corpo.varrer(1, blocos, 64)).achados.filter((a) => a.exposto && noPlano(a, p) < 40).map((a) => ({ ...a }) as unknown as Bloco));
+		const novo = vistos.find((b) => !ja.has(chave(b)));
+		if (novo) {
+			for (const b of vistos) ja.add(chave(b));
+			ctx.registrar(`apareceu ${novo.id} em ${texto(novo)}`);
+			return true;
+		}
+		await colherDePassagem(ctx, p, perto);
+		return false;
+	};
+	/** Condições para continuar. `false` encerra a visita. */
+	const conferir = async () => !(acabou ||= !(await podeSeguir()));
+	const podeSeguir = async (): Promise<boolean> => {
+		const e = await ctx.corpo.estado();
+		if (e.vida <= VIDA_BAIXA) {
+			if (sofreu) throw new Falha("estou com pouca vida para continuar na galeria");
+			sofreu = true;
+			await abrigar(ctx);
+			if (!(await recuperar(ctx))) throw new Falha("estou com pouca vida e sem comida para continuar na galeria");
+		}
+		if (Date.now() > fim) return false;
+		if (await usosDePicareta(ctx) < RESERVA) {
+			ctx.registrar("a picareta está no fim");
+			await sair(ctx, g);
+			return false;
+		}
+		await abrirEspaco(ctx, 2);
+		if ((await ctx.corpo.inventario()).length >= 36) {
+			await sair(ctx, g);
+			throw new Falha("a mochila encheu na galeria");
+		}
+		await arrumarBarra(ctx);
+		if (!(await estaEm(ctx, p))) await irPara(ctx, centro(p), { alcance: 0.6, prazo: 30 });
+		return true;
+	};
+	/** Avança um passo, virando para os lados se for preciso. `undefined`: cercado. */
+	const seguir = async (desce: boolean): Promise<Pos | undefined> => {
+		for (const giro of [0, 1, 3, ...(desce || g.passos === 0 ? [2] : [])]) {
+			const q = await passo(ctx, p, g.rumo + giro, desce);
+			if (q) {
+				if (giro !== 0) g.trilha.push(p);
+				g.rumo = (g.rumo + giro) % 4;
+				return q;
+			}
+			if (!(await estaEm(ctx, p))) await irPara(ctx, centro(p), { alcance: 0.6, prazo: 30 });
+		}
+		return undefined;
+	};
+	const tocha = async (onde: Pos) => {
+		if ((await tenho(ctx)).get("torch")) await colocar(ctx, onde, "torch");
+	};
+	/** Um corredor curto para o lado, e volta. */
+	const ramal = async (rumo: number): Promise<boolean> => {
+		const boca = p;
+		for (let i = 0; i < RAMAL; i++) {
+			const q = await passo(ctx, p, rumo, false);
+			if (!q) break;
+			p = q;
+			if (await apareceu(false)) return true;
+			if (!(await conferir())) return false;
+		}
+		p = boca;
+		await irPara(ctx, centro(boca), { alcance: 0.6, prazo: 30, cavar: false });
+		return false;
+	};
+
+	if (await apareceu(true)) return true;
+	while (await conferir()) {
+		const desce = p.y > g.nivel;
+		let q = await seguir(desce);
+		// Água ou caverna embaixo: anda um pouco nesta altura e tenta descer mais adiante.
+		if (!q && desce) q = await seguir(false);
+		if (!q) {
+			ctx.memoria.guardar(NOME, null);
+			throw new SemSaida(`a galeria não tem para onde seguir em ${texto(p)}`);
+		}
+		const antes = p;
+		p = q;
+		if (++g.passos % ENTRE_TOCHAS === 0) {
+			g.trilha.push(p);
+			await tocha(antes);
+		}
+		salvar(p);
+		if (await apareceu(g.passos % 5 === 0)) return true;
+		if (desce || g.passos % ENTRE_RAMAIS !== 0) continue;
+		for (const lado of [1, 3]) {
+			if (await ramal(g.rumo + lado)) return true;
+			if (acabou) return false;
+		}
+	}
+	return false;
+}

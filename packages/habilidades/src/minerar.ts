@@ -1,8 +1,9 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, SemSaida, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noModoJusto, noPlano, olhos, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { explorar } from "./explorar.ts";
+import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
 import { type Caixa, cruza, dentroDe, protegidas } from "./protegidas.ts";
@@ -119,12 +120,17 @@ async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readon
 	return servem.find((b) => !naAgua.has(chave(b)));
 }
 
+/** Carvão e cobre aparecem em encostas e cavernas: vale olhar em volta antes de cavar. Os outros quase nunca. */
+const passeiosAntes = (blocos: readonly string[]) => (blocos.some((b) => b.endsWith("coal_ore")) ? 3 : blocos.some((b) => b.endsWith("copper_ore")) ? 2 : 0);
+
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
 	const conhecidos = new Set<string>();
+	/** O que já apareceu na galeria: uma vez que não serviu, ela segue adiante. */
+	const naGaleria = new Set<string>();
 	let falhas = 0;
 	let alem = 0;
 	const arvore = blocos.some((b) => TRONCO.test(b));
@@ -147,6 +153,18 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			if (ctx.procura.vezes > 25) {
 				ctx.procura.vezes = 0;
 				throw new Falha(`explorei bastante e não achei ${item}`);
+			}
+			if (noModoJusto(ctx) && daParaGarimpar((await ctx.corpo.estado()).dimensao, blocos)
+				&& (ctx.procura.vezes > passeiosAntes(blocos) || await estaNaGaleria(ctx))) {
+				// Quatro minutos de galeria valem por três passeios.
+				ctx.procura.vezes += 2;
+				try {
+					if (await garimpar(ctx, blocos, naGaleria)) continue;
+					return;
+				} catch (x) {
+					if (!(x instanceof Falha)) throw x;
+					ctx.registrar(x.message);
+				}
 			}
 			await explorar(ctx);
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
@@ -185,6 +203,11 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 		ctx.procura.vezes = 0;
 		const antes = itens.get(item) ?? 0;
 		if (!(await esperarAte(ctx, 350, async () => ((await tenho(ctx)).get(item) ?? 0) > antes))) await apanhar(ctx, item);
+		// Sem raio-X, o resto do veio só aparece quando o bloco da frente sai.
+		if (noModoJusto(ctx) && bloco.id.endsWith("_ore")) {
+			await conhecerVeio(ctx, bloco, blocos, veio);
+			veio.delete(chave(bloco));
+		}
 	}
 }
 
