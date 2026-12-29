@@ -471,7 +471,7 @@ Limites conhecidos:
 
 **Prova:** 8 horas sozinho, sem ficar preso por mais de 5 minutos, sem tocar em área protegida e dentro do teto de gasto.
 
-**Resultado (29/12/2026): parcial, 4,4 das 8 horas.** Sozinho e do zero, ele fez armadura de ferro completa e escudo, uma plantação e uma casa de 304 blocos. Não tocou na área protegida nenhuma vez. A maior parada foi de 4,6 minutos. Morreu 15 vezes, seis delas afogado; na maioria, tentando chegar ao mesmo diamante embaixo d'água. Isso foi corrigido depois, e ainda não foi medido em uma rodada longa. A prova foi encerrada antes da hora.
+**Resultado (29/12/2026): parcial, 4,4 das 8 horas.** Sozinho e do zero, ele fez armadura de ferro completa e escudo, uma plantação e uma casa de 304 blocos. Não tocou na área protegida nenhuma vez. A maior parada foi de 4,6 minutos. Morreu 15 vezes, sete delas afogado; na maioria, tentando chegar ao mesmo diamante embaixo d'água. Isso foi corrigido depois, e ainda não foi medido em uma rodada longa. A prova foi encerrada antes da hora.
 
 Como ficou:
 
@@ -508,7 +508,7 @@ Limites conhecidos:
 O que essa rodada não prova:
 
 - Ela foi parada e retomada duas vezes para receber consertos no código. Uma rodada do começo ao fim sem mexer ainda falta.
-- Quatro das seis construções saíram sem cama, por falta de ovelhas, e foram 46 mortes somando os três.
+- Cinco das seis construções saíram sem cama, por falta de ovelhas, e foram 46 mortes somando os três.
 - **A comparação de tempo não terminou.** Um Golem só tinha 2 obras prontas aos 81 minutos; os três tinham 5 aos 80. O dele usou código mais novo.
 - **Desligar um deles no meio** só foi provado no mundo simulado.
 
