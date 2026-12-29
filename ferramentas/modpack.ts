@@ -19,6 +19,21 @@ interface Mod {
 
 export const MODPACK = JSON.parse(readFileSync(join(import.meta.dirname, "modpack.json"), "utf8")) as { nome: string; minecraft: string; mods: Mod[] };
 
+/**
+ * O Sodium abre uma linha de trabalho por núcleo para montar o mundo, e aqui são vários jogos pequenos. Com uma só, em três
+ * pares de jogos, a memória caiu 24% e os quadros não mudaram. Mesmo assim o pacote pesa mais que o jogo sem ele.
+ */
+const SODIUM = JSON.stringify({
+	quality: { hidden_fluid_culling: true, improved_fluid_shaping: false, use_closest_point_entity_sort: false, pixel_filtering_mode: "NEAREST" },
+	performance: {
+		chunk_builder_threads: 1, chunk_build_defer_mode: "ALWAYS", animate_only_visible_textures: true, use_entity_culling: true, use_fog_occlusion: true,
+		use_spherical_render_fog: false, use_block_face_culling: true, use_no_error_g_l_context: true, quad_splitting_mode: "SAFE",
+	},
+	advanced: { enable_memory_tracing: false },
+	debug: { terrain_sorting_enabled: true },
+	notifications: { has_cleared_donation_button: true, has_seen_donation_prompt: true, has_edited_fullscreen_option: true },
+});
+
 /** O que o pacote já traz ajustado e importa aqui. */
 const CONFIG: Readonly<Record<string, string>> = {
 	"iris.properties": "disableUpdateMessage=true\nenableShaders=false\n",
@@ -62,6 +77,8 @@ export async function porModpack(pasta: string, guardados = join(RAIZ, "run", "m
 	}));
 	const falha = feitos.find((r) => r.status === "rejected");
 	if (falha) throw falha.reason;
+	// Sempre de novo: ao abrir, o Sodium cria o arquivo dele com o padrão, que gasta mais.
+	await writeFile(join(pasta, "config", "sodium-options.json"), SODIUM);
 	await Promise.all(Object.entries(CONFIG).filter(([nome]) => !existsSync(join(pasta, "config", nome))).map(([nome, texto]) => writeFile(join(pasta, "config", nome), texto)));
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -34,7 +34,13 @@ test("põe o que falta, recusa arquivo trocado e tira sem tocar no resto", async
 	for (const m of MODPACK.mods) m.sha512 = createHash("sha512").update(certos.get(m.url)!).digest("hex");
 	let pedidos = 0;
 	t.mock.method(globalThis, "fetch", async (url: string) => { pedidos++; return new Response(new Uint8Array(certos.get(url)!)); });
+	mkdirSync(join(jogo, "config"));
+	const sodium = join(jogo, "config", "sodium-options.json"), iris = join(jogo, "config", "iris.properties");
+	writeFileSync(sodium, '{"performance":{"chunk_builder_threads":0}}');
+	writeFileSync(iris, "da pessoa");
 	await porModpack(jogo, guardados);
+	assert.equal(JSON.parse(readFileSync(sodium, "utf8")).performance.chunk_builder_threads, 1);
+	assert.equal(readFileSync(iris, "utf8"), "da pessoa");
 	assert.equal(mods().length, MODPACK.mods.length + 1);
 	await tirarModpack(jogo);
 	assert.deepEqual(mods(), ["mcpfabric.jar"]);
