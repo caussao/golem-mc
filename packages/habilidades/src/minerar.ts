@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, pes, SemSaida, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
@@ -233,7 +233,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				await chegarPerto(ctx, bloco, e, completo ? 30 : 150);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
-				if (x instanceof Morreu) lugarRuim(ctx, bloco.id, bloco);
+				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
 				if (!(x instanceof Falha)) throw x;
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
@@ -331,8 +331,8 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
 		const casas = natural ? v.pontos.filter((p) => sinalDeCasa(p.id, p.recipiente) && !meus.has(chave(p))) : [];
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
-		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
-			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
+		const custo = (b: Pos & { id: string; exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
+			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : LEITO.test(b.id) ? 45 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
 		const servem = v.achados.filter((b) => !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));

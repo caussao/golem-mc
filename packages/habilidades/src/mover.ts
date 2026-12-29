@@ -127,7 +127,8 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 	return saida;
 }
 
-const SEM_AVANCO_MS = 90_000;
+/** Menos que o tempo da vigia: assim ele desiste sabendo de onde não conseguiu chegar. */
+const SEM_AVANCO_MS = 70_000;
 
 /** Vai até perto do destino, em trechos, refazendo o caminho quando algo muda. */
 export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
