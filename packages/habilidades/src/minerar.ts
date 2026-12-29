@@ -251,6 +251,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		if (!(await seguroQuebrar(ctx, bloco)) || !(await quebrar(ctx, bloco))) {
 			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}`);
 			pular.add(chave(bloco));
+			// Boiando, cada bloco demora 25 vezes mais. O resto deste canto daria no mesmo.
+			if ((await ctx.corpo.estado()).naAgua) evitarLugar(ctx, MOLHADO, bloco);
 			if (!completo && ++falhas > 12) throw new Falha(`não consigo quebrar ${blocos.join("/")}`);
 			continue;
 		}
@@ -280,6 +282,7 @@ export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: rea
 
 const SUBMERSO = /^(water|kelp|kelp_plant|seagrass|tall_seagrass|bubble_column)$/;
 
+const MOLHADO = "molhado";
 const LEITO = /^(?:sand|red_sand|gravel|clay)$/;
 
 /** Os que não estão no fundo da água. Ele não mergulha: com três blocos de água por cima, tenta por minutos e não chega. */
@@ -326,7 +329,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
-		const servem = v.achados.filter((b) => !enterrado(b) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
+		const servem = v.achados.filter((b) => !enterrado(b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
