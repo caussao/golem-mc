@@ -309,8 +309,14 @@ export async function entregar(ctx: Contexto, jogador: Jogador, item: string, qu
 			tive = true;
 			// Em barranco, o que cai entre os dois rola para longe: aí ele encosta e deixa nos pés dela.
 			await chegarPerto(ctx, jogador, caiu ? 0.8 : 3);
-			if (!caiu) await darEspaco(ctx, jogador);
-			const foi = await jogar(ctx, jogador, item, n, tudo, viagem, caiu);
+			let encostado = caiu;
+			const la = caiu ? undefined : await acharJogador(ctx, jogador);
+			if (la && Math.abs(la.y - (await ctx.corpo.estado()).y) > 1.2) {
+				encostado = true;
+				await chegarPerto(ctx, jogador, 0.8);
+			}
+			if (!encostado) await darEspaco(ctx, jogador);
+			const foi = await jogar(ctx, jogador, item, n, tudo, viagem, encostado);
 			caiu = foi.caiu;
 			entregue += foi.chegou;
 			ctx.registrar(`entreguei ${foi.chegou} de ${n} ${item} a ${jogador.nome}`);
