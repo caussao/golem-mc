@@ -27,6 +27,9 @@ const POLITICA: Politica = { reserva: new Map([["stone_pickaxe", 1], ["torch", 8
 /** Pedra e terra existem em todo lugar; não vale a pena registrar cada uma. */
 const COMUM = new Set(["cobblestone", "dirt"]);
 const MAX_FALHAS = 6;
+/** A areia costuma ficar longe, e toda casa tem janela: uma viagem rende para as próximas. */
+const loteDaObra = (item: string) => (item === "sand" ? 24 : 1);
+
 /** Depois de ter ferramentas, comida e base; antes de encher o estoque e passear. */
 const NOTA_PROJETO = 40;
 /** Quanto trazer por viagem de materiais que sempre voltam a faltar. */
@@ -865,11 +868,11 @@ export class Gerente implements Central {
 		try {
 			const r = await fazerTarefa(ctx, t, t.autor, {
 				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(),
-				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome) }),
+				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome, loteDaObra) }),
 				cuidar: async (de) => {
 					const campo = this.#obras.campo(de, await ctx.corpo.estado());
 					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
-					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome) });
+					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome, loteDaObra) });
 				},
 				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, await ctx.corpo.estado(), (await ctx.corpo.estado()).dimensao)) }),
 			});
@@ -1018,7 +1021,7 @@ export class Gerente implements Central {
 	async #vontadesDeCampo(): Promise<Necessidade[]> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
-		const meios = (nome: string) => ({ avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome) });
+		const meios = (nome: string) => ({ avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome, loteDaObra) });
 		const lista: Necessidade[] = this.#obras.paraCuidar(e).map((o) => {
 			const nome = `cuidar: ${o.nome}`;
 			return { nome, nota: o.pedido.campo === "plantacao" ? 49 : 34, fazer: { obra: () => this.#obras.cuidar(o, meios(nome)) } };

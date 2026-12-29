@@ -101,20 +101,25 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 	if (h <= TRECHO && Math.abs(dy) <= TRECHO_VERTICAL * 2) saida.push({ p: destino, alcance });
 	const base = h < 1 ? tentativa * 1.7 : Math.atan2(destino.z - e.z, destino.x - e.x);
 	// Descer ou subir pede uma escada: anda para o lado enquanto muda de altura.
-	const vertical = Math.abs(dy) > 6 && Math.abs(dy) > h * 0.5;
+	// Da superfície para a superfície, mesmo morro abaixo, vai-se por cima: cavando ele acabaria em cavernas.
+	const naSuperficie = (p: Pos) => { const s = alturaEm(e.dimensao, p); return s !== undefined && Math.abs(s - p.y) <= 9; };
+	const porCima = h > 12 && naSuperficie(e) && naSuperficie(destino);
+	const vertical = !porCima && Math.abs(dy) > 6 && Math.abs(dy) > h * 0.5;
 	const passo = vertical ? Math.max(5, Math.min(h, TRECHO_VERTICAL)) : Math.min(h * 0.7, TRECHO);
 	const voltas = tentativa % 2 === 0 ? [0, 35, -35, 75, -75] : [0, -50, 50, -110, 110, 180];
 	for (const fator of [1, 0.5]) {
 		for (const graus of voltas) {
 			const a = base + (graus * Math.PI) / 180;
-			const x = e.x + Math.cos(a) * passo * fator;
-			const z = e.z + Math.sin(a) * passo * fator;
+			// A altura conhecida é a do meio de cada pedaço: em encosta, é lá que se mira.
+			const meio = (n: number) => (porCima ? Math.floor(n / 16) * 16 + 8 : n);
+			const x = meio(e.x + Math.cos(a) * passo * fator);
+			const z = meio(e.z + Math.sin(a) * passo * fator);
 			let y = e.y;
 			if (vertical) {
 				y += Math.sign(dy) * Math.min(Math.abs(dy), TRECHO_VERTICAL * fator);
 			} else {
 				const chao = alturaEm(e.dimensao, { x, z });
-				y = chao !== undefined && Math.abs(chao - e.y) <= 24 && Math.abs(dy) < 30 ? chao : e.y + dy * ((passo * fator) / Math.max(h, 1));
+				y = chao !== undefined && (porCima || (Math.abs(chao - e.y) <= 24 && Math.abs(dy) < 30)) ? chao : e.y + dy * ((passo * fator) / Math.max(h, 1));
 			}
 			saida.push({ p: { x, y, z }, alcance: vertical ? 2.5 : 5 });
 		}
