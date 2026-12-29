@@ -375,6 +375,26 @@ Limites conhecidos:
 
 **Prova dos donos:** dois donos pedem ao mesmo tempo, 20 vezes, e nenhum pedido se perde nem é atribuído à pessoa errada; quem não é dono é ignorado. No modo ajudante, 30 minutos sem pedidos passam sem projetos próprios e sem chamadas à IA.
 
+**Resultado (28/12/2026), com clientes de desenvolvimento, contas de teste e uma IA de mentira:**
+
+| Prova | Resultado |
+|---|---|
+| 20 ordens pelo chat | 20 de 20: 12 frases que o código entende e 8 livres. Na rodada anterior foram 17; as 3 falhas eram o pulo contra a parede, um item entregue que rolou para longe e a cama em barranco |
+| `para` | 10 de 10 situações, no máximo 768 ms |
+| Queda no meio do trabalho | 3 de 3: coletando, fabricando e entregando, sem repetir nem perder o que já estava feito |
+| 10 minutos sem a API | Progresso em 10 de 10 minutos, sem mortes; as frases comuns continuaram valendo, e as livres receberam uma explicação |
+| Dois donos ao mesmo tempo | 20 vezes, 40 de 40 pedidos feitos, cada um com quem pediu; intrusos ignorados, até com nome parecido |
+| 30 minutos no modo ajudante | Nenhuma chamada à IA, nenhum passo e nenhum projeto próprio |
+| Terminal e painel | O programa de verdade, comandado só por eles, cumpriu o pedido no jogo |
+| Encosta em que ele pulava sem sair do lugar | Antes, 4 de 6 saídas passavam de 45 s pulando e não chegavam. Agora chega em todas, com no máximo 3,4 s pulando |
+
+Limites conhecidos:
+
+- **A IA de verdade ainda não foi testada.** As 8 frases livres só provam que o pedido vai, volta e é cumprido; se ela entende bem, e quanto custa por hora, falta medir com uma conta do Claude Console.
+- **Computador sobrecarregado:** com cinco jogos abertos, um `para` levou 1,2 s, porque o jogo demorou a entregar a mensagem.
+- **Um `para` de 4 s sem explicação:** aconteceu uma vez, com ele seguindo alguém, e não voltou em 6 repetições.
+- **Sem ferramentas em um morro de pedra:** ele abre caminho com a mão, a uns 8 s por bloco. É lento, mas chega.
+
 ### Fase 3: construir
 - Todo o fluxo de construção, de casas pequenas a grandes.
 
