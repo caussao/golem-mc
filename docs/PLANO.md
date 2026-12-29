@@ -545,7 +545,7 @@ O que as provas no jogo ensinaram, já corrigido:
 Como ficou:
 
 - **O chefe** (`apps/chefe`) só fala com os Golems pela porta local que cada um já tinha, com o segredo dela. Ele não vê o mundo: o primeiro pedido a um Golem é olhar o terreno.
-- **O plano diretor é código, não IA:** o mesmo pedido no mesmo terreno dá sempre a mesma vila. Cada casa, a praça, a plantação e cada trecho de rua é uma obra independente. Entre duas casas há 8 blocos, para o andaime de uma não cair na outra.
+- **A IA lê o pedido e escolhe as construções; o lugar de cada uma é código:** o mesmo pedido no mesmo terreno dá sempre a mesma vila. Cada casa, a praça, a plantação e cada trecho de rua é uma obra independente. Entre duas casas há 8 blocos, para o andaime de uma não cair na outra.
 - **Uma obra, um construtor.** Quem não tem obra livre junta pedra e madeira para os baús ao lado da praça. Rua e praça esperam as casas coladas nelas.
 - **Reservas** ficam em um arquivo comum da pasta `equipe` e vencem em 45 s sem sinal de vida. O chefe só passa a tarefa de quem caiu depois de 60 s, quando a reserva já venceu. Quem responde mas não avança por 15 min também perde a tarefa.
 - **O que já se sabe** (veios, baús, perigos, construções e áreas protegidas por donos) passa de um Golem para os outros pelo mesmo arquivo.
@@ -564,7 +564,7 @@ Cada um é um lote com porta para a rua, da madeira e no jeito da vila, e se ped
 | Lugar | Para quê | Situação |
 |---|---|---|
 | Plantação | Trigo, cenoura, batata, beterraba | feita |
-| Cercado | Carne, couro, lã, ovos | feito, ainda não como lote da vila |
+| Cercado | Carne, couro, lã, ovos | feito; o lote na vila já é planejado, falta a prova no jogo |
 | Bosque | Madeira sem sair procurando: planta em malha, corta a que cresceu e replanta | feito |
 | Armazém | Sala de baús. Pronto, vira o estoque comum da equipe | provado: 478 de 479 em 13,5 min com o material dado, e guardou lá |
 | Mineradora | Pedra e minério, com entrada no estilo da vila | em construção |
@@ -581,7 +581,7 @@ Limites conhecidos:
 - O armazém só existe em estilo rústico, com a madeira da vila.
 - A vila tem uma rua só, reta, com a praça no meio.
 - Aldeões não são trazidos: as casas têm porta, cama e estação de trabalho, e é só isso.
-- A IA não planeja a vila; no chefe, ela só lê frases que o código não entendeu.
+- A IA escolhe o que a vila tem, mas não vê o terreno: quem posiciona é o código, que usa uma vila mais simples, ou menor, quando a dela não cabe.
 
 ### Fase 7: modo justo e servidor do seu amigo
 - **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória, menos as lembranças marcadas como raio-X. Uma chave alterna entre `total` e `justo`.

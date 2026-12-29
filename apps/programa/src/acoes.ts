@@ -46,13 +46,17 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 	};
 	return {
 		"GET /estado": async () => {
-			const { dono, ia, esconder, modpack } = casa.escolhas;
-			return { ...await casa.estado(), dono, esconder, modpack, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
+			const { dono, amigos = [], ia, esconder, modpack } = casa.escolhas;
+			return { ...await casa.estado(), dono, amigos, esconder, modpack, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
 		},
-		"POST /dono": ({ nome }) => {
+		"POST /dono": ({ nome, amigos = casa.escolhas.amigos ?? [] }) => {
 			if (!nomeValido(nome)) throw new Error("o nome do Minecraft tem de 3 a 16 letras, números ou _, e não pode ser Golem");
-			if (casa.ocupada) throw new Error("desligue tudo antes de trocar o nome");
-			salvarEscolhas(dados, { ...casa.escolhas, dono: nome });
+			if (!Array.isArray(amigos) || amigos.length > 8) throw new Error("dá para ter até 8 pessoas mandando junto com você");
+			const errado = amigos.find((a) => !nomeValido(a));
+			if (errado !== undefined) throw new Error(`"${String(errado).slice(0, 20)}" não é um nome do Minecraft: são de 3 a 16 letras, números ou _`);
+			const unicos = [...new Map((amigos as string[]).filter((a) => a.toLowerCase() !== nome.toLowerCase()).map((a) => [a.toLowerCase(), a])).values()];
+			// Religar leva alguns segundos: a tela acompanha pelas luzes.
+			casa.mudarDonos(nome, unicos).catch((e) => console.error(e));
 		},
 		"POST /eula": ({ aceito }) => {
 			if (aceito !== true) throw new Error("sem aceitar, o mundo não abre");
@@ -100,7 +104,7 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 		},
 		"POST /pedir": async ({ frase, para }) => {
 			if (typeof frase !== "string" || !frase.trim()) throw new Error("escreva o pedido");
-			return { respostas: await casa.pedir(frase, texto(para) ?? casa.nomes[0]) };
+			return { respostas: await casa.conversar(frase, texto(para) ?? casa.nomes[0]!) };
 		},
 		"POST /assumir": async ({ nome, sim }) => {
 			if (typeof nome !== "string" || typeof sim !== "boolean") throw new Error("falta dizer qual Golem");

@@ -104,6 +104,9 @@ main { padding: 1rem; max-width: 1800px; margin: 0 auto; }
 .fila { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .fila:has(> .fila) { column-gap: 1.6rem; }
 .fila > .campo { flex: 1 1 10rem; }
+#caixa-voce { flex-wrap: nowrap; }
+#caixa-voce .estica { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#caixa-voce small { display: block; }
 .vao > * + * { margin-top: .7rem; }
 
 /* Os passos para começar: o número vira um certo quando não falta mais nada nele. */
@@ -332,12 +335,23 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 			<div class="coluna">
 				<section id="caixa-dono" class="placa vao agora" aria-labelledby="t-dono" hidden>
 					<h2 id="t-dono"><span data-i="pessoa g"></span>Seu nome no Minecraft</h2>
-					<form id="dono" class="fila">
+					<form id="dono" class="vao">
 						<input id="nome" class="campo" aria-labelledby="t-dono" maxlength="16" autocomplete="off" spellcheck="false" required>
-						<button class="botao principal"><span data-i="certo"></span>Guardar</button>
-						<button id="dono-voltar" type="button" class="botao" hidden>Voltar</button>
+						<p class="apagada">Igual ao que aparece sobre a sua cabeça no jogo, mesmo no mundo de outra pessoa.</p>
+						<label for="amigos">Quem mais pode mandar neles</label>
+						<input id="amigos" class="campo" placeholder="nenhum" autocomplete="off" spellcheck="false" maxlength="150">
+						<p class="apagada">Separe os nomes com vírgula. Os Golems só obedecem a vocês.</p>
+						<div class="fila">
+							<button class="botao principal"><span data-i="certo"></span>Guardar</button>
+							<button id="dono-voltar" type="button" class="botao" hidden>Voltar</button>
+						</div>
+						<p id="dono-nota" class="apagada" hidden>Os Golems param por alguns segundos, continuam no mundo e voltam ao que faziam.</p>
 					</form>
-					<p class="apagada">Igual ao do jogo. Ele só obedece a esse nome.</p>
+				</section>
+				<section id="caixa-voce" class="placa fila" aria-label="Quem manda nos Golems" hidden>
+					<span data-i="pessoa g"></span>
+					<span class="estica">Você é <b id="quem-dono"></b><small id="quem-amigos" class="apagada"></small></span>
+					<button id="trocar-dono" type="button" class="botao">Trocar</button>
 				</section>
 				<section id="caixa-eula" class="placa vao agora" aria-labelledby="t-eula" hidden>
 					<h2 id="t-eula"><span data-i="papel g"></span>Contrato do Minecraft</h2>
@@ -581,6 +595,8 @@ const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** O log guarda o motivo da revisão com os nomes do código. */
 const perguntou = (c) => (c.pergunta || nomeDoPapel(c.papel)).replace("(periodica)", "(de rotina)").replace("(terminou)", "(acabou um trabalho)");
 const hora = (t) => new Date(t).toLocaleTimeString("pt-BR");
+/** Com o dia, se não for hoje. */
+const quandoFoi = (t) => new Date(t).toDateString() === new Date().toDateString() ? hora(t) : `${new Date(t).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, ${hora(t)}`;
 const legivel = (s) => s.replaceAll("_", " ");
 const numero = (n, casas = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
 const dolar = (n) => numero(n, n > 0 && n < 1 ? 4 : 2);
@@ -799,6 +815,12 @@ function desenhar(e) {
 
 	$("caixa-dono").hidden = !e.propria || (!!dono && !trocandoNome);
 	$("dono-voltar").hidden = !dono;
+	$("dono-nota").hidden = !(ligado && e.lan);
+	$("caixa-voce").hidden = !e.propria || !dono || trocandoNome;
+	$("quem-dono").textContent = dono ?? "";
+	$("quem-amigos").textContent = e.amigos.length ? `Também mandam: ${e.amigos.join(", ")}` : "Só você manda neles";
+	$("trocar-dono").disabled = !!e.mudando || (ligado && !e.lan);
+	$("trocar-dono").title = ligado && !e.lan ? "Desligue tudo para trocar" : "";
 	$("caixa-eula").hidden = !e.propria || !dono || e.eula || !!e.lan;
 	$("caixa-java").hidden = !e.propria || e.java;
 	$("caixa-lugar").hidden = $("caixa-quantos").hidden = !e.propria || !dono;
@@ -919,14 +941,15 @@ $("ligar").addEventListener("click", async () => {
 $("dono").addEventListener("submit", async (ev) => {
 	ev.preventDefault();
 	try {
-		await chamar("/dono", { nome: $("nome").value.trim() });
+		await chamar("/dono", { nome: $("nome").value.trim(), amigos: $("amigos").value.split(/[\s,;]+/).filter(Boolean) });
 		trocandoNome = false;
 	} catch (e) { avisar(explicar(e)); }
 	atualizar();
 });
-$("trocar-nome").addEventListener("click", () => {
+for (const id of ["trocar-nome", "trocar-dono"]) $(id).addEventListener("click", () => {
 	trocandoNome = true;
 	$("nome").value = estado.dono;
+	$("amigos").value = estado.amigos.join(", ");
 	desenhar(estado);
 	$("nome").focus();
 });
@@ -1303,14 +1326,16 @@ function juntar(lista, item) {
 function dizer(texto, classe, quando = Date.now(), quem = "") {
 	const minha = classe === "meu";
 	const li = novo("li", undefined, `${classe} ${minha ? "" : corDe(quem || "Golem")}`);
-	li.append(...(minha ? [] : [classe === "erro" ? icone("alerta g") : rosto(quem || "Golem")]), novo("p", texto), novo("time", (estado?.golems.length > 1 && quem ? `${quem}, ` : "") + hora(quando)));
+	li.append(...(minha ? [] : [classe === "erro" ? icone("alerta g") : rosto(quem || "Golem")]), novo("p", texto), novo("time", (estado?.golems.length > 1 && quem ? `${quem}, ` : "") + quandoFoi(quando)));
 	juntar($("conversa"), li);
 }
 async function falar(frase, para) {
-	dizer(frase, "meu", undefined, para && `para ${para}`);
+	// A frase e as respostas voltam pelos avisos, já guardadas. Só o que não chegou ao programa se mostra aqui.
 	try {
-		for (const { de, resposta } of (await chamar("/pedir", { frase, para })).respostas) dizer(resposta, "", undefined, de);
+		await chamar("/pedir", { frase, para });
 	} catch (e) {
+		if (e.recusado) return;
+		dizer(frase, "meu", undefined, para && `para ${para}`);
 		dizer(explicar(e), "erro");
 	}
 }
@@ -1344,6 +1369,8 @@ aoClicar($("parar"), async () => {
 /** Esta conexão também diz ao programa que há uma janela aberta: sem nenhuma, e com tudo desligado, ele se encerra. */
 async function ouvir() {
 	let ultimo = "";
+	// Quantos Golems há decide se cada mensagem diz de quem é.
+	for (let i = 0; i < 30 && !estado; i++) await esperar(100);
 	while (token) {
 		try {
 			const r = await fetch("/avisos", { headers: { authorization: `Bearer ${token}`, ...(ultimo ? { "last-event-id": ultimo } : {}) } });
@@ -1360,6 +1387,8 @@ async function ouvir() {
 					ultimo = id;
 					const a = JSON.parse(dados);
 					if (a.tipo === "fala") dizer(a.texto, "", a.quando, a.de);
+					else if (a.tipo === "meu") dizer(a.texto, "meu", a.quando, `para ${a.de}`);
+					else if (a.tipo === "erro") dizer(explicar({ recusado: true, message: a.texto }), "erro", a.quando, a.de);
 					else {
 						const li = novo("li", undefined, /falhou|não deu|não consegui|morri|problema|desist/i.test(a.texto) ? "falhou" : /colhi|busquei|pronto|consegui|terminei|obra \d/i.test(a.texto) ? "conseguiu" : /lembrete|pediu/i.test(a.texto) ? "lembrete" : "");
 						li.dataset.de = a.de;
@@ -1552,13 +1581,19 @@ aoClicar($("ia-religar"), async () => {
 /* Gastos */
 let de = "golem";
 let periodo = "hoje";
-async function abrirGastos() {
+let gastosVistos = "";
+/** `sozinho`: a tela se atualiza com a aba aberta, sem avisar de erro nem redesenhar o que não mudou. */
+async function abrirGastos(sozinho = false) {
 	for (const b of todos("[data-de]")) b.setAttribute("aria-pressed", b.dataset.de === de);
 	for (const b of todos("[data-periodo]")) b.setAttribute("aria-pressed", b.dataset.periodo === periodo);
 	let g;
 	const pedido = `${de}/${periodo}`;
-	try { g = await chamar(`/gastos?de=${de}&periodo=${periodo}`); } catch (e) { return avisar(explicar(e)); }
+	try { g = await chamar(`/gastos?de=${de}&periodo=${periodo}`); } catch (e) { return sozinho ? undefined : avisar(explicar(e)); }
 	if (pedido !== `${de}/${periodo}`) return;
+	const visto = pedido + JSON.stringify(g);
+	if (sozinho && visto === gastosVistos) return;
+	gastosVistos = visto;
+	const abertas = new Set([...todos("#chamadas details[open]")].map((d) => d.dataset.quando));
 	const { total: t, linhas, ultimas, quem } = g;
 	const ficha = (desenho, valor, nome, classe = "") => {
 		const d = novo("div", undefined, `ficha ${classe}`);
@@ -1598,6 +1633,8 @@ async function abrirGastos() {
 	$("caixa-resumo").hidden = t.chamadas === 0;
 	$("chamadas").replaceChildren(...ultimas.map((c) => {
 		const d = novo("details");
+		d.dataset.quando = `${c.quando} ${c.papel}`;
+		d.open = abertas.has(d.dataset.quando);
 		const s = novo("summary");
 		const quando = new Date(c.quando).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 		const pergunta = novo("span", perguntou(c), "pergunta");
@@ -1631,6 +1668,7 @@ else {
 	ouvir();
 	setInterval(() => { if (token && !document.hidden) atualizar(); }, 2000);
 	setInterval(() => { if (token && !document.hidden && aba === "tarefas") verDecisoes(); }, 10000);
+	setInterval(() => { if (token && !document.hidden && aba === "gastos") abrirGastos(true); }, 5000);
 	setInterval(() => { if (token && !document.hidden && aba === "cameras") verCameras(); }, 3000);
 	setInterval(verMundos, 2000);
 	for (let i = 0; i < 4; i++) filmar();

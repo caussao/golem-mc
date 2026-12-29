@@ -25,6 +25,10 @@ Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claud
 
 **Jogar no lugar dele.** Na aba **Câmeras**, clique em um Golem para ampliar e depois em **Assumir**. Ele larga o que fazia, e o teclado e o mouse passam a ser os dele. Para devolver, aperte Esc e clique em **Devolver**: ele volta ao que fazia, e faz o mesmo sozinho em uns 8 segundos se a janela fechar. O chat do jogo e o menu ficam bloqueados enquanto você joga por ele; para falar, use a janela do programa.
 
+**Quem manda.** Na aba Início, "Você é ..." mostra em nome de quem você fala. **Trocar** muda o seu nome, igual ao do seu Minecraft, e diz quem mais pode mandar neles. Vale também no mundo de outra pessoa.
+
+**Conversa.** O que você e eles dizem fica guardado em `data/conversa.jsonl` e volta à janela quando você reabre o programa. O chefe e cada Golem também lembram das últimas mensagens: dá para dizer "isso", "de novo" ou "mais uma".
+
 **Vários Golems.** Em **Quantos Golems**, escolha de 1 a 4. Eles jogam no mesmo mundo e um chefe divide o trabalho; dá para mudar o número com tudo ligado. Cada um abre um jogo só dele, com cerca de 1,3 GB de memória. Na conversa, escolha com quem falar: um deles, todos ou o chefe (`faz uma vila com 4 casas`). No chat do jogo, `@golem` é o primeiro, `@golem2` é o segundo, e `@todos` fala com todos.
 
 O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, use um mundo da rede, como está logo abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.
@@ -277,11 +281,15 @@ Fale com o chefe no próprio terminal dele, em outro com `npm run conversar -- -
 | `faz uma vila com 4 cabanas em 120 -340`, `... perto do Golem2`, `... sem plantação` | O mesmo, dizendo onde e como |
 | `status`, `equipe`, `plano` | Quanto falta; o que cada um está fazendo; os lotes, com o número de cada um |
 | `troca a casa 3 por uma torre`, `tira a casa 4`, `mais uma cabana`, `muda o estilo para pedra` | Muda o plano no meio. O que já está pronto ou em obra não muda |
+| `faz uma vila completa onde o golem 1 está, com casas, torres, plantação e cercado` | Com a IA ligada, ela lê o pedido do seu jeito e escolhe as construções. O código acha o terreno: se ali não couber, procura por perto, e em último caso faz uma vila menor |
+| `dá tp em todos no golem 1` | Os outros Golems vão até ele |
 | `para` e `continua` | Para a vila inteira e retoma de onde estava |
 | `cancela a vila` | Esquece o resto do plano. O que está de pé fica |
 | `@Golem2 vem` | Uma ordem para um Golem só |
 
-Se um Golem cair, em cerca de um minuto outro assume a obra dele de onde ela parou. Se o chefe fechar, os Golems terminam o que têm em mãos, e ele retoma o plano quando voltar. O chefe não usa IA; com `ia` no `data/chefe.json`, igual à do Golem, ela só serve para ler frases que ele não entendeu.
+O chefe prepara a equipe antes de espalhar as obras. Um Golem busca as camas de todos, outro o ferro para as ferramentas, outro a comida, e tudo vai para o baú comum da praça. Cada um pega ali o que lhe falta e arma a cama na vila, para renascer perto. Enquanto isso, um começa pela plantação. Só parte da equipe constrói ao mesmo tempo; o resto traz material. Com a IA ligada, dá para pedir do seu jeito: "a gente precisa de mais carvão", "faz a plantação antes".
+
+Se um Golem cair, em cerca de um minuto outro assume a obra dele de onde ela parou. Se o chefe fechar, os Golems terminam o que têm em mãos, e ele retoma o plano quando voltar. Com `ia` no `data/chefe.json`, igual à do Golem, a IA lê os pedidos e escolhe as construções da vila; sem ela, o chefe entende as frases da tabela e faz uma vila mais simples.
 
 ### Ligar a IA
 

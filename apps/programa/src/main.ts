@@ -59,7 +59,7 @@ const lan = new OuvinteDaLan();
 const perfil = join(dados, "janela");
 const abrir = (url: string) => abrirJanela(url, perfil);
 const mostrar = () => abrir(`${tela.endereco}/#${tela.token}`);
-const tela = await abrirTela({ ...montarAcoes(casa, { cameras, lan }, abrir), "POST /janela": () => mostrar() }, PORTA);
+const tela = await abrirTela({ ...montarAcoes(casa, { cameras, lan }, abrir), "POST /janela": () => mostrar() }, PORTA, casa.conversa.anteriores);
 casa.avisos((a) => tela.avisar(a));
 if (process.platform === "win32" && !values["sem-janela"]) {
 	const desenho = join(dados, "golem.ico");

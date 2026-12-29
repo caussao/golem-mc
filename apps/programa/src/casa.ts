@@ -15,6 +15,7 @@ import { preparar, SERVIDOR_REAL } from "../../../ferramentas/servidor.ts";
 import {
 	type Escolhas, escreverConfig, escreverEquipe, lerEscolhas, type Lugar, MAX_GOLEMS, type Modo, nomesDosGolems, pastaDoChefe, pastaDoGolem, pastaDoJogo, type Pastas, quemFez, salvarEscolhas,
 } from "./configuracao.ts";
+import { Conversa, type Mensagem } from "./conversa.ts";
 import { semEconomia } from "./economia.ts";
 import type { Recado } from "./guarda.ts";
 import { prepararJogoParaLan, recusado, temGuard, trazerMemoria, uuidDoDono } from "./lan.ts";
@@ -64,7 +65,7 @@ export async function portaLivre(primeira: number): Promise<number> {
 const temEula = (arquivo: string) => existsSync(arquivo) && /^eula=true\s*$/m.test(readFileSync(arquivo, "utf8"));
 
 /** O que um deles disse ou fez. */
-export type AvisoDe = Aviso & { de: string };
+export type AvisoDe = (Aviso & { de: string }) | Mensagem;
 
 /** O mundo deste computador, o jogo do Golem e o Golem: liga, vigia e desliga. O mundo nunca é apagado. */
 export class Casa {
@@ -75,6 +76,7 @@ export class Casa {
 	readonly #fechando = new WeakSet<ChildProcess>();
 	readonly #jogadores = new Set<string>();
 	readonly #ouvintes = new Set<(a: AvisoDe) => void>();
+	readonly conversa: Conversa;
 	#ligando: Promise<void> | undefined;
 	#desligando: Promise<void> | undefined;
 	#porta = PORTA_DO_MUNDO;
@@ -90,6 +92,7 @@ export class Casa {
 
 	constructor(pastas: Pastas) {
 		this.pastas = pastas;
+		this.conversa = new Conversa(join(pastas.dados, "conversa.jsonl"));
 	}
 
 	get escolhas(): Escolhas { return lerEscolhas(this.pastas.dados); }
@@ -265,6 +268,27 @@ export class Casa {
 		})().finally(() => { this.#ligando = undefined; });
 	}
 
+	/**
+	 * Muda quem manda neles. No mundo de um amigo dá para trocar com tudo aberto: só os Golems e o chefe religam, sem
+	 * sair do jogo, e cada um volta ao que fazia. No mundo da casa, é o servidor que confere quem é o dono.
+	 */
+	mudarDonos(dono: string, amigos: readonly string[]): Promise<void> {
+		const e = this.escolhas;
+		const igual = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((x, i) => x === b[i]);
+		if (e.dono === dono && igual(e.amigos, amigos)) return Promise.resolve();
+		const aberto = Object.keys(this.#processos).length > 0;
+		if (this.#ligando || this.#desligando) throw new Error("espere terminar de ligar ou desligar");
+		if (aberto && !e.lan) throw new Error("desligue tudo antes de trocar o nome: é o mundo que confere quem é o dono");
+		const { amigos: _, ...resto } = e;
+		salvarEscolhas(this.pastas.dados, { ...resto, dono, ...(amigos.length > 0 ? { amigos: [...amigos] } : {}) });
+		if (!aberto) return Promise.resolve();
+		return this.#ligando = (async () => {
+			await this.#fechar("chefe");
+			await Promise.all(this.nomes.map((_, i) => this.#fechar(`golem${i}`)));
+			await this.#ligar();
+		})().finally(() => { this.#ligando = undefined; });
+	}
+
 	async #passo(peca: Peca, texto: string, abrir: () => Promise<string>): Promise<boolean> {
 		if (this.#processos[peca]) return true;
 		if (this.#desligando) return false;
@@ -296,7 +320,7 @@ export class Casa {
 			...SERVIDOR_REAL.propriedades, "online-mode": "false", "white-list": "false", "enforce-whitelist": "false",
 			"view-distance": "10", "simulation-distance": "8", motd: "Mundo do Golem", "server-port": String(this.#porta),
 		} });
-		writeFileSync(join(pasta, "config", "golem-guard.json"), JSON.stringify({ golems: nomesDosGolems(MAX_GOLEMS).map(uuidOffline), owners: [uuidOffline(dono)], killCooldownSeconds: 0, tpCooldownSeconds: 0 }));
+		writeFileSync(join(pasta, "config", "golem-guard.json"), JSON.stringify({ golems: nomesDosGolems(MAX_GOLEMS).map(uuidOffline), owners: [dono, ...(this.escolhas.amigos ?? [])].map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0 }));
 		const propriedades = join(pasta, "server.properties");
 		// O endereço é o que segura os outros de fora: sem conferir contas, este mundo não pode ficar aberto à rede.
 		writeFileSync(propriedades, readFileSync(propriedades, "utf8").replace(/^server-port=.*$/m, `server-port=${this.#porta}`).replace(/^server-ip=.*$/m, "server-ip=127.0.0.1"));
@@ -498,11 +522,29 @@ export class Casa {
 						const dados = /^data: (.*)$/m.exec(b)?.[1];
 						if (!id || !dados) continue;
 						ultimo = id;
-						for (const o of this.#ouvintes) o({ ...JSON.parse(dados) as Aviso, de });
+						this.#contar({ ...JSON.parse(dados) as Aviso, de });
 					}
 				}
 			} catch { /* Caiu; tenta de novo enquanto ele estiver aberto. */ }
 			await esperar(1000);
+		}
+	}
+
+	#contar(m: AvisoDe): void {
+		if (m.tipo !== "diario") this.conversa.anotar(m as Mensagem);
+		for (const o of this.#ouvintes) o(m);
+	}
+
+	/** Um pedido escrito na janela: a pergunta e as respostas entram na conversa. */
+	async conversar(frase: string, para: string): Promise<{ de: string; resposta: string }[]> {
+		this.#contar({ quando: Date.now(), tipo: "meu", texto: frase, de: para });
+		try {
+			const respostas = await this.pedir(frase, para);
+			for (const { de, resposta } of respostas) this.#contar({ quando: Date.now(), tipo: "fala", texto: resposta, de });
+			return respostas;
+		} catch (e) {
+			this.#contar({ quando: Date.now(), tipo: "erro", texto: (e as Error).message, de: para });
+			throw e;
 		}
 	}
 

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as esperar } from "node:timers/promises";
 import { lerEndereco, montarAcoes, type Olhos } from "../src/acoes.ts";
 import { Casa, explicar } from "../src/casa.ts";
+import { Conversa } from "../src/conversa.ts";
 import { abrirTela } from "../src/tela.ts";
 import { pastas } from "./ajuda.ts";
 
@@ -114,6 +115,40 @@ test("cada janela aberta conta, e recebe o que o Golem diz", async (t) => {
 	assert.equal(tela.janelas(), 0);
 });
 
+test("a conversa continua lá quando o programa reabre, e o diário não a empurra para fora", async (t) => {
+	const { casa, dados, chamar } = await abrir(t);
+	await chamar("/pedir", { frase: "faz uma casa", para: "Golem" });
+	appendFileSync(join(dados, "conversa.jsonl"), '{"quando": 5, "ti');
+	const depois = new Conversa(join(dados, "conversa.jsonl"));
+	assert.deepEqual(depois.anteriores.map((m) => [m.tipo, m.de]), [["meu", "Golem"], ["erro", "Golem"]]);
+	assert.equal(depois.anteriores[0]!.texto, "faz uma casa");
+	assert.equal(casa.conversa.anteriores.length, 0);
+
+	const tela = await abrirTela({}, 0, depois.anteriores);
+	t.after(() => tela.fechar());
+	for (let i = 0; i < 400; i++) tela.avisar({ quando: i, tipo: "diario", texto: `passo ${i}`, de: "Golem" });
+	const fim = new AbortController();
+	const r = await fetch(`${tela.endereco}/avisos`, { headers: { authorization: `Bearer ${tela.token}` }, signal: fim.signal });
+	const leitor = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+	let tudo = "";
+	while (!tudo.includes("passo 399")) tudo += (await leitor.read()).value;
+	assert.ok(tudo.indexOf("faz uma casa") > 0 && tudo.indexOf("faz uma casa") < tudo.indexOf("passo"));
+	fim.abort();
+});
+
+test("dá para trocar o nome e dizer quem mais manda", async (t) => {
+	const { casa, chamar } = await abrir(t);
+	assert.equal((await chamar("/dono", { nome: "Edu_1", amigos: ["Bia", "edu_1", "bia"] })).codigo, 200);
+	assert.deepEqual([casa.escolhas.dono, casa.escolhas.amigos], ["Edu_1", ["bia"]]);
+	assert.match((await chamar("/dono", { nome: "Edu_1", amigos: ["nome com espaço"] })).texto, /não é um nome do Minecraft/);
+	assert.match((await chamar("/dono", { nome: "Edu_1", amigos: ["Golem2"] })).texto, /não é um nome/);
+	await chamar("/dono", { nome: "Leo_2" });
+	assert.deepEqual([casa.escolhas.dono, casa.escolhas.amigos], ["Leo_2", ["bia"]], "sem falar dos outros, eles ficam");
+	await chamar("/dono", { nome: "Leo_2", amigos: [] });
+	const { dono, amigos } = JSON.parse((await chamar("/estado")).texto);
+	assert.deepEqual([dono, amigos], ["Leo_2", []]);
+});
+
 test("ligar sem nome explica o que falta, e os erros viram frases claras", async (t) => {
 	const { casa, chamar } = await abrir(t);
 	await assert.rejects(casa.ligar(), /falta o seu nome/);
@@ -168,4 +203,9 @@ test("o painel abre em outra janela, e o segredo do Golem não passa pela tela",
 	const r = await chamar("/painel", {});
 	assert.deepEqual([r.codigo, r.texto, abertos], [200, "{}", ["http://127.0.0.1:9/#segredo-do-golem"]]);
 	assert.ok(!(await chamar("/estado")).texto.includes("segredo-do-golem"));
+});
+
+test("na página, cada id aparece uma vez só", () => {
+	const ids = [...readFileSync(new URL("../src/tela.html", import.meta.url), "utf8").matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+	assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
 });
