@@ -19,12 +19,14 @@ export class Quadro {
 	readonly nome: string;
 	readonly #db: DatabaseSync;
 	readonly #agora: () => number;
+	readonly #vida: number;
 	readonly #comandos = new Map<string, StatementSync>();
 
-	constructor(arquivo: string, nome: string, agora: () => number = Date.now) {
+	constructor(arquivo: string, nome: string, agora: () => number = Date.now, vida = VIDA_DA_RESERVA) {
 		mkdirSync(dirname(arquivo), { recursive: true });
 		this.nome = nome;
 		this.#agora = agora;
+		this.#vida = vida;
 		// Outro processo pode estar gravando: espera a vez dele.
 		this.#db = new DatabaseSync(arquivo, { timeout: 5000 });
 		this.#db.exec(`
@@ -56,7 +58,7 @@ export class Quadro {
 		return Number(this.#sql(`
 			INSERT INTO reserva VALUES (?, ?, ?)
 			ON CONFLICT (chave) DO UPDATE SET de = excluded.de, ate = excluded.ate WHERE de = excluded.de OR ate < ?
-		`).run(chave, this.nome, agora + VIDA_DA_RESERVA, agora).changes) > 0;
+		`).run(chave, this.nome, agora + this.#vida, agora).changes) > 0;
 	}
 
 	/** Solta a minha com este nome. */
@@ -72,7 +74,7 @@ export class Quadro {
 	/** Sinal de vida: estica tudo o que é meu e ainda não venceu. */
 	renovar(): void {
 		const agora = this.#agora();
-		this.#sql("UPDATE reserva SET ate = ? WHERE de = ? AND ate >= ?").run(agora + VIDA_DA_RESERVA, this.nome, agora);
+		this.#sql("UPDATE reserva SET ate = ? WHERE de = ? AND ate >= ?").run(agora + this.#vida, this.nome, agora);
 	}
 
 	/** Com quem está cada coisa que é de outro. */
