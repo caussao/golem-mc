@@ -1,0 +1,48 @@
+import type { Relevo } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { centro, chave, type Contexto, distancia, Falha, texto } from "./contexto.ts";
+import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
+import { tenho } from "./inventario.ts";
+import { irPara } from "./mover.ts";
+import { lerRelevo } from "./terreno.ts";
+
+const CHEIO = 26;
+
+/**
+ * Leva `quantidade` do item para o estoque comum, nos lugares combinados. Quem chega primeiro põe o baú.
+ * `falta-bau`: nenhum está de pé e ele não tem um para pôr.
+ */
+export async function abastecer(ctx: Contexto, item: string, quantidade: number, lugares: readonly Pos[]): Promise<"pronto" | "falta-bau"> {
+	const tem = (await tenho(ctx)).get(item) ?? 0;
+	/** Quanto fica com ele depois de entregar. */
+	const fica = Math.max(0, tem - quantidade);
+	for (const onde of lugares) {
+		const e = await ctx.corpo.estado();
+		if (distancia(e, onde) > 20) await irPara(ctx, centro(onde), { alcance: 3, prazo: 90 + distancia(e, onde) });
+		const [b] = await ctx.corpo.blocos([onde]);
+		if (!b?.carregado) continue;
+		if (!/chest|barrel/.test(b.id)) {
+			if (!b.ar && b.altura > 0.2) continue;
+			if (!(await tenho(ctx)).get("chest")) return "falta-bau";
+			await irPara(ctx, centro(onde), { alcance: 3 });
+			await porBau(ctx, onde);
+		}
+		const conhecido = meusBaus(ctx, e.dimensao).find((l) => chave(l) === chave(onde));
+		if (Object.values((conhecido?.dados.itens ?? {}) as Record<string, number>).reduce((s, n) => s + Math.ceil(n / 64), 0) > CHEIO) continue;
+		await guardarNoBau(ctx, onde, new Map([[item, fica]]), (i) => i !== item);
+		const sobrou = ((await tenho(ctx)).get(item) ?? 0) - fica;
+		if (sobrou <= 0) {
+			ctx.registrar(`deixei ${quantidade} ${item} no estoque, em ${texto(onde)}`);
+			return "pronto";
+		}
+	}
+	throw new Falha("não há lugar no estoque comum");
+}
+
+/** Vai até lá e descreve o chão em volta, para quem planeja sem estar no jogo. */
+export async function olharTerreno(ctx: Contexto, onde: Pos, raio: number): Promise<Relevo> {
+	const e = await ctx.corpo.estado();
+	if (distancia(e, onde) > 16) await irPara(ctx, onde, { alcance: 8, prazo: 120 + distancia(e, onde) });
+	const { y } = await ctx.corpo.estado();
+	return lerRelevo(ctx, { x: Math.floor(onde.x), y: Math.floor(y), z: Math.floor(onde.z) }, raio);
+}

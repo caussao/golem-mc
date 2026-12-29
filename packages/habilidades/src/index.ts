@@ -1,5 +1,7 @@
 export * from "./canteiro.ts";
 export * from "./contexto.ts";
+export * from "./equipe.ts";
+export * from "./estoque.ts";
 export * from "./executar.ts";
 export * from "./explorar.ts";
 export * from "./fabricar.ts";

@@ -2,6 +2,7 @@ import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, SemSaida, serve, texto,
 } from "./contexto.ts";
+import { reservaDaArea } from "./equipe.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
@@ -121,6 +122,14 @@ async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readon
 
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
+	try {
+		await minerar(ctx, item, quantidade, blocos);
+	} finally {
+		ctx.equipe?.soltar("area:");
+	}
+}
+
+async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
@@ -151,6 +160,12 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			await explorar(ctx);
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
+		}
+		if (ctx.equipe && !ctx.equipe.pegar(reservaDaArea((await ctx.corpo.estado()).dimensao, bloco))) {
+			// Outro Golem chegou antes: este pedaço é dele.
+			veio.delete(chave(bloco));
+			pular.add(chave(bloco));
+			continue;
 		}
 		if ((arvore || bloco.id.endsWith("_ore")) && !conhecidos.has(chave(bloco))) {
 			await (arvore ? conhecerArvore : conhecerVeio)(ctx, bloco, blocos, veio);
@@ -227,6 +242,9 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
+	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === e.dimensao);
+	const deOutros = ctx.equipe?.alheias();
+	const daEquipe = (b: Pos) => terras.some((c) => dentroDe(c, b, 3)) || (deOutros?.has(reservaDaArea(e.dimensao, b)) ?? false);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
@@ -238,7 +256,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
-		const servem = v.achados.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10));
+		const servem = v.achados.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);

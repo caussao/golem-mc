@@ -1,0 +1,124 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { Lugar, Memoria, Tipo } from "./memoria.ts";
+
+/** Quanto uma reserva dura sem que o dono dê sinal de vida. */
+export const VIDA_DA_RESERVA = 45_000;
+/** O que vale para todos. Fornada, cama e o que alguém batizou são de cada um. */
+const COMUNS: readonly Tipo[] = ["recurso", "bioma", "estrutura", "estacao", "mob", "perigo", "bau"];
+const POR_VEZ = 500;
+
+export type LugarComum = Omit<Lugar, "id"> & { celula: string };
+
+/**
+ * O quadro comum da equipe: um arquivo por mundo, aberto por todos os Golems do computador ao mesmo tempo.
+ * Guarda quem está mexendo em quê e o que cada um viu. Quem cai para de renovar, e as reservas vencem sozinhas.
+ */
+export class Quadro {
+	readonly nome: string;
+	readonly #db: DatabaseSync;
+	readonly #agora: () => number;
+	readonly #comandos = new Map<string, StatementSync>();
+
+	constructor(arquivo: string, nome: string, agora: () => number = Date.now) {
+		mkdirSync(dirname(arquivo), { recursive: true });
+		this.nome = nome;
+		this.#agora = agora;
+		// Outro processo pode estar gravando: espera a vez dele.
+		this.#db = new DatabaseSync(arquivo, { timeout: 5000 });
+		this.#db.exec(`
+			PRAGMA journal_mode = WAL;
+			PRAGMA synchronous = NORMAL;
+			CREATE TABLE IF NOT EXISTS reserva (chave TEXT PRIMARY KEY, de TEXT NOT NULL, ate INTEGER NOT NULL) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS lugar (
+				seq INTEGER PRIMARY KEY AUTOINCREMENT, de TEXT NOT NULL,
+				tipo TEXT NOT NULL, chave TEXT NOT NULL, dimensao TEXT NOT NULL, celula TEXT NOT NULL, ultimo INTEGER NOT NULL, corpo TEXT NOT NULL,
+				UNIQUE (dimensao, tipo, chave, celula)
+			);
+			CREATE TABLE IF NOT EXISTS caixa (texto TEXT PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
+		`);
+	}
+
+	fechar(): void {
+		this.#db.close();
+	}
+
+	#sql(texto: string): StatementSync {
+		let c = this.#comandos.get(texto);
+		if (!c) this.#comandos.set(texto, (c = this.#db.prepare(texto)));
+		return c;
+	}
+
+	/** Um comando só: dois Golems pedindo juntos nunca ficam os dois com a mesma coisa. */
+	pegar(chave: string): boolean {
+		const agora = this.#agora();
+		return Number(this.#sql(`
+			INSERT INTO reserva VALUES (?, ?, ?)
+			ON CONFLICT (chave) DO UPDATE SET de = excluded.de, ate = excluded.ate WHERE de = excluded.de OR ate < ?
+		`).run(chave, this.nome, agora + VIDA_DA_RESERVA, agora).changes) > 0;
+	}
+
+	/** Solta todas as minhas que começam assim. */
+	soltar(inicio: string): void {
+		this.#sql("DELETE FROM reserva WHERE de = ? AND substr(chave, 1, ?) = ?").run(this.nome, inicio.length, inicio);
+	}
+
+	/** Sinal de vida: estica tudo o que é meu e ainda não venceu. */
+	renovar(): void {
+		const agora = this.#agora();
+		this.#sql("UPDATE reserva SET ate = ? WHERE de = ? AND ate >= ?").run(agora + VIDA_DA_RESERVA, this.nome, agora);
+	}
+
+	/** Com quem está cada coisa que é de outro. */
+	alheias(): Map<string, string> {
+		return new Map(this.#sql("SELECT chave, de FROM reserva WHERE de <> ? AND ate >= ?").all(this.nome, this.#agora()).map((l) => [String(l.chave), String(l.de)]));
+	}
+
+	/** Uma construção que ninguém da equipe pode atravessar cavando. */
+	caixas(novas: readonly unknown[]): unknown[] {
+		for (const c of novas) this.#sql("INSERT OR IGNORE INTO caixa VALUES (?, ?)").run(JSON.stringify(c), this.#agora());
+		return this.#sql("SELECT texto FROM caixa").all().map((l) => JSON.parse(String(l.texto)) as unknown);
+	}
+
+	/**
+	 * Troca o que cada um viu desde a última vez. Vale a notícia mais nova; a mesma notícia de volta não muda nada.
+	 * `meus`: os baús da equipe que este Golem conhece. Devolve os que ele passou a conhecer.
+	 */
+	trocar(memoria: Memoria, meus: ReadonlySet<string>): string[] {
+		const marca = memoria.guardado<{ enviado: number; lido: number }>("quadro") ?? { enviado: 0, lido: 0 };
+		const baus: string[] = [];
+		const novas = memoria.mudaram(marca.enviado, COMUNS, POR_VEZ);
+		this.#db.exec("BEGIN IMMEDIATE");
+		try {
+			for (const l of novas) {
+				if (l.tipo === "bau" && !meus.has(l.celula)) continue;
+				this.#sql(`
+					INSERT INTO lugar (de, tipo, chave, dimensao, celula, ultimo, corpo) SELECT ?, ?, ?, ?, ?, ?, ?
+					WHERE NOT EXISTS (SELECT 1 FROM lugar WHERE dimensao = ? AND tipo = ? AND chave = ? AND celula = ? AND ultimo >= ?)
+					ON CONFLICT (dimensao, tipo, chave, celula) DO UPDATE SET
+						seq = (SELECT seq FROM sqlite_sequence WHERE name = 'lugar') + 1, de = excluded.de, ultimo = excluded.ultimo, corpo = excluded.corpo
+				`).run(this.nome, l.tipo, l.chave, l.dimensao, l.celula, l.vistoUltimo, JSON.stringify(l), l.dimensao, l.tipo, l.chave, l.celula, l.vistoUltimo);
+				// Trocar o número à mão não avança o contador da tabela.
+				this.#sql("UPDATE sqlite_sequence SET seq = (SELECT max(seq) FROM lugar) WHERE name = 'lugar'").run();
+			}
+			this.#db.exec("COMMIT");
+		} catch (e) {
+			this.#db.exec("ROLLBACK");
+			throw e;
+		}
+		const deles = this.#sql("SELECT seq, de, corpo FROM lugar WHERE seq > ? ORDER BY seq LIMIT ?").all(marca.lido, POR_VEZ);
+		memoria.emLote(() => {
+			for (const linha of deles) {
+				marca.lido = Number(linha.seq);
+				if (linha.de === this.nome) continue;
+				const l = JSON.parse(String(linha.corpo)) as LugarComum;
+				memoria.receber(l);
+				if (l.tipo === "bau") baus.push(l.celula);
+			}
+			marca.enviado = novas.at(-1)?.vistoUltimo ?? marca.enviado;
+			memoria.guardar("quadro", marca);
+		});
+		return baus;
+	}
+}

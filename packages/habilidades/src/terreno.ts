@@ -1,4 +1,4 @@
-import { girar, type Obra, type Projeto } from "@golem/construcao";
+import { type ColunaDoRelevo, colunaEm, girar, type Obra, type Projeto, type Relevo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { MARGEM } from "./canteiro.ts";
 import { type Contexto, Falha, texto } from "./contexto.ts";
@@ -10,9 +10,8 @@ const ACIMA = 12;
 const ABAIXO = 10;
 const VEGETAL = /_log$|_wood$|_leaves$|_stem$|mushroom_block$|^bee_nest$|^(bamboo|sugar_cane|vine|cocoa|snow)$/;
 
-/** Uma coluna do terreno. `y` é o bloco de cima do chão, sem contar árvores. */
-export interface Coluna { y: number; ruim: boolean; arvore: number }
-export interface Mapa { x: number; z: number; largura: number; fundo: number; colunas: Coluna[] }
+export type Coluna = ColunaDoRelevo;
+export type Mapa = Relevo;
 export type Terreno = Required<Pick<Obra, "projeto" | "origem" | "alicerce" | "chao">>;
 
 export function lerColuna(blocos: readonly Bloco[]): Coluna {
@@ -35,11 +34,7 @@ export function lerColuna(blocos: readonly Bloco[]): Coluna {
 
 /** Escolhe a posição e a rotação que dão menos trabalho, com a frente para quem pediu. `undefined`: não cabe em lugar nenhum. */
 export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x: number, z: number) => boolean = () => false): Terreno | undefined {
-	const em = (x: number, z: number) => {
-		const c = x - mapa.x;
-		const l = z - mapa.z;
-		return c < 0 || l < 0 || c >= mapa.largura || l >= mapa.fundo ? undefined : mapa.colunas[l * mapa.largura + c];
-	};
+	const em = (x: number, z: number) => colunaEm(mapa, x, z);
 	let melhor: { custo: number; projeto: Projeto; origem: Pos } | undefined;
 	for (let v = 0; v < 4; v++) {
 		const p = v === 0 ? projeto : girar(projeto, v);
@@ -87,12 +82,9 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 	return { projeto: p, origem, alicerce, chao };
 }
 
-/** Acha onde a obra cabe perto de `perto`, já com a frente virada para lá. Lança `Falha` se não houver lugar. */
-export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Pos): Promise<Terreno> {
-	const { dimensao } = await ctx.corpo.estado();
-	const raio = RAIO + Math.ceil(Math.max(projeto.tamanho.x, projeto.tamanho.z) / 2);
-	const c = { x: Math.floor(perto.x), y: Math.floor(perto.y), z: Math.floor(perto.z) };
-	const mapa: Mapa = { x: c.x - raio, z: c.z - raio, largura: raio * 2 + 1, fundo: raio * 2 + 1, colunas: [] };
+/** O chão em volta de `c`, coluna a coluna. */
+export async function lerRelevo(ctx: Contexto, c: Pos, raio: number): Promise<Relevo> {
+	const mapa: Relevo = { x: c.x - raio, z: c.z - raio, largura: raio * 2 + 1, fundo: raio * 2 + 1, colunas: [] };
 	const altura = ACIMA + ABAIXO + 1;
 	let fila: Pos[] = [];
 	const lidos: Bloco[] = [];
@@ -109,6 +101,14 @@ export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Po
 	}
 	await ler();
 	for (let i = 0; i < lidos.length; i += altura) mapa.colunas.push(lerColuna(lidos.slice(i, i + altura)));
+	return mapa;
+}
+
+/** Acha onde a obra cabe perto de `perto`, já com a frente virada para lá. Lança `Falha` se não houver lugar. */
+export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Pos): Promise<Terreno> {
+	const { dimensao } = await ctx.corpo.estado();
+	const raio = RAIO + Math.ceil(Math.max(projeto.tamanho.x, projeto.tamanho.z) / 2);
+	const mapa = await lerRelevo(ctx, { x: Math.floor(perto.x), y: Math.floor(perto.y), z: Math.floor(perto.z) }, raio);
 	const outras = protegidas(ctx, dimensao);
 	const terreno = escolher(mapa, projeto, perto, (x, z) => outras.some((o) => x >= o.min.x - 3 && x <= o.max.x + 3 && z >= o.min.z - 3 && z <= o.max.z + 3));
 	if (!terreno) throw new Falha(`não achei perto de ${texto(perto)} um terreno seco e plano para ${projeto.tamanho.x}×${projeto.tamanho.z} blocos`);

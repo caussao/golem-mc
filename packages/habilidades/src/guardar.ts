@@ -1,6 +1,7 @@
 import type { Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
 import { centro, chave, type Contexto, esperarAte, Falha } from "./contexto.ts";
+import { comReserva, reservaDoBau } from "./equipe.ts";
 import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
 import { irPara } from "./mover.ts";
@@ -16,6 +17,10 @@ export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ??
 /** Vai até o baú, abre, faz o que for pedido e anota o conteúdo real na memória. */
 async function noBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
 	await irPara(ctx, centro(onde), { alcance: 2.4 });
+	return comReserva(ctx, reservaDoBau((await ctx.corpo.estado()).dimensao, onde), "o baú", () => mexerNoBau(ctx, onde, fazer));
+}
+
+async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
 	const [b] = await ctx.corpo.blocos([onde]);
 	const dimensao = (await ctx.corpo.estado()).dimensao;
 	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
