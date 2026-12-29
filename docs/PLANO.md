@@ -445,7 +445,7 @@ Limites conhecidos:
 
 **Prova:** uma fazenda se mantém por 10 dias do jogo e sobra comida.
 
-**Resultado (29/12/2026): parcial, 5 dos 10 dias.** Do zero, no modo normal, a plantação ficou pronta em 9 minutos. No dia 5 havia 44 pés de trigo, 75 pontos de comida na mochila e 15 pães. Os primeiros dias foram de fome, por erros já corrigidos, e a prova foi parada e retomada para receber os consertos; os 10 dias sem mexer ainda faltam. `npm run prova:fazenda -- --vaga 1 --semente 401 --continuar` segue de onde parou.
+**Resultado (29/12/2026): passou, com ressalva.** Do zero, no modo normal e sem ninguém mexer, a plantação ficou pronta em 13 minutos e chegou ao dia 10 com 44 pés de trigo, 86 pontos de comida na mochila e 10 pães. Nenhuma das 99 medições pegou a fome zerada, mas em 48 delas não havia comida na mochila e em 13 a fome estava abaixo de 6. Ele morreu 7 vezes, longe da plantação. A prova rodou com uma versão anterior aos consertos das mortes à noite.
 
 Na versão rápida, com material dado: duas colheitas com replantio e um cercado em que nasceu filhote.
 
