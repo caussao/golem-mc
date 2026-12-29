@@ -15,7 +15,9 @@ const LAVOURA = "plantacao|plantacaozinha|horta|fazenda|fazendinha|roca|lavoura"
 const CURRAL = "cercado|cercadinho|curral|galinheiro|chiqueiro|criacao";
 const ARVORES = "arvores?|madeiras?|troncos?";
 const BOSQUE = `bosque|bosquezinho|florestinha|pomar|(?:plantacao|fazenda|farm) de (?:${ARVORES})`;
-const CAMPO = `${BOSQUE}|${LAVOURA}|${CURRAL}`;
+/** Uma mina com casa em cima. "Minera 6 ferros" é outra coisa. */
+const MINA = "mina|minazinha|mineradora|casa (?:de mineracao|d[ao] (?:mina|mineradora|mineiro|minerador))";
+const CAMPO = `${BOSQUE}|${LAVOURA}|${CURRAL}|${MINA}`;
 /** Palavras com que uma obra pronta é chamada. */
 export const NOME_DE_OBRA = new RegExp(`^(?:${OBRA}|${CAMPO}|obra|construcao)\\b`);
 const TIPOS: Readonly<Record<string, PedidoDeObra>> = {
@@ -66,6 +68,11 @@ const CORTA_BOSQUE = new RegExp(`^(?:corta|corte|cortar|colhe|colha|colher|repla
 const CRIA = /^(?:cria|crie|criar|quero criar|comeca a criar)(?: (?:uma?s|algumas?|alguns|as|os))? ([a-z]+)(?: (.+))?$/;
 const COLHE = new RegExp(`^(?:(?:colhe|colha|colher|replanta|replante|rega|regue)(?: (?:o|a|os|as|todo o))? (?:trigos?|${LAVOURA})|(?:cuida|cuide|cuidar) d[ao] (?:trigo|${LAVOURA}))(?: (?:pra|para) (?:mim|gente))?$`);
 const ALIMENTA = new RegExp(`^(?:alimenta|alimente|alimentar|cuida d|cuide d|cuidar d|da comida pr?a|da comida para) ?[oa]s? (bichos|animais|bichinhos|${CURRAL}|[a-z]+)$`);
+const ABRE_MINA = new RegExp(`^(?:me )?(?:abre|abra|abrir|cava|cave|cavar|escava|escave|escavar)(?: me| ${PRA_MIM})? (?:uma|outra) ((?:pequena|grande) )?(${MINA})(?: (.+))?$`);
+const TRABALHA_NA_MINA = new RegExp(`^(?:trabalha|trabalhe|trabalhar|minera|minere|minerar|cava|cave|cavar|escava|escave|escavar|cuida|cuide|cuidar)(?: mais)?(?: um pouco)? (?:n?a|da) (?:nossa |minha |sua |tua )?(?:${MINA})(?: mais)?(?: um pouco)?$`);
+const AUMENTA_MINA = new RegExp(`^(?:aumenta|aumente|aumentar|alonga|alongue|alongar|amplia|amplie|ampliar|expande|expanda|expandir|estende|estenda|estender)(?: mais)?(?: um pouco)? (?:a|os (?:corredores|tuneis) da) (?:nossa |minha |sua |tua )?(?:${MINA})(?: mais)?(?: um pouco)?$`);
+/** O que a mina já é ou já dá: "rústica", "de ferro", "com uma casinha em cima", "pra ter minério sempre". */
+const DA_MINA = /^(?:rustica|(?:de|pra|para|com)(?: (?:a gente |mim )?(?:ter|pegar|achar|tirar|minerar))? (?:ferro|diamantes?|carvao|ouro|cobre|redstone|pedras?|minerios?|mineracao)(?: e (?:ferro|diamantes?|carvao|ouro|cobre|redstone|pedras?|minerios?))?(?: sempre)?|com (?:um |uma )?(?:casa|casinha|cabana|telhado)(?: rustica| de madeira)?(?: (?:em|por) cima| na entrada)?)(?= |$)/;
 const DE_CASA: Readonly<Record<string, string>> = { galinheiro: "chicken", chiqueiro: "pig" };
 
 const NUMERO = "\\d{1,3}";
@@ -119,16 +126,18 @@ function lerCampo(f: string): Ordem[] | null | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
 	if (COLHE.test(f)) return tarefa({ tipo: "cuidar", de: "plantacao" });
 	if (CORTA_BOSQUE.test(f)) return tarefa({ tipo: "cuidar", de: "bosque" });
+	if (TRABALHA_NA_MINA.test(f)) return tarefa({ tipo: "cuidar", de: "mina" });
+	if (AUMENTA_MINA.test(f)) return tarefa({ tipo: "cuidar", de: "mina", aumentar: true });
 	const quem = ALIMENTA.exec(f)?.[1];
 	if (quem && (/^(?:bichos|animais|bichinhos)$/.test(quem) || new RegExp(`^(?:${CURRAL})$`).test(quem) || criavel(quem))) return tarefa({ tipo: "cuidar", de: "cercado" });
 	const pedido: PedidoDeObra = {};
 	let resto = "";
-	let m = FAZ_CAMPO.exec(f);
+	let m = FAZ_CAMPO.exec(f) ?? ABRE_MINA.exec(f);
 	if (m) {
 		const palavra = m[2]!;
 		// "Plantação de carvalho" é de árvore; "de trigo", não.
 		const especie = /^(?:plantacao|fazenda) de (?:carvalho (?:escuro|palido)|[a-z]+)/.exec(`${palavra} ${m[3] ?? ""}`)?.[0].replace(/^\w+ de /, "");
-		pedido.campo = new RegExp(`^(?:${BOSQUE})$`).test(palavra) || (especie && acharMadeira(especie)) ? "bosque" : new RegExp(`^(?:${LAVOURA})$`).test(palavra) ? "plantacao" : "cercado";
+		pedido.campo = new RegExp(`^(?:${MINA})$`).test(palavra) ? "mina" : new RegExp(`^(?:${BOSQUE})$`).test(palavra) || (especie && acharMadeira(especie)) ? "bosque" : new RegExp(`^(?:${LAVOURA})$`).test(palavra) ? "plantacao" : "cercado";
 		if (DE_CASA[palavra]) pedido.bicho = DE_CASA[palavra];
 		if (/inh[ao]$/.test(palavra)) pedido.tamanho = "pequena";
 		resto = `${m[1] ?? ""}${m[3] ?? ""}`.trim();
@@ -151,8 +160,8 @@ function lerCampo(f: string): Ordem[] | null | undefined {
 			resto = resto.replace(r, "").trim();
 		}
 		if (pedido.campo === "plantacao") resto = resto.replace(/^(?:de|com|pra|para) trigo(?= |$)/, "").trim();
-		else if (pedido.campo === "bosque") {
-			resto = resto.replace(new RegExp(`^(?:de|com|pra|para)(?: (?:ter|dar|pegar))? (?:${ARVORES})(?= |$)`), "").trim();
+		else if (pedido.campo === "bosque" || pedido.campo === "mina") {
+			resto = pedido.campo === "mina" ? resto.replace(DA_MINA, "").trim() : resto.replace(new RegExp(`^(?:de|com|pra|para)(?: (?:ter|dar|pegar))? (?:${ARVORES})(?= |$)`), "").trim();
 			const e = /^de (carvalho (?:escuro|palido)|[a-z]+)(?= |$)/.exec(resto);
 			const especie = e && acharMadeira(e[1]!);
 			if (especie && pedido.madeira === undefined) {

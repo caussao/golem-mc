@@ -40,7 +40,7 @@ const construir = caso("construir", {
 		parede: opcao(PAREDES, "Só se o dono disse"),
 		andares: inteiro("De 1 a 3, só se o dono disse"),
 		lugar: opcao(LUGARES, "Só se o dono disse. agua: na beira de lago, rio ou mar. alto: no topo de um morro"),
-		campo: opcao(CAMPOS, "plantacao: trigo. cercado: criar bichos. bosque: plantar árvores para ter madeira. Casa não tem campo"),
+		campo: opcao(CAMPOS, "plantacao: trigo. cercado: criar bichos. bosque: plantar árvores para ter madeira. mina: casa pequena com escada e corredores embaixo, para ter minério sempre; dela só tamanho e madeira se escolhem. Casa não tem campo"),
 		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
 		terreno: opcao(TERRENOS, "Serviço no terreno, sem casa. luz: tochas até não sobrar ponto escuro onde nasça monstro. plano: aplaina o chão. Só aceita largura e fundo"),
 		largura: inteiro("Só com terreno, se o dono disse o tamanho em blocos"),
@@ -48,7 +48,7 @@ const construir = caso("construir", {
 	}, ["estilo", "modelo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho", "terreno", "largura", "fundo"]),
 	onde: texto("Só se a obra não for onde está quem falou: nome dado por um dono, vila, base ou o nome de uma obra que ele fez"),
 }, ["onde"]);
-const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS } });
+const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS }, aumentar: { type: "boolean", description: "Só com de mina: true se o dono quer a mina maior" } }, ["aumentar"]);
 const reparar = caso("reparar", { nome: texto("Como o dono chamou a obra. Sem nome, a mais próxima") }, ["nome"]);
 
 /** `propria`: tarefa que ele mesmo inventou, sem ninguém para receber. */
@@ -88,6 +88,32 @@ const ordens = lista({
 
 export const ESQUEMA_TRIAGEM = objeto({ complexa: { type: "boolean", description: "true se a frase precisa de um modelo mais capaz; então ordens fica vazia" }, ordens });
 export const ESQUEMA_ORDENS = objeto({ ordens });
+const pedidoDaCasa = (campos: boolean) => objeto({
+	estilo: opcao(ESTILOS, "Só se o dono disse"), modelo: opcao(MODELOS, "Casa rústica pronta, com estilo rustico. armazem: para guardar coisas"), tamanho: opcao(TAMANHOS, "Só se o dono disse"),
+	madeira: opcao(MADEIRAS, "Só se o dono disse"), parede: opcao(PAREDES, "Só se o dono disse"), andares: inteiro("De 1 a 3, só se o dono disse"),
+	...(campos ? { campo: opcao(CAMPOS, "No lugar de uma casa"), bicho: opcao(CRIAVEIS, "Só com campo cercado") } : {}),
+}, ["estilo", "modelo", "tamanho", "madeira", "parede", "andares", ...(campos ? ["campo", "bicho"] : [])]);
+const lote = inteiro("O número do lote, como em lotes");
+export const ESQUEMA_CHEFE = objeto({ ordens: lista({
+	anyOf: [
+		caso("vila", {
+			casas: inteiro("De 1 a 24, sem contar as torres"), torres: inteiro("Além das casas. Só se o dono falou de torres"),
+			plantacao: { type: "boolean", description: "false só se o dono não quer" }, cercado: { type: "boolean", description: "true se o dono falou de cercado, bichos ou animais" },
+			uteis: { type: "boolean", description: "false só se o dono não quer bosque, armazém nem mina" },
+			construcoes: lista(objeto({ pedido: pedidoDaCasa(false), vezes: inteiro("Quantas iguais") }), "O seu plano: cada casa e cada torre da vila, a mais importante primeiro. O total é casas + torres"),
+			perto: texto("Nome do Golem que marca o centro, como em golems"), onde: objeto({ x: inteiro("Coordenada x"), z: inteiro("Coordenada z") }),
+			pedido: pedidoDaCasa(false),
+		}, ["casas", "torres", "plantacao", "cercado", "uteis", "perto", "onde", "pedido"]),
+		caso("acrescentar", { pedido: pedidoDaCasa(true), vezes: inteiro("Quantas iguais. Sem isto, uma") }, ["vezes"]),
+		caso("trocar", { id: lote, pedido: pedidoDaCasa(false) }), caso("tirar", { id: lote }), caso("estilo", { pedido: pedidoDaCasa(false) }),
+		...["para", "continua", "status", "equipe", "plano", "iluminar", "cancela"].map((t) => caso(t)),
+		caso("preparar", { itens: lista(objeto({ item: texto("Id do Minecraft em inglês. Cama é white_bed, de qualquer cor; comida é comida"), quantidade: inteiro("O total para a equipe inteira") }), "Um Golem cuida de cada item") }),
+		caso("primeiro", { lotes: lista(lote, "Do primeiro ao último") }),
+		caso("reunir", { golem: texto("Nome do Golem até quem os outros vão, como em golems") }),
+		caso("recado", { golem: texto("Nome do Golem, como em golems. Sem ele, vai para todos"), frase: texto("O pedido, com as palavras do dono, sem o nome do Golem") }, ["golem"]),
+		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
+	],
+}, "Na sequência em que devem valer") });
 export const ESQUEMA_AJUSTES = objeto({
 	pesos: lista(objeto({ necessidade: texto("Um dos nomes recebidos"), fator: { type: "number", description: "De 0.5 a 1.5" } }), "Vazia se nada muda"),
 	metas: lista(objeto({ item, quantidade: inteiro("De 0 a 256. 0 desfaz a meta") }), "Vazia se nada muda"),

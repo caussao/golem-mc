@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import type { Relevo } from "@golem/construcao";
 import { Elos, Falha, reservaDaObra } from "@golem/habilidades";
+import { projetoDoCampo } from "@golem/construcao";
 import { Quadro } from "@golem/memoria";
 import { chamarPorta, recadoAoChefe, SemContato } from "../src/cliente.ts";
 import { lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../src/equipe.ts";
@@ -45,6 +46,15 @@ test("tarefa malfeita é recusada inteira, com o motivo", () => {
 	assert.throws(() => lerTarefa({ chave: "a", texto: "b", tipo: "juntar", item: "../x", quantidade: 1, baus: [] }), /id do jogo/);
 	assert.throws(() => lerTarefa({ chave: "a", texto: "b", tipo: "olhar", centro: { x: 0, y: 0, z: 0 }, raio: 5000 }), /raio/);
 	assert.throws(() => lerTarefa(null), /objeto/);
+	const mina = structuredClone(erguer()) as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+	Object.assign(mina.obra, { campo: "mina", subsolo: [{ x: 1, z: 2, largura: 17, fundo: 11 }, { x: -6, z: 13, largura: 33, fundo: 96 }] });
+	assert.deepEqual(lerTarefa(JSON.parse(JSON.stringify(mina))), mina);
+	const curral = structuredClone(erguer()) as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+	Object.assign(curral.obra, { campo: "cercado", bicho: "sheep" });
+	assert.deepEqual(lerTarefa(JSON.parse(JSON.stringify(curral))), curral);
+	assert.throws(com((t) => { t.obra.campo = "cercado"; t.obra.bicho = "creeper"; }), /bicho não se cria/);
+	assert.throws(com((t) => { t.obra.campo = "cratera"; }), /campo não existe/);
+	assert.throws(com((t) => { t.obra.subsolo = [{ x: 0, z: 0, largura: 9999, fundo: 1 }]; }), /largura/);
 });
 
 /** Um gerente com a porta aberta de verdade. */
@@ -76,7 +86,7 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 	}, async ({ g, ver, mandar, memoria }) => {
 		const antes = await ver();
 		assert.equal(antes.livre, true);
-		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar"]);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar"]);
 		await mandar({ tarefa: erguer() });
 		await mandar({ tarefa: erguer() });
 		assert.equal((await ver()).livre, false);
@@ -90,6 +100,31 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 		await mandar({ soltar: "e1" });
 		assert.deepEqual((await ver()).entregas, []);
 		assert.equal(g.fila.itens.length, 0);
+	});
+});
+
+test("cercado e mina da vila: a obra acaba com a cerca ou a casa, e o serviço fica para depois", async (t) => {
+	const bichos: (string | undefined)[] = [];
+	const subsolos: unknown[] = [];
+	await comPorta(t, { obras: {
+		avancarObra: async (ctx, o) => { await ctx.respirar(20); o.total = o.certos = 1; return "pronto"; },
+		cuidarDoRebanho: async (ctx, o) => { await ctx.respirar(20); bichos.push(o.pedido.bicho); return "pronto"; },
+		trabalharNaMina: async (ctx, o) => { await ctx.respirar(20); subsolos.push(o.subsolo); for (const g of o.mina!.galerias) g.fim = true; return "pronto"; },
+	} }, async ({ g, ver, mandar }) => {
+		const curral = erguer("c1", "v1/8") as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		Object.assign(curral.obra, { campo: "cercado", bicho: "sheep", projeto: projetoDoCampo({ campo: "cercado", tamanho: "pequena" }) });
+		const mina = erguer("m1", "v1/9") as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		Object.assign(mina.obra, { campo: "mina", nome: "mina", subsolo: [{ x: 1, z: 2, largura: 17, fundo: 11 }], origem: { x: 30, y: 64, z: 10 } });
+		// A boca da mina: um vão no piso, depois da entrada.
+		mina.obra.projeto = { nome: "mina", estilo: "rustico", tamanho: { x: 3, y: 2, z: 5 }, blocos: [0, 1, 2].map((z) => ({ x: 1, y: 0, z, estado: "cobblestone" })), vazios: [0, 1, 2, 3].map((z) => ({ x: 1, y: 1, z })), entrada: { x: 1, y: 1, z: 0, rumo: "south" } };
+		for (const [tarefa, chave] of [[curral, "c1"], [mina, "m1"]] as const) {
+			await mandar({ tarefa });
+			await ate("a obra", async () => (await ver()).entregas.find((e) => e.chave === chave)?.estado === "pronto");
+		}
+		assert.deepEqual([bichos, subsolos], [[], []], "sem trigo nem bicho por perto, a vila não para");
+		for (const f of ["alimenta as ovelhas", "trabalha na mina"]) await g.pedir(g.donos[0]!, f);
+		await ate("cuidar", () => bichos.length > 0 && subsolos.length > 0);
+		assert.deepEqual([bichos[0], subsolos[0]], ["sheep", mina.obra.subsolo]);
 	});
 });
 

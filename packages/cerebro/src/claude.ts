@@ -3,13 +3,13 @@ import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, va
 import { type Acertar, Caixa } from "./caixa.ts";
 import { fetchCompativel, lerChave } from "./compativel.ts";
 import { fetchDoPlano } from "./plano.ts";
-import { blocosProibidos, type Conhecido, conferirAjustes, conferirOrdens } from "./conferir.ts";
+import { blocosProibidos, type Conhecido, conferirAjustes, conferirChefe, conferirOrdens } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
-import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
-import { ESQUEMA_AJUSTES, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
+import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, type PedidoAoChefe, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
+import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
 import { anotarUso, arquivoDeUso } from "./uso.ts";
-import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaVisita, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
+import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaVisita, dadosDoChefe, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
 const maximoDeSaida = (papel: Papel, esforco: Esforco) =>
@@ -86,6 +86,11 @@ export class CerebroClaude implements Cerebro {
 		let r = await this.#perguntar<{ complexa?: boolean; ordens: Ordem[] }>({ papel: "triagem", sistema: SISTEMA_TRIAGEM, esquema: ESQUEMA_TRIAGEM, dados, assunto: p.frase }, sinal);
 		if (r.complexa) r = await this.#perguntar({ papel: "estrategista", sistema: SISTEMA_ORDENS, esquema: ESQUEMA_ORDENS, dados, assunto: p.frase }, sinal);
 		return conferirOrdens(r.ordens, p.frase, this.#jogo);
+	}
+
+	async mandar(p: PedidoAoChefe, sinal?: AbortSignal): Promise<OrdemAoChefe[]> {
+		const r = await this.#perguntar<{ ordens: OrdemAoChefe[] }>({ papel: "triagem", sistema: SISTEMA_CHEFE, esquema: ESQUEMA_CHEFE, dados: dadosDoChefe(p), assunto: p.frase }, sinal);
+		return conferirChefe(r.ordens, p.golems.map((g) => g.nome), p.frase, this.#jogo);
 	}
 
 	async rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes> {

@@ -44,6 +44,8 @@ test("frase livre vira ordens pela IA; as conhecidas nem chegam a ela", async ()
 		assert.equal(g.modo, "autonomo");
 	}, { cerebro });
 	assert.equal(chamadas.entender, 1);
+	assert.deepEqual(chamadas.conversa.map((c) => /, (Ana: status|você: ).*/.exec(c)?.[1]).filter(Boolean).at(0), "Ana: status");
+	assert.ok(!chamadas.conversa.some((c) => c.includes(LIVRE)), "a frase de agora não é conversa antiga");
 	assert.ok(m.ditos.some((d) => d.includes("deixa comigo")));
 });
 

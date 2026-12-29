@@ -7,7 +7,7 @@ export type Modo = "autonomo" | "ajudante";
 /** Trabalho que entra na fila. O código descobre como fazer; aqui só está o resultado pedido. */
 export type Tarefa =
 	/** `ter`: garante o total. `fazer`: consegue essa quantidade a mais. `entregar`: leva a quem pediu. */
-	| { tipo: "obter"; modo: "ter" | "fazer"; item: string; quantidade: number; entregar: boolean }
+	| { tipo: "obter"; modo: "ter" | "fazer"; item: string; quantidade: number; entregar: boolean; /** Cama ou lã que tem de ser branca. Sem isto, serve a cor que houver. */ soBranca?: boolean }
 	/** Leva a quem pediu o que já está com ele ou nos baús dele. Sem quantidade, tudo o que tiver. */
 	| { tipo: "entregar"; item: string; quantidade?: number }
 	/** Lugar pelo nome dado por um dono ("mina velha") ou pelo que é (`village`, `iron_ore`, `base`). */
@@ -23,12 +23,14 @@ export type Tarefa =
 	| { tipo: "construir"; pedido: PedidoDeObra; onde?: string }
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
 	| { tipo: "reparar"; nome?: string }
-	/** Colher e replantar o que está maduro, ou alimentar os bichos do cercado. */
-	| { tipo: "cuidar"; de: TipoDeCampo }
+	/** Colher e replantar o que está maduro, alimentar os bichos do cercado ou cavar na mina. `aumentar`: só na mina, corredores mais compridos. */
+	| { tipo: "cuidar"; de: TipoDeCampo; aumentar?: true }
 	| { tipo: "dormir" }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
 	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
 	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
+	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
+	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[] }
 	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
@@ -73,7 +75,38 @@ export interface Situacao {
 	preferencias: readonly string[];
 }
 
-export interface PedidoDeFala { de: string; frase: string; situacao: Situacao }
+/** O que se pode pedir ao chefe da equipe, lido pela IA. */
+export type OrdemAoChefe =
+	/** `perto`: o nome do Golem em volta de quem a vila fica. `torres` são além das `casas`. `construcoes`: quais são elas, se a IA escolheu. */
+	| { tipo: "vila"; construcoes?: { pedido: PedidoDeObra; vezes: number }[]; casas?: number; torres?: number; plantacao?: boolean; cercado?: boolean; uteis?: boolean; perto?: string; onde?: { x: number; z: number }; pedido?: PedidoDeObra }
+	| { tipo: "acrescentar"; pedido: PedidoDeObra; vezes?: number }
+	| { tipo: "trocar"; id: number; pedido: PedidoDeObra } | { tipo: "tirar"; id: number } | { tipo: "estilo"; pedido: PedidoDeObra }
+	| { tipo: "para" } | { tipo: "continua" } | { tipo: "status" } | { tipo: "equipe" } | { tipo: "plano" } | { tipo: "iluminar" } | { tipo: "cancela" }
+	/** Todos os outros vão até um deles, com /tp. */
+	| { tipo: "reunir"; golem: string }
+	/** Um pedido para um Golem, com as palavras do dono. Sem `golem`, para todos. */
+	| { tipo: "recado"; golem?: string; frase: string }
+	/** O que a equipe precisa juntar. Cada item vai para um Golem só, com a quantidade de todos. */
+	| { tipo: "preparar"; itens: { item: string; quantidade: number }[] }
+	/** Estes lotes antes dos outros, nesta ordem. */
+	| { tipo: "primeiro"; lotes: number[] }
+	| { tipo: "responder"; texto: string };
+
+export interface PedidoAoChefe {
+	de: string;
+	frase: string;
+	/** Como está a vila, em uma frase. */
+	vila: string;
+	/** Os lotes do plano, um por linha. */
+	lotes: readonly string[];
+	golems: readonly { nome: string; fazendo: string }[];
+	/** O que há nos baús da equipe. */
+	estoque?: Readonly<Record<string, number>>;
+	conversa?: readonly string[];
+}
+
+/** `conversa`: as últimas mensagens antes desta, da mais antiga para a mais nova. */
+export interface PedidoDeFala { de: string; frase: string; situacao: Situacao; conversa?: readonly string[] }
 
 /** O que o Arquiteto recebe para desenhar uma obra. */
 export interface PedidoDeProjeto {
@@ -133,6 +166,8 @@ export interface Tetos { hora: number; dia: number; vidaPropriaDia: number }
 export interface Cerebro {
 	/** Frase livre → ordens, na sequência em que devem valer. Rejeita com `SemIA`. */
 	entender(p: PedidoDeFala, sinal?: AbortSignal): Promise<Ordem[]>;
+	/** O mesmo, para o chefe da equipe: ele planeja vilas e manda nos Golems. Rejeita com `SemIA`. */
+	mandar(p: PedidoAoChefe, sinal?: AbortSignal): Promise<OrdemAoChefe[]>;
 	/** Revisão em segundo plano. Gasta do teto da vida própria. Rejeita com `SemIA`. */
 	rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes>;
 	/** Desenha uma obra. A planta volta já conferida: gera blocos e passa em `validar`. Demora minutos. Rejeita com `SemIA`. */

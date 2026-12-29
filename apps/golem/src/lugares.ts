@@ -11,8 +11,9 @@ export function combinaComObra(termo: string, nome: string, dono: string): boole
 	// Cada um chama do seu jeito, mas ele só faz uma coisa de cada.
 	if (/^plantacao/.test(radical(nome))) return /^(?:plantacao|horta|fazenda|fazendinha|roca|lavoura|obra)/.test(pedido.join(" "));
 	if (/^cercado/.test(radical(nome))) pedido[0] = pedido[0]!.replace(/^(?:cercadinho|curral|galinheiro|chiqueiro|criacao)$/, "cercado");
+	if (radical(nome) === "mina" && /^mineradora?$/.test(pedido[0]!)) pedido[0] = "mina";
 	pedido[0] = pedido[0]!.replace(/^(?:taverna|pousada)$/, "estalagem");
-	const dela = new Set([...radical(nome).split(" "), ...radical(dono).split(" "), "obra", "construcao", ...(/^(?:torre|cercado|celeiro)/.test(nome) ? [] : ["casa", "casinha"])]);
+	const dela = new Set([...radical(nome).split(" "), ...radical(dono).split(" "), "obra", "construcao", ...(/^(?:torre|cercado|celeiro|bosque|mina)/.test(nome) ? [] : ["casa", "casinha"])]);
 	return pedido.every((p) => dela.has(p));
 }
 

@@ -19,6 +19,15 @@ test("pedidos de vila", () => {
 	] as const) assert.deepEqual(lerFrase(frase), ordem, frase);
 });
 
+test("a mina na vila: vem, sai ou se pede à parte", () => {
+	for (const [frase, extras] of [
+		["faz uma vila sem mina", { mina: false }], ["faz uma vila com 6 casas sem a mineradora", { mina: false }], ["faz uma vila com uma mina", { mina: true }],
+		["faz uma vila com 6 casas, um bosque e uma mina", { mina: true }], ["faz uma vila sem bosque", { uteis: false }], ["faz uma vila sem bosque nem mina", { uteis: false }],
+		["faz uma vila sem mina nem bosque", { uteis: false, mina: false }], ["faz uma vila sem bosque e com mina", { uteis: false, mina: true }],
+	] as const) assert.deepEqual(lerFrase(frase), vila(extras), frase);
+	for (const [frase, vezes] of [["faz uma mina", 1], ["mais uma mina", 1], ["mais duas minas", 2], ["coloca uma mineradora na vila", 1]] as const) assert.deepEqual(lerFrase(frase), { tipo: "acrescentar", pedido: { campo: "mina" }, vezes }, frase);
+});
+
 test("mudanças no plano e perguntas", () => {
 	for (const [frase, ordem] of [
 		["status", { tipo: "status" }], ["Como está a vila?", { tipo: "status" }], ["vila", { tipo: "status" }], ["equipe", { tipo: "equipe" }], ["mostra o plano", { tipo: "plano" }],

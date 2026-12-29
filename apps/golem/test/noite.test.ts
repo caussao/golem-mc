@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import type { Estado } from "@golem/corpo";
-import { type Contexto, horaDeVoltar, lembrarSuperficie, passoArriscado } from "@golem/habilidades";
+import { type Contexto, horaDeVoltar, indefesoNoEscuro, lembrarSuperficie, passoArriscado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import type { Passo } from "@golem/planejador";
 import { ABRIGAR_SE, ESPERAR_O_DIA, necessidades } from "../src/necessidades.ts";
@@ -26,10 +26,10 @@ function cena() {
 	const ctx = { memoria, corpo: {
 		inventario: async () => Object.entries(itens).map(([item, quantidade], espaco) => ({ item, espaco, quantidade })), vestido: async () => vestido, estado: async () => estado, entidades: async () => [],
 	} } as unknown as Contexto;
-	const vontades = async (o: { minuto: number; x: number; y?: number; fome?: number; armadura?: boolean; itens?: Record<string, number>; cama?: boolean }) => {
+	const vontades = async (o: { minuto: number; x: number; y?: number; vida?: number; fome?: number; armadura?: boolean; itens?: Record<string, number>; cama?: boolean }) => {
 		memoria.guardar("amanheceu", Date.now() - o.minuto * MIN);
 		memoria.guardar("cama", o.cama === false ? null : { x: -1, y: 60, z: 0 });
-		Object.assign(estado, { x: o.x, y: o.y ?? 70, fome: o.fome ?? 18 });
+		Object.assign(estado, { x: o.x, y: o.y ?? 70, vida: o.vida ?? 20, fome: o.fome ?? 18 });
 		vestido = o.armadura ? FERRO : [];
 		itens = o.itens ?? { ...TUDO, cooked_beef: 8 };
 		return (await necessidades(ctx, estado)).map((v) => v.nome);
@@ -59,6 +59,39 @@ test("sai para casa a tempo de chegar antes da noite, contando a distância", as
 	assert.ok(!(await vontades({ minuto: 9, x: 130, armadura: true })).includes("voltar antes da noite"));
 	memoria.guardar("amanheceu", Date.now() - 8 * MIN);
 	assert.deepEqual([130, 300].map((d) => horaDeVoltar(ctx, d)), [false, true], "de mais longe, sai mais cedo");
+	memoria.fechar();
+});
+
+test("com a armadura inteira, mas com pouca vida ou sem comida, a noite é para dormir ou se abrigar", async () => {
+	const { vontades, memoria, ctx } = cena();
+	const semNada = { ...TUDO, iron_pickaxe: 1, iron_sword: 1, iron_axe: 1 };
+	const jantado = { ...semNada, cooked_beef: 8 };
+	for (const o of [{ vida: 9, itens: jantado }, { fome: 12, itens: semNada }]) {
+		const longe = await vontades({ minuto: 15, x: 130, armadura: true, ...o });
+		assert.equal(longe[0], ABRIGAR_SE, longe.join(", "));
+		assert.ok(!["comida", "curiosidade", "dormir"].some((v) => longe.includes(v)), longe.join(", "));
+		assert.equal(await indefesoNoEscuro(ctx), true);
+		assert.equal((await vontades({ minuto: 15, x: 20, armadura: true, ...o }))[0], "dormir", "perto da cama, dorme");
+		assert.ok((await vontades({ minuto: 15, x: 20, armadura: true, cama: false, ...o })).includes(ESPERAR_O_DIA));
+		assert.ok((await vontades({ minuto: 9, x: 130, armadura: true, ...o })).includes("voltar antes da noite"));
+		assert.ok(!(await vontades({ minuto: 5, x: 130, armadura: true, ...o })).includes(ABRIGAR_SE), "de dia, segue a vida");
+	}
+	assert.ok(!(await vontades({ minuto: 15, x: 130, armadura: true, vida: 9, fome: 2, itens: semNada })).includes("comida"), "ferido, não caça no escuro nem com a fome no fim");
+	assert.ok(!(await vontades({ minuto: 15, x: 130, armadura: true, itens: jantado })).includes(ABRIGAR_SE), "inteiro e com comida, continua");
+	assert.equal(await indefesoNoEscuro(ctx), false);
+	memoria.fechar();
+});
+
+test("com a cama na mochila e longe de casa à noite, dorme ali mesmo", async () => {
+	const { vontades, memoria } = cena();
+	const itens = { ...TUDO, cooked_beef: 8, black_bed: 1 };
+	for (const armadura of [true, false]) {
+		assert.equal((await vontades({ minuto: 15, x: 130, cama: false, itens, armadura }))[0], "dormir aqui");
+		assert.ok(!(await vontades({ minuto: 5, x: 130, cama: false, itens, armadura })).includes("dormir aqui"), "de dia, não");
+		assert.ok(!(await vontades({ minuto: 15, x: 20, cama: false, itens, armadura })).includes("dormir aqui"), "perto de casa, põe a cama no lugar");
+	}
+	memoria.guardar("tentouDormir", Date.now());
+	assert.equal((await vontades({ minuto: 15, x: 130, cama: false, itens }))[0], ABRIGAR_SE, "não deu: abriga-se antes de tentar de novo");
 	memoria.fechar();
 });
 
@@ -94,11 +127,15 @@ test("quem foge no escuro larga o que fazia por conta própria; de dia, retoma",
 		const memoria = new Memoria(":memory:");
 		memoria.guardar("amanheceu", Date.now() - minutos * MIN);
 		const mundo = mundoVazio();
-		mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 6, fome: 3 };
+		mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 20, fome: 3 };
 		mundo.fixos.entidades = [{ uuid: "z", tipo: "zombie", especie: "hostile", distancia: 3, x: 3, y: 64, z: 0.5, vida: 20 }];
 		mundo.fixos.blocos = [{ x: 0, y: 64, z: 0, id: "air", estado: "air", carregado: true, ar: true, altura: 0, dureza: 0 }];
 		const diario: string[] = [];
-		await comGerente("autonomo", 0, async () => { await ate(() => diario.some((l) => l.startsWith("fugi no escuro")), minutos === 12 ? 25_000 : 12_000); }, { corpo: mundo.corpo, memoria, registrar: (t) => diario.push(t) });
+		await comGerente("autonomo", 0, async () => { await ate(() => diario.some((l) => l.startsWith("fugi no escuro")), minutos === 12 ? 25_000 : 12_000); }, { corpo: mundo.corpo, memoria, registrar: (t) => {
+			diario.push(t);
+			// Saiu inteiro para caçar com a fome no fim, e apanhou no caminho.
+			if (t === "vontade: comida") mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 6 };
+		} });
 		assert.ok(diario.some((l) => l.startsWith("recuando")), diario.join("\n"));
 		assert.equal(diario.some((l) => l.startsWith("fugi no escuro")), minutos === 12, diario.join("\n"));
 		memoria.fechar();

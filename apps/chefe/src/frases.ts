@@ -7,13 +7,20 @@ export interface PedidoDaVila {
 	casas: number;
 	/** O que vale para todas as casas. */
 	modelo: PedidoDeObra;
+	/** Cada casa e cada torre, escolhidas pela IA. Se não couberem, valem `casas` e `torres`. */
+	obras?: PedidoDeObra[];
 	/** Sem lugar, é onde está o Golem que for olhar o terreno. */
 	onde?: { x: number; y?: number; z: number };
 	/** "Perto do Golem2". */
 	perto?: string;
 	plantacao: boolean;
-	/** `false`: sem bosque nem armazém. */
+	/** Além das casas. */
+	torres?: number;
+	cercado?: boolean;
+	/** `false`: sem bosque, armazém nem mina. */
 	uteis?: false;
+	/** Só a mina: `false` tira, `true` põe mesmo onde ela não viria sozinha, como em uma vila pequena. */
+	mina?: boolean;
 }
 
 /** O que se pode pedir ao chefe. */
@@ -28,10 +35,17 @@ export type OrdemDoChefe =
 	| { tipo: "estilo"; pedido: PedidoDeObra }
 	/** Olha a vila de novo e põe tocha onde houver ponto escuro. */
 	| { tipo: "iluminar" }
-	/** Uma ordem para um Golem só: "@Golem2 vem". */
-	| { tipo: "recado"; golem: string; frase: string };
+	/** Uma ordem para um Golem só: "@Golem2 vem". Sem `golem`, para todos. */
+	| { tipo: "recado"; golem?: string; frase: string }
+	/** Os outros vão até este, com /tp. */
+	| { tipo: "reunir"; golem: string }
+	/** Só da IA: o que juntar para todos, um Golem por item, e que lotes vêm antes. */
+	| { tipo: "preparar"; itens: { item: string; quantidade: number }[] }
+	| { tipo: "primeiro"; lotes: number[] }
+	/** Só da IA: conversa ou pergunta de volta. */
+	| { tipo: "responder"; texto: string };
 
-export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "faz um bosque", "mais um armazém", "muda o estilo para pedra", "ilumina a vila", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
+export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "faz um bosque", "mais um armazém", "mais uma mina", "muda o estilo para pedra", "ilumina a vila", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
 
 const NUMEROS: Readonly<Record<string, number>> = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12 };
 const NUMERO = `\\d{1,3}|${Object.keys(NUMEROS).join("|")}`;
@@ -51,8 +65,11 @@ export function lerCasa(texto: string): PedidoDeObra | undefined {
 	return undefined;
 }
 
-const FAZER = "(?:(?:pode|podem|quero|queria|vamos) )?(?:que )?(?:voces? )?(?:(?:me )?(?:faz|faca|facam|fazer|constroi|construa|construam|construir|ergue|erga|ergam|erguer|cria|crie|criem|criar|monta|monte|montem|montar|planeja|planeje|planejar) )?";
-const VILA = new RegExp(`^${FAZER}(?:uma |outra |nossa |a )?(?:nova )?(pequena |grande )?(?:vila|vilarejo|aldeia)(?: nova| pequena| grande)?(?: (.*))?$`);
+/** Uma vila "inteira", "completa" ou "grande", sem número. */
+export const CASAS_DE_VILA_GRANDE = 10;
+const GRANDE = "inteira|completa|funcional|grande|bem grande|bem organizada|organizada";
+const FAZER = "(?:(?:a |sua |tua )*(?:missao|tarefa) (?:de voces )?(?:e|eh) )?(?:(?:pode|podem|quero|queria|vamos) )?(?:que )?(?:voces? )?(?:(?:me )?(?:faz|faca|facam|fazer|constroi|construa|construam|construir|ergue|erga|ergam|erguer|cria|crie|criem|criar|monta|monte|montem|montar|planeja|planeje|planejar) )?";
+const VILA = new RegExp(`^${FAZER}(?:uma |outra |nossa |a )?(?:nova )?(?:pequena |grande )?(?:vila|vilarejo|aldeia)(?: nova| pequena)?((?: (?:e )?(?:${GRANDE}))*)(?: (.*))?$`);
 
 function lerVila(frase: string): PedidoDaVila | undefined {
 	const p: PedidoDaVila = { casas: CASAS_PADRAO, modelo: {}, plantacao: true };
@@ -61,9 +78,10 @@ function lerVila(frase: string): PedidoDaVila | undefined {
 		p.onde = { x: Number(x), z: Number(z), ...(y === undefined ? {} : { y: Number(y) }) };
 		return " ";
 	});
-	f = f.replace(/\bperto (?:do|da|de) (?!mim)([a-z0-9_]{2,16})\b/, (_, nome: string) => { p.perto = nome; return " "; });
+	f = f.replace(/\b(?:perto (?:do|da|de) (?!mim)|(?:ali |la )?(?:a?onde|em volta d)(?: esta)? ?(?:o|a) )(go?lem \d{1,2}|[a-z0-9_]{2,16})\b(?: (?:esta|ta)\b)?/, (_, nome: string) => { p.perto = nome; return " "; });
 	const m = VILA.exec(f.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim());
 	if (!m) return undefined;
+	if (m[1]) p.casas = CASAS_DE_VILA_GRANDE;
 	let resto = ` ${m[2] ?? ""} `;
 	const tirar = (r: RegExp, fazer: (m: RegExpExecArray) => void = () => {}) => {
 		const achou = r.exec(resto);
@@ -76,9 +94,14 @@ function lerVila(frase: string): PedidoDaVila | undefined {
 		p.casas = numero(a[1]!);
 		if (/^(cabana|chale|torre|casinha|sobrado)/.test(a[2]!)) modelo = a[2]!.replace(/s$/, "");
 	});
+	tirar(new RegExp(` (?:com |e )*(?:(${NUMERO}) |umas |algumas )?torres(?= )`), (a) => { p.torres = a[1] ? numero(a[1]) : 2; });
+	tirar(/ (?:com |e )*(?:um |uns )?(?:cercados?|curral|currais)(?= )/, () => { p.cercado = true; });
+	tirar(/ (?:com |e )*(?:umas )?casas(?= )/);
 	tirar(/ sem (?:plantacao|horta|fazenda)(?= )/, () => { p.plantacao = false; });
-	tirar(/ sem (?:o )?(?:bosque|armazem|lugares uteis|predios uteis)(?: (?:e|nem) (?:o )?(?:bosque|armazem))?(?= )/, () => { p.uteis = false; });
-	tirar(/ (?:e |com )?(?:com )?(?:plantacao|horta)(?= )/);
+	tirar(/ (?:e )?sem (?:a |uma )?(?:mina|mineradora)(?= )/, () => { p.mina = false; });
+	tirar(/ (?:sem|nem) (?:[oa] )?(?:bosque|armazem|lugares uteis|predios uteis)(?:,? (?:e|nem) (?:[oa] )?(?:bosque|armazem|mina|mineradora)){0,2}(?= )/, () => { p.uteis = false; });
+	tirar(/ (?:e |com )?(?:com )?(?:uma )?(?:mina|mineradora)(?= )/, () => { p.mina = true; });
+	tirar(/ (?:e |com )?(?:com )?(?:plantacao|plantacoes|horta|hortas)(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:um )?bosque(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:um )?armazem(?= )/);
 	tirar(/ (?:e |com )?(?:com )?(?:uma )?praca(?= )/);
@@ -103,6 +126,8 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	if (/^(?:(?:para|pare|parem|pausa|pausem|espera|esperem)(?: (?:tudo|todos|todo mundo|(?:todos )?(?:eles|os go?lems?|os golens)|a equipe(?: toda)?|o que (?:esta|estao|voces estao) fazendo|agora|um pouco))*|(?:manda|mande) (?:todos|todo mundo|eles|a equipe) parar(?:em)?)$/.test(f)) return { tipo: "para" };
 	if (/^(?:continua|continue|continuem|volta|voltem|segue|retoma|pode continuar)(?: (?:a vila|o trabalho))?$/.test(f)) return { tipo: "continua" };
 	if (/^(?:ajuda|help|o que (?:voce )?(?:sabe|pode) fazer)$/.test(f)) return { tipo: "ajuda" };
+	const junta = /^(?:reune|reuna|junta|junte|chama|chame|traz|traga|leva|leve|(?:da|de|dar) (?:um )?tp (?:em|n?os|para)) (?:todos|todo mundo|(?:todos )?(?:os )?(?:outros )?(?:go?lems?|golens)|eles|a equipe)(?: (?:os )?(?:outros )?(?:golems?|golens))? (?:perto d[oa]|n[oa]|ate [oa]|para [oa]|pr[oa]) (go?lem \d{1,2}|(?!vila\b)[a-z0-9_]{2,16})$/.exec(f);
+	if (junta) return { tipo: "reunir", golem: junta[1]! };
 	if (/^(?:cancela|cancele|esquece|esqueca|desiste|desista)(?: d?[ao])? ?(?:vila|plano|resto|tudo)$/.test(f)) return { tipo: "cancela" };
 
 	if (/^(?:ilumina|ilumine|iluminem|iluminar|clareia|clareie)(?: (?:tudo|(?:toda )?a vila(?: (?:toda|inteira))?))?$|^(?:(?:poe|ponham|coloca|coloquem|bota|botem) )?mais (?:luz|luzes|tochas?)(?: na vila)?$/.test(f)) return { tipo: "iluminar" };
@@ -122,9 +147,9 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	}
 	const util = new RegExp(`^(?:(?:acrescenta|acrescente|adiciona|adicione|coloca|coloque|poe|bota|faz|faca|facam|constroi|construam|quero|precisamos de) )?(?:mais )?(${NUMERO}|outr[ao]) (.+?)(?: na vila| pr?a vila)?$`).exec(f);
 	if (util) {
-		const [t] = lerObra(`faz uma ${util[2]!.replace(/^plantacoes\b/, "plantacao").replace(/^(armazen|bosque|deposito)s\b/, (_, p: string) => (p === "armazen" ? "armazem" : p))}`, {}, (n) => n, () => false) ?? [];
+		const [t] = lerObra(`faz uma ${util[2]!.replace(/^plantacoes\b/, "plantacao").replace(/^(armazen|bosque|deposito|mina|mineradora)s\b/, (_, p: string) => (p === "armazen" ? "armazem" : p))}`, {}, (n) => n, () => false) ?? [];
 		const pedido = t?.tipo === "trabalho" && t.tarefa.tipo === "construir" ? t.tarefa.pedido : undefined;
-		if (pedido && (pedido.campo === "bosque" || pedido.campo === "plantacao" || pedido.modelo === "armazem")) return { tipo: "acrescentar", pedido, vezes: /^outr/.test(util[1]!) ? 1 : numero(util[1]!) };
+		if (pedido && (pedido.campo === "bosque" || pedido.campo === "plantacao" || pedido.campo === "mina" || pedido.campo === "cercado" || pedido.modelo === "armazem")) return { tipo: "acrescentar", pedido, vezes: /^outr/.test(util[1]!) ? 1 : numero(util[1]!) };
 	}
 	const estilo = /^(?:muda|mude|mudar|troca|troque) (?:o |a )?(?:estilo|resto|madeira|material)(?: d[aeo]s? (?:vila|casas|resto))?(?: (?:que falta|todo))? (?:para|pra|por) (.+)$/.exec(f);
 	if (estilo) {
@@ -138,6 +163,10 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 
 const ENCHE = /^(?:e|ai|agora|entao|depois|ok|beleza|certo|bom|bem|gente|pessoal|galera|chefe|por favor)$/;
 const COMECO = /^(?:(?:e|ai|agora|entao|depois|ok|beleza|certo|bom|bem|gente|pessoal|galera) )+/i;
+
+/** O que é curto e exato, e o código lê sem dúvida. O resto a IA lê melhor. */
+const DIRETAS: ReadonlySet<OrdemDoChefe["tipo"]> = new Set(["status", "equipe", "plano", "para", "continua", "ajuda", "cancela", "iluminar", "tirar", "recado"]);
+export const semDuvida = (ordens: readonly OrdemDoChefe[]): boolean => ordens.every((o) => DIRETAS.has(o.tipo));
 
 /** Uma frase com várias ordens: "pare todos eles, vamos fazer uma vila". Só vale se todas forem entendidas. */
 export function lerFrases(frase: string): OrdemDoChefe[] | undefined {
@@ -162,5 +191,4 @@ export function lerFrases(frase: string): OrdemDoChefe[] | undefined {
 	return ordens.length > 0 ? ordens : undefined;
 }
 
-/** Pede uma vila em algum pedaço da frase, mesmo que o resto não se entenda. */
-export const falaDeVila = (frase: string): boolean => frase.split(/[,;.!?\n]+|\se\s/u).some((p) => lerFrase(p.trim())?.tipo === "vila");
+export const falaDeVila = (frase: string): boolean => /\b(?:vila|vilarejo|aldeia|cidade|povoado)\b/.test(semAcento(frase));

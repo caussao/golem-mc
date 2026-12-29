@@ -56,3 +56,25 @@ test("na obra, no escuro e sem armadura: não sai para caçar, a não ser com a 
 	assert.deepEqual(comidaParaObra(nada, corpo(9, 10), { ...escuro, guardada }), { pedido: guardada }, "o que há no baú vem antes de tudo");
 	assert.ok(comidaParaObra(new Map([["beef", 2], ["stone_pickaxe", 1]]), corpo(9, 10), escuro), "carne na mão, assa ali mesmo");
 });
+
+test("a cama sai da cor de que já há três lãs, na mochila ou nos baús; senão, branca", async () => {
+	const memoria = new Memoria(":memory:");
+	const estado = { ...corpo(20, 20), x: 0, y: 64, z: 0, dimensao: "overworld" } as unknown as Estado;
+	let itens: Record<string, number> = {};
+	const ctx = { memoria, corpo: { inventario: async () => Object.entries(itens).map(([item, quantidade], espaco) => ({ item, quantidade, espaco })), vestido: async () => [], estado: async () => estado, entidades: async () => [] } } as unknown as Contexto;
+	memoria.guardar("base", { x: 0, y: 64, z: 0, dimensao: "overworld" });
+	memoria.lembrar({ tipo: "mob", chave: "sheep", dimensao: "overworld", x: 60, y: 64, z: 0 });
+	const cama = async (mochila: Record<string, number>, bau: Record<string, number> = {}) => {
+		itens = mochila;
+		memoria.guardar("meus", ["3,64,3"]);
+		memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", x: 3, y: 64, z: 3, dados: { dono: "golem", itens: bau } });
+		const v = (await necessidades(ctx, estado)).find((x) => x.nome === "cama");
+		return v && "pedido" in v.fazer && v.fazer.pedido.tipo === "ter" ? v.fazer.pedido.item : undefined;
+	};
+	assert.equal(await cama({}), "white_bed");
+	assert.equal(await cama({ black_wool: 6 }), "black_bed");
+	assert.equal(await cama({ black_wool: 2 }), "white_bed", "com duas, ovelha preta é rara");
+	assert.equal(await cama({ white_wool: 2, black_wool: 3, gray_wool: 5 }), "gray_bed", "a que mais houver");
+	assert.equal(await cama({ black_wool: 1, white_wool: 1 }, { black_wool: 2 }), "black_bed", "a do baú soma");
+	memoria.fechar();
+});

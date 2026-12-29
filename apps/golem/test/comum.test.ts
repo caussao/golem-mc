@@ -1,0 +1,78 @@
+/** O que o chefe divide entre os Golems: camas e comida que um só junta para todos, e cada um se equipar. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Tarefa } from "@golem/cerebro";
+import type { Janela } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import type { Pedido } from "@golem/planejador";
+import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
+import { semFerro } from "../src/comum.ts";
+import type { Andamento } from "../src/fila.ts";
+import { descreverTarefa, fazerTarefa } from "../src/tarefas.ts";
+
+/** `junta`: o que acontece quando ele vai buscar. */
+function cena(tarefa: Tarefa, junta: (m: MundoFalso, p: Pedido) => void = (m, p) => { if (p.tipo === "ter") m.itens.set(p.item, p.quantidade); }) {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const memoria = new Memoria(":memory:");
+	const ctx = Object.assign(m.contexto(), { memoria });
+	// O baú guarda a pilha em que se clica.
+	let aberta = false;
+	ctx.corpo.fechar = async () => { aberta = false; };
+	ctx.corpo.abrir = async () => { aberta = true; };
+	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
+	ctx.corpo.clicar = async (espaco: number) => {
+		const p = (await ctx.corpo.inventario()).find((x) => 27 + (x.espaco < 9 ? 27 + x.espaco : x.espaco - 9) === espaco);
+		if (p) m.dar([[p.item, -p.quantidade]]);
+		return ctx.corpo.janela();
+	};
+	const pedidos: string[] = [];
+	const buscar = async (p: Pedido) => {
+		pedidos.push(p.tipo === "ter" ? `${p.item} ${p.quantidade}` : p.tipo);
+		junta(m, p);
+		return "pronto" as const;
+	};
+	const t = { tarefa, falhas: 0 } as Andamento;
+	const ate = async () => {
+		for (let i = 0; i < 30; i++) if (await fazerTarefa(ctx, t, undefined, { salvar: () => {}, avancar: buscar, juntar: buscar }) === "pronto") return;
+		assert.fail(`não acabou: ${pedidos.join(", ")}\n${m.recusas.join("\n")}\n${ctx.diario.join("\n")}`);
+	};
+	return { m, ctx, pedidos, t, ate };
+}
+const baus = [{ x: 3, y: 64, z: 0 }];
+const juntar = (item: string, quantidade: number): Tarefa => ({ tipo: "abastecer", item, quantidade, baus });
+
+test("um só junta as camas de todos, da cor que houver, e leva tudo de uma vez ao baú comum", async () => {
+	const c = cena(juntar("white_bed", 4));
+	c.m.dar([["brown_wool", 3], ["chest", 1]]);
+	await c.ate();
+	assert.equal(c.pedidos[0], "brown_bed 1", "a lã que já tinha");
+	assert.equal(c.pedidos.length, 4, "uma cama de cada vez");
+	assert.equal([...c.m.itens].filter(([i, n]) => i.endsWith("_bed") && n > 0).length, 0, "nenhuma ficou com ele");
+	assert.ok(c.ctx.diario.some((l) => l.includes("no estoque")), c.ctx.diario.join("\n"));
+	assert.equal(descreverTarefa(juntar("white_bed", 4)), "juntar 4 camas para a equipe");
+});
+
+test("comida para todos: a carne do bicho que ele lembra, em fornadas; sem bicho, pão", async () => {
+	const c = cena(juntar("comida", 20));
+	c.m.dar([["chest", 1]]);
+	c.ctx.memoria.lembrar({ tipo: "mob", chave: "pig", dimensao: "overworld", x: 20, y: 64, z: 5 });
+	await c.ate();
+	assert.deepEqual(c.pedidos, ["cooked_porkchop 8", "cooked_porkchop 16", "cooked_porkchop 20"]);
+	const pao = cena(juntar("comida", 6));
+	pao.m.dar([["chest", 1]]);
+	await pao.ate();
+	assert.deepEqual(pao.pedidos, ["bread 6"]);
+});
+
+test("se equipar: pega o que falta e arma a cama no primeiro lugar livre da vila, onde passa a renascer", async () => {
+	const camas = [{ x: 6, y: 64, z: 6 }, { x: 12, y: 64, z: 6 }];
+	const c = cena({ tipo: "equipar", itens: ["iron_pickaxe", "iron_axe"], camas });
+	c.m.dar([["iron_axe", 1]]);
+	// No primeiro lugar já dorme outro.
+	c.m.mundo.set("6,64,6", "red_bed[facing=north,part=foot]").set("6,64,5", "red_bed[facing=north,part=head]");
+	await c.ate();
+	assert.deepEqual(c.pedidos, ["iron_pickaxe 1", "white_bed 1"], "o machado ele já tinha");
+	const cama = c.ctx.memoria.guardado<{ x: number; z: number }>("cama");
+	assert.ok(cama && Math.hypot(cama.x - 12, cama.z - 6) < 3, `${JSON.stringify(cama)}\n${c.ctx.diario.join("\n")}`);
+	assert.deepEqual(semFerro(new Map([["diamond_pickaxe", 1], ["iron_axe", 1]])), ["iron_shovel"], "a de diamante serve");
+});

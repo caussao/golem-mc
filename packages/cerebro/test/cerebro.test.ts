@@ -196,6 +196,17 @@ test("obras: valores fora da lista somem, andares ficam de 1 a 3 e a IA nunca ap
 		[construir({ tamanho: "grande", madeira: "spruce", andares: 1 })]);
 });
 
+test("mina: só tamanho e madeira valem, e aumentar não vale para o resto", () => {
+	const construir = (pedido: object) => ({ tipo: "trabalho", tarefa: { tipo: "construir", pedido } });
+	const cuidar = (extras: object) => ({ tipo: "trabalho", tarefa: { tipo: "cuidar", ...extras } });
+	const ler = (o: object) => conferirOrdens([o] as Ordem[], "", { conhece: () => true });
+	assert.deepEqual(ler(construir({ campo: "mina", tamanho: "media", madeira: "spruce", estilo: "moderna", modelo: "celeiro", parede: "bricks", andares: 3, bicho: "cow", lugar: "alto" })), [construir({ campo: "mina", tamanho: "media", madeira: "spruce" })]);
+	assert.deepEqual(ler(cuidar({ de: "mina", aumentar: true })), [cuidar({ de: "mina", aumentar: true })]);
+	assert.deepEqual(ler(cuidar({ de: "mina", aumentar: false })), [cuidar({ de: "mina" })]);
+	assert.deepEqual(ler(cuidar({ de: "plantacao", aumentar: true })), [cuidar({ de: "plantacao" })]);
+	assert.equal(ler(cuidar({ de: "vulcao" }))[0]!.tipo, "responder", "o que não existe vira pergunta, e não trabalho");
+});
+
 test("prazo: corta na hora e guarda o pior caso, porque a API pode cobrar", async (t) => {
 	const s = await servidor(t, mudo);
 	const c = criar(s.baseURL, { config: { prazos: { triagem: 0.3, estrategista: 60, arquiteto: 300 } } });

@@ -164,7 +164,7 @@ export const comArtigo = (obra: string): string => `${/^(?:chalé|celeiro|cercad
 export function nomeDaObra({ estilo, modelo, madeira, parede, arquivo, campo, bicho, terreno }: PedidoDeObra): string {
 	if (arquivo) return arquivo;
 	if (terreno) return terreno === "luz" ? "iluminação" : "terreno plano";
-	if (campo) return campo === "plantacao" ? "plantação" : campo === "bosque" ? `bosque${madeira ? ` de ${nomeDaMadeira(madeira)}` : ""}` : `cercado${bicho ? ` de ${nomeEmPortugues(bicho, 2)}` : ""}`;
+	if (campo) return campo === "plantacao" ? "plantação" : campo === "mina" ? "mina" : campo === "bosque" ? `bosque${madeira ? ` de ${nomeDaMadeira(madeira)}` : ""}` : `cercado${bicho ? ` de ${nomeEmPortugues(bicho, 2)}` : ""}`;
 	const material = madeira ? nomeDaMadeira(madeira) : parede && PAREDES[parede];
 	return `${modelo ? MODELOS[modelo] : estilo ? ESTILOS[estilo] : "casa"}${material ? ` de ${material}` : ""}`;
 }

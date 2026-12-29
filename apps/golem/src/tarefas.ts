@@ -3,6 +3,8 @@ import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
+import { abastecerDaFamilia, COMIDA, equipar } from "./comum.ts";
+import { daCorQueHouver, qualquerCor } from "./cores.ts";
 import type { Andamento, Dono } from "./fila.ts";
 import { acharDestino } from "./lugares.ts";
 import { acharLugarComum, comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
@@ -13,7 +15,7 @@ export type Avanco = "pronto" | "andou" | "esperando";
 export function descreverTarefa(t: Tarefa): string {
 	const n = (item: string, q?: number) => nomeEmPortugues(item, q);
 	switch (t.tipo) {
-		case "obter": return `${t.modo === "ter" ? "ter" : "conseguir"} ${t.quantidade} ${n(t.item, t.quantidade)}${t.entregar ? " e entregar" : ""}`;
+		case "obter": return `${t.modo === "ter" ? "ter" : "conseguir"} ${t.quantidade} ${qualquerCor(t) ? n(t.item, t.quantidade).replace(/ branc[ao]s?$/, "") : n(t.item, t.quantidade)}${t.entregar ? " e entregar" : ""}`;
 		case "entregar": return `entregar ${t.quantidade ?? "todo o estoque de"} ${n(t.item, t.quantidade)}`;
 		case "ir": return `ir até ${n(t.lugar)}`;
 		case "cacar": return `caçar ${t.quantidade} ${n(t.bicho, t.quantidade)}`;
@@ -21,12 +23,13 @@ export function descreverTarefa(t: Tarefa): string {
 		case "guardar": return `guardar as coisas no baú${t.menos ? `, menos ${t.menos.map((i) => nomeEmPortugues(i)).join(", ")}` : ""}`;
 		case "dormir": return "dormir";
 		case "vir": return t.seguir ? "seguir você" : "voltar até você";
-		case "cuidar": return { plantacao: "cuidar da plantação", bosque: "cuidar do bosque", cercado: "cuidar dos bichos" }[t.de];
+		case "cuidar": return { plantacao: "cuidar da plantação", bosque: "cuidar do bosque", cercado: "cuidar dos bichos", mina: t.aumentar ? "aumentar a mina" : "trabalhar na mina" }[t.de];
 		case "construir":
 			if (t.pedido.terreno) return `${t.pedido.terreno === "luz" ? "iluminar" : "aplainar o terreno"}${t.pedido.largura ? ` ${t.pedido.largura} por ${t.pedido.fundo ?? t.pedido.largura}` : ""}${t.onde ? ` em volta de ${t.onde}` : ""}`;
 			return `construir ${comArtigo(nomeDaObra(t.pedido)).replace(/^o /, "um ").replace(/^a /, "uma ")}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
-		case "abastecer": return `juntar ${t.quantidade} ${n(t.item, t.quantidade)} para a equipe`;
+		case "abastecer": return `juntar ${t.quantidade} ${t.item === COMIDA ? "comidas" : t.item === "white_bed" ? (t.quantidade === 1 ? "cama" : "camas") : n(t.item, t.quantidade)} para a equipe`;
+		case "equipar": return "me equipar";
 		case "olhar": return "olhar o terreno";
 	}
 }
@@ -48,7 +51,7 @@ export interface Meios {
 	juntar?(pedido: Pedido): Promise<Avanco>;
 	/** Recebe o terreno que o chefe pediu para olhar. */
 	guardarRelevo?(r: Relevo): Promise<void>;
-	/** Um pouco do serviço numa plantação ou num cercado que já existe. */
+	/** Um pouco do serviço numa plantação, num cercado ou numa mina que já existe. */
 	cuidar?(de: TipoDeCampo): Promise<Avanco>;
 }
 
@@ -57,8 +60,9 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 	const { tarefa } = t;
 	switch (tarefa.tipo) {
 		case "obter": {
+			const cor = qualquerCor(tarefa) ? await daCorQueHouver(ctx, tarefa.item) : undefined;
 			if (t.meta === undefined) {
-				const tem = (await tenho(ctx)).get(tarefa.item) ?? 0;
+				const tem = cor?.total ?? (await tenho(ctx)).get(tarefa.item) ?? 0;
 				// "Me traz 5 pães" vale com os que já estão na mochila; "pega 5" é a mais.
 				const doEstoque = tarefa.modo === "ter" || (tarefa.entregar && !DE_USO.test(tarefa.item));
 				// O que já está no fogo tem dono: não conta como feito para este pedido.
@@ -67,12 +71,15 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				meios.salvar();
 			}
 			if (!t.entregando) {
-				const r = await meios.avancar({ tipo: "ter", item: tarefa.item, quantidade: t.meta });
+				const r = !cor ? await meios.avancar({ tipo: "ter", item: tarefa.item, quantidade: t.meta })
+					: cor.total >= t.meta ? "pronto" : await meios.avancar({ tipo: "ter", item: cor.item, quantidade: t.meta - cor.outras });
 				if (r !== "pronto" || !tarefa.entregar || !autor) return r;
 				t.entregando = true;
 				meios.salvar();
 			}
-			return levar(ctx, t, autor!, tarefa.item, tarefa.quantidade, meios);
+			// Leva a cor de que ele tem mais; a branca é só o nome do pedido.
+			const levado = cor && ((await tenho(ctx)).get(tarefa.item) ?? 0) === 0 ? [...await tenho(ctx)].filter(([i, q]) => q > 0 && i.endsWith(tarefa.item.slice(5))).sort((a, b) => b[1] - a[1])[0]?.[0] : undefined;
+			return levar(ctx, t, autor!, levado ?? tarefa.item, tarefa.quantidade, meios);
 		}
 		case "entregar":
 			if (!autor) throw new Falha("não há a quem entregar");
@@ -112,6 +119,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return "pronto";
 		case "abastecer": {
 			if (!meios.juntar) throw new Falha("só o chefe pede para abastecer o estoque");
+			if (tarefa.item === COMIDA || tarefa.item === "white_bed") return abastecerDaFamilia(ctx, t, tarefa.item, tarefa.quantidade, tarefa.baus, meios);
 			if (!t.entregando) {
 				t.meta ??= tarefa.quantidade + ((await tenho(ctx)).get(tarefa.item) ?? 0);
 				meios.salvar();
@@ -125,6 +133,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			const r = await meios.juntar({ tipo: "ter", item: "chest", quantidade: 1 });
 			return r === "pronto" ? "andou" : r;
 		}
+		case "equipar": return equipar(ctx, tarefa.itens, tarefa.camas, meios);
 		case "olhar": {
 			const relevo = await olharTerreno(ctx, tarefa.centro, tarefa.raio);
 			await meios.guardarRelevo?.(relevo);

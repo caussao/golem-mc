@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, marcarMeu, type MeiosDaObra, meusBaus, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto } from "@golem/habilidades";
+import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { LuzDaEquipe, ObraDaEquipe } from "./equipe.ts";
@@ -20,10 +20,12 @@ export interface Ferramentas extends Oficina {
 	cuidarDaLavoura: typeof cuidarDaLavoura;
 	cuidarDoBosque: typeof cuidarDoBosque;
 	cuidarDoRebanho: typeof cuidarDoRebanho;
+	trabalharNaMina: typeof trabalharNaMina;
+	voltarDaMina: typeof voltarDaMina;
 	prepararLuz: typeof prepararLuz;
 	prepararPlano: typeof prepararPlano;
 }
-const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDoBosque, cuidarDaLavoura, cuidarDoRebanho, prepararLuz, prepararPlano };
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDoBosque, cuidarDaLavoura, cuidarDoRebanho, trabalharNaMina, voltarDaMina, prepararLuz, prepararPlano };
 
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
@@ -31,7 +33,7 @@ const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar
  * `equipe`: é de uma vila, e só um Golem mexe nela por vez. `recado`: o que falta contar a quem pediu.
  * `area`: num serviço de terreno, onde ele é feito. `luz`: o que já se fez para clarear, e de que é o poste.
  */
-export type ObraGuardada = Campo & {
+export type ObraGuardada = Campo & Mina & {
 	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string;
 	luz?: { voltas: number; tochas: number; antes: number; sobrou: number };
 };
@@ -55,6 +57,13 @@ const EM_VOLTA = 8;
 const MAIOR_LUZ = 128;
 /** Quantas vezes se olha de novo se sobrou escuro. */
 const VOLTAS_DA_LUZ = 4;
+/** Quanto dura um turno na mina, quando alguém pede. O resto ele cava nas horas vagas. */
+const TURNO_NA_MINA = 20 * 60_000;
+/** Até olhar de novo a mina, com a última fornada no fogo ou com os baús cheios. */
+const FOGO_DA_MINA = 3 * 60_000;
+const BAUS_CHEIOS = 30 * 60_000;
+/** Abaixo da casa ele já está dentro da mina. */
+const DENTRO_DA_MINA = 3;
 /** Entre uma tentativa e outra, quando o aviso não saiu. */
 const AVISAR_DE_NOVO = 10_000;
 const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"];
@@ -155,12 +164,12 @@ export class Obras {
 	}
 
 	/** Uma obra da equipe, já com projeto e lugar. A que ele largou no meio é a mesma, e continua de onde parou. */
-	receber(autor: Dono, { chave, campo, ...dados }: ObraDaEquipe): ObraGuardada {
+	receber(autor: Dono, { chave, campo, bicho, ...dados }: ObraDaEquipe): ObraGuardada {
 		const antes = this.lista.find((o) => o.equipe === chave);
 		const { limpo } = { limpo: antes?.limpo, ...dados };
 		const o: ObraGuardada = {
-			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: campo ? { campo } : {}, frase: dados.nome, fase: "erguendo", desenho: "estilo",
-			perto: dados.origem, ...(limpo ? { limpo } : {}),
+			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: { ...(campo ? { campo } : {}), ...(bicho ? { bicho } : {}) }, frase: dados.nome, fase: "erguendo", desenho: "estilo",
+			perto: dados.origem, ...(limpo ? { limpo } : {}), ...(antes?.mina ? { mina: antes.mina } : {}),
 		};
 		this.#itens.set(o.id, o);
 		this.#gravarLista();
@@ -281,7 +290,7 @@ export class Obras {
 		}
 		const comeco = Date.now();
 		const tudo = { ...meios, salvar: () => this.salvar(o) };
-		if (o.pedido.campo && o.projeto) lembrarCerca(this.#ctx, cercaDe(o));
+		if (o.pedido.campo && o.pedido.campo !== "mina" && o.projeto) lembrarCerca(this.#ctx, cercaDe(o));
 		let r = o.erguida ? "pronto" : await this.#ferramentas.avancarObra(this.#ctx, o, tudo);
 		if (r === "pronto" && o.pedido.campo) {
 			o.erguida = true;
@@ -354,6 +363,18 @@ export class Obras {
 	async #servir(o: ObraGuardada, meios: MeiosDaObra, comecar: boolean): Promise<"pronto" | "andou" | "esperando"> {
 		if (o.pedido.campo === "plantacao") return this.#ferramentas.cuidarDaLavoura(this.#ctx, o, meios, comecar);
 		if (o.pedido.campo === "bosque") return this.#ferramentas.cuidarDoBosque(this.#ctx, o, meios, comecar);
+		if (o.pedido.campo === "mina") {
+			comecarMina(o);
+			// A casa pronta já é a mina feita: cavar é o serviço dela, e leva horas.
+			if (comecar) return "pronto";
+			const r = await this.#ferramentas.trabalharNaMina(this.#ctx, o, meios);
+			delete o.proxima;
+			if (r === "esperando") o.proxima = Date.now() + (o.mina!.cheia ? BAUS_CHEIOS : FOGO_DA_MINA);
+			meios.salvar();
+			return r;
+		}
+		// Na vila, os bichos vêm depois: sem trigo ou sem bicho por perto, a obra não acabaria nunca.
+		if (comecar && o.equipe !== undefined) return "pronto";
 		return o.pedido.bicho ? this.#ferramentas.cuidarDoRebanho(this.#ctx, o, meios) : "pronto";
 	}
 
@@ -362,16 +383,46 @@ export class Obras {
 		return this.#servir(o, { ...meios, salvar: () => this.salvar(o) }, false);
 	}
 
+	/** Um turno na mina, a pedido de alguém. Acaba na casa dela, com o que trouxe já guardado. */
+	async minerar(t: Pick<Trabalho, "tarefa" | "feito" | "entregando">, o: ObraGuardada, meios: Omit<MeiosDaObra, "salvar">): Promise<"pronto" | "andou" | "esperando"> {
+		comecarMina(o);
+		if (!t.entregando) {
+			// Uma vez por pedido. Quem manda trabalhar numa mina já acabada quer mais mina.
+			t.entregando = true;
+			if ((t.tarefa.tipo === "cuidar" && t.tarefa.aumentar) || minaAcabada(o)) {
+				alongarMina(o);
+				delete o.proxima;
+				this.salvar(o);
+			}
+		}
+		const comeco = Date.now();
+		const r = await this.#servir(o, { ...meios, salvar: () => this.salvar(o) }, false);
+		t.feito = (t.feito ?? 0) + Date.now() - comeco;
+		if (o.mina!.cheia) throw new ObraInviavel("os baús da mina estão cheios. Tire alguma coisa deles e peça de novo");
+		// Falta só a última fornada: ele volta para buscar sozinho.
+		if (r === "esperando") return minaAcabada(o) ? "pronto" : r;
+		if (r === "andou" && t.feito < TURNO_NA_MINA) return r;
+		if (r === "andou") await this.#ferramentas.voltarDaMina(this.#ctx, o, { salvar: () => this.salvar(o) });
+		return "pronto";
+	}
+
+	contarMina(o: ObraGuardada): string {
+		return `${descreverMina(o)} ${minaAcabada(o) ? "Os corredores estão completos; para mais, diga \"aumenta a mina\"." : "O resto eu cavo nas horas vagas."}`;
+	}
+
 	/** O campo pronto mais perto. */
 	campo(de: TipoDeCampo, perto: Onde): ObraGuardada | undefined {
 		return this.lista.filter((o) => o.pedido.campo === de && o.origem && o.terminou !== undefined && o.dimensao === perto.dimensao)
 			.sort((a, b) => distancia(a.origem!, perto) - distancia(b.origem!, perto))[0];
 	}
 
-	/** Os campos que já pedem cuidado, sem ir longe nem andar por aí à noite. */
+	/** Os campos que já pedem cuidado, sem ir longe nem andar por aí à noite. Embaixo da terra não importa a hora. */
 	paraCuidar(perto: Onde): ObraGuardada[] {
-		if (eNoite(this.#ctx) === true) return [];
-		return this.lista.filter((o) => o.pedido.campo && o.origem && o.terminou !== undefined && o.fase === "pronta" && o.dimensao === perto.dimensao
+		const noite = eNoite(this.#ctx) === true;
+		const naMina = (o: ObraGuardada) => o.pedido.campo === "mina" && perto.y < o.origem!.y - DENTRO_DA_MINA;
+		// Mina acabada só tem serviço enquanto falta tirar algo da fornalha dela.
+		const temServico = (o: ObraGuardada) => o.pedido.campo === "mina" ? !minaAcabada(o) || o.proxima !== undefined : o.pedido.campo !== "cercado" || o.pedido.bicho !== undefined;
+		return this.lista.filter((o) => o.pedido.campo && o.origem && o.terminou !== undefined && o.fase === "pronta" && o.dimensao === perto.dimensao && (!noite || naMina(o)) && temServico(o)
 			&& (o.proxima ?? 0) < Date.now() && noPlano(o.origem, perto) < 300);
 	}
 
@@ -413,6 +464,7 @@ export class Obras {
 			return o.origem && o.area ? `O chão ficou plano, ${o.area.largura} por ${o.area.fundo}.` : "";
 		}
 		const p = porcento(o);
+		if (o.pedido.campo === "mina") return `A casa da mina está de pé${p === undefined || p === 100 ? "" : `, com ${p}% dos blocos no lugar`}. Vou cavando nas horas vagas; para eu ir agora, diga "trabalha na mina".`;
 		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.${o.semCama ? " Faltou a cama: não achei ovelhas por perto." : ""}`;
 	}
 
@@ -531,7 +583,9 @@ export class Obras {
 		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
 		const madeiras = o.pedido.campo && o.pedido.madeira ? [o.pedido.madeira] : await madeirasDaRegiao(this.#ctx, o.perto, o.dimensao);
 		const madeira = madeiras[0]!;
-		if (o.pedido.campo) return { projeto: projetoDoCampo({ ...o.pedido, madeira }), desenho: "estilo" };
+		const { campo } = o.pedido;
+		if (campo === "mina") return { projeto: acabar(projetoDaMina(madeiras, o.pedido.tamanho), await luxosPorPerto(this.#ctx, o.dimensao)), desenho: "estilo" };
+		if (campo) return { projeto: projetoDoCampo({ ...o.pedido, campo, madeira }), desenho: "estilo" };
 		// Cancelada enquanto ele olhava em volta: não vale gastar com a IA.
 		sinal.throwIfAborted();
 		// A casa que a pessoa já viu e escolheu sai igual ao desenho, sem a IA.

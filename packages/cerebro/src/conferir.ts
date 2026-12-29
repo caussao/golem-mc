@@ -1,5 +1,5 @@
 import { ESTILOS, itemDe, LUGARES, MODELOS, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
-import type { Ajustes, Ordem, PedidoDeRevisao, Tarefa } from "./contrato.ts";
+import type { Ajustes, Ordem, OrdemAoChefe, PedidoDeRevisao, Tarefa } from "./contrato.ts";
 import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES, TERRENOS } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
@@ -39,7 +39,9 @@ function pedidoDeObra(p: PedidoDeObra): PedidoDeObra {
 		andares: Number.isSafeInteger(p.andares) ? limitar(p.andares!, 1, 3) : undefined,
 		lugar: daLista(LUGARES, p.lugar), modelo: daLista(MODELOS, p.modelo), campo: daLista(CAMPOS, p.campo), bicho: p.campo === "cercado" ? daLista(CRIAVEIS, p.bicho) : undefined,
 	};
-	return Object.fromEntries(Object.entries(limpo).filter(([, v]) => v !== undefined));
+	const { campo, tamanho, madeira } = limpo;
+	// A casa da mina é sempre a mesma: só muda de tamanho e de madeira.
+	return Object.fromEntries(Object.entries(campo === "mina" ? { campo, tamanho, madeira } : limpo).filter(([, v]) => v !== undefined));
 }
 
 /** Blocos que não existem nesta versão ou que só um dono pode pedir. */
@@ -102,6 +104,10 @@ class Filtro {
 				const nome = limpo(t.nome ?? "", 60);
 				return nome ? { tipo: "reparar", nome } : { tipo: "reparar" };
 			}
+			case "cuidar": {
+				const de = daLista(CAMPOS, t.de);
+				return de && { tipo: "cuidar", de, ...(de === "mina" && t.aumentar === true ? { aumentar: true } : {}) };
+			}
 			case "cacar": return { ...t, quantidade: limitar(t.quantidade, 1, 64) };
 			default: return t;
 		}
@@ -154,6 +160,61 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 	if (filtro.desconhecidos.size > 0) dizer(`Não conheço ${[...filtro.desconhecidos].slice(0, 3).map((n) => `"${n}"`).join(", ")}. Pode explicar melhor?`);
 	if (ordens.length === 0) dizer("Não entendi. Pode falar de outro jeito?");
 	return ordens;
+}
+
+const MAX_CASAS = 24;
+
+/** `golems`: os nomes que existem. A IA pode ter escrito "golem1" para o primeiro. */
+export function conferirChefe(brutas: readonly OrdemAoChefe[], golems: readonly string[], frase: string, jogo: Conhecido): OrdemAoChefe[] {
+	const achar = (n: string | undefined) => {
+		const s = limpo(n ?? "", 20).toLowerCase();
+		const numero = Number(/^golem ?#?(\d{1,2})$/.exec(s)?.[1]);
+		return s ? golems.find((g) => g.toLowerCase() === s.replaceAll(" ", "")) ?? golems[numero - 1] : undefined;
+	};
+	const ordens = brutas.slice(0, MAIS_ORDENS).flatMap((o): OrdemAoChefe[] => {
+		switch (o.tipo) {
+			case "vila": {
+				const { casas, torres, perto, onde, pedido, construcoes, ...resto } = o;
+				const centro = achar(perto);
+				return [{
+					...resto, ...(casas === undefined ? {} : { casas: limitar(casas, 1, MAX_CASAS) }), ...(torres === undefined ? {} : { torres: limitar(torres, 0, 8) }),
+					...(construcoes?.length ? { construcoes: construcoes.slice(0, MAX_CASAS).map((c) => ({ pedido: pedidoDeObra(c.pedido), vezes: limitar(c.vezes, 1, MAX_CASAS) })) } : {}),
+					...(centro ? { perto: centro } : onde ? { onde: { x: Math.round(onde.x), z: Math.round(onde.z) } } : {}), ...(pedido ? { pedido: pedidoDeObra(pedido) } : {}),
+				}];
+			}
+			case "acrescentar": return [{ ...o, pedido: pedidoDeObra(o.pedido), vezes: limitar(o.vezes ?? 1, 1, MAX_CASAS) }];
+			case "trocar":
+			case "estilo": return [{ ...o, pedido: pedidoDeObra(o.pedido) }];
+			case "preparar": {
+				const filtro = new Filtro(jogo, frase);
+				const itens = o.itens.slice(0, 8).flatMap(({ item, quantidade }) => {
+					const qual = idDe(item) === "comida" ? "comida" : filtro.item(item);
+					return qual ? [{ item: qual, quantidade: limitar(Math.round(quantidade), 1, 256) }] : [];
+				});
+				return itens.length > 0 ? [{ tipo: "preparar", itens }] : [];
+			}
+			case "primeiro": {
+				const lotes = [...new Set(o.lotes.map(Math.round))].slice(0, 24);
+				return lotes.length > 0 ? [{ tipo: "primeiro", lotes }] : [];
+			}
+			case "reunir": {
+				const golem = achar(o.golem);
+				return golem ? [{ tipo: "reunir", golem }] : [];
+			}
+			case "recado": {
+				const [golem, frase] = [achar(o.golem), limpo(o.frase, 200)];
+				// Um nome que não existe não pode virar um recado para todos.
+				if (!frase || (limpo(o.golem ?? "", 20) && !golem)) return [];
+				return [{ tipo: "recado", frase, ...(golem ? { golem } : {}) }];
+			}
+			case "responder": {
+				const texto = limpo(o.texto, 200);
+				return texto ? [{ tipo: "responder", texto }] : [];
+			}
+			default: return [o];
+		}
+	});
+	return ordens.length > 0 ? ordens : [{ tipo: "responder", texto: "Não entendi. Pode falar de outro jeito?" }];
 }
 
 export function conferirAjustes(bruto: Ajustes, p: PedidoDeRevisao, jogo: Conhecido): Ajustes {

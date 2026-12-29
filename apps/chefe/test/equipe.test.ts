@@ -95,7 +95,7 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 	const golems = await Promise.all([ligar("G1", -3), ligar("G2", 0), ligar("G3", 3)]);
 	const memoria = new Memoria(join(pasta, "chefe.db"));
 	const diario: string[] = [];
-	const chefe = new Chefe({ contatos: golems.map((g) => pelaPorta(g.arquivo)), donos, memoria, registrar: (x) => void diario.push(x), prazos: { caiu: VIDA + 1000, chegada: 1500, castigo: 500 } });
+	const chefe = new Chefe({ contatos: golems.map((g) => pelaPorta(g.arquivo)), donos, memoria, registrar: (x) => void diario.push(x), preparar: false, prazos: { caiu: VIDA + 1000, chegada: 1500, castigo: 500 } });
 	t.after(async () => {
 		await chefe.encerrar();
 		await Promise.all(golems.map((g) => g.desligar()));
