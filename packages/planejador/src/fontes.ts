@@ -26,6 +26,7 @@ export const FONTES: readonly Fonte[] = [
 	bloco("cobbled_deepslate", ["deepslate"], 4, "pickaxe"),
 	bloco("dirt", ["dirt", "grass_block"], 1.2),
 	bloco("sand", ["sand"], 1.2),
+	bloco("sandstone", ["sandstone"], 2.5, "pickaxe"),
 	bloco("gravel", ["gravel"], 1.3),
 	bloco("clay_ball", ["clay"], 0.5),
 	bloco("obsidian", ["obsidian"], 12, "pickaxe"),

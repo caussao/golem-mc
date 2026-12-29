@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave } from "../src/contexto.ts";
-import { conhecerVeio } from "../src/minerar.ts";
+import { conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
 	const mapa = new Map(minerios.map(([x, y, z], i) => [chave({ x, y, z }), id(i)]));
@@ -31,4 +31,11 @@ test("um veio gigante não prende a busca", async () => {
 	const corpo = { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: "iron_ore" }) as Bloco) } as unknown as Corpo;
 	await conhecerVeio({ corpo }, { x: 0, y: 0, z: 0 }, ["iron_ore"], veio);
 	assert.ok(veio.size >= 128 && veio.size < 1000);
+});
+
+test("areia no fundo do mar não conta; a da beira e a seca contam", async () => {
+	const agua = new Set(["0,61,0", "0,62,0", "0,63,0", "1,61,0"]);
+	const corpo = { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: agua.has(chave(p)) ? "water" : "air" }) as Bloco) } as unknown as Corpo;
+	const areias = [{ x: 0, y: 60, z: 0 }, { x: 1, y: 60, z: 0 }, { x: 2, y: 63, z: 0 }];
+	assert.deepEqual((await semOsDoFundo({ corpo }, areias)).map((b) => b.x), [1, 2]);
 });

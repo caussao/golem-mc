@@ -200,6 +200,20 @@ export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: rea
 	return new Set(blocos.filter((_, i) => lados.slice(i * LADOS.length, (i + 1) * LADOS.length).some((l) => l.id === "water")).map(chave));
 }
 
+const SUBMERSO = /^(water|kelp|kelp_plant|seagrass|tall_seagrass|bubble_column)$/;
+
+/** Os que não estão no fundo da água. Ele não mergulha: com três blocos de água por cima, tenta por minutos e não chega. */
+export async function semOsDoFundo<T extends Pos>(ctx: Pick<Contexto, "corpo">, blocos: readonly T[]): Promise<T[]> {
+	const saida: T[] = [];
+	// Em partes: a ponte recusa listas muito grandes.
+	for (let i = 0; i < blocos.length; i += 200) {
+		const parte = blocos.slice(i, i + 200);
+		const acima = await ctx.corpo.blocos(parte.map((b) => mais(b, 0, 3, 0)));
+		saida.push(...parte.filter((_, k) => !SUBMERSO.test(acima[k]?.id ?? "")));
+	}
+	return saida;
+}
+
 /** Sai de perto da obra, em linha reta a partir do meio dela. A varredura só traz os blocos mais próximos. */
 async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> {
 	const meio = { x: (obra.min.x + obra.max.x + 1) / 2, z: (obra.min.z + obra.max.z + 1) / 2 };
@@ -213,19 +227,19 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
-	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt");
+	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
 		: (cruza(obras, e, b) ? 30 : 0) + (obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, 8)) ? 30 : 0));
 	for (const raio of [1, 3, 7]) {
-		const v = await ctx.corpo.varrer(raio, blocos, 200);
+		const v = await ctx.corpo.varrer(raio, blocos, raio === 7 ? 500 : 200);
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
 		const casas = natural ? v.pontos.filter((p) => sinalDeCasa(p.id, p.recipiente) && !meus.has(chave(p))) : [];
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
-		const melhores = v.achados
-			.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10))
+		const servem = v.achados.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10));
+		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
 		// Debaixo d'água e sem pé, um bloco demora até 25 vezes mais: vale andar bem mais por um seco.
