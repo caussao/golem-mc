@@ -138,7 +138,7 @@ async function longeDosItens(ctx: Contexto): Promise<boolean> {
 	const caidos = await ctx.corpo.entidades(16, ["item"]);
 	const perto = (p: { x: number; z: number }) => caidos.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) < 4).length;
 	if (perto(e) === 0) return false;
-	const lugares = [6, 10].flatMap((d) => Array.from({ length: 8 }, (_, i) => ({ x: e.x + Math.cos((i * Math.PI) / 4) * d, y: e.y, z: e.z + Math.sin((i * Math.PI) / 4) * d })))
+	const lugares = [6, 9, 13].flatMap((d) => Array.from({ length: 8 }, (_, i) => ({ x: e.x + Math.cos((i * Math.PI) / 4) * d, y: e.y, z: e.z + Math.sin((i * Math.PI) / 4) * d })))
 		.filter((p) => perto(p) < perto(e)).sort((a, b) => perto(a) - perto(b));
 	for (const p of lugares.slice(0, 8)) {
 		if (!(await ctx.corpo.ir(p, { alcance: 2, cavar: false, empilhar: false, segundos: 12 }))) continue;
@@ -150,12 +150,17 @@ async function longeDosItens(ctx: Contexto): Promise<boolean> {
 
 /** Joga fora o que não serve quando o inventário está enchendo. */
 export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly string[] = []): Promise<void> {
-	for (let vez = 0; await soltarSobras(ctx, livres, poupar) && vez < 2; vez++) {
-		// O que está caído em volta entra na hora no espaço que abriu.
+	const vagos = async () => 36 - (await ctx.corpo.inventario()).length;
+	const basta = Math.min(livres, 2);
+	const cheia = await vagos() < basta;
+	for (let vez = 0; vez < 3; vez++) {
+		// O que está caído em volta entra na hora no espaço que abrir; o que ele mesmo joga volta depois de 2 segundos.
+		if (cheia) await longeDosItens(ctx);
+		if (!(await soltarSobras(ctx, livres, poupar))) return;
+		if (cheia) await longeDosItens(ctx);
 		await ctx.respirar(300);
-		if (36 - (await ctx.corpo.inventario()).length >= Math.min(livres, 2)) return;
-		if (!(await longeDosItens(ctx))) return;
-		ctx.registrar("a mochila encheu de novo com o que está no chão: saio de perto e jogo fora outra vez");
+		if (await vagos() >= basta) return;
+		ctx.registrar("a mochila encheu de novo com o que está no chão: jogo fora em outro lugar");
 	}
 }
 
@@ -192,14 +197,15 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	await largar(sobra, livres + 2);
 	await largar(pilhas.filter((p) => QUASE_LIXO.includes(p.item) && !serve(p)), livres);
 	// Cheia só de material de construção, nem uma bancada cabe: solta um monte repetido, de preferência do que a obra não usa.
-	if (36 - pilhas.length >= Math.min(livres, 2)) return pilhas.length < tinha;
-	const repetido = (p: Pilha) => pilhas.some((q) => q !== p && q.item === p.item);
-	const [monte] = pilhas.filter((p) => (BLOCOS_COMUNS.includes(p.item) || /_(?:planks|log|stem|stairs|slab|fence)$/.test(p.item)) && (repetido(p) || !serve(p)) && p.espaco !== BARRA.blocos)
-		.sort((a, b) => Number(serve(a)) - Number(serve(b)) || a.quantidade - b.quantidade);
-	if (!monte) return pilhas.length < tinha;
-	ctx.registrar(`mochila cheia de material: deixo ${monte.quantidade} ${monte.item}`);
-	await largar([monte], 36);
-	return true;
+	while (36 - pilhas.length < Math.min(livres, 2)) {
+		const repetido = (p: Pilha) => pilhas.some((q) => q !== p && q.item === p.item);
+		const [monte] = pilhas.filter((p) => (BLOCOS_COMUNS.includes(p.item) || /_(?:planks|log|stem|stairs|slab|fence)$/.test(p.item)) && (repetido(p) || !serve(p)) && p.espaco !== BARRA.blocos)
+			.sort((x, y) => Number(serve(x)) - Number(serve(y)) || x.quantidade - y.quantidade);
+		if (!monte) break;
+		ctx.registrar(`mochila cheia de material: deixo ${monte.quantidade} ${monte.item}`);
+		await largar([monte], 36);
+	}
+	return pilhas.length < tinha;
 }
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

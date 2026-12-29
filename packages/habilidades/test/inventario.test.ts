@@ -66,6 +66,6 @@ test("com a mochila cheia joga fora o lixo, e nunca o que a obra ou o passo usa"
 	assert.ok(!apertado.includes("bone") && apertado.includes("raw_copper"));
 	// Só material: um monte repetido sai para caber a bancada; o único da obra e a ferramenta ficam.
 	const obra = await abrir(2, [...Array.from({ length: 30 }, () => "birch_planks"), "birch_stairs", "stone_pickaxe", "torch", "glass", "coal", "chest"], ["birch_planks", "birch_stairs"]);
-	assert.equal(obra.length, 35);
-	assert.equal(obra.filter((i) => i === "birch_planks").length, 29);
+	assert.equal(obra.length, 34);
+	assert.equal(obra.filter((i) => i === "birch_planks").length, 28);
 });
