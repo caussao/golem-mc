@@ -39,6 +39,8 @@ export interface Entidade extends Pos {
 }
 
 export interface Varredura {
+	/** Só traz o que ele viu: o que falta aqui pode existir. Sem isto, é tudo o que há nos pedaços. */
+	parcial?: boolean;
 	dimensao: string;
 	raio: number;
 	pedacos: { cx: number; cz: number; y?: number; bioma?: string; contagem: Record<string, number> }[];
@@ -62,6 +64,8 @@ export interface Fala {
  * permite trocar o MCPFabric por um mod próprio sem reescrever o projeto.
  */
 export interface Corpo {
+	/** Ausente, ele percebe tudo. */
+	readonly percepcao?: "total" | "justo";
 	estado(): Promise<Estado>;
 	inventario(): Promise<Pilha[]>;
 	varrer(raio: number, procurar?: readonly string[], limite?: number): Promise<Varredura>;
