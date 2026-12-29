@@ -277,7 +277,8 @@ export class Gerente implements Central {
 		if (agora - this.#marco.desde < PARADO_DEMAIS) return;
 		this.#marco.desde = agora;
 		this.#marco.alarmes++;
-		registrar(`parado há ${PARADO_DEMAIS / 1000} s em ${texto(e)}, fazendo: ${this.#atividade}`);
+		const [n, j] = await Promise.all([corpo.navegacao(), corpo.janela()]);
+		registrar(`parado há ${PARADO_DEMAIS / 1000} s em ${texto(e)}, fazendo: ${this.#atividade} (vida ${Math.round(e.vida)}, navegador ${n.estado} ${n.movimento}, janela ${j.tipo || "nenhuma"})`);
 		anotar(memoria, "preso", this.#atividade);
 		if (this.#vontade) this.#adiar.set(this.#vontade, agora + 5 * 60_000);
 		this.#destravar = true;

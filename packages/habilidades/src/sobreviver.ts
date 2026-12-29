@@ -271,7 +271,7 @@ export async function abrigar(ctx: Contexto): Promise<void> {
  * Dentro do abrigo: come e espera a vida voltar e os monstros irem embora.
  * Devolve `false` se não há como se curar, porque a vida só volta com a fome quase cheia.
  */
-export async function recuperar(ctx: Contexto, maximoMs = 120_000): Promise<boolean> {
+export async function recuperar(ctx: Contexto, maximoMs = 80_000): Promise<boolean> {
 	const inicio = Date.now();
 	while (Date.now() - inicio < maximoMs) {
 		const e = await ctx.corpo.estado();
