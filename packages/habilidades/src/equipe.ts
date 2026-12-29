@@ -1,5 +1,5 @@
 import type { Pos } from "@golem/corpo";
-import type { Quadro } from "@golem/memoria";
+import type { Colega, Quadro } from "@golem/memoria";
 import { chave as chaveDe, type Contexto, Falha } from "./contexto.ts";
 import { type Caixa, esquecerProtegidas, proteger, todasAsProtegidas } from "./protegidas.ts";
 
@@ -12,6 +12,8 @@ export interface ElosDaEquipe {
 	soltarTodas(inicio: string): void;
 	/** O que está reservado por outros, e por quem. */
 	alheias(): ReadonlyMap<string, string>;
+	/** Onde está cada um dos outros agora. */
+	colegas?(): Colega[];
 	/** Terreno da vila, mesmo onde nada começou: não se tira material dali. */
 	readonly terras: readonly Caixa[];
 }
@@ -43,6 +45,7 @@ export class Elos implements ElosDaEquipe {
 	terras: readonly Caixa[] = [];
 	readonly #quadro: Quadro;
 	#ultimo = 0;
+	#disse = 0;
 
 	constructor(quadro: Quadro) {
 		this.#quadro = quadro;
@@ -53,6 +56,15 @@ export class Elos implements ElosDaEquipe {
 	soltar(chave: string): void { this.#quadro.soltar(chave); }
 	soltarTodas(inicio: string): void { this.#quadro.soltarTodas(inicio); }
 	alheias(): ReadonlyMap<string, string> { return this.#quadro.alheias(); }
+
+	colegas(): Colega[] { return this.#quadro.colegas(); }
+
+	/** Diz aos outros onde ele está. Pode ser chamada a toda hora. */
+	estou(aqui: Pos & { dimensao: string }): void {
+		if (Date.now() - this.#disse < PULSO_MS) return;
+		this.#disse = Date.now();
+		this.#quadro.estou(aqui);
+	}
 
 	/** Dá sinal de vida e troca novidades com os outros. Pode ser chamada a toda hora. */
 	pulsar(ctx: Pick<Contexto, "memoria">, intervalo = PULSO_MS): void {

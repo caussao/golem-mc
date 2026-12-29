@@ -30,6 +30,8 @@ const melhor = (pilhas: readonly Pilha[], nota: (p: Pilha) => number) =>
 export const melhorArma = (pilhas: readonly Pilha[]) =>
 	melhor(pilhas, (p) => (p.item.endsWith("_sword") ? forca(p.item) + 0.6 : p.item.endsWith("_axe") ? forca(p.item) : 0));
 /** Assada, vale de duas a três vezes mais. */
+/** Comida que já se come sem perder nada: nem crua, nem a que serve para outra coisa. */
+export const comidaPronta = (item: string): boolean => item in COMIDAS && !eCrua(item) && !/golden|enchanted|rotten|spider|poison|chorus|suspicious/.test(item);
 export const eCrua = (item: string) => `cooked_${item}` in COMIDAS || item === "potato";
 export const melhorComida = (pilhas: readonly Pilha[]) =>
 	melhor(pilhas, (p) => (eCrua(p.item) ? 0 : COMIDAS[p.item] ?? 0)) ?? melhor(pilhas, (p) => COMIDAS[p.item] ?? 0);
@@ -171,7 +173,7 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	if (36 - tinha >= livres) return false;
 	const total = contar(pilhas);
 	const serve = (p: Pilha) => ctx.separado?.has(p.item) === true || poupar.includes(p.item);
-	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_leaves") || (p.item.endsWith("_sapling") && (!ctx.memoria.guardado("bosque") || pilhas.find((q) => q.item === p.item) !== p))));
+	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_leaves") || (p.item.endsWith("_sapling") && pilhas.find((q) => q.item === p.item) !== p)));
 	// Uma pilha de sementes basta para qualquer plantação.
 	sobra.push(...pilhas.filter((p) => p.item === "wheat_seeds").slice(1));
 	for (const item of BLOCOS_COMUNS) {

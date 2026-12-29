@@ -37,6 +37,8 @@ test("baú que não abre de primeira: tenta de novo, e diz o que há em cima se 
 	const b = comBau(w, 99);
 	await assert.rejects(guardarNoBau(b.ctx, { x: 2, y: 64, z: 0 }, new Map(), () => false), /não abriu: há stone em cima/);
 	assert.equal(b.conta.vezes, 3);
+	// O baú não é dele: a pedra de cima fica.
+	assert.equal(w.estado({ x: 2, y: 65, z: 0 }), "stone");
 	a.memoria.fechar();
 	b.memoria.fechar();
 });
@@ -54,5 +56,21 @@ test("na base mobiliada, o baú novo não vai para o meio, para o lugar da cama 
 	assert.deepEqual(novos, ["11,50,10"], ctx.diario.join("\n"));
 	const [x, y, z] = novos[0]!.split(",").map(Number) as [number, number, number];
 	assert.equal(reservadoNaBase(ctx, "overworld", { x, y, z }), false);
+	memoria.fechar();
+});
+
+test("baú dele com pedra em cima: tira a pedra e segue", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	w.mundo.set("2,64,0", "chest");
+	w.mundo.set("2,65,0", "cobblestone");
+	w.dar([["dirt", 40]]);
+	const { ctx, memoria } = comBau(w, 1);
+	memoria.guardar("meus", ["2,64,0"]);
+	let aberta = false;
+	ctx.corpo.fechar = async () => { aberta = false; };
+	ctx.corpo.abrir = async () => { aberta = w.estado({ x: 2, y: 65, z: 0 }) === "air"; };
+	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
+	await guardarNoBau(ctx, { x: 2, y: 64, z: 0 }, new Map(), () => false);
+	assert.deepEqual([w.itens.get("dirt"), w.estado({ x: 2, y: 65, z: 0 })], [0, "air"]);
 	memoria.fechar();
 });

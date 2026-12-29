@@ -1,10 +1,11 @@
 import type { Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
-import { centro, chave, type Contexto, esperarAte, Falha } from "./contexto.ts";
+import { centro, chave, type Contexto, esperarAte, Falha, mais, texto } from "./contexto.ts";
 import { comReserva, reservaDoBau } from "./equipe.ts";
 import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
-import { irPara } from "./mover.ts";
+import { quebrar, temBloco } from "./minerar.ts";
+import { DE_ALGUEM, irPara } from "./mover.ts";
 
 /** Baús que ele pode usar: só os que ele mesmo colocou. Os dos outros exigem autorização. */
 export function meusBaus(ctx: Contexto, dimensao: string): Lugar[] {
@@ -18,6 +19,13 @@ export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ??
 async function noBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
 	await irPara(ctx, centro(onde), { alcance: 2.4 });
 	return comReserva(ctx, reservaDoBau((await ctx.corpo.estado()).dimensao, onde), "o baú", () => mexerNoBau(ctx, onde, fazer));
+}
+
+/** Tira o bloco que ele mesmo pôs em cima de um baú dele, ao fechar a base ou um abrigo: tampado, o baú não abre. */
+async function destampar(ctx: Contexto, bau: Pos): Promise<void> {
+	const [b] = await ctx.corpo.blocos([mais(bau, 0, 1, 0)]);
+	if (!temBloco(b) || DE_ALGUEM.test(b!.id) || !(ctx.memoria.guardado<string[]>("meus") ?? []).includes(chave(bau))) return;
+	if (await quebrar(ctx, b!)) ctx.registrar(`tirei ${b!.id} de cima do baú em ${texto(bau)}`);
 }
 
 async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
@@ -34,6 +42,7 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>):
 	for (let vez = 0; vez < 3 && !abriu; vez++) {
 		if (vez > 0) {
 			await ctx.respirar(400);
+			await destampar(ctx, onde);
 			await irPara(ctx, centro(onde), { alcance: 2.4, prazo: 20 });
 		}
 		await ctx.corpo.fechar();

@@ -1,29 +1,34 @@
 import type { Entidade, Estado, Pos } from "@golem/corpo";
+import { embravecer, Golpes, hostil } from "./bravos.ts";
 import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
+import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 
 const VIDA_CRITICA = 8;
 /** Fechar o abrigo leva de 3 a 4 segundos, e um zumbi anda uns 3 blocos por segundo. */
 const FOLGA_PARA_ABRIGO = 14;
-/** Só atacam se provocados. */
-const NEUTROS = new Set(["enderman", "zombified_piglin"]);
 /** Batem só de perto e não escalam. O creeper fica de fora: explode embaixo da coluna. */
 const SO_NO_CHAO = new Set(["zombie", "husk", "zombie_villager", "drowned", "slime", "zombified_piglin", "piglin_brute", "vindicator"]);
 const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
+
+/** A bruxa e o arqueiro só atacam de mais perto que isto. */
+const LONGE_DA_MIRA = 16;
 
 /** O que acontece sem pensar, no meio de qualquer tarefa: respirar, lutar, recuar e comer. */
 export class Reflexos {
 	readonly #ctx: Contexto;
 	/** Alvos que ele não alcança, como um zumbi atrás da parede. */
-	readonly #ignorar = new Map<string, number>();
+	readonly #ignorar = new Map<string, { ate: number; vida: number }>();
 	/** Creepers de que já se afastou ainda longe: atrás de uma parede, eles o fariam fugir sem parar. */
 	readonly #evitados = new Map<string, number>();
+	readonly #golpes = new Golpes();
 	/** Quantas vezes já fugiu com pouca vida. */
 	recuos = 0;
+	#ultima: { vida: number; quando: number } | undefined;
 	#semComerAte = 0;
 	#semAbrigoAte = 0;
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
@@ -44,10 +49,12 @@ export class Reflexos {
 		// O creeper acende a três blocos e mata de uma vez quem está sem armadura: a hora de sair é antes.
 		const vindo = inimigos.find((x) => x.tipo === "creeper" && x.distancia > 4.5 && x.distancia <= 7 && Math.abs(x.y - e.y) < 3 && (this.#evitados.get(x.uuid) ?? 0) < Date.now());
 		if (vindo) this.#evitados.set(vindo.uuid, Date.now() + 20_000);
-		if (vindo || perto.length > 0 || inimigos.some((x) => DE_LONGE.has(x.tipo) && x.distancia <= 9)) {
+		const apanhou = this.#ultima !== undefined && Date.now() - this.#ultima.quando < 2_000 && this.#ultima.vida - e.vida > 1.5;
+		this.#ultima = { vida: e.vida, quando: Date.now() };
+		if (vindo || perto.length > 0 || await this.#noAlvo(e, inimigos, apanhou)) {
 			await corpo.parar();
 			await corpo.fechar();
-			if (e.vida <= this.#limite) return this.#recuar(e, inimigos);
+			if (e.vida <= this.#limite && !this.#valeMatar(e, inimigos, melhorArma(await corpo.inventario()) !== undefined)) return this.#recuar(e, inimigos);
 			const creeper = perto.find((x) => x.tipo === "creeper") ?? vindo;
 			if (creeper) return this.#afastar(e, [creeper]);
 			return this.#lutar();
@@ -60,11 +67,29 @@ export class Reflexos {
 		return false;
 	};
 
+	/** Alguém que ataca de longe já o alcança? A bruxa atira de dez blocos; a flecha, que vem de mais longe, só conta quando acerta. */
+	async #noAlvo(e: Estado, inimigos: readonly Entidade[], apanhou: boolean): Promise<boolean> {
+		for (const x of inimigos) {
+			if (!DE_LONGE.has(x.tipo)) continue;
+			if (x.distancia <= 9 && Math.abs(x.y - e.y) < 5) return true;
+			if ((apanhou || (x.tipo === "witch" && x.distancia <= 11.5)) && await naMira(this.#ctx, x, e)) return true;
+		}
+		return false;
+	}
+
 	async #inimigos(e: Estado): Promise<Entidade[]> {
 		const agora = Date.now();
-		for (const [id, ate] of this.#ignorar) if (ate < agora) this.#ignorar.delete(id);
-		return (await this.#ctx.corpo.entidades(14, ["hostile"]))
-			.filter((x) => !NEUTROS.has(x.tipo) && !this.#ignorar.has(x.uuid) && Math.abs(x.y - e.y) < 5);
+		const { corpo } = this.#ctx;
+		const vivos = await corpo.entidades(14, ["hostile"]);
+		// Quem fere de longe e ele não alcança continua ferindo: a poção da bruxa não tem golpe que a denuncie.
+		const deLonge = new Set(vivos.filter((x) => DE_LONGE.has(x.tipo)).map((x) => x.uuid));
+		for (const [id, i] of this.#ignorar) if (i.ate < agora || (deLonge.has(id) && e.vida < i.vida - 1.5)) this.#ignorar.delete(id);
+		const eraCalmo = new Set(vivos.filter((x) => !hostil(corpo, x)).map((x) => x.uuid));
+		const quem = await this.#golpes.sentir(this.#ctx, e, vivos, (id) => this.#ignorar.has(id));
+		if (quem && eraCalmo.has(quem.uuid)) this.#ctx.registrar(`${quem.tipo} me bateu: agora é inimigo`);
+		// Quem ainda bate não é alvo fora de alcance.
+		if (quem) this.#ignorar.delete(quem.uuid);
+		return vivos.filter((x) => hostil(corpo, x) && !this.#ignorar.has(x.uuid) && naAltura(x, e));
 	}
 
 	async #respirar(): Promise<boolean> {
@@ -81,6 +106,9 @@ export class Reflexos {
 		let vidaDoAlvo = Infinity;
 		let semAcertar = Date.now();
 		let ultimoGolpe = 0;
+		let maisPerto = Infinity;
+		let semCaminhoAte = 0;
+		let chegadas = 0;
 		try {
 			for (const fim = Date.now() + 20_000; Date.now() < fim; ) {
 				const e = await corpo.estado();
@@ -90,33 +118,50 @@ export class Reflexos {
 					return this.#respirar();
 				}
 				const inimigos = await this.#inimigos(e);
-				if (e.vida <= this.#limite) {
+				if (e.vida <= this.#limite && !this.#valeMatar(e, inimigos, arma !== undefined)) {
 					await corpo.teclas({});
 					return inimigos.length > 0 ? this.#recuar(e, inimigos) : true;
 				}
-				const x = inimigos.find((i) => i.distancia <= (DE_LONGE.has(i.tipo) ? 12 : 6));
+				const x = inimigos.find((i) => i.distancia <= (DE_LONGE.has(i.tipo) ? 14 : 6));
 				if (!x) return true;
 				if (x.tipo === "creeper" && x.distancia < 4) return this.#afastar(e, [x]);
 				if (x.uuid !== alvo) {
 					alvo = x.uuid;
 					vidaDoAlvo = x.vida ?? Infinity;
 					semAcertar = Date.now();
+					maisPerto = x.distancia;
 				}
 				// O jogo aceita o golpe mesmo com uma parede no meio: só vale se a vida do alvo cair.
 				if (x.vida !== undefined && x.vida < vidaDoAlvo) {
 					vidaDoAlvo = x.vida;
+					embravecer(corpo, x, []);
 					semAcertar = Date.now();
 				}
 				if (Date.now() - semAcertar > 4000) {
-					this.#ignorar.set(x.uuid, Date.now() + 15_000);
+					this.#ignorar.set(x.uuid, { ate: Date.now() + 15_000, vida: e.vida });
+					// De longe ele o fere sem ser alcançado: ficar parado ali é morrer aos poucos.
+					if (DE_LONGE.has(x.tipo) && await naMira(this.#ctx, x, e)) {
+						await corpo.teclas({});
+						return this.#sairDaMira(x);
+					}
 					continue;
 				}
 				await corpo.olhar({ x: x.x, y: x.y + 1, z: x.z });
-				if (x.distancia <= 3) {
+				if (x.distancia <= 3 || noBraco(e, x)) {
 					await corpo.teclas({});
 					if (Date.now() - ultimoGolpe >= espera && await corpo.atacar(x.uuid)) ultimoGolpe = Date.now();
+				} else if (DE_LONGE.has(x.tipo) && Date.now() - semAcertar > 700 && Date.now() > semCaminhoAte) {
+					if (!(await this.#irAte(e, x))) semCaminhoAte = Date.now() + 1_500;
+					const aqui = await corpo.estado();
+					const agora = distancia(aqui, x);
+					// Dando a volta ele chega lá: não é alvo fora de alcance enquanto se aproxima, nem quando acaba de chegar.
+					if (agora < maisPerto - 1 || (noBraco(aqui, x) && chegadas++ < 3)) {
+						maisPerto = Math.min(agora, maisPerto);
+						semAcertar = Date.now();
+					}
 				} else {
-					await corpo.teclas({ frente: true, correr: true, pular: Date.now() - semAcertar > 800 });
+					// O inimigo lá embaixo não vale um pulo: ele que suba.
+					await corpo.teclas(await beirada(this.#ctx, e, x) ? {} : { frente: true, correr: true, pular: Date.now() - semAcertar > 800 });
 				}
 				await this.#ctx.respirar(60);
 			}
@@ -126,19 +171,58 @@ export class Reflexos {
 		}
 	}
 
+	/** Em linha reta há um degrau ou um vão, e parado ele só apanha: procura o caminho. Devolve se andou. */
+	async #irAte(e: Estado, x: Entidade): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		// Quem ele não vê não o acerta: atrás da parede, não vale sair à procura.
+		if (!(await naMira(this.#ctx, x, e)) || !(await corpo.ir({ x: x.x, y: x.y, z: x.z }, { alcance: 1.5, cavar: false, empilhar: false, segundos: 6 }))) return false;
+		const freio = new Freio();
+		await esperarAte(this.#ctx, 1_500, async () => {
+			const [n, agora] = await Promise.all([corpo.navegacao(), corpo.estado()]);
+			return !n.ativa || agora.vida <= 0 || noBraco(agora, x) || agora.vida < e.vida - 4 || freio.ver(this.#ctx, agora, n.movimento);
+		});
+		await corpo.parar();
+		return distancia(await corpo.estado(), e) > 0.5;
+	}
+
+	/**
+	 * Mesmo com pouca vida: a bruxa sozinha e ao alcance da mão. Apanhando ela só bebe, e correr daria a ela as costas
+	 * dele por uns dez blocos de poções.
+	 */
+	#valeMatar(e: Estado, inimigos: readonly Entidade[], armado: boolean): boolean {
+		const [x, outro] = inimigos;
+		return armado && x?.tipo === "witch" && x.distancia <= 4 && Math.abs(x.y - e.y) < 1.5 && (!outro || outro.distancia > 8);
+	}
+
+	/** Corre até ficar longe ou atrás de alguma coisa. */
+	async #sairDaMira(x: Entidade): Promise<boolean> {
+		this.#ctx.registrar(`não alcanço ${x.tipo}: saio da mira`);
+		for (let i = 0; i < 4; i++) {
+			const e = await this.#ctx.corpo.estado();
+			if (e.vida <= 0) throw new Morreu("morri fugindo");
+			const la = (await this.#ctx.corpo.entidades(20, ["hostile"])).find((v) => v.uuid === x.uuid);
+			if (!la || la.distancia > LONGE_DA_MIRA || !(await naMira(this.#ctx, la, e))) return true;
+			await this.#afastar(e, [la]);
+		}
+		return true;
+	}
+
 	/** Com pouca vida: abre distância, fecha-se em blocos, come e se recupera. */
 	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
 		this.recuos++;
 		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
 		if (!(await estaFechado(this.#ctx))) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
-			for (let i = 0; i < 4; i++) {
+			for (let i = 0; i < 7; i++) {
 				const agora = await this.#ctx.corpo.estado();
 				if (agora.vida <= 0) throw new Morreu("morri fugindo");
 				// Dentro de um reflexo ninguém mais olha o ar.
 				if (await faltaAr(this.#ctx, agora)) return this.#respirar();
-				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
+				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => hostil(this.#ctx.corpo, x) && naAltura(x, agora));
 				if (perto.length === 0) break;
+				// Dos que só batem de perto, quatro arrancadas bastam. Fechar-se à vista da bruxa é ficar parado para ela.
+				const mira = await Promise.all(perto.map(async (x) => DE_LONGE.has(x.tipo) && naMira(this.#ctx, x, agora)));
+				if (i >= 4 && !mira.includes(true)) break;
 				// Um zumbi pequeno corre mais que ele: sozinho e sempre no encalço, é melhor encarar do que morrer correndo.
 				if (i >= 1 && perto[0]!.distancia < 7 && perto.every((x) => SO_NO_CHAO.has(x.tipo)) && await subirColuna(this.#ctx)) break;
 				if (i >= 2 && perto.length === 1 && perto[0]!.tipo !== "creeper" && perto[0]!.distancia < 7 && melhorArma(await this.#ctx.corpo.inventario())) {
@@ -161,22 +245,34 @@ export class Reflexos {
 				this.#semAbrigoAte = Date.now() + 20_000;
 			}
 		}
-		return this.#afastar(e, inimigos);
+		// Já não está onde estava: fugir da posição antiga seria correr de volta para eles.
+		const aqui = await this.#ctx.corpo.estado();
+		const agora = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => hostil(this.#ctx.corpo, x) && naAltura(x, aqui));
+		return agora.length === 0 || this.#afastar(aqui, agora);
 	}
 
 	async #afastar(e: Estado, de: readonly Pos[]): Promise<boolean> {
 		const { corpo } = this.#ctx;
-		const cx = de.reduce((s, p) => s + p.x, 0) / Math.max(1, de.length);
-		const cz = de.reduce((s, p) => s + p.z, 0) / Math.max(1, de.length);
-		const a = Math.atan2(e.z - cz, e.x - cx);
+		// Quem está mais perto pesa mais: entre dois, o meio deles pode ser ele mesmo.
+		const peso = (p: Pos) => 1 / Math.max(1, noPlano(p, e)) ** 2;
+		const a = Math.atan2(de.reduce((s, p) => s + (e.z - p.z) * peso(p), 0), de.reduce((s, p) => s + (e.x - p.x) * peso(p), 0));
 		for (const desvio of [0, 0.8, -0.8, 1.6, -1.6]) {
 			const p = { x: e.x + Math.cos(a + desvio) * 20, y: e.y, z: e.z + Math.sin(a + desvio) * 20 };
 			if (!(await corpo.ir(p, { alcance: 4, cavar: false, empilhar: false, segundos: 6 }))) continue;
-			await esperarAte(this.#ctx, 5000, async () => !(await corpo.navegacao()).ativa);
+			// Inteiro, um tombo custa menos que ser alcançado; com pouca vida, é o tombo que mata.
+			const freio = new Freio(Math.max(QUEDA_QUE_DOI, 2 + e.vida / 3));
+			await esperarAte(this.#ctx, 5000, async () => {
+				const [n, agora] = await Promise.all([corpo.navegacao(), corpo.estado()]);
+				if (agora.vida <= 0) throw new Morreu("morri fugindo");
+				return !n.ativa || freio.ver(this.#ctx, agora, n.movimento);
+			});
 			await corpo.parar();
 			return true;
 		}
-		await corpo.olhar({ x: e.x + Math.cos(a) * 8, y: e.y + 1.6, z: e.z + Math.sin(a) * 8 });
+		const rumo = await rumoSeguro(this.#ctx, e, [0, 0.8, -0.8, 1.6, -1.6].map((desvio) => a + desvio));
+		// Encurralado na beira: pular é pior que ficar.
+		if (rumo === undefined) return true;
+		await corpo.olhar({ x: e.x + Math.cos(rumo) * 8, y: e.y + 1.6, z: e.z + Math.sin(rumo) * 8 });
 		await corpo.teclas({ frente: true, correr: true, pular: true });
 		try {
 			await this.#ctx.respirar(1500);
@@ -185,6 +281,27 @@ export class Reflexos {
 		}
 		return true;
 	}
+}
+
+/** Quem só bate de perto, cinco blocos acima ou abaixo, não o alcança; a flecha e a poção, sim. */
+const naAltura = (x: Entidade, e: Pos) => Math.abs(x.y - e.y) < (DE_LONGE.has(x.tipo) ? 10 : 5);
+
+/** A espada chega a três blocos dos olhos até o corpo do outro, e não até os pés dele. */
+function noBraco(e: Pos, x: Pos): boolean {
+	const fora = (d: number, folga: number) => Math.max(0, Math.abs(d) - folga);
+	const olho = e.y + 1.62;
+	const dy = olho > x.y + 1.9 ? olho - x.y - 1.9 : Math.max(0, x.y - olho);
+	return Math.hypot(fora(x.x - e.x, 0.3), dy, fora(x.z - e.z, 0.3)) <= 2.8;
+}
+
+/** Nada inteiro entre os olhos de um e os do outro. */
+async function naMira(ctx: Contexto, de: Pos, ate: Pos): Promise<boolean> {
+	const passos = Math.ceil(distancia(de, ate) * 2);
+	const linha = Array.from({ length: Math.max(0, passos - 1) }, (_, i) => {
+		const f = (i + 1) / passos;
+		return pes({ x: de.x + (ate.x - de.x) * f, y: de.y + 1.6 + (ate.y - de.y) * f, z: de.z + (ate.z - de.z) * f });
+	});
+	return linha.length === 0 || !(await ctx.corpo.blocos(linha)).some(temBloco);
 }
 
 /** Sobe três blocos empilhando sob os pés: de lá, quem só bate de perto não o alcança. */
@@ -199,7 +316,9 @@ async function subirColuna(ctx: Contexto): Promise<boolean> {
 	if (!(await corpo.ir({ ...centro(p), y: p.y + 3 }, { alcance: 0.6, cavar: false, empilhar: true, segundos: 8 }))) return false;
 	await esperarAte(ctx, 8_000, async () => !(await corpo.navegacao()).ativa);
 	await corpo.parar();
-	const subiu = (await corpo.estado()).y - e.y;
+	const agora = await corpo.estado();
+	if (agora.vida <= 0) throw new Morreu("morri fugindo");
+	const subiu = agora.y - e.y;
 	ctx.registrar(`subi ${subiu.toFixed(0)} blocos para fugir`);
 	return subiu >= 1.9;
 }
@@ -270,7 +389,8 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 			}
 			// Com um monstro no lugar da parede o jogo recusa o bloco: um golpe o empurra para fora.
 			const intruso = (await corpo.entidades(4, ["hostile"])).find((x) => noPlano(x, centro(onde)) < 1.2 && Math.abs(x.y - onde.y) < 2);
-			if (!intruso) return false;
+			// Empurrar um neutro calmo seria comprar a briga.
+			if (!intruso || !hostil(corpo, intruso)) return false;
 			await corpo.olhar({ x: intruso.x, y: intruso.y + 1, z: intruso.z });
 			await corpo.atacar(intruso.uuid);
 			await ctx.respirar(150);
@@ -294,16 +414,18 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	if (material.reduce((s, b) => s + itens.get(b)!, 0) < abertas + 1) throw new Falha("poucos blocos para um abrigo");
 	const teto = mais(p, 0, 2, 0);
 	// O lado de onde vem o perigo fecha primeiro.
-	const perigo = (await corpo.entidades(16, ["hostile"]))[0];
+	const perigo = (await corpo.entidades(16, ["hostile"])).find((x) => hostil(corpo, x));
 	const ordem = perigo ? paredes(p).sort((a, b) => (a.y === teto.y ? 1 : 0) - (b.y === teto.y ? 1 : 0) || noPlano(centro(a), perigo) - noPlano(centro(b), perigo)) : paredes(p);
 	for (let volta = 0; volta < 3; volta++) {
 		const antes = postos;
+		if ((await corpo.estado()).vida <= 0) throw new Morreu("morri fechando o abrigo");
 		for (const celula of ordem) {
 			if (celula.y === teto.y && !(await por(celula))) await por(mais(p, 1, 2, 0));
 			if (!(await por(celula)) && celula.y === p.y) await por(mais(celula, 0, -1, 0));
 		}
 		// Na beira de uma copa ou de um barranco não há onde encostar bloco nenhum: insistir é ficar apanhando.
 		if (await estaFechado(ctx)) {
+			if ((await corpo.estado()).vida <= 0) throw new Morreu("morri fechando o abrigo");
 			ctx.registrar(`abrigo fechado em ${texto(p)}`);
 			return;
 		}
@@ -322,7 +444,7 @@ export async function recuperar(ctx: Contexto, maximoMs = 80_000): Promise<boole
 		const e = await ctx.corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri no abrigo");
 		if (!(await estaFechado(ctx)) || await faltaAr(ctx)) return true;
-		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - e.y) < 4);
+		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 4);
 		if (e.vida >= e.vidaMaxima - 3 && !cercado) return true;
 		const semCura = e.fome < 18 && !(await comer(ctx));
 		if (semCura && (!cercado || Date.now() - inicio > 15_000)) return false;

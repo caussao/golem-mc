@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Corpo, Pilha } from "@golem/corpo";
+import type { Corpo, OpcoesIr, Pilha, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { ContextoVivo, Interrompida } from "../src/contexto.ts";
 import { chegarPerto, entregar, ondeMirar, paraEntregar, proximoGesto, seguir, verJogador } from "../src/jogadores.ts";
@@ -174,4 +174,31 @@ test("sem /tp, vai até onde viu o jogador pela última vez, sem mandar comando 
 	await assert.rejects(chegarPerto(ctx, ANA, 3), /não vejo Ana daqui/);
 	assert.deepEqual(ditos, []);
 	memoria.fechar();
+});
+
+test("caminhada longa: vai com /tp ao colega mais perto do destino, e só se ele estiver mesmo mais perto", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const { irPara } = await import("../src/mover.ts");
+	const ir = async (colegas: { nome: string; dimensao?: string; x: number }[], comandos = { kill: true, tp: true }) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const ctx = m.contexto();
+		const ditos: string[] = [];
+		const la = colegas.map((c) => ({ dimensao: "overworld", ...c, y: 64, z: 0.5 }));
+		const { ir: andar } = ctx.corpo;
+		Object.assign(ctx.corpo, {
+			falar: async (t: string) => { ditos.push(t); m.eu = { ...la.find((c) => t === `/tp ${c.nome}`)! }; },
+			fechar: async () => {},
+			// O nome só aparece para quem olha naquela direção.
+			nomesAVista: async () => [],
+			entidades: async (alcance: number, tipos?: readonly string[]) => (tipos?.[0] !== "player" ? [] : la.map((c) => ({ uuid: `u-${c.nome}`, tipo: "player", x: c.x, y: 64, z: 0.5, distancia: Math.hypot(c.x - m.eu.x, 0.5 - m.eu.z) })).filter((p) => p.distancia <= alcance)),
+			ir: async (p: Pos, o: OpcoesIr) => (Math.abs(p.x - m.eu.x) > 60 ? (m.eu = { x: p.x, y: 64, z: p.z }, true) : andar(p, o)),
+		});
+		Object.assign(ctx, { comandos, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), terras: [], colegas: () => la } });
+		await irPara(ctx, { x: 3000, y: 64, z: 0 }, { alcance: 4, prazo: 20 });
+		return ditos;
+	};
+	assert.deepEqual(await ir([{ nome: "Golem2", x: 1200 }, { nome: "Golem4", x: 2950 }]), ["/tp Golem4"]);
+	assert.deepEqual(await ir([{ nome: "Golem2", x: -40 }]), [], "ele está mais longe que eu");
+	assert.deepEqual(await ir([{ nome: "Golem2", x: 2950, dimensao: "the_nether" }]), []);
+	assert.deepEqual(await ir([{ nome: "Golem2", x: 2950 }], { kill: true, tp: false }), [], "o servidor não deixa");
 });

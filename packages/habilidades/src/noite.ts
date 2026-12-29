@@ -1,6 +1,7 @@
-import type { Pos } from "@golem/corpo";
+import type { Estado, Pos } from "@golem/corpo";
 import type { Passo } from "@golem/planejador";
 import { type Contexto, esperarAte, noPlano } from "./contexto.ts";
+import { pontosDeComida, tenho } from "./inventario.ts";
 import { alturaEm } from "./mover.ts";
 import { abrigar, eNoite, faltaParaNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
@@ -44,8 +45,18 @@ export function passoArriscado(ctx: Pick<Contexto, "memoria">, p: Passo, e: Luga
 	return !l || noPlano(l, e) > (naSuperficie({ ...l, dimensao: e.dimensao }) ? PERTO_NA_SUPERFICIE : PERTO_NO_ESCURO);
 }
 
-/** Noite, ou quase, e sem a armadura inteira: hora de não se arriscar. */
-export const indefesoNoEscuro = async (ctx: Contexto): Promise<boolean> => escurecendo(ctx) && !(await armadurado(ctx));
+/** Abaixo desta fome a vida não volta sozinha. */
+export const FOME_QUE_CURA = 18;
+export const ferido = (e: Pick<Estado, "vida" | "vidaMaxima">): boolean => e.vida <= e.vidaMaxima / 2;
+/** Mais um susto e morre, ou não tem como se curar de um: a armadura não muda isso. */
+export const semFolga = (e: Pick<Estado, "vida" | "vidaMaxima" | "fome">, itens: ReadonlyMap<string, number>): boolean =>
+	ferido(e) || (e.fome < FOME_QUE_CURA && pontosDeComida(itens) === 0);
+
+/** Noite, ou quase, e sem a armadura inteira, com pouca vida ou sem comida: hora de não se arriscar. */
+export async function indefesoNoEscuro(ctx: Contexto): Promise<boolean> {
+	if (!escurecendo(ctx)) return false;
+	return !(await armadurado(ctx)) || semFolga(await ctx.corpo.estado(), await tenho(ctx));
+}
 
 /** Fecha-se onde está e espera clarear, um pouco por vez, para poder mudar de ideia. */
 export async function esperarAbrigado(ctx: Contexto, ms = 30_000): Promise<void> {

@@ -49,13 +49,47 @@ async function abrirCaminhoAte(ctx: Contexto, j: Jogador, alcance: number, prazo
 	return true;
 }
 
+/**
+ * Pulou para longe e há alguém colado nele: é quem ele procurava. O nome sobre a cabeça só aparece para quem olha
+ * naquela direção, e sem isto ele repetia o comando quatro vezes e dizia que não achou ninguém.
+ */
+async function caiuJunto(ctx: Contexto, j: Jogador, saiu: Pos & { dimensao: string }): Promise<boolean> {
+	const e = await ctx.corpo.estado().catch(() => undefined);
+	if (!e || (e.dimensao === saiu.dimensao && distancia(e, saiu) < 16)) return false;
+	const [junto, outro] = (await ctx.corpo.entidades(4, ["player"]).catch(() => [])).filter((p) => p.distancia < 2);
+	if (!junto || outro) return false;
+	uuidVisto.set(j.uuid.toLowerCase(), junto.uuid.toLowerCase());
+	return true;
+}
+
+/** A pé, isto leva perto de um minuto. Daqui para cima vale perguntar se há um colega mais perto. */
+export const LONGE_A_PE = 160;
+/** Depois de um atalho que não deu certo, anda. */
+const ATALHO_FALHOU_MS = 60_000;
+const atalhoFalhou = new WeakMap<Corpo, number>();
+
+/** Antes de uma caminhada longa: se outro Golem está bem mais perto do destino, vai até ele com `/tp`. */
+export async function atalhoPeloColega(ctx: Contexto, destino: Pos): Promise<boolean> {
+	if (!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
+	const e = await ctx.corpo.estado();
+	const falta = noPlano(e, destino);
+	if (falta < LONGE_A_PE) return false;
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao).sort((a, b) => noPlano(a, destino) - noPlano(b, destino));
+	if (!colega || noPlano(colega, destino) + LONGE_A_PE / 2 > falta) return false;
+	ctx.registrar(`${colega.nome} está a ${Math.round(noPlano(colega, destino))} blocos de onde preciso ir, e eu a ${Math.round(falta)}: vou até ele com /tp`);
+	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
+	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	return chegou;
+}
+
 /** Pede o `/tp` uma vez e diz se chegou. */
 async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {
+	const saiu = await ctx.corpo.estado();
 	await ctx.corpo.parar();
 	await ctx.corpo.fechar();
 	await ctx.corpo.falar(`/tp ${j.nome}`);
 	// Ao trocar de dimensão, o jogo fica alguns instantes sem mundo e a leitura falha.
-	const chegou = await esperarAte(ctx, 2_000, async () => ((await acharJogador(ctx, j).catch(() => undefined))?.distancia ?? Infinity) < 2.5);
+	const chegou = await esperarAte(ctx, 2_000, async () => ((await acharJogador(ctx, j).catch(() => undefined))?.distancia ?? Infinity) < 2.5 || await caiuJunto(ctx, j, saiu));
 	// O `/tp` põe um dentro do outro, e o jogo empurraria os dois.
 	if (chegou) await darEspaco(ctx, j);
 	return chegou;

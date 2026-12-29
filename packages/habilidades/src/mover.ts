@@ -6,8 +6,10 @@ import { atravessarCercas } from "./cercas.ts";
 import { descerDaCopa } from "./copa.ts";
 import { sairDaAgua } from "./folego.ts";
 import { descerCavando } from "./galeria.ts";
+import { atalhoPeloColega, LONGE_A_PE } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
+import { Freio, rumoSeguro } from "./queda.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
 const TRECHO = 40;
@@ -54,8 +56,8 @@ export class PuloInutil {
 	}
 }
 
-/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível; `escada`, caiu nos degraus e pode pedir de novo. */
-export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarDeMao = true, espiar = false } = {}): Promise<string> {
+/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível; `escada`, caiu nos degraus, e `freio`, parou em um degrau do morro: é só pedir de novo. */
+export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarDeMao = true, espiar = false, freio = new Freio() } = {}): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
 	let restante = Infinity;
@@ -65,8 +67,8 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarD
 	let cavou = true;
 	const pulo = new PuloInutil();
 	for (;;) {
-		if (await ctx.respirar(120)) return "reflexo";
-		const n = await ctx.corpo.navegacao();
+		if (await ctx.respirar(70)) return "reflexo";
+		const [n, e] = await Promise.all([ctx.corpo.navegacao(), ctx.corpo.estado()]);
 		if (!n.ativa) return n.estado;
 		const cavando = n.movimento === "dig";
 		if (cavou && !cavando && livre !== undefined) await ctx.corpo.selecionar(livre);
@@ -81,8 +83,9 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarD
 			return "oportunidade";
 		}
 		const parado = Date.now() - progresso;
+		if (await freio.ver(ctx, e, n.movimento)) return "freio";
 		// Se até aqui não subiu, não vai subir: é neve alta, que o navegador conta como bloco inteiro, ou uma parede de 2.
-		if (pulo.ver(await ctx.corpo.estado()) > 1500) {
+		if (pulo.ver(e) > 1500) {
 			await ctx.corpo.parar();
 			return "degrau";
 		}
@@ -212,6 +215,7 @@ export function desvio(e: Pos & { dimensao: string }, destino: Pos, vez: number,
  * O que não deu certo há pouco fica lembrado: a tentativa seguinte contorna, e depois de algumas ele desiste na hora.
  */
 export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
+	if (ctx.equipe?.colegas && noPlano(await ctx.corpo.estado(), destino) >= LONGE_A_PE) await atalhoPeloColega(ctx, destino);
 	const e = await ctx.corpo.estado();
 	const antes = becosAte(ctx, e, destino);
 	if (antes.length >= MAX_BECOS) throw new SemSaida(`já tentei ${antes.length} caminhos até ${texto(destino)} e nenhum chega lá`);
@@ -237,6 +241,15 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 }
 
 async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }): Promise<void> {
+	const freio = new Freio();
+	try {
+		await andarFreando(ctx, destino, o, freio);
+	} finally {
+		await freio.soltar(ctx);
+	}
+}
+
+async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }, freio: Freio): Promise<void> {
 	const alcance = o.alcance ?? 2;
 	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
@@ -278,14 +291,18 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 			avancou = Date.now();
 			continue;
 		}
+		// A um passo do lugar, mas no degrau ao lado: para o navegador já chegou, e um contorno o levaria embora.
+		if (alcance < 1 && await darUmPasso(ctx, e, destino)) continue;
 		if (await atravessarCercas(ctx, e, destino)) continue;
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);
+		await freio.preparar(ctx);
 		let partiu = false;
 		// De uma mina para outra à noite, o contorno pela superfície é onde os monstros o acham.
 		const porBaixo = porBaixoDaTerra(e.dimensao, [e, destino]) && await indefesoNoEscuro(ctx);
 		for (const c of pontosDePassagem(e, destino, alcance, falhas, porBaixo)) {
-			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
+			// O mesmo limite de quem confere se chegou: com outro, ele pularia o próprio destino a um passo dele.
+			if (distancia(e, c.p) <= c.alcance + (c.alcance < 1 ? 0.3 : 0.8)) continue;
 			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
 			const inteira = cruza(obras ??= protegidas(ctx, e.dimensao), e, c.p);
 			const deDono = inteira && cruza(obras.filter((x) => x.dono), e, c.p);
@@ -296,11 +313,13 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 			await ctx.respirar(10);
 		}
 		if (!partiu) {
+			await freio.soltar(ctx);
 			falhas++;
 			await desencalhar(ctx, destino, falhas);
 			continue;
 		}
-		const motivo = await aguardarTrajeto(ctx, 60, { espiar: true });
+		const motivo = await aguardarTrajeto(ctx, 60, { espiar: true, freio });
+		await freio.soltar(ctx);
 		if (motivo === "reflexo") await ctx.corpo.parar();
 		else if (motivo === "oportunidade") {
 			const antes = Date.now();
@@ -316,7 +335,7 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 			const deNovo = emBlocoBaixo(aqui) || (degrau !== undefined && distancia(degrau, aqui) < 2);
 			degrau = aqui;
 			if (deNovo && !(await subirDegrau(ctx, destino)) && ++falhas >= 2) await desencalhar(ctx, destino, falhas);
-		} else if (motivo === "escada") continue;
+		} else if (motivo === "escada" || motivo === "freio") continue;
 		else if (motivo !== "reached") {
 			falhas++;
 			if (falhas >= 2) await desencalhar(ctx, destino, falhas);
@@ -324,6 +343,27 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 			falhas++;
 		}
 	}
+}
+
+/** No degrau vizinho ao destino, um bloco acima dele ou no mesmo piso: anda até o meio. Devolve se saiu do lugar. */
+async function darUmPasso(ctx: Contexto, e: Estado, destino: Pos): Promise<boolean> {
+	const { corpo } = ctx;
+	const desce = e.y - destino.y;
+	const longe = noPlano(e, destino);
+	if (longe < 0.1 || longe > 1.3 || desce < -0.1 || desce > 1.1) return false;
+	const alvo = pes(destino);
+	if ((await corpo.blocos([alvo, mais(alvo, 0, 1, 0), mais(alvo, 0, 2, 0)])).some((b, i) => temBloco(b) && (i < 2 || desce > 0.5))) return false;
+	await corpo.olhar({ x: destino.x, y: destino.y + 1, z: destino.z });
+	await corpo.teclas({ frente: true });
+	try {
+		await esperarAte(ctx, 1_000, async () => {
+			const a = await corpo.estado();
+			return noPlano(a, destino) < 0.25 || a.y < e.y - 0.4;
+		});
+	} finally {
+		await corpo.teclas({});
+	}
+	return distancia(await assentar(ctx), e) > 0.3;
 }
 
 /** Está em uma obra dele, ou encostado nela? Anda até fora da folga em que não se cava. Devolve se saiu. */
@@ -423,7 +463,7 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		if (noPlano(await corpo.estado(), e) > 0.6) return;
 	}
 	// Nada em volta para abrir: um pulo para longe da beirada onde o corpo pode ter ficado preso.
-	const a = vez * 2.4;
+	const a = await rumoSeguro(ctx, e, Array.from({ length: 8 }, (_, i) => vez * 2.4 + i * (Math.PI / 4))) ?? vez * 2.4;
 	await corpo.olhar({ x: e.x + Math.cos(a) * 5, y: e.y + 1.6, z: e.z + Math.sin(a) * 5 });
 	await corpo.teclas({ frente: true, pular: true });
 	try {

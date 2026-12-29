@@ -11,7 +11,9 @@ const MATAS: Readonly<Record<string, readonly string[]>> = {
 	jungle: ["jungle", "sparse_jungle", "bamboo_jungle"], acacia: ["savanna", "savanna_plateau", "windswept_savanna"],
 	dark_oak: ["dark_forest"], pale_oak: ["pale_garden"], mangrove: ["mangrove_swamp"],
 };
-export const matasDe = (blocos: readonly string[]) => blocos.flatMap((b) => MATAS[/^(\w+)_log$/.exec(b)?.[1] ?? ""] ?? []);
+/** A areia não é anotada bloco por bloco: um deserto encheria a memória. Pelo bioma ele sabe onde procurar. */
+const PRAIAS = ["beach", "snowy_beach", "desert", "river"];
+export const matasDe = (blocos: readonly string[]) => blocos.flatMap((b) => (b === "sand" ? PRAIAS : MATAS[/^(\w+)_log$/.exec(b)?.[1] ?? ""] ?? []));
 
 /** Anda até a região menos conhecida ao redor, preferindo seguir em frente, e memoriza o que vê. */
 export async function explorar(ctx: Contexto, biomas: readonly string[] = []): Promise<void> {

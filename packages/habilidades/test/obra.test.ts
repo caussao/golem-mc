@@ -58,6 +58,24 @@ test("emparedado num vão do piso, abre o teto, sai e termina a obra", async () 
 	assert.ok(ctx.diario.some((l) => l.startsWith("fiquei preso")), ctx.diario.join("\n"));
 });
 
+test("no fundo de um buraco ao lado, sobe até a obra em vez de buscar de novo o que já tem", async () => {
+	// Um poço de 8 de fundo a três blocos de onde a casa vai ficar.
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const terreno = await escolherTerreno(ctx, cabana(), m.eu);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", limpo: true, ...terreno };
+	const p = { x: terreno.origem.x - 2, y: 56, z: terreno.origem.z + 2 };
+	// A saída é uma rampa que se afasta da obra: pelo buraco mesmo, ninguém sobe.
+	for (let i = 0; i <= 8; i++) for (let y = 56 + i; y <= Math.min(63, 59 + i); y++) m.mundo.set(chave({ ...p, x: p.x - i, y }), "air");
+	m.eu = { x: p.x + 0.5, y: 56, z: p.z + 0.5 };
+	m.dar([...materiais(terreno.projeto.blocos)].filter(([i]) => !i.endsWith("_bed")));
+	m.dar([["dirt", 32], ["stone_axe", 1]]);
+	let buscas = 0;
+	for (let i = 0; i < 6 && !obra.certos; i++) await avancarObra(ctx, obra, { salvar: () => {}, avancar: async () => { buscas++; return "pronto"; } });
+	assert.ok(obra.certos! > 0, ctx.diario.join("\n"));
+	assert.ok(buscas <= 1, `${buscas} buscas à toa`);
+});
+
 test("bloco que o servidor desfez depois de posto é notado e reposto", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const ctx = m.contexto();

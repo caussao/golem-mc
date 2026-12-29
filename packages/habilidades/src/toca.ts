@@ -18,9 +18,26 @@ for (let x = -2; x <= 2; x++) for (let y = -1; y <= 2; y++) for (let z = -2; z <
 }
 const CAI = /sand|gravel|powder|_ore$/;
 
-export async function tocaFechada(ctx: Contexto, c: Pos): Promise<boolean> {
-	return (await ctx.corpo.blocos(CASCA.map((d) => mais(c, d.x, d.y, d.z)))).every(temBloco);
+/**
+ * O que falta tapar. Um baú ou uma laje no lugar da parede também fecha a passagem, mas bloco em cima de baú não
+ * o deixa abrir: ali se fecha em volta do vão, por fora.
+ */
+async function buracos(ctx: Contexto, c: Pos): Promise<Pos[]> {
+	const abertas = async (ps: readonly Pos[]) => (await ctx.corpo.blocos(ps)).filter((b) => !temBloco(b) && !(b.carregado && !b.ar && b.altura > 0.4));
+	const vaos = await abertas(CASCA.map((d) => mais(c, d.x, d.y, d.z)));
+	if (vaos.length === 0) return [];
+	const embaixo = await ctx.corpo.blocos(vaos.map((b) => mais(b, 0, -1, 0)));
+	const sobreBau = vaos.filter((_, i) => embaixo[i]!.id.endsWith("chest"));
+	if (sobreBau.length === 0) return vaos;
+	const sala = new Set(DENTRO.map((d) => chave(mais(c, d.x, d.y, d.z))));
+	const livres = new Set(sobreBau.map(chave));
+	const fora = new Map(sobreBau.flatMap((b) => [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map(([x, y, z]) => mais(b, x!, y!, z!)))
+		.map((p) => [chave(p), p] as const).filter(([k]) => !sala.has(k) && !livres.has(k)));
+	for (const b of vaos) if (!livres.has(chave(b))) fora.delete(chave(b));
+	return [...vaos.filter((b) => !livres.has(chave(b))), ...await abertas([...fora.values()])];
 }
+
+export const tocaFechada = async (ctx: Contexto, c: Pos): Promise<boolean> => (await buracos(ctx, c)).length === 0;
 
 async function acharTerreno(ctx: Contexto): Promise<Pos> {
 	const e = await ctx.corpo.estado();
@@ -90,9 +107,7 @@ export async function fazerToca(ctx: Contexto): Promise<Pos> {
 
 export async function fecharToca(ctx: Contexto, c: Pos): Promise<void> {
 	for (let volta = 0; volta < 3; volta++) {
-		const abertas = (await ctx.corpo.blocos(CASCA.map((d) => mais(c, d.x, d.y, d.z))))
-			// Um baú ou uma laje no lugar da parede também fecha a passagem.
-			.filter((b) => !temBloco(b) && !(b.carregado && !b.ar && b.altura > 0.4));
+		const abertas = await buracos(ctx, c);
 		if (abertas.length === 0) return;
 		for (const b of abertas) {
 			const itens = contar(await ctx.corpo.inventario());
@@ -129,6 +144,28 @@ export async function entrarNaToca(ctx: Contexto, c: Pos): Promise<void> {
 }
 
 export const camaNaMao = (itens: ReadonlyMap<string, number>) => [...itens.keys()].find((i) => i.endsWith("_bed"));
+
+/** Arma a cama no primeiro destes lugares que estiver livre, a céu aberto. É ali que ele passa a renascer. */
+export async function colocarCama(ctx: Contexto, lugares: readonly Pos[]): Promise<void> {
+	for (const pe of lugares) {
+		// Bem no vão ao lado: um passo a mais e o corpo dele ocuparia o lugar da cama.
+		await irPara(ctx, centro(mais(pe, 1, 0, 0)), { alcance: 0.6, prazo: 120 + noPlano(await ctx.corpo.estado(), pe) });
+		const cabeceira = mais(pe, 0, 0, -1);
+		const vaos = await ctx.corpo.blocos([pe, cabeceira, mais(pe, 0, 1, 0), mais(cabeceira, 0, 1, 0), mais(pe, 1, 0, 0), mais(pe, 1, 1, 0)]);
+		const chao = await ctx.corpo.blocos([mais(pe, 0, -1, 0), mais(cabeceira, 0, -1, 0)]);
+		// Capim e neve rasa saem na hora de pôr; bloco de verdade ou cama de outro, não.
+		if (vaos.some((b) => !b.carregado || temBloco(b) || b.id.endsWith("_bed") || b.id === "water" || b.id === "lava") || !chao.every((b) => temBloco(b))) continue;
+		try {
+			await porCama(ctx, mais(pe, 1, 0, 0));
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			continue;
+		}
+		ctx.registrar(`armei a minha cama em ${texto(pe)}: é aqui que eu renasço`);
+		return;
+	}
+	throw new Falha("não achei onde armar a cama na vila");
+}
 
 export async function porCama(ctx: Contexto, c: Pos): Promise<void> {
 	const cama = camaNaMao(await tenho(ctx));

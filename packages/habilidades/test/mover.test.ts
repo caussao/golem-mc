@@ -109,3 +109,20 @@ test("parado na borda de cima de uma escada de mão, vai agachado até a beira e
 	assert.equal(await soltarNaEscada(ctx), true);
 	assert.ok(w.eu.z > 0.2, "não atravessou o vão");
 });
+
+test("no degrau ao lado do lugar, dá o passo que falta em vez de sair para contornar", async () => {
+	// Visto na base de (-3 52 -75), semente 4242: para o navegador ele já tinha chegado, e o contorno o levava à superfície, 11 blocos acima.
+	const w = new MundoFalso({ x: 1.3, y: 65, z: 0.5 }, (x) => (x === 1 ? 64 : 63));
+	const ctx = w.contexto();
+	const pedidos: { x: number; y: number; z: number }[] = [];
+	ctx.corpo.ir = async (p) => {
+		pedidos.push(p);
+		if (pedidos.length > 5) throw new SemSaida("em círculos");
+		return true;
+	};
+	let mira = { x: 0, y: 0, z: 0 };
+	ctx.corpo.olhar = async (p) => { mira = p; };
+	ctx.corpo.teclas = async (q) => { if (q.frente) w.eu = { x: mira.x, y: 64, z: mira.z }; };
+	await irPara(ctx, { x: 0.5, y: 64, z: 0.5 }, { alcance: 0.6 });
+	assert.deepEqual([w.eu, pedidos], [{ x: 0.5, y: 64, z: 0.5 }, []]);
+});

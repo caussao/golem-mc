@@ -179,6 +179,29 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 	return "pronto";
 }
 
+/**
+ * Põe uma muda no lugar da árvore que ele cortou por madeira, para a mata não acabar. Só com muda da mesma árvore na
+ * mochila ou caída ali. Quem limpa terreno para uma obra não passa por aqui.
+ */
+export async function replantar(ctx: Contexto, pe: Pos, tronco: string): Promise<boolean> {
+	const madeira = tronco.replace(/_(?:log|wood)$/, "");
+	if (!DE_UMA_MUDA.includes(madeira) || noPlano(await ctx.corpo.estado(), pe) > 24) return false;
+	const muda = mudaDe(madeira);
+	const [lugar, chao] = await ctx.corpo.blocos([pe, mais(pe, 0, -1, 0)]);
+	if (!lugar?.ar || !/^(?:dirt|grass_block|podzol|coarse_dirt|rooted_dirt|mycelium|moss_block|mud)$/.test(chao!.id)) return false;
+	await apanhar(ctx, muda, 7);
+	const tem = (await tenho(ctx)).get(muda) ?? 0;
+	if (tem === 0) return false;
+	try {
+		if (!(await plantar(ctx, pe, [[muda, tem]]))) return false;
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		return false;
+	}
+	ctx.registrar(`replantei ${muda} em ${texto(pe)}`);
+	return true;
+}
+
 async function plantar(ctx: Contexto, pe: Pos, mudas: readonly (readonly [string, number])[]): Promise<boolean> {
 	const [muda] = mudas[0] ?? [];
 	if (!muda || !(await chegarAoPe(ctx, pe))) return false;

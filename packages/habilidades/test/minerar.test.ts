@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave } from "../src/contexto.ts";
-import { abater, coletar, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
+import { Memoria } from "@golem/memoria";
+import { abater, cacar, coletar, conhecerVeio, semOsDoFundo } from "../src/minerar.ts";
+import { protegerArea } from "../src/protegidas.ts";
+import { MundoFalso } from "./mundo-falso.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
 	const mapa = new Map(minerios.map(([x, y, z], i) => [chave({ x, y, z }), id(i)]));
@@ -98,4 +101,111 @@ test("pedra: tira de uma vez o que alcança, sem o chão debaixo dele e sem abri
 	assert.ok(olhadas <= 4, `${olhadas} varreduras`);
 	assert.ok(tirados.some((c) => c.startsWith("3,")), "os de trás também saem");
 	assert.ok(!tirados.includes("0,63,0") && !tirados.includes("2,64,2"), tirados.join(" "));
+});
+
+/** Uma vaca lembrada a 100 blocos, e ele caçando duas vezes seguidas. Devolve quantas vezes foi atrás dela. */
+async function idasAtrasDaVaca(preparar: (m: MundoFalso, ctx: ReturnType<MundoFalso["contexto"]>) => void): Promise<number> {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const memoria = new Memoria(":memory:");
+	memoria.lembrar({ tipo: "mob", chave: "cow", dimensao: "overworld", x: 100, y: 64, z: 0 });
+	const ctx = { ...m.contexto(), memoria };
+	// Sem nada para ver em volta, explorar falha logo: aqui só importa a caça.
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }),
+		entidades: async () => (Math.abs(m.eu.x - 100) < 50 ? [{ uuid: "v", tipo: "cow", x: 100.5, y: 64, z: 0.5, distancia: Math.abs(m.eu.x - 100) }] : []),
+	});
+	preparar(m, ctx);
+	for (let i = 0; i < 2; i++) {
+		m.eu = { x: 0.5, y: 64, z: 0.5 };
+		await cacar(ctx, "beef", 1, ["cow"]).catch(() => undefined);
+	}
+	memoria.fechar();
+	return ctx.diario.filter((l) => l.startsWith("lembro de cow")).length;
+}
+
+test("vaca em área protegida não é lembrada como caça", async () => {
+	assert.equal(await idasAtrasDaVaca((_, ctx) => protegerArea(ctx, "overworld", { x: 100, y: 64, z: 0 }, 12, "Ana")), 0);
+});
+
+test("lugar em que só há bicho de alguém é visitado uma vez, não sempre", async () => {
+	assert.equal(await idasAtrasDaVaca((m) => {
+		for (let i = -3; i <= 3; i++) for (const [x, z] of [[100 + i, -3], [100 + i, 3], [97, i], [103, i]]) m.mundo.set(`${x},64,${z}`, "oak_fence");
+	}), 1);
+});
+
+test("bicho lembrado a que ele não chega fica para depois", async () => {
+	assert.equal(await idasAtrasDaVaca((_, ctx) => {
+		// Sem caminho, e sem blocos em volta para abrir: a viagem falha depressa.
+		ctx.corpo.ir = async () => false;
+		ctx.corpo.blocos = async (ps) => ps.map((p) => ({ ...p, id: "air", estado: "air", carregado: true, ar: true, altura: 0, dureza: 0 }) as Bloco);
+	}), 1);
+});
+
+test("caça de ovelha: leva a lã e a carne de cada uma antes da próxima, mesmo com um susto no meio", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const vivas = new Map([["a", { x: 6.5, y: 64, z: 0.5 }], ["b", { x: 20.5, y: 64, z: 0.5 }]]);
+	const chao = new Map<string, Pos & { item: string }>();
+	const feitos: string[] = [];
+	const longe = (p: Pos) => Math.hypot(p.x - m.eu.x, p.z - m.eu.z);
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }),
+		entidades: async (alcance: number, tipos?: readonly string[]) => {
+			for (const [u, c] of chao) if (longe(c) < 1.2) { chao.delete(u); m.dar([[c.item, 1]]); feitos.push(`${u.slice(2)} ${u[0]}`); }
+			const itens = [...chao].map(([uuid, c]) => ({ uuid, tipo: "item", x: c.x, y: c.y, z: c.z, distancia: longe(c), item: { id: c.item, quantidade: 1 } }));
+			const bichos = [...vivas].map(([uuid, p]) => ({ uuid, tipo: "sheep", ...p, distancia: longe(p) }));
+			return (tipos?.includes("item") ? itens : tipos ? [] : [...bichos, ...itens]).filter((x) => x.distancia <= alcance).sort((a, b) => a.distancia - b.distancia);
+		},
+		atacar: async (uuid: string) => {
+			const p = vivas.get(uuid)!;
+			vivas.delete(uuid);
+			feitos.push(`morreu ${uuid}`);
+			chao.set(`${uuid}-la`, { ...p, x: p.x + 2, item: "white_wool" });
+			chao.set(`${uuid}-carne`, { ...p, z: p.z + 3, item: "mutton" });
+			// Um susto o tira dali logo depois do golpe.
+			if (uuid === "a") m.eu = { x: -14.5, y: 64, z: 0.5 };
+			return true;
+		},
+	});
+	await cacar(ctx, "white_wool", 2, ["sheep"]);
+	assert.equal(chao.size, 0, `ficou no chão: ${[...chao.keys()].join()}`);
+	assert.ok(feitos.indexOf("morreu b") > Math.max(feitos.indexOf("la a"), feitos.indexOf("carne a")), feitos.join(", "));
+	ctx.memoria.fechar();
+});
+
+test("cortou a árvore por madeira e tem a muda: replanta no lugar; sem muda dela, não", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const cortar = async (preparar: (m: MundoFalso, ctx: ReturnType<MundoFalso["contexto"]>) => void) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const tronco = [64, 65, 66, 67].map((y) => ({ x: 4, y, z: 0 }));
+		for (const p of tronco) m.mundo.set(chave(p), "oak_log[axis=y]");
+		const ctx = m.contexto();
+		Object.assign(ctx.corpo, {
+			varrer: async () => ({ dimensao: "overworld", raio: 16, pedacos: [], pontos: [], achados: tronco.filter((p) => m.estado(p).startsWith("oak_log")).map((p) => ({ ...p, id: "oak_log", exposto: true })) }),
+			quebrar: async (p: Pos) => { if (m.estado(p).startsWith("oak_log")) m.dar([["oak_log", 1]]); m.mundo.set(chave(p), "air"); },
+		});
+		preparar(m, ctx);
+		await coletar(ctx, "oak_log", 4, ["oak_log"]);
+		assert.equal(m.itens.get("oak_log"), 4);
+		return m.estado(tronco[0]!);
+	};
+	assert.equal(await cortar((m) => m.dar([["oak_sapling", 2]])), "oak_sapling");
+	assert.equal(await cortar((m) => m.dar([["birch_sapling", 2]])), "air", "muda de outra árvore não vai no lugar");
+	assert.equal(await cortar(() => {}), "air");
+});
+
+test("ovelhas só marrons: com lã de outra cor que já baste, para em vez de matar o rebanho atrás da branca", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const vivas = new Set(Array.from({ length: 9 }, (_, i) => `o${i}`));
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }),
+		entidades: async (_: number, tipos?: readonly string[]) => (tipos ? [] : [...vivas].map((uuid) => ({ uuid, tipo: "sheep", x: 2.5, y: 64, z: 0.5, distancia: 2 }))),
+		atacar: async (uuid: string) => { vivas.delete(uuid); m.dar([["brown_wool", 1], ["mutton", 1]]); return true; },
+	});
+	await cacar(ctx, "white_wool", 3, ["sheep"]);
+	assert.equal(vivas.size, 6);
+	ctx.memoria.fechar();
 });

@@ -73,13 +73,18 @@ export function dividir(tamanho: Pos): ParteDaObra[] | undefined {
 	return cortes(tamanho.z).flatMap(([z0, z1]) => cortes(tamanho.x).map(([x0, x1]) => ({ x: x0, z: z0, largura: x1 - x0, fundo: z1 - z0 })));
 }
 
+/** Mais baixo que isto em relação à porta, ele está num buraco, e não na obra. */
+const FUNDO = 2.5;
+/** Quantas vezes seguidas quis buscar o que já tinha na mão. */
+const aToa = new WeakMap<Obra, number>();
+
 /** Chega perto o bastante para enxergar a obra inteira, ou a parte dela. */
 async function aproximar(ctx: Contexto, obra: Obra, parte?: ParteDaObra): Promise<void> {
 	if (parte) {
 		const meio = centro(noMundo(obra, { x: parte.x + parte.largura / 2, y: 1, z: parte.z + parte.fundo / 2 }));
 		const e = await ctx.corpo.estado();
 		if (e.dimensao !== obra.dimensao) throw new Falha(`a obra fica em outra dimensão (${obra.dimensao})`);
-		if (noPlano(e, meio) > Math.max(parte.largura, parte.fundo) / 2 + 3) await irPara(ctx, meio, { alcance: 6, prazo: 120 + distancia(e, meio) });
+		if (noPlano(e, meio) > Math.max(parte.largura, parte.fundo) / 2 + 3 || e.y < meio.y - 1 - FUNDO) await irPara(ctx, meio, { alcance: 6, prazo: 120 + distancia(e, meio) });
 		return;
 	}
 	const porta = centro(noMundo(obra, obra.projeto!.entrada));
@@ -87,6 +92,8 @@ async function aproximar(ctx: Contexto, obra: Obra, parte?: ParteDaObra): Promis
 	if (e.dimensao !== obra.dimensao) throw new Falha(`a obra fica em outra dimensão (${obra.dimensao})`);
 	const { tamanho } = obra.projeto!;
 	const meio = noMundo(obra, { x: tamanho.x / 2, y: 0, z: tamanho.z / 2 });
+	// Do fundo de um buraco ao lado, como o de onde tirou carvão, nenhum bloco da obra se alcança.
+	if (e.y < porta.y - FUNDO) return void await irPara(ctx, porta, { alcance: 2.5, prazo: 120 + distancia(e, porta) });
 	if (noPlano(e, meio) > Math.max(tamanho.x, tamanho.z) / 2 + 3 || Math.abs(e.y - meio.y) > tamanho.y + 3) await irPara(ctx, porta, { alcance: 4, prazo: 120 + distancia(e, porta) });
 }
 
@@ -250,6 +257,16 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			// A cama por último: procurar ovelha não segura o resto da casa.
 			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer !== "por");
 			const pedidos = proximoLote(semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" ? Infinity : andaime);
+			if (pedidos.every((x) => x.tipo === "ter" && (itens.get(x.item) ?? 0) >= x.quantidade)) {
+				// Já tem tudo e mesmo assim não alcança nada de onde está: buscar de novo não acabaria nunca.
+				const vezes = (aToa.get(obra) ?? 0) + 1;
+				aToa.set(obra, vezes);
+				ctx.registrar(`tenho o material, mas não alcanço a obra de ${texto(await ctx.corpo.estado())}: ${vezes === 1 ? "volto para a porta" : "deixo este pedaço por último"}`);
+				if (vezes > 1) for (const t of etapa) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
+				await irPara(ctx, centro(noMundo(obra, obra.projeto!.entrada)), { alcance: 1.5, prazo: 60 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
+				return "andou" as const;
+			}
+			aToa.delete(obra);
 			ctx.registrar(`ainda vai nesta obra: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
 			lotes.set(obra, pedidos);
 			await descerParaSair(ctx, c, obra);
