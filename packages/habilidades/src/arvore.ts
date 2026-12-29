@@ -33,17 +33,31 @@ async function subirUm(ctx: Contexto, item: string): Promise<boolean> {
 	await corpo.teclas({ pular: true });
 	try {
 		await esperarAte(ctx, 4_000, async () => {
-			if ((await corpo.estado()).y < p.y + 1) return false;
+			// O servidor vê o pulo com atraso: perto do ponto mais alto (1,25), ele já tirou os pés dali.
+			if ((await corpo.estado()).y < p.y + 1.1) return false;
 			return posto = (await corpo.colocar(p, estado)).aceito;
 		});
 	} finally {
 		await corpo.teclas({});
 	}
 	if (!posto) return false;
-	return esperarAte(ctx, 1_500, async () => {
+	return esperarAte(ctx, 2_500, async () => {
 		const e = await corpo.estado();
 		return e.noChao && pes(e).y === p.y + 1;
 	});
+}
+
+/** O servidor às vezes recusa o bloco posto no meio do pulo, e ele cai de volta: vale tentar mais. */
+async function subirMesmo(ctx: Contexto, item: () => Promise<string | undefined>): Promise<boolean> {
+	const y = pes(await ctx.corpo.estado()).y;
+	for (let i = 0; i < 4; i++) {
+		const qual = await item();
+		if (!qual) return false;
+		if (await subirUm(ctx, qual)) return true;
+		await ctx.respirar(400);
+		if (pes(await ctx.corpo.estado()).y > y) return true;
+	}
+	return false;
 }
 
 /** Cava o bloco sob os pés e cai um. */
@@ -106,13 +120,15 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 			const e = await corpo.estado();
 			const acima = [...restam.values()].some((t) => t.y + 0.5 > olhos(e).y && noPlano(centro(t), centro(coluna)) <= ALCANCE);
 			if (!acima || subiu >= MAIOR_PILHA || !(await naColuna())) break;
-			const tem = await tenho(ctx);
-			const item = [...BLOCOS_COMUNS, ...blocos].find((i) => (tem.get(i) ?? 0) > 0);
-			if (!item) {
+			const item = async () => {
+				const tem = await tenho(ctx);
+				return [...BLOCOS_COMUNS, ...blocos].find((i) => (tem.get(i) ?? 0) > 0);
+			};
+			if (!(await item())) {
 				ctx.registrar("faltou bloco para subir mais na árvore");
 				break;
 			}
-			if (!(await subirUm(ctx, item))) {
+			if (!(await subirMesmo(ctx, item))) {
 				ctx.registrar(`não consegui subir mais na árvore, em ${texto(await corpo.estado())}`);
 				break;
 			}
@@ -125,6 +141,9 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 			if (!(await descerUm(ctx))) break;
 		}
 	}
+	// Um bloco que o servidor aceitou tarde pode ter ficado na coluna, em cima do pé.
+	const naTorre = Array.from({ length: subiu + 3 }, (_, i) => mais(coluna, 0, subiu + 2 - i, 0));
+	for (const b of await corpo.blocos(naTorre)) if (blocos.includes(b.id) || (subiu > 0 && BLOCOS_COMUNS.includes(b.id))) await quebrar(ctx, b);
 	if (base && temBloco((await corpo.blocos([base]))[0])) await quebrar(ctx, base);
 	for (const b of blocos) await apanhar(ctx, b, 7);
 }

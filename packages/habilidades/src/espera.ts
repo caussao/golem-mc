@@ -8,6 +8,8 @@ import { armadurado } from "./vestir.ts";
 
 /** Longe disto a fornalha para de esquentar, e a volta custaria mais que a espera. */
 const RAIO = 20;
+/** À noite e sem armadura, só o que está encostado, com a volta a poucos passos. */
+const RAIO_NA_NOITE = 10;
 /** Com menos que isto para ficar pronto, sair não compensa. */
 const VALE_SAIR_MS = 12_000;
 const POR_VEZ = 8;
@@ -28,9 +30,10 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	if (fogo.faltaMs < VALE_SAIR_MS) return false;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
-	if (eNoite(ctx) && !(await armadurado(ctx))) return false;
+	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : RAIO;
+	if ((await ctx.corpo.entidades(14, ["hostile"])).length > 0) return false;
 	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(1, UTEIS.flatMap((u) => u.blocos), 500)];
-	const perto = visto.achados.filter((b) => b.exposto && distancia(b, fogo.onde) <= RAIO);
+	const perto = visto.achados.filter((b) => b.exposto && distancia(b, fogo.onde) <= raio);
 	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));
 	for (const u of UTEIS) {
 		const falta = u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
@@ -39,7 +42,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 		ctx.registrar(`enquanto a fornalha esquenta (${Math.ceil(fogo.faltaMs / 1000)} s): ${u.item}`);
 		const antes = tem.get(u.item) ?? 0;
 		try {
-			await coletar(ctx, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio: RAIO });
+			await coletar(ctx, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio });
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
 			ctx.registrar(x.message);

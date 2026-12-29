@@ -1,7 +1,7 @@
 /** Peças das provas no jogo: clientes de desenvolvimento e servidores descartáveis, só neste PC. */
 import { type ChildProcess, spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, type WriteStream } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, statSync, type WriteStream } from "node:fs";
 import { copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -48,8 +48,41 @@ export async function prepararCliente(pasta: string, porta: number, visao = 6): 
 	return new Ponte(`http://127.0.0.1:${porta}`, token);
 }
 
+/** Nome do jogador e porta de cada cliente, como em mods/cliente-dev/build.gradle. */
+function quemE(nome: string): [string, number] {
+	const n = Number(/^Mundo(\d+)$/.exec(nome)?.[1] ?? 0);
+	return n === 0 ? [nome, 25590] : n <= 9 ? ["Golem", 25600 + n] : [`Golem${n - 9}`, 25610];
+}
+
+/** O arquivo mais novo de uma pasta, em ms. Zero se ela não existe. */
+function maisNovo(pasta: string): number {
+	if (!existsSync(pasta)) return 0;
+	return Math.max(0, ...readdirSync(pasta, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => statSync(join(f.parentPath, f.name)).mtimeMs));
+}
+
+/** O que o Gradle já deixou pronto. `undefined`: algo falta ou mudou, e ele precisa rodar de novo. */
+export function semGradle(nomes: readonly string[], casa?: { porta: number; pasta: string }): { java: string; opcoes: string[]; pasta: string }[] | undefined {
+	const mods = join(RAIZ, "mods");
+	const daqui = join(mods, "cliente-dev");
+	const java = join(process.env.JAVA_HOME ?? "", "bin", process.platform === "win32" ? "java.exe" : "java");
+	const config = join(mods, ".gradle/loom-cache/projects/cliente-dev/launch.cfg");
+	const argumentos = nomes.map((n) => join(daqui, "build/loom-cache/argFiles", `runCliente${n}`));
+	if (!process.env.JAVA_HOME || ![java, config, ...argumentos].every((f) => existsSync(f))) return undefined;
+	if (maisNovo(join(daqui, "src")) > Math.max(maisNovo(join(daqui, "build/classes")), maisNovo(join(daqui, "build/resources"))) || statSync(join(mods, "gradle.properties")).mtimeMs > Math.min(...argumentos.map((a) => statSync(a).mtimeMs))) return undefined;
+	return nomes.map((nome, i) => {
+		const [jogador, porta] = casa ? ["Golem", casa.porta] : quemE(nome);
+		const pasta = casa?.pasta ?? join(TESTE, nome.toLowerCase());
+		return { java, pasta, opcoes: [`-Dfabric.dli.config=${config}`, "-Dfabric.dli.env=client", "-Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient", `@${argumentos[i]}`,
+			"-XX:StackShadowPages=32", "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-Xmx2G", "-Dfile.encoding=UTF-8", "net.fabricmc.devlaunchinjector.Main",
+			"--username", jogador, "--width", "640", "--height", "360", "--quickPlayMultiplayer", `127.0.0.1:${porta}`] };
+	});
+}
+
 /** Abre os clientes pelo nome da tarefa em mods/cliente-dev: `Golem`, `Dono`, `Mundo1`… */
 export function abrirClientes(nomes: readonly string[]): ChildProcess {
+	// Um Gradle por jogo leva mais de um minuto só para começar; depois da primeira vez, não faz falta.
+	const prontos = semGradle(nomes);
+	if (prontos) return spawn(process.execPath, [join(RAIZ, "ferramentas/clientes.cjs"), JSON.stringify(prontos)], { cwd: RAIZ, stdio: ["ignore", "ignore", "inherit"] });
 	const opcoes = [...nomes.map((n) => `:cliente-dev:runCliente${n}`), "--continue", `--max-workers=${nomes.length + 2}`, "--console=plain", "-q"];
 	const mods = join(RAIZ, "mods");
 	const saida: StdioOptions = ["ignore", "ignore", "inherit"];
