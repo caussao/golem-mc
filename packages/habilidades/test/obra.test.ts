@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { girar, type Projeto } from "@golem/construcao";
-import { cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
+import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
+import { avancarObra, chave, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -31,6 +32,29 @@ test("em terreno torto nivela, põe alicerce e ainda fecha tudo", async () => {
 test("sem lugar seco e plano, avisa em vez de construir torto", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, (x) => 63 + ((x % 2) + 2) % 2 * 8);
 	await assert.rejects(escolherTerreno(m.contexto(), cabana(), m.eu), /não achei/);
+});
+
+test("emparedado num vão do piso, abre o teto, sai e termina a obra", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const projeto = gerar(plantaDoEstilo(completar({ estilo: "pedra", tamanho: "pequena" }, "oak")));
+	const ctx = m.contexto();
+	const terreno = await escolherTerreno(ctx, projeto, m.eu);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", limpo: true, ...terreno };
+	const la = (p: Pos) => ({ x: terreno.origem.x + p.x, y: terreno.origem.y + p.y, z: terreno.origem.z + p.z });
+	// De pé no lugar de um bloco da parede da frente, com tudo em volta e acima já posto.
+	const vao = { x: 3, y: 0, z: 2 };
+	for (const v of terreno.projeto.vazios) m.mundo.set(chave(la(v)), "air");
+	for (const b of terreno.projeto.blocos) if (b.y <= 3 && !(b.x === vao.x && b.z === vao.z && b.y <= 1)) m.mundo.set(chave(la(b)), b.estado);
+	const p = la(vao);
+	m.mundo.set(chave(p), "air");
+	m.mundo.set(chave({ ...p, y: p.y + 1 }), "air");
+	m.eu = { x: p.x + 0.5, y: p.y, z: p.z + 0.5 };
+	m.dar(materiais(projeto.blocos));
+	m.dar([["dirt", 32]]);
+	let r = "";
+	for (let i = 0; i < 100 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async () => "pronto" });
+	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
+	assert.ok(ctx.diario.some((l) => l.startsWith("fiquei preso")), ctx.diario.join("\n"));
 });
 
 test("um morro mais alto que a leitura não vira andaime", () => {

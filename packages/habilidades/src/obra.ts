@@ -23,6 +23,8 @@ const ESPACOS = 20;
 const TURNO_MS = 45_000;
 /** Tentativas por bloco antes de deixá-lo por último. */
 const MAX_FALHAS = 4;
+/** Quantas vezes, no fim, os blocos que não deram certo ganham outra chance. */
+const REPESCAGENS = 2;
 /** Idas a um posto sem que nenhum bloco a mais fique certo. */
 const MAX_VOLTAS = 12;
 const ACEITAVEL = 0.98;
@@ -172,6 +174,14 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			: daMao(p.mobilia);
 		const falta = [...p.estrutura, ...p.mobilia].filter(vivo);
 		if (etapa.length === 0 && falta.length === 0) {
+			// O que não dava para fazer lá atrás pode dar agora, com o resto de pé e o andaime fora.
+			if (faltam.length > 0 && c.repescagens < REPESCAGENS) {
+				c.repescagens++;
+				c.falhas.clear();
+				ctx.registrar(`faltam ${faltam.length} blocos: tentando de novo`);
+				await ler(ctx, c, c.celulas());
+				continue;
+			}
 			// O que resta não deu certo de jeito nenhum.
 			if (faltam.length > 0) ctx.registrar(`ficaram por fazer: ${faltam.slice(0, 5).map((b) => `${b.estado} em ${texto(noMundo(obra, b))}`).join("; ")}`);
 			canteiros.delete(ficha);
@@ -371,9 +381,18 @@ async function soltar(ctx: Contexto, c: Canteiro, obra: Obra, tarefas: readonly 
 	const porta = centroDoPe(noMundo(obra, obra.projeto!.entrada));
 	const e = await ctx.corpo.estado();
 	for (const t of tarefas) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
-	if (distancia(e, porta) < 2.5 || noPlano(e, porta) > 32) return;
 	const [t] = tarefas;
-	ctx.registrar(`em ${texto(e)}, sem lugar de onde ${t!.fazer} ${t!.estado} em ${texto(t!)} e mais ${tarefas.length - 1}; voltando para a porta`);
+	ctx.registrar(`em ${texto(e)}, sem lugar de onde ${t!.fazer} ${t!.estado} em ${texto(t!)} e mais ${tarefas.length - 1}`);
+	// Emparedado: abre o bloco sobre a cabeça e sai pulando. Ele volta ao lugar depois.
+	const p = pes(e);
+	const teto = c.ver({ ...p, y: p.y + 2 });
+	if (c.alcancaveis(p).size <= 2 && teto && !teto.ar && teto.altura > 0.2 && teto.dureza >= 0 && c.dentro(teto)) {
+		ctx.registrar(`fiquei preso: abrindo ${teto.id} em ${texto(teto)}`);
+		await quebrar(ctx, teto);
+		await ler(ctx, c, [teto]);
+		return;
+	}
+	if (distancia(e, porta) < 2.5 || noPlano(e, porta) > 32) return;
 	if (await ctx.corpo.ir(porta, { alcance: 1.2, cavar: true, empilhar: true, segundos: 40 })) await aguardarTrajeto(ctx, 40);
 	await ler(ctx, c, c.celulas());
 }

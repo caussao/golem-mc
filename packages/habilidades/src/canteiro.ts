@@ -86,6 +86,7 @@ export class Canteiro {
 	andaime = "dirt";
 	/** Quantas vezes cada célula não deu certo. */
 	readonly falhas = new Map<number, number>();
+	repescagens = 0;
 
 	/** Com `parte`, cuida só daquele pedaço e do que há em volta dele. */
 	constructor(obra: Obra, parte?: ParteDaObra) {
@@ -275,8 +276,15 @@ export class Canteiro {
 		return saida;
 	}
 
+	/** Quem está de pé onde ainda vai um bloco da obra só sai dali pulando: nada pode ir sobre a cabeça dele. */
+	#prende(pe: Pos, t: Tarefinha): boolean {
+		return t.fazer === "por" && t.y === pe.y + 2 && t.x === pe.x && t.z === pe.z && !this.ehAndaime({ ...pe, y: pe.y - 1 })
+			&& [pe, { ...pe, y: pe.y + 1 }].some((p) => this.#quer.get(this.indice(p)));
+	}
+
 	/** De pé em `pe`, alcança esta tarefa? */
 	alcanca(pe: Pos, t: Tarefinha): boolean {
+		if (this.#prende(pe, t)) return false;
 		if (t.x === pe.x && t.z === pe.z && (t.y === pe.y || t.y === pe.y + 1 || (t.fazer === "tirar" && t.y === pe.y - 1))) return false;
 		const olho = { x: pe.x + 0.5, y: pe.y + OLHOS, z: pe.z + 0.5 };
 		return t.fazer === "tirar" ? ateOBloco(olho, t) <= ALCANCE_DE_POR - 0.2 : this.apoios(t).some((a) => ateOBloco(olho, a) <= ALCANCE_DE_POR);
