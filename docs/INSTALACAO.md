@@ -1,106 +1,95 @@
-# Como rodar
+# Instalar e rodar o Golem
 
 Estado: fase 3. O Golem sobrevive, atende os donos em português e constrói casas a partir de uma frase. As frases comuns são entendidas por código; as livres ("faz uma casa perto do rio") precisam da IA ligada.
 
-## O que precisa
+- [Caminho guiado](#caminho-guiado): comece por aqui.
+- [Jogar com ele](#jogar-com-ele): o que dizer, construir, ligar a IA.
+- [Manual completo](#manual-completo): os mesmos passos, feitos à mão.
+- [Para quem desenvolve](#para-quem-desenvolve)
 
-- Windows, Linux ou macOS com [Node.js 24+](https://nodejs.org) e [JDK 25](https://adoptium.net).
+## Caminho guiado
+
+Você não precisa saber programar. O assistente confere o que já existe, explica o que falta e faz o resto com a sua permissão.
+
+### Antes de começar
+
 - Uma conta de Minecraft Java **só para o Golem**. A mesma conta não pode estar em dois jogos ao mesmo tempo.
+- [Node.js 24 ou mais novo](https://nodejs.org).
+- [JDK 25](https://adoptium.net), o Java. Ao instalar no Windows, marque **Set JAVA_HOME**.
+- Este projeto em uma pasta sua, como Documentos. Evite Arquivos de Programas, onde o Windows não deixa gravar.
 
-## 1. Servidor
+### 1. Crie um Minecraft só para o Golem
 
-Na pasta `mods`:
+O jogo dele fica separado do seu, em outra pasta.
 
-```
-./gradlew :golem-guard:build
-```
+1. Instale o [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 para o Minecraft 26.4.1. Em launchers como o Prism, escolha essas versões ao criar a instância.
+2. No launcher, crie uma instalação com essa versão e, em **Diretório do jogo**, escolha uma pasta nova.
+3. Anote o caminho da pasta: o assistente vai pedir.
 
-Leia o [EULA do Minecraft](https://aka.ms/MinecraftEULA). Se aceitar, crie `run/servidor/eula.txt` com a linha `eula=true`. Depois, na raiz do projeto:
+### 2. Rode o assistente
+
+Abra um terminal na pasta do projeto. No Windows 11: botão direito na pasta, **Abrir no Terminal**. Depois:
 
 ```
 npm install
+npm run instalar
+```
+
+Ele pergunta a pasta do jogo do Golem, onde vocês vão jogar, o nome da conta dele e o seu. No fim, mostra uma lista do que ainda falta. **Pode rodar quantas vezes quiser:** ele lembra as respostas e só faz o que falta.
+
+### 3. Ligue o servidor e libere as contas
+
+Pule este passo se vocês já têm outro servidor.
+
+```
 npm run servidor
 ```
 
-Na primeira vez, o servidor e a Fabric API são baixados. Ele abre só neste PC (`127.0.0.1`), com lista de acesso, em sobrevivência e com `keep_inventory` ligado. O que você digitar no terminal vai para o console do servidor. Ctrl+C salva o mundo e desliga.
-
-Libere as duas contas no console:
+Na primeira vez ele baixa o que precisa. Quando aparecer `Done`, digite ali mesmo, com os nomes certos:
 
 ```
 whitelist add SeuNome
 whitelist add NomeDoGolem
 ```
 
-Não dê OP ao Golem: ele não precisa. Se ganhar por engano, o `golem-guard` ignora.
+Desligue com Ctrl+C e rode `npm run instalar` de novo: agora ele sabe quem é quem e termina a configuração. Ligue o servidor outra vez.
 
-## 2. Dizer ao servidor quem é o Golem
+### 4. Entre e confira
 
-`whitelist add` grava o UUID de cada conta em `run/servidor/whitelist.json`. Copie o do Golem para `golems` e o seu, com o de outros donos, para `owners`, em `run/servidor/config/golem-guard.json`. Depois reinicie o servidor:
+1. Abra o jogo do Golem no launcher, com a conta dele, e entre em `127.0.0.1`. Entre também com a sua conta, no seu jogo.
+2. Em outro terminal:
 
-```json
-{
-  "golems": ["00000000-0000-0000-0000-000000000000"],
-  "owners": ["11111111-1111-1111-1111-111111111111"],
-  "killCooldownSeconds": 30,
-  "tpCooldownSeconds": 10
-}
+```
+npm run conferir
 ```
 
-Só quem está em `owners` pode usar o comando `/golem`. Sem a lista, ninguém usa; o `@golem` no chat continua valendo.
+Cada linha diz `[ok]`, `[aviso]` ou `[FALHA]`, com o conserto. Ele só olha: não muda nada, não fala no chat e não gasta IA.
 
-**Sem esse passo, o Golem é tratado como um jogador comum** e o `/tp` dele não funciona.
+### 5. Ligue o Golem
 
-| O Golem pode | Todo o resto é negado, por exemplo |
+No Windows, dê dois cliques em **Golem.cmd**, na pasta do projeto. Se algo der errado, a janela fica aberta com o motivo e o resultado do diagnóstico. Para ter o ícone na área de trabalho, use o botão direito nele e **Criar atalho**.
+
+Em qualquer sistema, `npm start` faz o mesmo. Diga `@golem vem` no chat, e bom jogo.
+
+### O que o assistente faz e não faz
+
+- Mostra a lista e pede um sim antes de copiar os mods, baixar ou compilar.
+- Não troca um arquivo diferente sem mostrar e perguntar. Mod trocado não é apagado: vai para `mods-antigos`, na pasta do jogo do Golem.
+- Baixa só a Fabric API e o MCPFabric, das páginas oficiais, e confere se chegaram inteiros. Compilar os mods deste projeto também baixa o Gradle e o Minecraft.
+- Nunca pede senha, token ou chave. Não instala o Java nem o Fabric Loader: diz onde baixar.
+- Guarda as respostas em `data/instalacao.json`. Apague esse arquivo para responder tudo de novo.
+
+### Se algo der errado
+
+| O que aparece | O que fazer |
 |---|---|
-| `/kill` em si mesmo | `/kill` em outros, `/kill @e` |
-| `/tp <jogador online>` | `/tp` com coordenadas, com seletores ou movendo outra pessoa |
-| | `/gamemode`, `/give`, `/execute` |
+| `npm` não é reconhecido | Instale o Node.js e abra um terminal novo |
+| O PowerShell recusa o `npm` por causa de scripts | Use `npm.cmd` no lugar de `npm`, ou o Prompt de Comando |
+| O servidor não acha o Java | O assistente mostra o comando que resolve. Depois, abra um terminal novo |
+| "não consegui (EBUSY)" ou "(EPERM)" | Feche o jogo do Golem e rode o assistente de novo |
+| Outra coisa | `npm run conferir`, e comece pela primeira `[FALHA]` |
 
-## 3. O jogo do Golem
-
-Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e três mods: [Fabric API](https://modrinth.com/mod/fabric-api), [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0 e o `golem-cliente`, que o `./gradlew build` deixa em `mods/cliente-dev/build/libs`. O `golem-cliente` faz três coisas: impede que o jogo do Golem puxe o mouse do computador ao abrir um baú, que ele fique até seis vezes mais lento depois de alguns minutos sem ninguém no teclado, e que o machado se gaste em folhas. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
-
-```json
-{
-  "port": 25610,
-  "instanceName": "golem",
-  "writeDiscoveryFile": false,
-  "enableWorldWrite": false
-}
-```
-
-- A porta 25610 evita conflito com o MCPFabric do seu próprio jogo, que usa a 25599.
-- `writeDiscoveryFile: false` impede que outros programas confundam o jogo do Golem com o seu.
-- O mod cria o `token` na primeira abertura. Ele dá controle do personagem: não o compartilhe.
-
-Entre com a conta do Golem em `127.0.0.1`.
-
-## 4. Conferir
-
-Com você e o Golem no servidor e algum item na barra dele:
-
-```
-npm run sonda -- "<pasta da instância>/config/mcpfabric.config.json" NomeDoGolem SeuNome
-```
-
-A sonda pede para você dizer `@golem vem` e `@golem tp` no chat. Ela confere que ele anda até você, usa o `/tp`, tem os comandos proibidos recusados e renasce com o inventário depois do `/kill`.
-
-## 5. Ligar o Golem
-
-Crie `data/golem.json`. Os caminhos são relativos à raiz do projeto, e os UUIDs estão em `run/servidor/whitelist.json`:
-
-```json
-{
-  "ponte": "<pasta da instância>/config/mcpfabric.config.json",
-  "golem": "NomeDoGolem",
-  "donos": [
-    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
-  ],
-  "guard": true
-}
-```
-
-O primeiro dono da lista é o principal. `"guard": true` diz que o servidor tem o `golem-guard`; em um servidor sem ele, tire essa linha, porque ali um `/golem` poderia ser falsificado. Se o servidor não for o deste projeto, acrescente `"jogo"` com o caminho do `.jar` do Minecraft 26.4.1, de onde ele lê as receitas.
+## Jogar com ele
 
 Com o jogo do Golem aberto e dentro do servidor, escolha um modo:
 
@@ -112,7 +101,7 @@ npm start -- --modo ajudante
 - **Autônomo:** sem pedidos, ele cuida da própria vida: comida, ferramentas, estoque, base e exploração.
 - **Ajudante:** sem pedidos, fica parado. Só se mexe para se defender, comer ou sair da água.
 
-Sem `--modo`, ele usa o último. Ctrl+C encerra; a fila e a memória ficam em `data/mundos`.
+Sem `--modo`, ou pelo `Golem.cmd`, ele usa o último. Ctrl+C encerra; a fila e a memória ficam em `data/mundos`.
 
 ### O que dizer
 
@@ -168,7 +157,7 @@ Dentro da conversa, `/painel` abre uma página com vida, fila, inventário, gast
 A IA entende as frases livres e, no modo autônomo, revê os planos a cada 10 minutos. Ela é paga por uso, em uma conta do [Claude Console](https://platform.claude.com), separada da assinatura do claude.ai.
 
 1. Entre com `ant auth login` (ou defina `ANTHROPIC_API_KEY`). Como instalar o `ant`: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-2. Acrescente `ia` ao `data/golem.json`. Os tetos são em dólares:
+2. Rode `npm run instalar -- --ia`, que confere o acesso e liga. Se preferir, acrescente `ia` ao `data/golem.json` à mão. Os tetos são em dólares:
 
 ```json
 "ia": { "tetos": { "hora": 1, "dia": 5, "vidaPropriaDia": 2 } }
@@ -176,11 +165,113 @@ A IA entende as frases livres e, no modo autônomo, revê os planos a cada 10 mi
 
 Sem `ia` no arquivo, ou com `npm start -- --sem-ia`, nada é gasto. Quando um teto chega ou a API cai, ele avisa e continua com o que o código sabe fazer. No modo ajudante, a IA só é chamada para entender uma frase.
 
+## Manual completo
+
+Para quem prefere fazer à mão, ou quer entender o que o assistente faz. Precisa das mesmas coisas de [Antes de começar](#antes-de-começar).
+
+### 1. Servidor
+
+Na pasta `mods` (no Windows, `.\gradlew` no lugar de `./gradlew`):
+
+```
+./gradlew :golem-guard:build
+```
+
+Leia o [EULA do Minecraft](https://aka.ms/MinecraftEULA). Se aceitar, crie `run/servidor/eula.txt` com a linha `eula=true`. Depois, na raiz do projeto:
+
+```
+npm install
+npm run servidor
+```
+
+Na primeira vez, o servidor e a Fabric API são baixados. Ele abre só neste PC (`127.0.0.1`), com lista de acesso, em sobrevivência e com `keep_inventory` ligado. O que você digitar no terminal vai para o console do servidor. Ctrl+C salva o mundo e desliga.
+
+Libere as duas contas no console:
+
+```
+whitelist add SeuNome
+whitelist add NomeDoGolem
+```
+
+Não dê OP ao Golem: ele não precisa. Se ganhar por engano, o `golem-guard` ignora.
+
+### 2. Dizer ao servidor quem é o Golem
+
+`whitelist add` grava o UUID de cada conta em `run/servidor/whitelist.json`. Copie o do Golem para `golems` e o seu, com o de outros donos, para `owners`, em `run/servidor/config/golem-guard.json`. Depois reinicie o servidor:
+
+```json
+{
+  "golems": ["00000000-0000-0000-0000-000000000000"],
+  "owners": ["11111111-1111-1111-1111-111111111111"],
+  "killCooldownSeconds": 30,
+  "tpCooldownSeconds": 10
+}
+```
+
+Só quem está em `owners` pode usar o comando `/golem`. Sem a lista, ninguém usa; o `@golem` no chat continua valendo.
+
+**Sem esse passo, o Golem é tratado como um jogador comum** e o `/tp` dele não funciona.
+
+| O Golem pode | Todo o resto é negado, por exemplo |
+|---|---|
+| `/kill` em si mesmo | `/kill` em outros, `/kill @e` |
+| `/tp <jogador online>` | `/tp` com coordenadas, com seletores ou movendo outra pessoa |
+| | `/gamemode`, `/give`, `/execute` |
+
+### 3. O jogo do Golem
+
+Crie no seu launcher uma instância **separada** da sua, com Minecraft 26.4.1, Fabric Loader 0.20.1 e três mods: [Fabric API](https://modrinth.com/mod/fabric-api) 0.170.1+26.4.1, [MCPFabric](https://modrinth.com/mod/mcpfabric) 1.2.0 e o `golem-cliente`, que o `./gradlew build` deixa em `mods/cliente-dev/build/libs`. O `golem-cliente` faz três coisas: impede que o jogo do Golem puxe o mouse do computador ao abrir um baú, que ele fique até seis vezes mais lento depois de alguns minutos sem ninguém no teclado, e que o machado se gaste em folhas. Antes de abrir, crie `config/mcpfabric.config.json` na pasta dessa instância:
+
+```json
+{
+  "port": 25610,
+  "instanceName": "golem",
+  "writeDiscoveryFile": false,
+  "enableWorldWrite": false
+}
+```
+
+- A porta 25610 evita conflito com o MCPFabric do seu próprio jogo, que usa a 25599.
+- `writeDiscoveryFile: false` impede que outros programas confundam o jogo do Golem com o seu.
+- O mod cria o `token` na primeira abertura. Ele dá controle do personagem: não o compartilhe.
+
+Entre com a conta do Golem em `127.0.0.1`.
+
+### 4. Conferir
+
+Com você e o Golem no servidor e algum item na barra dele:
+
+```
+npm run sonda -- "<pasta da instância>/config/mcpfabric.config.json" NomeDoGolem SeuNome
+```
+
+A sonda pede para você dizer `@golem vem` e `@golem tp` no chat. Ela confere que ele anda até você, usa o `/tp`, tem os comandos proibidos recusados e renasce com o inventário depois do `/kill`.
+
+### 5. Ligar o Golem
+
+Crie `data/golem.json`. Os caminhos são relativos à raiz do projeto, e os UUIDs estão em `run/servidor/whitelist.json`:
+
+```json
+{
+  "ponte": "<pasta da instância>/config/mcpfabric.config.json",
+  "golem": "NomeDoGolem",
+  "donos": [
+    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
+  ],
+  "guard": true
+}
+```
+
+O primeiro dono da lista é o principal. `"guard": true` diz que o servidor tem o `golem-guard`; em um servidor sem ele, tire essa linha, porque ali um `/golem` poderia ser falsificado. Se o servidor não for o deste projeto, acrescente `"jogo"` com o caminho do `.jar` do Minecraft 26.4.1, de onde ele lê as receitas.
+
+Depois disso, `npm run conferir` diz se está tudo certo, e [Jogar com ele](#jogar-com-ele) continua daqui.
+
 ## Para quem desenvolve
 
 | Comando | O que faz |
 |---|---|
 | `npm run tipos` e `npm test` | Tipos e testes do programa |
+| `npm run instalar -- --raiz <pasta> --launcher <pasta> --java <pasta>` | O assistente em pastas de teste, sem tocar no Minecraft de verdade. Com `GOLEM_DETALHES=1` no ambiente, um erro mostra a pilha |
 | `./gradlew build` (em `mods`) | Testes do guard, inclusive dentro de um servidor real |
 | `npm run painel` | Só no Windows: uma janela com a imagem ao vivo de todos os jogos de teste e o que cada Golem está fazendo. Enquanto está aberta, os jogos somem da tela e da barra de tarefas |
 | `npm run prova:fase0` | Prova completa sem contas: um servidor descartável e dois clientes de desenvolvimento. Abre duas janelas do jogo |

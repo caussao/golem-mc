@@ -12,7 +12,18 @@ Com uma frase, ele projeta a casa, junta o material do zero, constrói bloco a b
 - Obedece a um ou mais donos, em dois modos: autônomo, com vida própria, ou ajudante, que só trabalha quando alguém pede.
 - Usa [MCPFabric](https://github.com/denfry/mcpfabric) como ponte com o jogo.
 
-- [Como rodar](docs/INSTALACAO.md)
+## Começar
+
+Com o [Node.js 24+](https://nodejs.org) e o [JDK 25](https://adoptium.net) instalados, em um terminal na pasta do projeto:
+
+```
+npm install
+npm run instalar
+```
+
+O assistente explica cada passo em linguagem simples e pede permissão antes de mexer no jogo. Depois, `npm run conferir` diz o que está funcionando e, no Windows, dois cliques em `Golem.cmd` ligam o Golem.
+
+- [Instalação passo a passo, o que dizer a ele e manual completo](docs/INSTALACAO.md)
 - [Plano completo, com arquitetura e fases](docs/PLANO.md)
 
 ## Licença
