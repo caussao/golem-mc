@@ -4,6 +4,7 @@ import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from "no
 
 export * from "./conversa.ts";
 export { lugarComum, radical, semAcento } from "./lugares.ts";
+export * from "./quadro.ts";
 
 export type Tipo =
 	| "recurso" | "bioma" | "estrutura" | "construcao" | "bau" | "estacao" | "mob" | "perigo" | "caminho" | "acontecimento"
@@ -149,6 +150,28 @@ export class Memoria {
 				ultimo = excluded.ultimo, esgotado = 0
 		`).run(l.tipo, l.chave, l.dimensao, l.celula ?? `${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)}`,
 			l.x, l.y, l.z, l.quantidade ?? 1, l.origem ?? "visto", JSON.stringify(l.dados ?? {}), agora, agora);
+	}
+
+	/** O que mudou desde `depois`, do mais antigo para o mais novo, para contar à equipe. */
+	mudaram(depois: number, tipos: readonly Tipo[], limite: number): (Lugar & { celula: string })[] {
+		const todas = this.#sql("SELECT * FROM lugar WHERE ultimo > ? AND tipo IN (SELECT value FROM json_each(?)) ORDER BY ultimo LIMIT ?")
+			.all(depois, JSON.stringify(tipos), limite).map((l) => ({ ...ler(l as Linha), celula: String(l.celula) }));
+		if (todas.length < limite) return todas;
+		// O corte pode ter caído no meio de um mesmo instante: ele fica inteiro para a próxima vez.
+		const inteiras = todas.filter((l) => l.vistoUltimo < todas.at(-1)!.vistoUltimo);
+		return inteiras.length > 0 ? inteiras : todas;
+	}
+
+	/** Notícia de outro Golem. Só entra se for mais nova do que o que ele mesmo sabe. */
+	receber(l: Omit<Lugar, "id"> & { celula: string }): void {
+		this.#sql(`
+			INSERT INTO lugar (tipo, chave, dimensao, celula, x, y, z, quantidade, origem, dados, primeiro, ultimo, esgotado)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (dimensao, tipo, chave, celula) DO UPDATE SET
+				x = excluded.x, y = excluded.y, z = excluded.z, quantidade = excluded.quantidade, origem = excluded.origem,
+				dados = excluded.dados, ultimo = excluded.ultimo, esgotado = excluded.esgotado
+			WHERE excluded.ultimo > ultimo
+		`).run(l.tipo, l.chave, l.dimensao, l.celula, l.x, l.y, l.z, l.quantidade, l.origem, JSON.stringify(l.dados), l.vistoPrimeiro, l.vistoUltimo, l.esgotado ? 1 : 0);
 	}
 
 	/** O lugar existe, mas não tem mais nada. Continua lembrado para não voltar à toa. */

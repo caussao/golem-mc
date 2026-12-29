@@ -14,7 +14,7 @@ const altura = (e: string) => {
 
 /** Um Minecraft de papel: terreno, inventário e as regras de pôr bloco que importam para erguer uma casa. */
 export class MundoFalso {
-	readonly mundo = new Map<string, string>();
+	readonly mundo: Map<string, string>;
 	readonly itens = new Map<string, number>();
 	readonly barra: (string | undefined)[] = [];
 	eu: Pos;
@@ -29,7 +29,9 @@ export class MundoFalso {
 	readonly #chao: (x: number, z: number) => number;
 	readonly #guardado = new Map<string, unknown>();
 
-	constructor(eu: Pos, chao: (x: number, z: number) => number = () => 63) {
+	/** Com o mesmo `mundo`, dois deles mexem no mesmo lugar. */
+	constructor(eu: Pos, chao: (x: number, z: number) => number = () => 63, mundo = new Map<string, string>()) {
+		this.mundo = mundo;
 		this.eu = eu;
 		this.#chao = chao;
 	}

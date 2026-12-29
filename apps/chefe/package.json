@@ -1,0 +1,14 @@
+{
+	"name": "@golem/chefe",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@golem/cerebro": "0.1.0",
+		"@golem/construcao": "0.1.0",
+		"@golem/corpo": "0.1.0",
+		"@golem/habilidades": "0.1.0",
+		"@golem/memoria": "0.1.0",
+		"@golem/planejador": "0.1.0"
+	}
+}

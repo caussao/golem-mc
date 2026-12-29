@@ -18,6 +18,15 @@ export const protegerDoPerfil = (memoria: Pick<Contexto["memoria"], "guardar">, 
 export const protegidas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Caixa[] =>
 	[NOME, DO_PERFIL].flatMap((n) => ctx.memoria.guardado<Caixa[]>(n) ?? []).filter((c) => c.dimensao === dimensao);
 
+export const todasAsProtegidas = (ctx: Pick<Contexto, "memoria">): Caixa[] => ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
+
+/** Tira estas, escritas como `JSON.stringify` as escreve. */
+export function esquecerProtegidas(ctx: Pick<Contexto, "memoria">, textos: ReadonlySet<string>): void {
+	const todas = todasAsProtegidas(ctx);
+	const ficam = todas.filter((c) => !textos.has(JSON.stringify(c)));
+	if (ficam.length < todas.length) ctx.memoria.guardar(NOME, ficam);
+}
+
 export function proteger(ctx: Pick<Contexto, "memoria">, nova: Caixa): void {
 	const todas = ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
 	const texto = JSON.stringify(nova);

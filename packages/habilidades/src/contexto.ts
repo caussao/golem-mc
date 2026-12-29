@@ -2,6 +2,7 @@ import type { Corpo, Estado, Pilha, Pos } from "@golem/corpo";
 import type { Memoria } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
 import { setTimeout as dormir } from "node:timers/promises";
+import type { ElosDaEquipe } from "./equipe.ts";
 
 /** A habilidade não conseguiu. O motivo é legível, para o registro e, mais tarde, para a IA. */
 export class Falha extends Error {
@@ -35,6 +36,8 @@ export interface Contexto {
 	separado?: ReadonlySet<string> | undefined;
 	/** Os comandos que valem neste servidor. Ausente, os dois. */
 	readonly comandos?: Comandos | undefined;
+	/** Reservas e terras combinadas com os outros Golems. Ausente em quem joga sozinho. */
+	readonly equipe?: ElosDaEquipe | undefined;
 }
 
 export interface Comandos { kill: boolean; tp: boolean }
@@ -63,17 +66,19 @@ export class ContextoVivo implements Contexto {
 	procura = { item: "", vezes: 0 };
 	separado: ReadonlySet<string> | undefined;
 	readonly comandos: Comandos | undefined;
+	readonly equipe: ElosDaEquipe | undefined;
 	#reflexo: Reflexo = async () => false;
 	#parar: string | undefined;
 	#dentroDoReflexo = false;
 	#ultimoReflexo = 0;
 
-	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined }) {
+	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined; equipe?: ElosDaEquipe | undefined }) {
 		this.corpo = p.corpo;
 		this.memoria = p.memoria;
 		this.jogo = p.jogo;
 		this.registrar = p.registrar;
 		this.comandos = p.comandos;
+		this.equipe = p.equipe;
 	}
 
 	usarReflexo(r: Reflexo): void {

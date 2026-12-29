@@ -31,6 +31,8 @@ export interface Trabalho extends Andamento {
 	texto: string;
 	via: Via;
 	criado: number;
+	/** Veio do chefe da equipe: a chave da entrega. */
+	equipe?: string;
 }
 
 /** Como a fila era gravada na fase 1. */

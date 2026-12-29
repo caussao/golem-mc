@@ -137,7 +137,7 @@ No chat, comece com `@golem`. Com o `golem-guard`, `/golem` faz o mesmo sem apar
 | `@golem modo ajudante` | Troca de modo com o jogo aberto |
 | `@golem modo justo`, `@golem liga o raio-x` | Desliga e liga o raio-X. Só o dono principal |
 
-Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Plantar chega na próxima fase.
+Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Para plantar, `@golem faz uma plantação`.
 
 ### Modo justo, sem raio-X
 
@@ -202,6 +202,66 @@ npm run conversar -- --como Beto
 
 Dentro da conversa, `/painel` abre uma página com vida, fila, inventário, gasto e o botão PARAR. `/diario` mostra o que ele está fazendo e `/sair` fecha só a conversa. O endereço do painel dá controle do Golem: não o compartilhe. Ele só abre neste computador e muda cada vez que o Golem liga.
 
+### Vários Golems e a vila
+
+Vários Golems podem fazer uma vila juntos, no mesmo mundo. Quem divide o trabalho é o **chefe**, um programa à parte: ele não tem conta nem personagem no jogo. Um Golem só também serve, mais devagar.
+
+Cada Golem precisa de uma conta de Minecraft própria, de um jogo aberto (passo 3, com uma `port` diferente em cada `mcpfabric.config.json`) e do UUID dele em `golems`, no `golem-guard.json`. Faça um arquivo para cada um, como `data/golem1.json`:
+
+```json
+{
+  "ponte": "<pasta da instância 1>/config/mcpfabric.config.json",
+  "golem": "NomeDoGolem1",
+  "donos": [
+    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
+  ],
+  "guard": true,
+  "pasta": "data/golem1",
+  "porta": 25661,
+  "equipe": "data/equipe",
+  "chefe": "data/chefe/porta.json"
+}
+```
+
+- `pasta`: onde este Golem guarda memória e andamento. **Cada um precisa da sua.**
+- `porta`: onde a conversa e o painel dele atendem, só neste computador. Se estiver ocupada, ele escolhe outra.
+- `equipe`: a pasta comum, **igual em todos**. É por ela que um não mexe no que o outro reservou, e que o que um viu serve para todos.
+- `chefe`: para ele levar ao chefe o que você pedir pelo chat do jogo.
+
+E um para o chefe, `data/chefe.json`:
+
+```json
+{
+  "donos": [
+    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
+  ],
+  "golems": ["data/golem1/porta.json", "data/golem2/porta.json", "data/golem3/porta.json"]
+}
+```
+
+Ligue cada um em um terminal, em qualquer ordem:
+
+```
+npm start -- --config data/golem1.json --modo ajudante
+npm start -- --config data/golem2.json --modo ajudante
+npm start -- --config data/golem3.json --modo ajudante
+npm run chefe
+```
+
+Fale com o chefe no próprio terminal dele, em outro com `npm run conversar -- --arquivo data/chefe/porta.json` (que também abre o painel dele, com `/painel`), ou no chat do jogo: `@golem chefe, status`.
+
+| Frase | O que acontece |
+|---|---|
+| `faz uma vila com 6 casas de abeto` | Um Golem olha o terreno em volta de si, o chefe faz o plano, e a equipe começa: praça, ruas, postes, plantação e as casas, com cama e uma estação de trabalho em cada uma. Cabem de 1 a 24 casas |
+| `faz uma vila com 4 cabanas em 120 -340`, `... perto do Golem2`, `... sem plantação` | O mesmo, dizendo onde e como |
+| `status`, `equipe`, `plano` | Quanto falta; o que cada um está fazendo; os lotes, com o número de cada um |
+| `troca a casa 3 por uma torre`, `tira a casa 4`, `mais uma cabana`, `muda o estilo para pedra` | Muda o plano no meio. O que já está pronto ou em obra não muda |
+| `para` e `continua` | Para a vila inteira e retoma de onde estava |
+| `cancela a vila` | Esquece o resto do plano. O que está de pé fica |
+| `@Golem2 vem` | Uma ordem para um Golem só |
+
+Se um Golem cair, em cerca de um minuto outro assume a obra dele de onde ela parou. Se o chefe fechar, os Golems terminam o que têm em mãos, e ele retoma o plano quando voltar. O chefe não usa IA; com `ia` no `data/chefe.json`, igual à do Golem, ela só serve para ler frases que ele não entendeu.
+
 ### Ligar a IA
 
 A IA entende as frases livres e, no modo autônomo, revê os planos a cada 10 minutos. Ela é paga por uso, em uma conta do [Claude Console](https://platform.claude.com), separada da assinatura do claude.ai.
@@ -231,6 +291,7 @@ Sem `ia` no arquivo, ou com `npm start -- --sem-ia`, nada é gasto. Quando um te
 | `npm run prova:obra` | Só a construção, com o material dado: `-- --semente 5 --so torre:media,cabana:grande` |
 | `npm run prova:arvore` | Corta madeira e confere que nenhuma árvore ficou pela metade e que o machado só se gastou em tronco |
 | `npm run prova:justo` | Fase 7: ferro completo do zero, sem raio-X e sem `/kill` nem `/tp`. Um fiscal refaz cada linha de visão e confere que nenhum minério foi escolhido sem ter sido visto: `-- --vaga 1 --semente 7 --minutos 90`. O resultado fica em `run/teste/justo` |
+| `npm run prova:vila` | Fase 6: três Golems no mesmo mundo fazem uma vila de 6 casas pedida pelo terminal, com uma mudança no meio, e o servidor confere bloco por bloco. `-- --golems 1` faz com um só, para comparar o tempo; `-- --derrubar` desliga um deles no meio de uma casa; `-- --dado` dá o material pelo console. Abre um jogo para cada Golem |
 | `npm run prova:terminal` | O programa de verdade, comandado só pelo terminal e pelo painel |
 | `npm run prova:caminho` | Rotas curtas em terreno natural, medindo quanto tempo ele pula sem sair do lugar. `-- --morro` repete a encosta em que ele ficava preso |
 | `npm run prova:habilidades` | Entregar, seguir, viajar, caçar e guardar, com um segundo jogador de verdade |

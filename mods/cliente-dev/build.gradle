@@ -18,6 +18,8 @@ loom {
 		// Prova da fase 0: dois jogadores no mesmo servidor. Fase 1: um Golem por mundo.
 		def clientes = [Golem: ['Golem', 25590], Dono: ['Dono', 25590]]
 		(1..9).each { clientes["Mundo${it}"] = ['Golem', 25600 + it] }
+		// Fase 6: três Golems no mesmo mundo.
+		(1..3).each { clientes["Mundo${9 + it}"] = ["Golem${it}", 25610] }
 		clientes.each { nome, dados ->
 			create("cliente${nome}") {
 				client()
@@ -25,7 +27,7 @@ loom {
 				environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
 				runDir "../../run/teste/${nome.toLowerCase()}"
 				vmArg '-Xmx2G'
-				programArgs '--username', dados[0], '--width', '640', '--height', '360',
+				programArgs '--username', dados[0].toString(), '--width', '640', '--height', '360',
 						'--quickPlayMultiplayer', "127.0.0.1:${dados[1]}"
 			}
 		}

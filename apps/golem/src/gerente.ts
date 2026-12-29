@@ -1,21 +1,23 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, eNoite, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
 } from "@golem/habilidades";
-import type { PedidoDeObra, Vista } from "@golem/construcao";
+import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
+import { recadoAoChefe } from "./cliente.ts";
 import { anotar, contarODia, novosMarcos } from "./diario.ts";
+import { type PortaDaEquipe, SABE, TarefasDaEquipe } from "./equipe.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
 import { comidaParaObra, ESPERAR_O_DIA, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
-import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
+import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
 import { Plantas } from "./plantas.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
@@ -80,6 +82,10 @@ export interface OpcoesGerente {
 	aoVer?: (v: BlocoVisto) => void;
 	/** Troca partes de como se constrói. Para os testes. */
 	obras?: Partial<Ferramentas>;
+	/** A ligação com os outros Golems do mesmo mundo. */
+	elos?: Elos | undefined;
+	/** Leva ao chefe da equipe o que um dono pediu a ele por aqui. */
+	chefe?: ((dono: Dono, frase: string) => Promise<string>) | undefined;
 }
 
 /**
@@ -92,6 +98,9 @@ export class Gerente implements Central {
 	readonly #percepcaoPadrao: Percepcao;
 	readonly fila: Fila;
 	readonly #obras: Obras;
+	readonly #tarefas: TarefasDaEquipe;
+	readonly #elos: Elos | undefined;
+	readonly #chefe: OpcoesGerente["chefe"];
 	readonly #plantas: Plantas;
 	readonly donos: readonly Dono[];
 	readonly #nome: string;
@@ -141,7 +150,7 @@ export class Gerente implements Central {
 		};
 		this.#visao = new CorpoJusto(o.corpo, o.aoVer ? { aoVer: o.aoVer } : {});
 		const comandos = o.comandos ?? { kill: true, tp: true };
-		this.ctx = new ContextoVivo({ corpo: new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar }), memoria: o.memoria, jogo: o.jogo, registrar, comandos });
+		this.ctx = new ContextoVivo({ corpo: new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar }), memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
@@ -156,6 +165,9 @@ export class Gerente implements Central {
 				if (this.#fazendo === undefined && !this.#pausado && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("projeto pronto");
 			},
 		});
+		this.#elos = o.elos;
+		this.#chefe = o.chefe;
+		this.#tarefas = new TarefasDaEquipe({ ctx: this.ctx, fila: this.fila, obras: this.#obras, dono: o.donos[0]!, elos: o.elos });
 		this.#nome = o.nome ?? "Golem";
 		this.#cerebro = o.cerebro;
 		this.#revisor = o.cerebro && new Revisor({ cerebro: o.cerebro, memoria: o.memoria, registrar, ...(o.intervaloRevisao ? { intervalo: o.intervaloRevisao } : {}) });
@@ -234,6 +246,8 @@ export class Gerente implements Central {
 	}
 
 	async #observarSeAndou(): Promise<void> {
+		// Antes de qualquer pergunta ao jogo: as reservas de quem está vivo não podem vencer.
+		this.#elos?.pulsar(this.ctx);
 		const e = await this.ctx.corpo.estado();
 		const agora = Date.now();
 		passarTempo(this.ctx, e, agora - this.#relogio);
@@ -300,6 +314,11 @@ export class Gerente implements Central {
 		return true;
 	}
 
+	/** O que um dono mandou proteger ou liberar vale para todos os Golems deste mundo. */
+	#avisarEquipe<T>(mudar: () => T): T {
+		return this.#elos ? this.#elos.decidir(this.ctx, mudar) : mudar();
+	}
+
 	/** O `/golem` traz o UUID conferido pelo servidor; no chat só há o nome. */
 	#quem(f: Fala): Dono | undefined {
 		if (f.sistema) return undefined;
@@ -355,6 +374,26 @@ export class Gerente implements Central {
 		};
 	}
 
+	/** O que o chefe da equipe vê e pede. */
+	readonly equipe: PortaDaEquipe = {
+		retrato: async () => {
+			const e = await this.ctx.corpo.estado().catch(() => undefined);
+			return {
+				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
+				livre: e !== undefined && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
+				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
+				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {},
+			};
+		},
+		receber: (t) => {
+			this.#tarefas.receber(t);
+			if (this.#fazendo === undefined && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("tarefa da equipe");
+		},
+		soltar: (chave) => {
+			if (this.#tarefas.soltar(chave)?.id === this.#fazendo && this.#fazendo !== undefined) this.ctx.interromper("o chefe pediu de volta");
+		},
+	};
+
 	previa(obra: number, vista: Vista): Buffer | undefined {
 		return this.#obras.previa(obra, vista);
 	}
@@ -406,6 +445,11 @@ export class Gerente implements Central {
 		const quando = Date.now();
 		const mudouDeIdeia = (sobre: string) => (this.#ultima.get(sobre) ?? 0) > chegada;
 		const cancelou = () => mudouDeIdeia(`cancela ${dono.uuid}`);
+		const recado = this.#chefe && recadoAoChefe(frase);
+		if (recado) {
+			this.ctx.registrar(`${dono.nome} pediu ao chefe: ${recado}`);
+			return this.#chefe!(dono, recado).catch((e) => `o chefe da equipe não respondeu: ${(e as Error).message}.`);
+		}
 		let ordens = lerOrdem(frase, this.ctx.jogo, this.#contextoDaFrase(dono));
 		this.ctx.registrar(`${dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
 		let daIA = false;
@@ -585,12 +629,12 @@ export class Gerente implements Central {
 			case "proteger": {
 				const { onde } = await this.#ondeEsta(dono);
 				const raio = ordem.raio ?? 16;
-				protegerArea(this.ctx, onde.dimensao, onde, raio, dono.nome);
+				this.#avisarEquipe(() => protegerArea(this.ctx, onde.dimensao, onde, raio, dono.nome));
 				return `combinado: não mexo em nada a até ${raio} blocos de ${texto(onde)}. Para liberar, diga "desprotege aqui".`;
 			}
 			case "desproteger": {
 				const { onde } = await this.#ondeEsta(dono);
-				const liberou = desprotegerArea(this.ctx, onde.dimensao, onde) > 0;
+				const liberou = this.#avisarEquipe(() => desprotegerArea(this.ctx, onde.dimensao, onde)) > 0;
 				const doArquivo = protegidas(this.ctx, onde.dimensao).find((c) => c.dono && dentroDe(c, onde));
 				if (doArquivo) return `aqui é "${doArquivo.dono}", do arquivo de perfis: só muda por lá.`;
 				return liberou ? "área liberada." : "não há área protegida aqui.";
@@ -825,8 +869,10 @@ export class Gerente implements Central {
 					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
 					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome) });
 				},
+				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, await ctx.corpo.estado(), (await ctx.corpo.estado()).dimensao)) }),
 			});
 			if (r === "esperando") return r;
+			this.#tarefas.andou(t);
 			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
 				delete t.mortes;
 				this.fila.salvar();
@@ -837,6 +883,7 @@ export class Gerente implements Central {
 				this.fila.sair(t.id);
 				anotar(ctx.memoria, obra ? "obra" : "pedido", obra ? obra.nome : `${t.texto} (${t.autor.nome})`);
 				const como = obra ? ` ${this.#obras.concluir(obra)}` : "";
+				this.#tarefas.terminou(t);
 				await this.#dizer(t.autor, `pronto: ${t.texto}.${como}`, t.via);
 			} else if (t.falhas > 0 || t.erros) {
 				t.falhas = 0;
@@ -850,6 +897,7 @@ export class Gerente implements Central {
 			const naObra = this.#obras.erguendo(t);
 			const desistir = async (texto: string) => {
 				this.fila.sair(t.id);
+				this.#tarefas.terminou(t, motivoDe(e));
 				await this.#dizer(t.autor, `${texto} ${this.#obras.parar(t.obra)}`.trim(), t.via);
 			};
 			if (!(e instanceof Falha || e instanceof SemPlano)) {
@@ -1008,8 +1056,9 @@ export class Gerente implements Central {
 	}
 
 	/** Executa o próximo passo possível rumo a todos os pedidos, contando com o que já está no fogo. */
-	async #darPasso(pedidos: readonly Pedido[], nome: string, minimo: (item: string) => number = () => 1): Promise<Avanco> {
-		const s = await this.situacao();
+	async #darPasso(pedidos: readonly Pedido[], nome: string, minimo: (item: string) => number = () => 1, comBaus = true): Promise<Avanco> {
+		const { baus, ...resto } = await this.situacao();
+		const s: Situacao = comBaus && baus ? { ...resto, baus } : resto;
 		const tem = s.inventario;
 		if (pedidos.every((p) => p.tipo === "ter" && (tem.get(p.item) ?? 0) >= p.quantidade)) return "pronto";
 		const fogo = fornadas(this.ctx);

@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
 import { completar, desenhar, type FaseDaObra, gerar, materiais, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, lembrarCerca, type MeiosDaObra, noPlano, reservaDaObra } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
+import type { ObraDaEquipe } from "./equipe.ts";
 import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
 import { nomeDaObra, nomeEmPortugues } from "./nomes.ts";
@@ -21,9 +22,12 @@ export interface Ferramentas extends Oficina {
 }
 const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDaLavoura, cuidarDoRebanho };
 
-/** `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação. */
-/** `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos. */
-export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean };
+/**
+ * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
+ * `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos.
+ * `equipe`: é de uma vila, e só um Golem mexe nela por vez.
+ */
+export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean; equipe?: string };
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
 type Onde = Pos & { dimensao: string };
 
@@ -126,6 +130,21 @@ export class Obras {
 		return o;
 	}
 
+	/** Uma obra da equipe, já com projeto e lugar. A que ele largou no meio é a mesma, e continua de onde parou. */
+	receber(autor: Dono, { chave, campo, ...dados }: ObraDaEquipe): ObraGuardada {
+		const antes = this.lista.find((o) => o.equipe === chave);
+		const { limpo } = { limpo: antes?.limpo, ...dados };
+		const o: ObraGuardada = {
+			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: campo ? { campo } : {}, frase: dados.nome, fase: "erguendo", desenho: "estilo",
+			perto: dados.origem, ...(limpo ? { limpo } : {}),
+		};
+		this.#itens.set(o.id, o);
+		this.#gravarLista();
+		this.#comecar(o);
+		this.salvar(o);
+		return o;
+	}
+
 	salvar(o: ObraGuardada): void {
 		// Cancelada enquanto ele trabalhava nela.
 		if (this.#itens.get(o.id) !== o) return;
@@ -192,6 +211,8 @@ export class Obras {
 			return "esperando";
 		}
 		const e = await this.#ctx.corpo.estado();
+		const { equipe } = this.#ctx;
+		if (o.equipe !== undefined && equipe && !equipe.pegar(reservaDaObra(o.equipe))) throw new ObraInviavel(`${o.nome} está com ${equipe.alheias().get(reservaDaObra(o.equipe)) ?? "outro Golem"}`);
 		if (e.dimensao !== o.dimensao) throw new Falha("a obra fica em outra dimensão, e ainda não sei trocar de dimensão");
 		if (!o.origem) {
 			const { projeto, origem, alicerce, chao } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto);
@@ -271,6 +292,7 @@ export class Obras {
 		o.terminou = Date.now();
 		this.salvar(o);
 		this.#lembrar(o);
+		this.#soltar(o);
 		const p = porcento(o);
 		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.`;
 	}
@@ -285,6 +307,7 @@ export class Obras {
 		this.#semAvanco.delete(o.id);
 		this.#avisando.delete(o.id);
 		this.#ctx.separado = undefined;
+		this.#soltar(o);
 		if (o.comecou === undefined) {
 			this.#itens.delete(o.id);
 			this.#gravado.delete(o.id);
@@ -343,6 +366,10 @@ export class Obras {
 		for (const c of this.#desenhando.values()) c.abort();
 	}
 
+	#soltar(o: ObraGuardada): void {
+		if (o.equipe !== undefined) this.#ctx.equipe?.soltar(reservaDaObra(o.equipe));
+	}
+
 	#gravarLista(): void {
 		this.#ctx.memoria.guardar("obras", { ids: [...this.#itens.keys()], proximo: this.#proximo });
 	}
@@ -380,7 +407,7 @@ export class Obras {
 	async #desenhar(o: ObraGuardada, sinal: AbortSignal): Promise<{ projeto: Projeto; desenho: Obra["desenho"] }> {
 		const { memoria, registrar } = this.#ctx;
 		if (o.pedido.arquivo !== undefined) return { projeto: await this.#doArquivo(o.pedido.arquivo), desenho: "arquivo" };
-		const madeira = o.pedido.campo && o.pedido.madeira ? o.pedido.madeira : await this.#madeiraDaRegiao(o);
+		const madeira = o.pedido.campo && o.pedido.madeira ? o.pedido.madeira : await madeiraDaRegiao(this.#ctx, o.perto, o.dimensao);
 		if (o.pedido.campo) return { projeto: projetoDoCampo({ ...o.pedido, madeira }), desenho: "estilo" };
 		// Cancelada enquanto ele olhava em volta: não vale gastar com a IA.
 		sinal.throwIfAborted();
@@ -434,17 +461,18 @@ export class Obras {
 		return projeto;
 	}
 
-	/** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
-	async #madeiraDaRegiao(o: Obra): Promise<string> {
-		const achados = this.#ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...o.perto, dimensao: o.dimensao }, limite: 12, raio: 160 });
-		const soma = new Map<string, number>();
-		for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
-		if (soma.size === 0) {
-			const vistos = await this.#ctx.corpo.varrer(7, MADEIRAS.map((m) => `${m}_log`), 200).catch(() => undefined);
-			for (const b of vistos?.achados ?? []) soma.set(b.id, (soma.get(b.id) ?? 0) + 1 / (1 + distancia(b, o.perto) / 40));
-		}
-		return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
+}
+
+/** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
+export async function madeiraDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> {
+	const achados = ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...perto, dimensao }, limite: 12, raio: 160 });
+	const soma = new Map<string, number>();
+	for (const l of achados) soma.set(l.chave, (soma.get(l.chave) ?? 0) + l.quantidade / (1 + l.distancia / 40));
+	if (soma.size === 0) {
+		const vistos = await ctx.corpo.varrer(7, MADEIRAS.map((m) => `${m}_log`), 200).catch(() => undefined);
+		for (const b of vistos?.achados ?? []) soma.set(b.id, (soma.get(b.id) ?? 0) + 1 / (1 + distancia(b, perto) / 40));
 	}
+	return [...soma].sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "") ?? "oak";
 }
 
 const grande = (o: Obra) =>

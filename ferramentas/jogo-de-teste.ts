@@ -91,7 +91,7 @@ export async function desligar(servidor: ChildProcess | undefined): Promise<void
 }
 
 /** Um servidor descartável com mundo novo. A vaga N usa a porta 25600+N, a do cliente `MundoN`. */
-export async function prepararMundo(vaga: number, semente: string, extras: Record<string, string> = {}): Promise<string> {
+export async function prepararMundo(vaga: number, semente: string, extras: Record<string, string> = {}, golems: readonly string[] = ["Golem"]): Promise<string> {
 	const pasta = join(TESTE, `servidor${vaga}`);
 	const modelo = join(TESTE, "servidor");
 	if (!existsSync(pasta) && existsSync(join(modelo, "versions"))) {
@@ -101,7 +101,7 @@ export async function prepararMundo(vaga: number, semente: string, extras: Recor
 	}
 	for (const p of ["world", "server.properties"]) await rm(join(pasta, p), { recursive: true, force: true });
 	await preparar({
-		pasta, golems: [uuidOffline("Golem")],
+		pasta, golems: golems.map(uuidOffline),
 		propriedades: {
 			...SERVIDOR_REAL.propriedades, "online-mode": "false", "white-list": "false", "enforce-whitelist": "false",
 			"server-port": String(25600 + vaga), "level-seed": semente, "view-distance": "8", "simulation-distance": "6", ...extras,
@@ -238,8 +238,14 @@ export class JogadorDeRede {
 	}
 }
 
+/** A vaga em que cabem três Golems no mesmo mundo: os jogos `Mundo10` a `Mundo12` entram no servidor da 10. */
+export const VAGA_DA_EQUIPE = 10;
+export const EQUIPE = ["Golem1", "Golem2", "Golem3"] as const;
+
 export interface OpcoesDoMundo {
 	vaga: number;
+	/** Um jogo para cada. Sem dizer, é um só, chamado `Golem`. Com `VAGA_DA_EQUIPE`, os primeiros de `EQUIPE`. */
+	golems?: readonly string[];
 	semente: string;
 	/** Entram pela rede, em modo criativo: nenhum monstro os incomoda. */
 	jogadores: readonly string[];
@@ -258,11 +264,13 @@ export async function ate(segundos: number, pronto: () => Promise<boolean> | boo
 	return false;
 }
 
-/** Um servidor com mundo novo, um jogo aberto para o Golem e os outros jogadores pela rede. */
+/** Um servidor com mundo novo, um jogo aberto para cada Golem e os outros jogadores pela rede. */
 export class MundoDeTeste {
 	readonly vaga: number;
-	/** Do jogo do Golem. O programa principal lê a ponte daqui. */
+	/** Do jogo do (primeiro) Golem. O programa principal lê a ponte daqui. */
 	readonly pastaDoCliente: string;
+	/** A de cada Golem. */
+	readonly pastas = new Map<string, string>();
 	readonly jogadores = new Map<string, JogadorDeRede>();
 	corpo!: CorpoMcpFabric;
 	#ponte!: Ponte;
@@ -284,22 +292,27 @@ export class MundoDeTeste {
 		await mkdir(join(TESTE, "diarios"), { recursive: true });
 		const m = new MundoDeTeste(o.vaga, o.diario);
 		try {
-			await anotarVaga(o.vaga, o.diario, `${o.diario}.log`);
-			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades });
+			const golems = o.golems ?? ["Golem"];
+			for (const [i, nome] of golems.entries()) {
+				await anotarVaga(o.vaga + i, golems.length > 1 ? `${o.diario}: ${nome}` : o.diario, `${o.diario}.log`);
+				m.pastas.set(nome, join(TESTE, `mundo${o.vaga + i}`));
+			}
+			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades }, golems);
 			await writeFile(join(pasta, "config", "golem-guard.json"), JSON.stringify({
-				golems: [uuidOffline("Golem")], owners: o.donos.map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0,
+				golems: golems.map(uuidOffline), owners: o.donos.map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0,
 			}));
 			m.#servidor = await ligar(pasta, (l) => {
 				if (/WARN|ERROR|Unknown|Incorrect|RECUSADO|NEGADO|<--\[HERE\]/.test(l)) m.anotar(`servidor: ${l}`);
 				for (const ouvir of m.#ouvintes) ouvir(l);
 			});
-			const ponte = await prepararCliente(m.pastaDoCliente, 25620 + o.vaga, 8);
-			m.#ponte = ponte;
-			m.corpo = new CorpoMcpFabric(ponte);
-			m.#cliente = abrirClientes([`Mundo${o.vaga}`]);
+			const pontes: Ponte[] = [];
+			for (const [i, p] of [...m.pastas.values()].entries()) pontes.push(await prepararCliente(p, 25620 + o.vaga + i, 8));
+			m.#ponte = pontes[0]!;
+			m.corpo = new CorpoMcpFabric(m.#ponte);
+			m.#cliente = abrirClientes(golems.map((_, i) => `Mundo${o.vaga + i}`));
 			for (const nome of o.jogadores) m.jogadores.set(nome, await JogadorDeRede.entrar(nome, 25600 + o.vaga));
 			m.comando(...o.jogadores.map((n) => `gamemode creative ${n}`), "gamerule players_sleeping_percentage 1");
-			await esperarNoMundo(ponte, "Golem", m.#cliente);
+			for (const [i, nome] of golems.entries()) await esperarNoMundo(pontes[i]!, nome, m.#cliente);
 			return m;
 		} catch (e) {
 			await m.fechar();

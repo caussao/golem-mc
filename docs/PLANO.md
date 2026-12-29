@@ -461,6 +461,23 @@ Limites conhecidos:
 
 **Prova da equipe:** três Golems fazem a mesma vila em até metade do tempo de um só, sem bloco disputado; um deles é desligado no meio e a obra termina.
 
+**Situação:** o código está pronto e passa nos testes de unidade, inclusive um com três Golems em um mundo simulado, um deles desligado no meio de uma casa. **As duas provas no jogo ainda não foram rodadas** (`npm run prova:vila`).
+
+Como ficou:
+
+- **O chefe** (`apps/chefe`) só fala com os Golems pela porta local que cada um já tinha, com o segredo dela. Ele não vê o mundo: o primeiro pedido a um Golem é olhar o terreno.
+- **O plano diretor é código, não IA:** o mesmo pedido no mesmo terreno dá sempre a mesma vila. Cada casa, a praça, a plantação e cada trecho de rua é uma obra independente. Entre duas casas há 8 blocos, para o andaime de uma não cair na outra.
+- **Uma obra, um construtor.** Quem não tem obra livre junta pedra e madeira para os baús ao lado da praça. Rua e praça esperam as casas coladas nelas.
+- **Reservas** ficam em um arquivo comum da pasta `equipe` e vencem em 45 s sem sinal de vida. O chefe só passa a tarefa de quem caiu depois de 60 s, quando a reserva já venceu. Quem responde mas não avança por 15 min também perde a tarefa.
+- **O que já se sabe** (veios, baús, perigos, construções e áreas protegidas por donos) passa de um Golem para os outros pelo mesmo arquivo.
+
+Limites conhecidos:
+
+- Todos os Golems e o chefe rodam no mesmo computador.
+- A vila tem uma rua só, reta, com a praça no meio.
+- Aldeões não são trazidos: as casas têm porta, cama e estação de trabalho, e é só isso.
+- A IA não planeja a vila; no chefe, ela só lê frases que o código não entendeu.
+
 ### Fase 7: modo justo e servidor do seu amigo
 - **Modo justo:** a percepção passa por um filtro que só entrega o que esteve na linha de visão ou está na memória, menos as lembranças marcadas como raio-X. Uma chave alterna entre `total` e `justo`.
 - **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, o Golem joga sem eles; ninguém deve dar OP a ele como atalho.

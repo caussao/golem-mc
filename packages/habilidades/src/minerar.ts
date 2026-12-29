@@ -3,10 +3,12 @@ import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noModoJusto, noPlano, olhos, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { noMeuCercado } from "./cercas.ts";
+import { reservaDaArea } from "./equipe.ts";
 import { explorar } from "./explorar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
+import { emCercado } from "./passeios.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
@@ -126,6 +128,14 @@ const passeiosAntes = (blocos: readonly string[]) => (blocos.some((b) => b.endsW
 
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
+	try {
+		await minerar(ctx, item, quantidade, blocos);
+	} finally {
+		ctx.equipe?.soltarTodas("area:");
+	}
+}
+
+async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
@@ -170,6 +180,12 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 			await explorar(ctx);
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
+		}
+		if (ctx.equipe && !ctx.equipe.pegar(reservaDaArea((await ctx.corpo.estado()).dimensao, bloco))) {
+			// Outro Golem chegou antes: este pedaço é dele.
+			veio.delete(chave(bloco));
+			pular.add(chave(bloco));
+			continue;
 		}
 		if ((arvore || bloco.id.endsWith("_ore")) && !conhecidos.has(chave(bloco))) {
 			await (arvore ? conhecerArvore : conhecerVeio)(ctx, bloco, blocos, veio);
@@ -251,6 +267,9 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
+	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === e.dimensao);
+	const deOutros = ctx.equipe?.alheias();
+	const daEquipe = (b: Pos) => terras.some((c) => dentroDe(c, b, 3)) || (deOutros?.has(reservaDaArea(e.dimensao, b)) ?? false);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
@@ -262,7 +281,9 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
-		const servem = v.achados.filter((b) => !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10));
+		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
+		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
+		const servem = v.achados.filter((b) => !enterrado(b) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
@@ -308,7 +329,12 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	for (;;) {
 		if (((await tenho(ctx)).get(item) ?? 0) >= alvoTotal) return;
 		const e = await ctx.corpo.estado();
-		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x) && !intocavel(ctx, e.dimensao, x));
+		const presa = (await ctx.corpo.entidades(56)).find((x) => mobs.includes(x.tipo) && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
+			// Bicho de alguém: não é caça.
+			pular.add(presa.uuid);
+			continue;
+		}
 		if (presa) {
 			if (await abater(ctx, presa)) ctx.procura.vezes = 0;
 			else pular.add(presa.uuid);

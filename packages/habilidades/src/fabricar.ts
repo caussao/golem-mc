@@ -3,6 +3,7 @@ import type { Passo, Receita } from "@golem/planejador";
 import {
 	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, SemSaida, texto,
 } from "./contexto.ts";
+import { reservaDaEstacao } from "./equipe.ts";
 import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
 import { arrumarBarra, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
@@ -112,9 +113,11 @@ export function marcarMeu(ctx: Contexto, p: Pos, meu: boolean): void {
 /** Abre a janela de uma estação: usa uma próxima ou põe a que está no inventário. */
 async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; pus: boolean }> {
 	const ocupadas = fornadas(ctx);
+	const deOutros = ctx.equipe?.alheias();
+	const livre = (dimensao: string, p: Pos) => qual !== "furnace" || !(deOutros?.has(reservaDaEstacao(dimensao, p)) ?? false);
 	for (let tentativa = 0; tentativa < 3; tentativa++) {
 		const e = await ctx.corpo.estado();
-		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)))[0];
+		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)) && livre(e.dimensao, b))[0];
 		let onde: Pos | undefined = perto;
 		let pus = false;
 		if (onde && distancia(olhos(e), centro(onde)) > ALCANCE - 0.3) {
@@ -133,7 +136,11 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 		await ctx.corpo.fechar();
 		await ctx.corpo.olhar(centro(onde));
 		await ctx.corpo.abrir(onde);
-		if (await esperarAte(ctx, 2000, async () => (await ctx.corpo.janela()).tipo === JANELA[qual])) return { onde, pus };
+		if (await esperarAte(ctx, 2000, async () => (await ctx.corpo.janela()).tipo === JANELA[qual])) {
+			// Fica comigo até eu buscar o que pus no fogo.
+			if (qual === "furnace") ctx.equipe?.pegar(reservaDaEstacao(e.dimensao, onde));
+			return { onde, pus };
+		}
 	}
 	throw new Falha(`não consegui abrir ${qual}`);
 }
@@ -266,7 +273,10 @@ export async function fundir(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }
 /** Volta à fornalha, espera o que faltar e traz tudo. */
 export async function buscarFornada(ctx: Contexto, f: Fornada): Promise<void> {
 	const c = ctx.corpo;
-	const largar = () => salvarFornadas(ctx, fornadas(ctx).filter((x) => !mesmaFornalha(x.onde, f.onde)));
+	const largar = () => {
+		salvarFornadas(ctx, fornadas(ctx).filter((x) => !mesmaFornalha(x.onde, f.onde)));
+		ctx.equipe?.soltar(reservaDaEstacao(f.dimensao, f.onde));
+	};
 	const abrir = async () => {
 		const e = await c.estado();
 		if (distancia(olhos(e), centro(f.onde)) > ALCANCE - 0.3) await irPara(ctx, centro(f.onde), { alcance: 2.4, prazo: 60 + distancia(e, f.onde) });

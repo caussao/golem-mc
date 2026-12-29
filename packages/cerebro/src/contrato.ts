@@ -24,7 +24,11 @@ export type Tarefa =
 	| { tipo: "reparar"; nome?: string }
 	/** Colher e replantar o que está maduro, ou alimentar os bichos do cercado. */
 	| { tipo: "cuidar"; de: "plantacao" | "cercado" }
-	| { tipo: "dormir" };
+	| { tipo: "dormir" }
+	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
+	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
+	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
+	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
 export type Ordem =

@@ -1,5 +1,6 @@
 import type { Gasto, Modo } from "@golem/cerebro";
 import type { FaseDaObra, Vista } from "@golem/construcao";
+import type { PortaDaEquipe } from "./equipe.ts";
 import type { Dono } from "./fila.ts";
 
 /** Uma construção, para o painel. */
@@ -57,4 +58,6 @@ export interface Central {
 	previa(obra: number, vista: Vista): Buffer | undefined;
 	/** Chama `ouvinte` a cada aviso novo. Devolve como parar de ouvir. */
 	avisos(ouvinte: (a: Aviso) => void): () => void;
+	/** Tarefas do chefe da equipe. Ausente em quem não as aceita. */
+	readonly equipe?: PortaDaEquipe;
 }

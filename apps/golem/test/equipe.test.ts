@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as dormir } from "node:timers/promises";
+import type { Relevo } from "@golem/construcao";
+import { Elos, Falha, reservaDaObra } from "@golem/habilidades";
+import { Quadro } from "@golem/memoria";
+import { chamarPorta, recadoAoChefe, SemContato } from "../src/cliente.ts";
+import { lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../src/equipe.ts";
+import type { Gerente } from "../src/gerente.ts";
+import { abrirPorta } from "../src/porta.ts";
+import { comGerente } from "./mundo.ts";
+
+const erguer = (chave = "e1", obra = "v1/3"): TarefaDeEquipe => ({
+	chave, texto: "casa 3", tipo: "erguer",
+	vila: { obras: [{ dimensao: "overworld", min: { x: 50, y: 60, z: 50 }, max: { x: 60, y: 70, z: 60 } }], terras: [{ dimensao: "overworld", min: { x: 0, y: 0, z: 0 }, max: { x: 99, y: 90, z: 99 } }] },
+	obra: {
+		chave: obra, nome: "casa 3", dimensao: "overworld", origem: { x: 10, y: 64, z: 10 }, alicerce: [{ x: 0, y: -1, z: 0 }], chao: { x: 9, z: 9, largura: 3, alturas: Array<number>(9).fill(64) }, limpo: true,
+		projeto: { nome: "casinha", estilo: "vila", tamanho: { x: 1, y: 2, z: 1 }, blocos: [{ x: 0, y: 0, z: 0, estado: "cobblestone" }], vazios: [{ x: 0, y: 1, z: 0 }], entrada: { x: 0, y: 1, z: 0, rumo: "south" } },
+	},
+});
+
+function pastaDe(t: TestContext): string {
+	const pasta = mkdtempSync(join(tmpdir(), "golem-"));
+	t.after(() => rmSync(pasta, { recursive: true, force: true, maxRetries: 5 }));
+	return pasta;
+}
+async function ate(oque: string, pronto: () => Promise<boolean> | boolean, ms = 8000): Promise<void> {
+	for (const fim = Date.now() + ms; !(await pronto()); await dormir(30)) assert.ok(Date.now() < fim, `esperei demais: ${oque}`);
+}
+
+test("tarefa malfeita é recusada inteira, com o motivo", () => {
+	assert.deepEqual(lerTarefa(JSON.parse(JSON.stringify(erguer()))), erguer());
+	const com = (mudar: (t: any) => void) => { const t = structuredClone(erguer()); mudar(t); return () => lerTarefa(t); };
+	assert.throws(com((t) => { t.tipo = "explodir"; }), /não sei fazer/);
+	assert.throws(com((t) => { t.obra.projeto.blocos[0].x = 9; }), /fora do tamanho/);
+	assert.throws(com((t) => { t.obra.projeto.blocos[0].estado = "oak planks; rm"; }), /inválido/);
+	assert.throws(com((t) => { t.obra.projeto.blocos[0].y = 0.5; }), /inteiro/);
+	assert.throws(com((t) => { t.obra.projeto.tamanho.x = 500; }), /inteiro|lado/);
+	assert.throws(com((t) => { t.obra.origem = null; }), /objeto/);
+	assert.throws(com((t) => { t.obra.chao.alturas.pop(); }), /retângulo/);
+	assert.throws(com((t) => { t.chave = ""; }), /chave/);
+	assert.throws(() => lerTarefa({ chave: "a", texto: "b", tipo: "juntar", item: "../x", quantidade: 1, baus: [] }), /id do jogo/);
+	assert.throws(() => lerTarefa({ chave: "a", texto: "b", tipo: "olhar", centro: { x: 0, y: 0, z: 0 }, raio: 5000 }), /raio/);
+	assert.throws(() => lerTarefa(null), /objeto/);
+});
+
+/** Um gerente com a porta aberta de verdade. */
+async function comPorta(t: TestContext, extras: Parameters<typeof comGerente>[3], roteiro: (a: { g: Gerente; ver(): Promise<RetratoDaEquipe>; mandar(corpo: unknown): Promise<unknown>; arquivo: string; memoria: Parameters<Parameters<typeof comGerente>[2]>[2] }) => Promise<void>) {
+	const arquivo = join(pastaDe(t), "porta.json");
+	return comGerente("ajudante", 0, async (_, g, memoria) => {
+		const porta = await abrirPorta(g, { arquivo, porta: 0 });
+		try {
+			await roteiro({ g, memoria, arquivo, ver: () => chamarPorta(arquivo, "GET /equipe"), mandar: (c) => chamarPorta(arquivo, "POST /equipe", c) });
+		} finally {
+			await porta.fechar();
+		}
+	}, extras);
+}
+
+test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta", async (t) => {
+	let vezes = 0;
+	let recebida: { limpo?: boolean | undefined; origem?: unknown } = {};
+	await comPorta(t, {
+		obras: {
+			avancarObra: async (ctx, obra) => {
+				recebida = { limpo: obra.limpo, origem: obra.origem };
+				await ctx.respirar(50);
+				obra.certos = ++vezes;
+				obra.total = 3;
+				return vezes < 3 ? "andou" : "pronto";
+			},
+		},
+	}, async ({ g, ver, mandar, memoria }) => {
+		const antes = await ver();
+		assert.equal(antes.livre, true);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar"]);
+		await mandar({ tarefa: erguer() });
+		await mandar({ tarefa: erguer() });
+		assert.equal((await ver()).livre, false);
+		await ate("a obra", async () => (await ver()).entregas[0]?.estado === "pronto");
+		const [e] = (await ver()).entregas;
+		assert.deepEqual([e!.passos, e!.obra?.certos, e!.obra?.total, e!.obra?.limpo], [3, 3, 3, true]);
+		assert.deepEqual(recebida, { limpo: true, origem: { x: 10, y: 64, z: 10 } });
+		assert.equal(vezes, 3, "a mesma entrega duas vezes é um pedido só");
+		assert.equal((memoria.guardado<unknown[]>("protegidas") ?? []).length, 1);
+		assert.equal((await ver()).livre, true);
+		await mandar({ soltar: "e1" });
+		assert.deepEqual((await ver()).entregas, []);
+		assert.equal(g.fila.itens.length, 0);
+	});
+});
+
+test("obra que não dá certo e obra pedida de volta: o chefe fica sabendo", async (t) => {
+	let tentativas = 0;
+	await comPorta(t, { obras: { avancarObra: async (ctx) => { tentativas++; await ctx.respirar(20); throw new Falha("não há pedra"); } } }, async ({ ver, mandar }) => {
+		await mandar({ tarefa: erguer() });
+		await ate("desistir", async () => (await ver()).entregas[0]?.estado === "falhou", 20_000);
+		assert.match((await ver()).entregas[0]!.motivo!, /não há pedra/);
+		await mandar({ tarefa: erguer("e2") });
+		const n = tentativas;
+		await ate("recomeçar", () => tentativas > n);
+		await mandar({ soltar: "e2" });
+		await ate("largar", async () => (await ver()).livre);
+		assert.deepEqual((await ver()).entregas.map((e) => e.chave), ["e1"]);
+	});
+});
+
+test("pedido cancelado por um dono volta para o chefe", async (t) => {
+	await comPorta(t, { obras: { avancarObra: async (ctx) => { await ctx.respirar(50); return "andou"; } } }, async ({ g, ver, mandar }) => {
+		await mandar({ tarefa: erguer() });
+		await ate("começar", async () => (await ver()).entregas[0]!.passos > 0);
+		await g.pedir(g.donos[0]!, "cancela");
+		assert.deepEqual((await ver()).entregas.map((e) => [e.estado, e.motivo]), [["falhou", "cancelada por um dono"]]);
+	});
+});
+
+test("dois Golems nunca erguem a mesma obra: quem chega depois devolve", async (t) => {
+	const arquivo = join(pastaDe(t), "equipe.db");
+	const outro = new Quadro(arquivo, "Outro");
+	const quadro = new Quadro(arquivo, "Eu");
+	assert.ok(outro.pegar(reservaDaObra("v1/3")));
+	let mexeu = 0;
+	await comPorta(t, { elos: new Elos(quadro), obras: { avancarObra: async () => { mexeu++; return "pronto"; } } }, async ({ ver, mandar }) => {
+		await mandar({ tarefa: erguer() });
+		await ate("recusar", async () => (await ver()).entregas[0]?.estado === "falhou");
+		assert.match((await ver()).entregas[0]!.motivo!, /está com Outro/);
+		assert.equal(mexeu, 0);
+		outro.soltar(reservaDaObra("v1/3"));
+		await mandar({ tarefa: erguer("e2") });
+		await ate("fazer", async () => (await ver()).entregas.at(-1)?.estado === "pronto");
+		assert.equal(outro.alheias().size, 0, "a reserva sai junto com a obra pronta");
+	});
+	quadro.fechar();
+	outro.fechar();
+});
+
+test("olha o terreno em volta e devolve a quem planeja", async () => {
+	const lado = 9;
+	await comGerente("ajudante", 0, async (m, g) => {
+		const bloco = (y: number) => ({ x: 0, y, z: 0, carregado: true, id: y > 63 ? "air" : "grass_block", estado: "", ar: y > 63, altura: y > 63 ? 0 : 1, dureza: 1 });
+		// Cada coluna vem de cima para baixo, 23 blocos por vez.
+		let i = 0;
+		Object.defineProperty(g.ctx, "corpo", {
+			value: new Proxy(m.corpo, { get: (alvo, nome) => nome === "blocos" ? async (ps: { y: number }[]) => { i++; return ps.map((p) => bloco(p.y)); } : (alvo as never)[nome as never] }),
+		});
+		g.equipe.receber({ chave: "o1", texto: "olhar", tipo: "olhar", centro: { x: 0, y: 64, z: 0 }, raio: 4 });
+		await ate("olhar", async () => (await g.equipe.retrato()).entregas[0]?.estado === "pronto");
+		const relevo: Relevo = (await g.equipe.retrato()).entregas[0]!.relevo!;
+		assert.equal(relevo.colunas.length, lado * lado);
+		assert.ok(relevo.colunas.every((c) => c.y === 63 && !c.ruim));
+		assert.ok(i > 0);
+		g.equipe.soltar("o1");
+		assert.deepEqual((await g.equipe.retrato()).entregas, []);
+	});
+});
+
+test("a porta da equipe exige o segredo, e só ela aceita pedido grande", async (t) => {
+	await comPorta(t, { obras: { avancarObra: async (ctx) => { await ctx.respirar(100); return "andou"; } } }, async ({ arquivo, mandar }) => {
+		const { readFile } = await import("node:fs/promises");
+		const { endereco, token } = JSON.parse(await readFile(arquivo, "utf8")) as { endereco: string; token: string };
+		const tentar = (rota: string, corpo: string, segredo?: string) => fetch(endereco + rota, { method: "POST", body: corpo, headers: { "content-type": "application/json", ...(segredo ? { authorization: `Bearer ${segredo}` } : {}) } }).then((r) => r.status);
+		assert.equal(await tentar("/equipe", JSON.stringify({ tarefa: erguer() })), 401);
+		assert.equal((await fetch(`${endereco}/equipe`)).status, 401);
+		assert.equal(await tentar("/equipe", JSON.stringify({ tarefa: { tipo: "x" } }), token), 400);
+		assert.equal(await tentar("/equipe", "{}", token), 400);
+		const grande = erguer() as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		grande.obra.projeto.vazios = Array.from({ length: 2000 }, () => ({ x: 0, y: 1, z: 0 }));
+		await mandar({ tarefa: grande });
+		assert.equal(await tentar("/pedir", JSON.stringify({ frase: "x".repeat(5000) }), token), 413);
+	});
+	await assert.rejects(chamarPorta(join(pastaDe(t), "nada.json"), "GET /equipe"), SemContato);
+});
+
+test("o que é para o chefe vai para o chefe, e só isso", async () => {
+	for (const [frase, recado] of [
+		["chefe, status", "status"], ["Chefe: faz uma vila com 6 casas", "faz uma vila com 6 casas"], ["o chefe para", "para"], ["chefe", "status"],
+		["faz uma vila com 6 casas de abeto", "faz uma vila com 6 casas de abeto"], ["quero uma aldeia grande", "quero uma aldeia grande"], ["façam uma vila", "façam uma vila"],
+		["faz uma casa perto da vila", undefined], ["vai pra vila", undefined], ["pega 6 ferros", undefined], ["chefes de cozinha", undefined],
+	] as const) assert.equal(recadoAoChefe(frase), recado, frase);
+	const levados: string[] = [];
+	const m = await comGerente("ajudante", 300, async (mundo, g) => {
+		mundo.dizer("Ana", "chefe, status");
+		mundo.dizer("Intruso", "chefe, para");
+		await ate("responder", () => mundo.ditos.length > 0);
+		assert.equal(await g.pedir(g.donos[1]!, "faz uma vila com 2 casas"), "Beto: faz uma vila com 2 casas");
+	}, { chefe: async (dono, frase) => { levados.push(frase); return `${dono.nome}: ${frase}`; } });
+	assert.deepEqual(levados, ["status", "faz uma vila com 2 casas"]);
+	assert.match(m.ditos[0]!, /Ana: status/);
+});
