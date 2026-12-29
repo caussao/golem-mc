@@ -33,6 +33,11 @@ test("um veio gigante não prende a busca", async () => {
 	assert.ok(veio.size >= 128 && veio.size < 1000);
 });
 
+test("areia enterrada no leito do lago não conta; minério embaixo do lago conta", async () => {
+	const corpo = { blocos: async (ps: Pos[]) => ps.map((p) => ({ ...p, id: p.y < 60 ? "sand" : p.y < 63 ? "water" : "air" })) } as unknown as Corpo;
+	assert.deepEqual((await semOsDoFundo({ corpo }, [{ x: 0, y: 53, z: 0, id: "sand" }, { x: 1, y: 53, z: 0, id: "iron_ore" }])).map((b) => b.x), [1]);
+});
+
 test("areia no fundo do mar não conta; a da beira e a seca contam", async () => {
 	const agua = new Set(["0,61,0", "0,62,0", "0,63,0", "1,61,0"]);
 	const corpo = { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: agua.has(chave(p)) ? "water" : "air" }) as Bloco) } as unknown as Corpo;

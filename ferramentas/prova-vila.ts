@@ -187,6 +187,8 @@ try {
 		}
 		if (Date.now() - gravou > 30_000) {
 			gravou = Date.now();
+			// Sem isto, parar a prova perderia até cinco minutos do mundo.
+			m.comando("save-all");
 			await writeFile(arquivoDoTempo, JSON.stringify({ minutos: minutos(), trocada }));
 		}
 		const prontos = agora.lotes.filter((l) => l.estado === "pronto");

@@ -280,14 +280,19 @@ export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: rea
 
 const SUBMERSO = /^(water|kelp|kelp_plant|seagrass|tall_seagrass|bubble_column)$/;
 
+const LEITO = /^(?:sand|red_sand|gravel|clay)$/;
+
 /** Os que não estão no fundo da água. Ele não mergulha: com três blocos de água por cima, tenta por minutos e não chega. */
 export async function semOsDoFundo<T extends Pos>(ctx: Pick<Contexto, "corpo">, blocos: readonly T[]): Promise<T[]> {
 	const saida: T[] = [];
 	// Em partes: a ponte recusa listas muito grandes.
-	for (let i = 0; i < blocos.length; i += 200) {
-		const parte = blocos.slice(i, i + 200);
-		const acima = await ctx.corpo.blocos(parte.map((b) => mais(b, 0, 3, 0)));
-		saida.push(...parte.filter((_, k) => !SUBMERSO.test(acima[k]?.id ?? "")));
+	for (let i = 0; i < blocos.length; i += 100) {
+		const parte = blocos.slice(i, i + 100);
+		const alturas = [3, 6, 9, 12];
+		const acima = await ctx.corpo.blocos(parte.flatMap((b) => alturas.map((h) => mais(b, 0, h, 0))));
+		// O leito do lago é grosso: a areia de baixo tem areia por cima, e só depois a água. Já um minério tem outro caminho.
+		saida.push(...parte.filter((b, k) => !acima.slice(k * alturas.length, (k + 1) * alturas.length)
+			.some((a, j) => SUBMERSO.test(a.id) && (j === 0 || LEITO.test((b as { id?: string }).id ?? "")))));
 	}
 	return saida;
 }
