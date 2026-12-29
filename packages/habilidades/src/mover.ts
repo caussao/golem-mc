@@ -127,12 +127,15 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 	return saida;
 }
 
+const SEM_AVANCO_MS = 90_000;
+
 /** Vai até perto do destino, em trechos, refazendo o caminho quando algo muda. */
 export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
 	const alcance = o.alcance ?? 2;
 	const fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
 	let melhor = Infinity;
+	let avancou = Date.now();
 	let obras: ReturnType<typeof protegidas> | undefined;
 	/** Onde um pulo não subiu da última vez. */
 	let degrau: Pos | undefined;
@@ -143,7 +146,10 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (falta < melhor - 3) {
 			melhor = falta;
 			falhas = 0;
+			avancou = Date.now();
 		}
+		// Vai e volta sem se aproximar: cada trecho dá certo, e o caminho inteiro não.
+		if (Date.now() - avancou > SEM_AVANCO_MS) throw new SemSaida(`andando em círculos perto de ${texto(e)}, sem chegar a ${texto(destino)}`);
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
