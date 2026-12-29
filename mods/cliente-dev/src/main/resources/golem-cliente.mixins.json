@@ -2,7 +2,7 @@
 	"required": true,
 	"package": "dev.golemmc.cliente.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"client": ["BotControllerMixin", "FramerateLimitTrackerMixin", "InputConstantsMixin", "PerceptionHandlersMixin"],
+	"client": ["BotControllerMixin", "FramerateLimitTrackerMixin", "InputConstantsMixin", "LevelNavWorldMixin", "PerceptionHandlersMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

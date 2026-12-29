@@ -16,6 +16,8 @@ export * from "./inventario.ts";
 export * from "./jogadores.ts";
 export * from "./minerar.ts";
 export * from "./mover.ts";
+export * from "./noite.ts";
+export * from "./folego.ts";
 export * from "./observar.ts";
 export * from "./passeios.ts";
 export * from "./protegidas.ts";

@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarTudo, intocavel, itensDoBau, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, sobras, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, fornadas, guardarTudo, horaDeVoltar, intocavel, itensDoBau, meusBaus, naSuperficie, noMeuCercado, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, sobras, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -25,6 +25,10 @@ export const faltaParaMeta = (tem: number, quer: number) => tem < quer && (quer 
 
 /** De noite, sem cama e sem armadura, o lugar mais seguro é a base. */
 export const ESPERAR_O_DIA = "esperar o dia na base";
+/** Longe dela, ele se fecha onde está: a volta pela superfície é onde os esqueletos o acham. */
+export const ABRIGAR_SE = "esperar o dia abrigado";
+/** Com a fome neste ponto ele já não corre, e em pouco tempo perde vida: aí vale o risco de caçar no escuro. */
+export const FOME_NO_FIM = 3;
 
 export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
 	const itens = await tenho(ctx);
@@ -40,7 +44,9 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	// O que já está no fogo conta: sem isso, ele caçaria de novo enquanto a carne assa.
 	const vestido = await ctx.corpo.vestido();
 	const protegido = (peca: string) => vestido.some((v) => v?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(v)) || nivel(peca) >= 2;
-	const aberto = eNoite(ctx) === true && !["chestplate", "leggings", "helmet", "boots"].every(protegido);
+	const indefeso = !["chestplate", "leggings", "helmet", "boots"].every(protegido);
+	const aberto = escurecendo(ctx) && indefeso;
+	const daBase = base && base.dimensao === e.dimensao ? noPlano(base, e) : Infinity;
 	/** O que leva para longe, a céu aberto, espera o dia enquanto ele não tiver a armadura inteira. */
 	const naRua = (nota: number) => (aberto ? nota * 0.45 : nota);
 
@@ -48,13 +54,17 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const noFogo = fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64);
 	const comida = pontosDeComida(itens) + pontosDeComida(new Map(noFogo.map((f) => [f.item, f.quantidade])));
 	const pedra = nivel("pickaxe") >= 1;
-	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : naRua(e.fome < 15 ? 75 : pedra ? 45 : 20), fazer: { acao: buscarComida } });
+	if (comida < 12 && (!aberto || e.fome <= FOME_NO_FIM)) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
+	// O que já está pronto em casa vem antes de caçar, e é tudo o que resta à noite.
+	const [guardada] = comida >= 12 || e.fome >= 18 ? [] : meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (aberto ? PERTO_NO_ESCURO : 60))
+		.flatMap((b) => [...itensDoBau(b)].filter(([i, q]) => q > 0 && (i === "bread" || Object.values(COZIDA).includes(i)))).sort((a, b) => b[1] - a[1]);
+	if (guardada) lista.push({ nome: "comida do baú", nota: e.fome < 15 ? 97 : 57, fazer: ter(guardada[0], n(guardada[0]) + Math.min(8, guardada[1])) });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
 
 	// Guarda um pouco de trigo para os bichos do cercado, se não estiver faltando para ele.
-	const nosBaus = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < 100).reduce((s, b) => s + (itensDoBau(b).get("wheat") ?? 0), 0);
+	const nosBaus = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (aberto ? PERTO_NO_ESCURO : 100)).reduce((s, b) => s + (itensDoBau(b).get("wheat") ?? 0), 0);
 	const trigo = n("wheat") + nosBaus - (comida < 12 ? 0 : 6);
 	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? (e.fome < 8 ? 96 : 77) : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
 
@@ -93,30 +103,37 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 
 	if (base && base.dimensao === e.dimensao) {
 		const cama = ctx.memoria.guardado("cama");
-		if (!cama && !camaNaMao(itens) && eNoite(ctx) === true && comida >= 6 && noPlano(base, e) < 150 && !ARMADURA.slice(0, 2).every(([p]) => protegido(p))) {
+		// De dia, conta a distância para não ser pego no caminho.
+		if (indefeso && horaDeVoltar(ctx, daBase) && daBase < 400) lista.push({ nome: "voltar antes da noite", nota: 72, fazer: { acao: (c) => entrarNaToca(c, base) } });
+		if (aberto && !(!cama && camaNaMao(itens)) && daBase <= PERTO_NO_ESCURO) {
 			lista.push({ nome: ESPERAR_O_DIA, nota: e.vida <= e.vidaMaxima / 2 ? 56 : 29, fazer: { acao: async (c) => {
 				await entrarNaToca(c, base);
-				await esperarAte(c, 30_000, async () => eNoite(c) !== true);
+				await esperarAte(c, 30_000, async () => !escurecendo(c));
 			} } });
 		}
 		if (cama) {
 			// Sem saber a hora, só tenta quando já está perto. Uma tentativa a cada 3 minutos.
 			const noite = eNoite(ctx);
 			const descansou = Date.now() - (ctx.memoria.guardado<number>("tentouDormir") ?? 0) > 180_000;
-			if (descansou && (noite ?? noPlano(base, e) < 40) && noPlano(base, e) < 200) {
+			if (descansou && (noite ?? noPlano(base, e) < 40) && noPlano(base, e) < (aberto ? PERTO_NO_ESCURO : 200)) {
 				lista.push({ nome: "dormir", nota: 70, fazer: { acao: async (c) => { await entrarNaToca(c, base); await dormirNaCama(c); } } });
 			}
-		} else if (camaNaMao(itens)) {
+		} else if (camaNaMao(itens) && !(aberto && daBase > PERTO_NO_ESCURO)) {
 			lista.push({ nome: "pôr a cama", nota: 53, fazer: { acao: async (c) => { await entrarNaToca(c, base); await porCama(c, base); } } });
 		} else if (ctx.memoria.buscar({ tipo: "mob", chaves: ["sheep"], perto: e, limite: 1 }).length > 0) {
 			lista.push({ nome: "cama", nota: naRua(46), fazer: ter("white_bed") });
 		}
 	}
 
+	// Sem base ainda, juntar o que falta para ela vem antes; debaixo da terra, também o que houver para minerar ali.
+	if (aberto && eNoite(ctx) === true && daBase > PERTO_NO_ESCURO) {
+		lista.push({ nome: ABRIGAR_SE, nota: !naSuperficie(e) ? 28 : base ? 71 : 49, fazer: { acao: esperarAbrigado } });
+	}
+
 	const espacos = (await ctx.corpo.inventario()).length;
 	const [bau] = meusBaus(ctx, e.dimensao).sort((a, b) => distancia(a, e) - distancia(b, e));
 	if (bau && espacos >= 26) {
-		const perto = noPlano(bau, e) < 200;
+		const perto = noPlano(bau, e) < (aberto ? PERTO_NO_ESCURO : 200);
 		const ficar = new Map(FICAR);
 		for (const [item, m] of Object.entries(metas(ctx.memoria))) ficar.set(item, Math.max(ficar.get(item) ?? 0, m.quantidade));
 		// Sem cama posta, a lã e a própria cama ficam na mochila: no baú, ele as guardaria e buscaria sem parar.
@@ -131,7 +148,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 			if (m.de === "ia" && faltaParaMeta(n(item), m.quantidade)) lista.push({ nome: `meta: ${item}`, nota: 35, fazer: ter(item, m.quantidade) });
 		}
 	}
-	lista.push({ nome: "curiosidade", nota: naRua(10), fazer: { acao: explorar } });
+	if (!aberto) lista.push({ nome: "curiosidade", nota: 10, fazer: { acao: explorar } });
 	const fatores = pesos(ctx.memoria);
 	// Sobreviver não se negocia: a IA pode subir uma vontade urgente, não baixar.
 	for (const v of lista) v.nota *= Math.max(v.nota >= 70 ? 1 : 0.5, Math.min(1.5, fatores[v.nome] ?? 1));

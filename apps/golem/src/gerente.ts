@@ -1,8 +1,8 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	acertarRelogio, alturaEm, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
@@ -15,7 +15,7 @@ import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { comidaParaObra, ESPERAR_O_DIA, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
+import { ABRIGAR_SE, comidaParaObra, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
@@ -288,7 +288,7 @@ export class Gerente implements Central {
 		const [e, tem] = await Promise.all([corpo.estado(), tenho(this.ctx)]);
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
 		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
-		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA
+		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
 			const andou = distancia(e, this.#marco) > 6;
@@ -748,7 +748,7 @@ export class Gerente implements Central {
 			}
 			if (this.#destravar) return await this.#sairDaqui();
 			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now());
-			if (pronta) return await this.#buscar(pronta);
+			if (pronta && !(await this.#esperaClarear(pronta))) return await this.#buscar(pronta);
 			// Pedido parado na fornalha dá a vez ao próximo.
 			const vistos = new Set<number>();
 			// Relê a fila a cada volta: um pedido pode sair, ou chegar, enquanto ele olha o anterior.
@@ -770,6 +770,12 @@ export class Gerente implements Central {
 		} catch (e) {
 			await this.#tratar(e);
 		}
+	}
+
+	/** Na vida própria, a fornalha que ficou longe espera o dia. Quem fez um pedido não espera. */
+	async #esperaClarear(f: ReturnType<typeof fornadas>[number]): Promise<boolean> {
+		if (this.#modo !== "autonomo" || this.fila.itens.length > 0) return false;
+		return noPlano(f.onde, await this.ctx.corpo.estado()) > PERTO_NO_ESCURO && await indefesoNoEscuro(this.ctx);
 	}
 
 	async #tratar(e: unknown): Promise<void> {
@@ -876,7 +882,10 @@ export class Gerente implements Central {
 
 	/** Com algo no fogo e nada mais a fazer, junta por perto o que sempre falta; só fica parado quando não há nada. */
 	async #esperarFogo(): Promise<void> {
-		const fogo = [...fornadas(this.ctx)].sort((a, b) => a.faltaMs - b.faltaMs)[0]!;
+		const fogos = [...fornadas(this.ctx)].sort((a, b) => a.faltaMs - b.faltaMs);
+		let fogo = fogos.shift();
+		while (fogo && await this.#esperaClarear(fogo)) fogo = fogos.shift();
+		if (!fogo) return void await this.ctx.respirar(400);
 		this.#atividade = `aproveitando enquanto ${fogo.item} fica pronto`;
 		if (!(await aproveitarEspera(this.ctx, fogo, this.#adiar))) await this.#buscar(fogo);
 	}
@@ -998,6 +1007,8 @@ export class Gerente implements Central {
 		const { memoria, registrar } = this.ctx;
 		const p = projeto(memoria)!;
 		const passo: Andamento = p.passos[0]!;
+		// Só o que se junta passa por #darPasso, que escolhe o que dá para fazer no escuro.
+		if (/^(?:ir|cacar|explorar|guardar|cuidar)$/.test(passo.tarefa.tipo) && await indefesoNoEscuro(this.ctx)) return "esperando";
 		const salvar = () => memoria.guardar("projeto", p.passos.length > 0 ? p : null);
 		const pular = () => {
 			p.passos.shift();
@@ -1023,6 +1034,7 @@ export class Gerente implements Central {
 	async #viver(): Promise<void> {
 		const { ctx } = this;
 		const agora = Date.now();
+		await this.#conferirCama();
 		const lista = await necessidades(ctx, await ctx.corpo.estado());
 		const meu = projeto(ctx.memoria);
 		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { obra: () => this.#tocarProjeto() } });
@@ -1059,6 +1071,18 @@ export class Gerente implements Central {
 			return;
 		}
 		if (fornadas(ctx).length > 0) await this.#esperarFogo();
+		else await ctx.respirar(400);
+	}
+
+	/** A cama pode ter sumido, por uma explosão ou por alguém: sem ela ele não dorme nem renasce em casa. */
+	async #conferirCama(): Promise<void> {
+		const { corpo, memoria, registrar } = this.ctx;
+		const cama = memoria.guardado<Pos | null>("cama");
+		if (!cama || noPlano(cama, await corpo.estado()) > 24) return;
+		const [b] = await corpo.blocos([cama]);
+		if (!b?.carregado || b.id.endsWith("_bed")) return;
+		registrar(`a cama de ${texto(cama)} sumiu`);
+		memoria.guardar("cama", null);
 	}
 
 	/** Cuidar do que já plantou e, quando a vida está em ordem, plantar e criar bichos perto da base. */
@@ -1152,8 +1176,11 @@ export class Gerente implements Central {
 		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
 		const aqui = fogo.length > 0 ? await this.ctx.corpo.estado() : undefined;
 		const possiveis = aqui ? passos.filter((p) => primeiroPossivel([p], tem) && !this.#melhorEsperar(p, s, aqui)) : passos;
-		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(possiveis, tem) : possiveis[0];
-		if (!passo) return fogo.length > 0 ? "esperando" : "pronto";
+		// No que faz por conta própria, o que é arriscado espera o dia; com a fome no fim, não.
+		const e = this.#vontade !== undefined && await indefesoNoEscuro(this.ctx) ? await this.ctx.corpo.estado() : undefined;
+		const seguros = e && e.fome > FOME_NO_FIM ? possiveis.filter((p) => !passoArriscado(this.ctx, p, e) && primeiroPossivel([p], tem)) : possiveis;
+		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(seguros, tem) : seguros[0];
+		if (!passo) return fogo.length > 0 || possiveis.length > 0 ? "esperando" : "pronto";
 		this.#atividade = `${nome}: ${descrever(passo)}`;
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.

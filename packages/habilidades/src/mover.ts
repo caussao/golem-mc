@@ -3,6 +3,7 @@ import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSai
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
+import { sairDaAgua } from "./folego.ts";
 import { descerCavando } from "./galeria.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
@@ -166,6 +167,10 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 				falhas = 0;
 				continue;
 			}
+		}
+		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && e.naAgua && await sairDaAgua(ctx)) {
+			falhas = 0;
+			continue;
 		}
 		if (await atravessarCercas(ctx, e, destino)) continue;
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.

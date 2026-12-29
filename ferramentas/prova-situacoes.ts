@@ -401,6 +401,36 @@ try {
 			});
 			conferir("sobe uma encosta irregular sem ficar pulando no lugar", terminou && pior < 3_000, `${((Date.now() - inicio) / 1000).toFixed(0)} s; no máximo ${(pior / 1000).toFixed(1)} s pulando parado`);
 		},
+		afogado: async () => {
+			// Uma caverna cheia d'água até o teto, sem saída: só abrindo o teto ele respira.
+			await comecar("stone_pickaxe 1", "dirt 16");
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 7} ${o.y} ${o.z - 7} ${o.x + 7} ${o.y + 7} ${o.z + 7} minecraft:stone`, `fill ${o.x - 5} ${o.y + 1} ${o.z - 5} ${o.x + 5} ${o.y + 3} ${o.z + 5} minecraft:water`,
+				`setblock ${o.x + 16} ${o.y} ${o.z} minecraft:oak_log`, `tp Golem ${o.x} ${o.y + 1} ${o.z}`);
+			await esperar(1_000);
+			linhas.length = 0;
+			let menor = 300;
+			dizer("Ana", "pega 1 oak log");
+			const saiu = await ate(150, async () => {
+				menor = Math.min(menor, (await corpo.estado()).ar);
+				return morreu() > 0 || novos().some((d) => d.startsWith("Ana, pronto"));
+			});
+			conferir("em uma caverna alagada, abre onde respirar e sai", saiu && morreu() === 0, `mortes ${morreu()}, ar no mínimo ${menor}, ${linhas.filter((l) => l.startsWith("sem ar")).length} bolhas`);
+		},
+		aranhanagua: async () => {
+			// Pouca vida, no meio de um lago fundo e com uma aranha: era aqui que ele insistia no abrigo até se afogar.
+			await comecar("dirt 32", "bread 3");
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 12} ${o.y} ${o.z - 12} ${o.x + 12} ${o.y + 6} ${o.z + 12} minecraft:stone`, `fill ${o.x - 10} ${o.y + 1} ${o.z - 10} ${o.x + 10} ${o.y + 6} ${o.z + 10} minecraft:water`,
+				`tp Golem ${o.x} ${o.y + 5} ${o.z}`, `summon minecraft:spider ${o.x + 2} ${o.y + 6} ${o.z} {PersistenceRequired:1b,attributes:[{id:"minecraft:attack_damage",base:0.0}]}`);
+			linhas.length = 0;
+			await esperar(1_000);
+			console_("damage Golem 15");
+			let menor = 300;
+			await ate(60, async () => { menor = Math.min(menor, (await corpo.estado()).ar); return false; });
+			conferir("fugindo de uma aranha na água, não se afoga", morreu() === 0 && menor > 0 && linhas.some((l) => l.startsWith("recuando")),
+				`mortes ${morreu()}, ar no mínimo ${menor}, ${linhas.filter((l) => l.startsWith("não deu para pôr")).length} blocos recusados, ${await vida()}`);
+		},
 		prisao: async () => {
 			await comecar();
 			const o = pes(await corpo.estado());

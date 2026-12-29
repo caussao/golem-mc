@@ -1,6 +1,7 @@
 import type { Entidade, Estado, Pos } from "@golem/corpo";
 import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
+import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
@@ -35,7 +36,7 @@ export class Reflexos {
 		const e = await corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri");
 		if (e.vida > VIDA_CRITICA) this.#limite = VIDA_CRITICA;
-		if (e.naAgua && e.ar < 120) return this.#subir();
+		if (await faltaAr(this.#ctx, e)) return this.#respirar();
 		const inimigos = await this.#inimigos(e);
 		const perto = inimigos.filter((x) => x.distancia <= 4.5);
 		// O creeper acende a três blocos e mata de uma vez quem está sem armadura: a hora de sair é antes.
@@ -64,12 +65,8 @@ export class Reflexos {
 			.filter((x) => !NEUTROS.has(x.tipo) && !this.#ignorar.has(x.uuid) && Math.abs(x.y - e.y) < 5);
 	}
 
-	async #subir(): Promise<boolean> {
-		const { corpo } = this.#ctx;
-		await corpo.parar();
-		await corpo.teclas({ pular: true });
-		await esperarAte(this.#ctx, 6000, async () => (await corpo.estado()).ar >= 280);
-		await corpo.teclas({});
+	async #respirar(): Promise<boolean> {
+		if (!(await tomarFolego(this.#ctx))) this.#ctx.registrar("não consegui voltar a respirar");
 		return true;
 	}
 
@@ -86,6 +83,10 @@ export class Reflexos {
 			for (const fim = Date.now() + 20_000; Date.now() < fim; ) {
 				const e = await corpo.estado();
 				if (e.vida <= 0) throw new Morreu("morri lutando");
+				if (await faltaAr(this.#ctx, e)) {
+					await corpo.teclas({});
+					return this.#respirar();
+				}
 				const inimigos = await this.#inimigos(e);
 				if (e.vida <= this.#limite) {
 					await corpo.teclas({});
@@ -131,6 +132,8 @@ export class Reflexos {
 			for (let i = 0; i < 4; i++) {
 				const agora = await this.#ctx.corpo.estado();
 				if (agora.vida <= 0) throw new Morreu("morri fugindo");
+				// Dentro de um reflexo ninguém mais olha o ar.
+				if (await faltaAr(this.#ctx, agora)) return this.#respirar();
 				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
 				if (perto.length === 0) break;
 				// Um zumbi pequeno corre mais que ele: sozinho e sempre no encalço, é melhor encarar do que morrer correndo.
@@ -252,24 +255,33 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	let p = pes(await corpo.estado());
 	const itens = contar(await corpo.inventario());
 	const material = BLOCOS_COMUNS.filter((b) => (itens.get(b) ?? 0) > 0).sort((a, b) => itens.get(b)! - itens.get(a)!);
+	let postos = 0;
 	const por = async (onde: Pos): Promise<boolean> => {
+		if (await faltaAr(ctx)) throw new Falha("fiquei sem ar fechando o abrigo");
 		if (temBloco((await corpo.blocos([onde]))[0])) return true;
 		for (const b of material) {
 			if ((contar(await corpo.inventario()).get(b) ?? 0) === 0) continue;
-			if (await colocar(ctx, onde, b)) return true;
+			if (await colocar(ctx, onde, b)) {
+				postos++;
+				return true;
+			}
 			// Com um monstro no lugar da parede o jogo recusa o bloco: um golpe o empurra para fora.
 			const intruso = (await corpo.entidades(4, ["hostile"])).find((x) => noPlano(x, centro(onde)) < 1.2 && Math.abs(x.y - onde.y) < 2);
 			if (!intruso) return false;
 			await corpo.olhar({ x: intruso.x, y: intruso.y + 1, z: intruso.z });
 			await corpo.atacar(intruso.uuid);
 			await ctx.respirar(150);
-			return colocar(ctx, onde, b);
+			if (!(await colocar(ctx, onde, b))) return false;
+			postos++;
+			return true;
 		}
 		return false;
 	};
 	// No meio da célula o corpo não atrapalha a colocação.
 	await corpo.parar();
 	await centralizar(ctx, p);
+	// Boiando não há onde se apoiar, e fechado na água ele se afoga.
+	if (await cabecaNaAgua(ctx) || !(await esperarAte(ctx, 800, async () => (await corpo.estado()).noChao))) throw new Falha("aqui não dá para fechar um abrigo: não tenho pé");
 	if (material.length > 0 && await enterrar(ctx, p, por)) {
 		ctx.registrar(`abrigo cavado em ${texto(p)}`);
 		return;
@@ -282,17 +294,17 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	const perigo = (await corpo.entidades(16, ["hostile"]))[0];
 	const ordem = perigo ? paredes(p).sort((a, b) => (a.y === teto.y ? 1 : 0) - (b.y === teto.y ? 1 : 0) || noPlano(centro(a), perigo) - noPlano(centro(b), perigo)) : paredes(p);
 	for (let volta = 0; volta < 3; volta++) {
-		let pegou = false;
+		const antes = postos;
 		for (const celula of ordem) {
 			if (celula.y === teto.y && !(await por(celula))) await por(mais(p, 1, 2, 0));
-			if (await por(celula) || (celula.y === p.y && await por(mais(celula, 0, -1, 0)))) pegou = true;
+			if (!(await por(celula)) && celula.y === p.y) await por(mais(celula, 0, -1, 0));
 		}
 		// Na beira de uma copa ou de um barranco não há onde encostar bloco nenhum: insistir é ficar apanhando.
-		if (!pegou) break;
 		if (await estaFechado(ctx)) {
 			ctx.registrar(`abrigo fechado em ${texto(p)}`);
 			return;
 		}
+		if (postos === antes) break;
 	}
 	throw new Falha("não consegui fechar o abrigo");
 }
@@ -306,7 +318,7 @@ export async function recuperar(ctx: Contexto, maximoMs = 80_000): Promise<boole
 	while (Date.now() - inicio < maximoMs) {
 		const e = await ctx.corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri no abrigo");
-		if (!(await estaFechado(ctx))) return true;
+		if (!(await estaFechado(ctx)) || await faltaAr(ctx)) return true;
 		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - e.y) < 4);
 		if (e.vida >= e.vidaMaxima - 3 && !cercado) return true;
 		const semCura = e.fome < 18 && !(await comer(ctx));
@@ -337,6 +349,12 @@ const relogios = new WeakMap<object, number>();
 export function eNoite(ctx: Contexto, agora = Date.now()): boolean | undefined {
 	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
 	return amanheceu === undefined ? undefined : (agora - amanheceu) % DIA_MS > ANOITECE_MS;
+}
+
+/** Quanto falta para anoitecer, em ms. Zero se já é noite; `undefined` quando ele não sabe a hora. */
+export function faltaParaNoite(ctx: Contexto, agora = Date.now()): number | undefined {
+	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
+	return amanheceu === undefined ? undefined : Math.max(0, ANOITECE_MS - ((agora - amanheceu) % DIA_MS));
 }
 
 /** Tenta dormir em uma cama próxima. O jogo só deixa à noite e sem monstros por perto. */
