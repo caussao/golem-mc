@@ -1,5 +1,5 @@
 import type { Entidade, Pilha, Pos } from "@golem/corpo";
-import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano, SemSaida } from "./contexto.ts";
+import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano, SemSaida, texto } from "./contexto.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { espacoNaJanela } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
@@ -126,15 +126,75 @@ export function proximoGesto(pilhas: readonly Pilha[], falta: number, temVaga: b
 	return { gesto: temVaga && falta > 3 ? "partir" : "um", pilha: menor };
 }
 
+const somar = (itens: readonly Entidade[]) => itens.reduce((s, x) => s + (x.item?.quantidade ?? 1), 0);
+
 /**
- * Joga a quantidade exata na direção do jogador e espera ele apanhar. Devolve quanto saiu, também se
+ * A que altura do corpo dela jogar. No peito de quem está perto, o item passa e cai do outro lado; nos pés de
+ * quem está em um degrau acima, bate na parede e volta. Se não chegou, cada nova viagem tenta outra altura.
+ */
+export function ondeMirar(acima: number, distancia: number, viagem: number): number {
+	const alturas = acima > 1.4 ? [2.6, 1.2, 0.2] : acima > 0.4 || distancia > 3.5 ? [1.2, 2.6, 0.2] : [0.2, 1.2, 2.6];
+	return alturas[viagem % alturas.length]!;
+}
+
+class NadaNoChao extends Error {}
+
+/**
+ * Vai atrás do que caiu. Se um item some longe dele, foi outra pessoa que pegou: `pegaram` recebe o total.
+ * Só contar a mochila enganaria, porque ele pode minerar mais do mesmo item pelo caminho.
+ */
+async function buscarCaidos(ctx: Contexto, item: string, caidos: Entidade[], pegaram: (total: number) => void): Promise<void> {
+	const { corpo } = ctx;
+	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
+	const quais = new Set(caidos.map((x) => x.uuid));
+	let chao = caidos;
+	let comigo = await conta();
+	let deOutros = 0;
+	let olhou = 0;
+	const olhar = async () => {
+		const agora = (await corpo.entidades(48, ["item"])).filter((x) => quais.has(x.uuid));
+		const [tem, e] = [await conta(), await corpo.estado()];
+		const sumiu = somar(chao) - somar(agora);
+		const fuiEu = tem > comigo && chao.some((x) => !agora.some((y) => y.uuid === x.uuid) && distancia(x, e) <= 3);
+		if (sumiu > 0 && !fuiEu) pegaram(deOutros += sumiu);
+		chao = agora;
+		comigo = tem;
+		if (agora.length === 0) throw new NadaNoChao();
+	};
+	const atento: Contexto = {
+		corpo, memoria: ctx.memoria, jogo: ctx.jogo, registrar: ctx.registrar, evitar: ctx.evitar, procura: ctx.procura,
+		respirar: async (ms) => {
+			const mexeu = await ctx.respirar(ms);
+			if (Date.now() - olhou > 200) {
+				await olhar();
+				olhou = Date.now();
+			}
+			return mexeu;
+		},
+	};
+	try {
+		await apanhar(atento, item, 24);
+		// Lá embaixo o navegador nem sempre acha caminho sozinho.
+		await irPara(atento, chao[0]!, { alcance: 1, prazo: 30 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+		await apanhar(atento, item, 24);
+		await olhar();
+		ctx.registrar(`não consegui buscar ${item} em ${texto(chao[0]!)}`);
+	} catch (x) {
+		if (!(x instanceof NadaNoChao)) throw x;
+		await corpo.parar();
+	}
+}
+
+/**
+ * Joga a quantidade exata na direção do jogador e espera ele apanhar. Devolve quanto chegou, também se
  * for interrompido no meio: quem chamou precisa saber, ou entregaria de novo o que já foi.
  */
-async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean, buscarSeCair: boolean): Promise<number> {
+async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean, viagem: number): Promise<{ chegou: number; caiu: boolean }> {
 	const { corpo } = ctx;
 	const jaEstavam = new Set((await corpo.entidades(24, ["item"])).map((x) => x.uuid));
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
 	const antes = await conta();
+	let chegou: number | undefined;
 	try {
 		for (let i = 0; i < 200; i++) {
 			const falta = quantidade - (antes - await conta());
@@ -142,7 +202,7 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 			const alvo = await acharJogador(ctx, jogador);
 			if (!alvo || alvo.distancia > 5) break;
 			await corpo.fechar();
-			await corpo.olhar({ x: alvo.x, y: alvo.y + 1.2, z: alvo.z });
+			await corpo.olhar({ x: alvo.x, y: alvo.y + ondeMirar(alvo.y - (await corpo.estado()).y, alvo.distancia, viagem), z: alvo.z });
 			// O servidor precisa receber para onde ele olha antes de o item sair.
 			if (i === 0) await ctx.respirar(200);
 			const pilhas = await corpo.inventario();
@@ -162,17 +222,21 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 		await darEspaco(ctx, jogador);
 		const nochao = async () => (await corpo.entidades(24, ["item"])).filter((x) => x.item?.id === item && !jaEstavam.has(x.uuid));
 		await esperarAte(ctx, 4_000, async () => (await nochao()).length === 0);
-		if (!buscarSeCair) return antes - await conta();
 		// Em barranco, o que se joga pode rolar para longe de quem ia apanhar.
 		const alvo = await acharJogador(ctx, jogador);
-		if (alvo && (await nochao()).some((x) => distancia(x, alvo) > 3)) {
+		const caidos = alvo ? (await nochao()).filter((x) => distancia(x, alvo) > 4) : [];
+		chegou = Math.max(0, antes - await conta() - somar(caidos));
+		const caiu = caidos.length > 0;
+		if (caiu && viagem < 2) {
 			ctx.registrar(`${item} caiu longe de ${jogador.nome}; vou buscar`);
-			await apanhar(ctx, item, 24);
+			const jaTinha = chegou;
+			await buscarCaidos(ctx, item, caidos, (n) => { chegou = jaTinha + n; });
 		}
+		return { chegou, caiu };
 	} catch (x) {
-		if (!(x instanceof Interrompida) || await conta() >= antes) throw x;
+		if (!(x instanceof Interrompida) || (chegou ?? antes - await conta()) <= 0) throw x;
 	}
-	return antes - await conta();
+	return { chegou: chegou ?? antes - await conta(), caiu: false };
 }
 
 /** Traz dos baús dele até `falta` unidades. Devolve quanto trouxe. */
@@ -202,6 +266,8 @@ export async function entregar(ctx: Contexto, jogador: Jogador, item: string, qu
 	const tudo = quantidade === undefined;
 	let entregue = 0;
 	let tive = false;
+	/** Na viagem anterior algo rolou para longe, e ele foi buscar. */
+	let caiu = false;
 	for (let viagem = 0; viagem < 6; viagem++) {
 		try {
 			const falta = tudo ? Infinity : quantidade - entregue;
@@ -210,20 +276,21 @@ export async function entregar(ctx: Contexto, jogador: Jogador, item: string, qu
 			const tinha = await comigo();
 			const trouxe = tinha < falta ? await buscarNosBaus(ctx, item, falta - tinha) : 0;
 			const n = Math.min(falta, await comigo());
-			if (n === 0 || (tudo && viagem > 0 && trouxe === 0)) break;
+			if (n === 0 || (tudo && viagem > 0 && trouxe === 0 && !caiu)) break;
 			tive = true;
 			await chegarPerto(ctx, jogador, 3);
 			await darEspaco(ctx, jogador);
-			const foi = await jogar(ctx, jogador, item, n, tudo, viagem < 2);
-			entregue += Math.max(0, foi);
-			ctx.registrar(`entreguei ${foi} de ${n} ${item} a ${jogador.nome}`);
+			const foi = await jogar(ctx, jogador, item, n, tudo, viagem);
+			caiu = foi.caiu;
+			entregue += foi.chegou;
+			ctx.registrar(`entreguei ${foi.chegou} de ${n} ${item} a ${jogador.nome}`);
 		} catch (x) {
 			// O que já saiu está entregue, mesmo que o resto não dê certo.
 			if (entregue === 0 || !(x instanceof Falha || x instanceof Interrompida)) throw x;
 			return entregue;
 		}
 	}
-	if (entregue === 0) throw new Falha(tive ? `${jogador.nome} não ficou perto de mim para receber` : `não tenho ${item} para entregar, nem comigo nem nos meus baús`);
+	if (entregue === 0) throw new Falha(tive ? `o que joguei não chegou a ${jogador.nome}: caiu longe ou não havia ninguém perto` : `não tenho ${item} para entregar, nem comigo nem nos meus baús`);
 	return entregue;
 }
 

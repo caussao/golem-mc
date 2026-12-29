@@ -387,12 +387,15 @@ Limites conhecidos:
 | 30 minutos no modo ajudante | Nenhuma chamada à IA, nenhum passo e nenhum projeto próprio |
 | Terminal e painel | O programa de verdade, comandado só por eles, cumpriu o pedido no jogo |
 | Encosta em que ele pulava sem sair do lugar | Antes, 4 de 6 saídas passavam de 45 s pulando e não chegavam. Agora chega em todas, com no máximo 3,4 s pulando |
+| Fase 1 repetida com este código | 2 de 2 mundos: ferro completo e base fechada em 9,5 e 6,9 minutos, sem mortes. Um deles passava de 17 minutos, preso em carvão debaixo d'água e sem comida por perto |
+| Entrega em terreno difícil | 8 de 8: na beira de quedas de 6 e de 12 blocos, no mesmo chão e com a pessoa até 2 blocos acima ou abaixo. Se o item rola para longe, ele busca e entrega de novo |
 
 Limites conhecidos:
 
 - **A IA de verdade ainda não foi testada.** As 8 frases livres só provam que o pedido vai, volta e é cumprido; se ela entende bem, e quanto custa por hora, falta medir com uma conta do Claude Console.
 - **Computador sobrecarregado:** com cinco jogos abertos, um `para` levou 1,2 s, porque o jogo demorou a entregar a mensagem.
 - **Um `para` de 4 s sem explicação:** aconteceu uma vez, com ele seguindo alguém, e não voltou em 6 repetições.
+- **Minério debaixo d'água:** cavar ali demora muito mais, e a ponte desiste no meio quando ele perde o pé. Ele prefere um bloco seco e deixa para trás a parte molhada de um veio que já rendeu o pedido.
 - **Sem ferramentas em um morro de pedra:** ele abre caminho com a mão, a uns 8 s por bloco. É lento, mas chega.
 
 ### Fase 3: construir

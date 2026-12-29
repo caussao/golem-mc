@@ -4,6 +4,7 @@ import type { Corpo, Estado, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { type Contexto, Falha } from "../src/contexto.ts";
 import { planosPerto } from "../src/fabricar.ts";
+import { encostadosNaAgua } from "../src/minerar.ts";
 import { PuloInutil } from "../src/mover.ts";
 import { emCercado, irAoLugar, podeCacar, sobras, temNome } from "../src/passeios.ts";
 
@@ -91,4 +92,11 @@ test("acha onde pôr a cama ou a bancada em terreno torto, e nunca na água", as
 	assert.deepEqual((await planosPerto({ corpo }, p, 2)).map((c) => `${c.x},${c.y},${c.z}`), ["3,65,0", "5,65,0"]);
 	assert.equal((await planosPerto({ corpo }, p, 1)).length, 3);
 	assert.equal((await planosPerto({ corpo }, p, 3)).length, 0);
+});
+
+test("sabe quais blocos têm água encostada", async () => {
+	const corpo = { blocos: async (ps: Pos[]) => ps.map((p) => ({ ...p, id: p.x > 5 ? "water" : "stone" })) } as unknown as Corpo;
+	const lista = [{ x: 0, y: 60, z: 0 }, { x: 5, y: 60, z: 0 }, { x: 4, y: 60, z: 0 }];
+	assert.deepEqual([...await encostadosNaAgua({ corpo }, lista)], ["5,60,0"]);
+	assert.equal((await encostadosNaAgua({ corpo }, [])).size, 0);
 });

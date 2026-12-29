@@ -3,14 +3,14 @@ import { test } from "node:test";
 import type { Corpo, Pilha } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { ContextoVivo, Interrompida } from "../src/contexto.ts";
-import { entregar, paraEntregar, proximoGesto, seguir } from "../src/jogadores.ts";
+import { entregar, ondeMirar, paraEntregar, proximoGesto, seguir } from "../src/jogadores.ts";
 
 const ANA = { nome: "Ana", uuid: "AAAA" };
 
 /** Mochila e um jogador ao lado: o bastante para entregar e seguir sem o jogo. */
 function mundo(pilhas: Pilha[], distancia = 3) {
 	let mao: Pilha | undefined;
-	const m = { largados: 0, toques: 0, paradas: 0, distancia };
+	const m = { caidos: [] as { uuid: string; x: number; quantidade: number }[], largados: 0, toques: 0, paradas: 0, distancia };
 	const no = (espaco: number) => pilhas.find((p) => p.espaco === espaco);
 	const tirar = (p: Pilha, n: number) => {
 		p.quantidade -= n;
@@ -19,9 +19,10 @@ function mundo(pilhas: Pilha[], distancia = 3) {
 	const corpo = {
 		inventario: async () => pilhas.map((p) => ({ ...p })),
 		estado: async () => ({ x: 0, y: 64, z: 0, dimensao: "overworld", vida: 20 }),
-		entidades: async (_: number, especies: string[]) => (especies[0] === "player" ? [{ uuid: "aaaa", tipo: "player", x: m.distancia, y: 64, z: 0, distancia: m.distancia }] : []),
+		entidades: async (_: number, especies: string[]) => (especies[0] === "player" ? [{ uuid: "aaaa", tipo: "player", x: m.distancia, y: 64, z: 0, distancia: m.distancia }]
+			: m.caidos.map((c) => ({ uuid: c.uuid, tipo: "item", x: c.x, y: 64, z: 0, distancia: Math.abs(c.x), item: { id: "coal", quantidade: c.quantidade } }))),
 		navegacao: async () => ({ ativa: true }),
-		ir: async () => true, olhar: async () => {}, fechar: async () => {}, parar: async () => { m.paradas++; },
+		ir: async () => true, selecionar: async () => {}, teclas: async () => {}, olhar: async () => {}, fechar: async () => {}, parar: async () => { m.paradas++; },
 		largar: async (espaco: number, um: boolean) => {
 			const p = no(espaco)!;
 			const n = um ? 1 : p.quantidade;
@@ -70,6 +71,35 @@ test("interrompida no meio, conta o que já saiu", async () => {
 	assert.equal(foi, m.largados);
 	assert.ok(foi < 127);
 	memoria.fechar();
+});
+
+test("o que rolou para longe e ele não conseguiu buscar não conta como entregue", async () => {
+	const { ctx, m, memoria } = mundo([{ espaco: 0, item: "coal", quantidade: 5 }]);
+	const corpo = ctx.corpo as unknown as Record<string, unknown>;
+	const largar = corpo["largar"] as (e: number, um: boolean) => Promise<void>;
+	corpo["largar"] = async (e: number, um: boolean) => { await largar(e, um); m.caidos.push({ uuid: "c", x: -1.5, quantidade: 5 }); };
+	corpo["ir"] = async () => false;
+	await assert.rejects(entregar(ctx, ANA, "coal", 5), /não chegou a Ana/);
+	memoria.fechar();
+});
+
+test("se alguém pega o que caiu antes dele, conta como entregue e não joga de novo", async () => {
+	const { ctx, m, memoria } = mundo([{ espaco: 0, item: "coal", quantidade: 10 }]);
+	const corpo = ctx.corpo as unknown as Record<string, unknown>;
+	const largar = corpo["largar"] as (e: number, um: boolean) => Promise<void>;
+	corpo["largar"] = async (e: number, um: boolean) => { await largar(e, um); m.caidos.push({ uuid: `c${m.toques}`, x: 12, quantidade: um ? 1 : 5 }); };
+	setTimeout(() => { m.caidos.length = 0; }, 6_500);
+	assert.equal(await entregar(ctx, ANA, "coal", 5), 5);
+	assert.equal(m.largados, 5);
+	memoria.fechar();
+});
+
+test("joga nos pés de quem está no mesmo chão, mais alto para quem está acima, e muda se não chegou", () => {
+	assert.equal(ondeMirar(0, 2.8, 0), 0.2);
+	assert.equal(ondeMirar(-2, 2.8, 0), 0.2);
+	assert.equal(ondeMirar(1, 2.4, 0), 1.2);
+	assert.equal(ondeMirar(2, 3, 0), 2.6);
+	for (const acima of [0, 1, 2]) assert.equal(new Set([0, 1, 2].map((v) => ondeMirar(acima, 2.5, v))).size, 3);
 });
 
 test("sem nada para entregar, explica", async () => {

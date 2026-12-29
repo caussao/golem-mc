@@ -82,7 +82,10 @@ async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readon
 	if (veio.size === 0) return undefined;
 	const e = await ctx.corpo.estado();
 	const perto = [...veio.values()].sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 64);
-	return (await ctx.corpo.blocos(perto, true)).find((b) => blocos.includes(b.id) && b.soltaItem !== false && distancia(b, e) < 16);
+	const servem = (await ctx.corpo.blocos(perto, true)).filter((b) => blocos.includes(b.id) && b.soltaItem !== false && distancia(b, e) < 16).slice(0, 24);
+	// O que passa do pedido não vale minutos cavando dentro da água.
+	const naAgua = await encostadosNaAgua(ctx, servem);
+	return servem.find((b) => !naAgua.has(chave(b)));
 }
 
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
@@ -156,6 +159,13 @@ async function seguroQuebrar(ctx: Contexto, b: Pos): Promise<boolean> {
 	return !(await ctx.corpo.blocos(vizinhos(b))).some((v) => v.id === "lava");
 }
 
+/** Quais destes blocos têm água encostada. */
+export async function encostadosNaAgua(ctx: Pick<Contexto, "corpo">, blocos: readonly Pos[]): Promise<Set<string>> {
+	if (blocos.length === 0) return new Set();
+	const lados = await ctx.corpo.blocos(blocos.flatMap(vizinhos));
+	return new Set(blocos.filter((_, i) => lados.slice(i * LADOS.length, (i + 1) * LADOS.length).some((l) => l.id === "water")).map(chave));
+}
+
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt");
@@ -166,10 +176,14 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const molhados = new Set(v.pedacos.filter((p) => debaixoDagua(v.dimensao, p)).map((p) => `${p.cx},${p.cz}`));
 		const custo = (b: Pos & { exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
-		const melhor = v.achados
+		const melhores = v.achados
 			.filter((b) => !pular.has(chave(b)) && !casas.some((c) => distancia(c, b) < 10))
 			.map((b) => ({ b, c: custo(b) }))
-			.sort((x, y) => x.c - y.c)[0];
+			.sort((x, y) => x.c - y.c).slice(0, 24);
+		// Debaixo d'água e sem pé, um bloco demora até 25 vezes mais: vale andar bem mais por um seco.
+		const naAgua = await encostadosNaAgua(ctx, melhores.map((x) => x.b));
+		for (const x of melhores) if (naAgua.has(chave(x.b))) x.c += 60;
+		const melhor = melhores.sort((x, y) => x.c - y.c)[0];
 		// Se o melhor está longe, uma varredura maior pode achar algo mais barato.
 		if (melhor && (melhor.c < raio * 16 || raio === 7)) return melhor.b;
 		if (raio === 7) for (const a of v.achados) evitarLugar(ctx, a.id, a);
