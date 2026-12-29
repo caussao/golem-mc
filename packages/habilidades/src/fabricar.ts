@@ -8,7 +8,7 @@ import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } fr
 import { arrumarBarra, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
-import { intocavel } from "./protegidas.ts";
+import { estacoes, intocavel } from "./protegidas.ts";
 
 type Estacao = "crafting_table" | "furnace";
 const JANELA: Readonly<Record<Estacao, string>> = { crafting_table: "crafting", furnace: "furnace" };
@@ -129,6 +129,8 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 			}
 		}
 		if (!onde) {
+			// As que ele lembrava por aqui já não existem ou estão ocupadas: contar com elas faria o plano pular a fabricação.
+			for (const l of estacoes(ctx, e.dimensao)) if (l.chave === qual && distancia(l, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, l))) ctx.memoria.esquecer(l.id);
 			onde = await colocarPerto(ctx, qual);
 			pus = true;
 			marcarMeu(ctx, onde, true);
@@ -151,6 +153,8 @@ export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<
 	const antes = await conta();
 	if (!(await quebrar(ctx, onde))) return;
 	marcarMeu(ctx, onde, false);
+	const { dimensao } = await ctx.corpo.estado();
+	for (const l of ctx.memoria.todos("estacao", dimensao)) if (mesmaFornalha(l, onde)) ctx.memoria.esquecer(l.id);
 	const veio = async () => await conta() > antes;
 	// Quem mira o item ainda no ar vai para onde ele não está mais: espera cair e, se preciso, tenta de novo.
 	for (let i = 0; i < 3 && !(await esperarAte(ctx, 700, veio)); i++) await apanhar(ctx, item, 7);
