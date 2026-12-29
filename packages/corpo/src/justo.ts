@@ -11,7 +11,7 @@ const VISTA = 64;
  * Ninguém precisa ver a pedra para saber que ela está embaixo da terra. Destes, o que o raio-X traz até
  * esta distância continua valendo; não diz nada sobre onde há minério, baú ou caverna.
  */
-const TERRENO = /^(stone|deepslate|dirt|coarse_dirt|rooted_dirt|grass_block|podzol|mycelium|mud|sand|red_sand|gravel|sandstone|red_sandstone|terracotta|snow_block|netherrack|andesite|diorite|granite|tuff|water|lava)$/;
+const TERRENO = /^(stone|deepslate|dirt|coarse_dirt|rooted_dirt|grass_block|podzol|mycelium|mud|sand|red_sand|gravel|sandstone|red_sandstone|terracotta|snow_block|netherrack|andesite|diorite|granite|tuff)$/;
 const PERTO_DO_TERRENO = 24;
 /** Encostado nele, um bicho é ouvido e um item é sentido, mesmo atrás de um bloco. */
 const SENTIDOS = 5;
@@ -75,8 +75,8 @@ export class CorpoJusto extends CorpoEnvolto {
 		this.#aoVer = o.aoVer;
 	}
 
-	get percepcao(): Percepcao { return this.#percepcao; }
-	set percepcao(p: Percepcao) {
+	override get percepcao(): Percepcao { return this.#percepcao; }
+	override set percepcao(p: Percepcao) {
 		this.#percepcao = p;
 		this.#naoVi.clear();
 		this.#cavando = undefined;
@@ -126,7 +126,7 @@ export class CorpoJusto extends CorpoEnvolto {
 		const olhos = olhosDe(e);
 		const perto = <T extends Pos>(b: T) => longe(olhos, meio(b));
 		const testar = (b: Pos & { id: string }) => perto(b) <= VISTA && !this.viu(v.dimensao, b);
-		const comum = (b: Pos & { id: string }) => TERRENO.test(b.id);
+		const comum = (b: Pos & { id: string }) => TERRENO.test(b.id) && perto(b) <= PERTO_DO_TERRENO;
 
 		const candidatos = [...v.pontos.filter(testar), ...v.achados.filter((a) => a.exposto && !comum(a) && testar(a))];
 		await this.#olhar(olhos, alternar(candidatos, perto).slice(0, CANDIDATOS), VARRER);
@@ -135,7 +135,7 @@ export class CorpoJusto extends CorpoEnvolto {
 			...v, parcial: true,
 			pedacos: v.pedacos.map((p) => ({ ...p, contagem: Object.fromEntries(Object.entries(p.contagem).filter(([id]) => this.#florestas.has(`${v.dimensao}:${p.cx},${p.cz}:${id}`))) })),
 			pontos: v.pontos.filter((p) => this.viu(v.dimensao, p)),
-			achados: v.achados.filter((a) => (comum(a) ? perto(a) <= PERTO_DO_TERRENO : this.viu(v.dimensao, a))).slice(0, limite),
+			achados: v.achados.filter((a) => comum(a) || this.viu(v.dimensao, a)).slice(0, limite),
 		};
 	}
 

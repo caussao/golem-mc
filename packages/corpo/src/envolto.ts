@@ -8,8 +8,11 @@ export class CorpoEnvolto implements Corpo {
 		this.dentro = dentro;
 	}
 
+	get percepcao(): "total" | "justo" | undefined { return this.dentro.percepcao; }
+
 	estado(): Promise<Estado> { return this.dentro.estado(); }
 	inventario(): Promise<Pilha[]> { return this.dentro.inventario(); }
+	vestido(): Promise<(string | undefined)[]> { return this.dentro.vestido(); }
 	varrer(raio: number, procurar?: readonly string[], limite?: number): Promise<Varredura> { return this.dentro.varrer(raio, procurar, limite); }
 	blocos(posicoes: readonly Pos[], comFerramenta?: boolean): Promise<Bloco[]> { return this.dentro.blocos(posicoes, comFerramenta); }
 	entidades(raio: number, especies?: readonly Especie[]): Promise<Entidade[]> { return this.dentro.entidades(raio, especies); }
@@ -25,6 +28,8 @@ export class CorpoEnvolto implements Corpo {
 	colocar(onde: Pos, estado: string): Promise<{ aceito: boolean; motivo: string }> { return this.dentro.colocar(onde, estado); }
 	atacar(uuid: string): Promise<boolean> { return this.dentro.atacar(uuid); }
 	usarEm(bloco: Pos): Promise<void> { return this.dentro.usarEm(bloco); }
+	usar(): Promise<void> { return this.dentro.usar(); }
+	usarNaEntidade(uuid: string): Promise<boolean> { return this.dentro.usarNaEntidade(uuid); }
 	segurarUso(ligado: boolean): Promise<void> { return this.dentro.segurarUso(ligado); }
 
 	selecionar(espaco: number): Promise<void> { return this.dentro.selecionar(espaco); }

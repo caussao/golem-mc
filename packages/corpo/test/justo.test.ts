@@ -181,3 +181,23 @@ test("nunca pede mais de 200 posições por vez, e sem orçamento responde que n
 	const nada = await enxergar((ps) => r.corpo().blocos(ps), olhos, [pontosDoBloco(olhos, { x: 30, y: 59, z: 30 })], { posicoes: 5, ms: 1000 });
 	assert.deepEqual(nada, [undefined]);
 });
+
+test("cerca não tapa a vista: os bichos do cercado contam", async () => {
+	const r = new Rocha().cavar([0, 64, 0], [14, 66, 0]).por("oak_fence", [6, 64, 0]);
+	r.bichos = [bicho("vaca", 10.5, 0.5, { especie: "passive", tipo: "cow" })];
+	const c = new CorpoJusto(r.corpo(), { percepcao: "justo" });
+	assert.equal((await c.entidades(56, ["passive"])).length, 1);
+	r.por("oak_planks", [6, 64, 0], [6, 65, 0], [6, 66, 0]);
+	const outro = new CorpoJusto(r.corpo(), { percepcao: "justo" });
+	assert.equal((await outro.entidades(56, ["passive"])).length, 0);
+});
+
+test("repassa o que as fases novas usam: o que veste, usar o item e usar no bicho", async () => {
+	const feito: unknown[] = [];
+	const corpo = { vestido: async () => ["iron_helmet"], usar: async () => void feito.push("usar"), usarNaEntidade: async (u: string) => { feito.push(u); return true; } } as unknown as Corpo;
+	const c = new CorpoJusto(corpo, { percepcao: "justo" });
+	assert.deepEqual(await c.vestido(), ["iron_helmet"]);
+	await c.usar();
+	assert.equal(await c.usarNaEntidade("vaca"), true);
+	assert.deepEqual(feito, ["usar", "vaca"]);
+});
