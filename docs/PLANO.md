@@ -140,11 +140,11 @@ docs/
 
 | Papel | Modelo | Esforço | Preço por 1M de tokens (entrada / saída) | Quando roda |
 |---|---|---|---|---|
-| Arquiteto | Claude Opus 5.6 | `xhigh` | US$ 4 / US$ 20 | Projetar construção ou vila; replanejar algo que falhou muito |
+| Arquiteto | Claude Opus 5.6 | `medium` | US$ 4 / US$ 20 | Projetar construção ou vila; replanejar algo que falhou muito |
 | Estrategista | Claude Opus 5.6 | `low`; `medium` em imprevistos | US$ 4 / US$ 20 | Rever prioridades, transformar ordens complexas em objetivos, resolver imprevistos |
 | Triagem | Claude Haiku 5.5 | `low` | US$ 0,10 / US$ 0,50 | Entender ordens simples, classificar mensagens, resumir registros |
 
-O Arquiteto e o Estrategista usam o mesmo modelo; o que muda é quanto ele pensa. O Arquiteto pode demorar porque trabalha em segundo plano. Na fase 3, os mesmos projetos serão feitos em `high` e `xhigh`: se `xhigh` não der casas melhores, fica o mais barato.
+O Arquiteto e o Estrategista usam o mesmo modelo; o que muda é quanto ele pensa. O Arquiteto pode demorar porque trabalha em segundo plano. Os mesmos três pedidos (casa redonda, igrejinha e chalé) foram desenhados em `medium` e `high` em 29/12/2026: todos serviram nos dois, com a mesma qualidade nas imagens. Em `medium` levaram 86, 130 e 88 s; em `high`, 252, 216 e 93 s, por cerca de 1,6 vez o preço. Em `xhigh`, a casa redonda passou do prazo de 300 s e não saiu. Por isso o padrão é `medium`; o prazo continua em 300 s por chamada.
 
 Preços de tabela da API, consultados em referência de 10/12/2026.
 
@@ -445,7 +445,7 @@ Limites conhecidos:
 
 **Prova:** uma fazenda se mantém por 10 dias do jogo e sobra comida.
 
-**Resultado (29/12/2026): parcial, 5 dos 10 dias.** Do zero, no modo normal, a plantação ficou pronta em 9 minutos. No dia 5 havia 44 pés de trigo, 75 pontos de comida na mochila e 15 pães. Os primeiros dias foram de fome, por erros já corrigidos, e a prova foi parada e retomada para receber os consertos; os 10 dias sem mexer ainda faltam. `npm run prova:fazenda -- --vaga 4 --semente 401 --continuar` segue de onde parou.
+**Resultado (29/12/2026): parcial, 5 dos 10 dias.** Do zero, no modo normal, a plantação ficou pronta em 9 minutos. No dia 5 havia 44 pés de trigo, 75 pontos de comida na mochila e 15 pães. Os primeiros dias foram de fome, por erros já corrigidos, e a prova foi parada e retomada para receber os consertos; os 10 dias sem mexer ainda faltam. `npm run prova:fazenda -- --vaga 1 --semente 401 --continuar` segue de onde parou.
 
 Na versão rápida, com material dado: duas colheitas com replantio e um cercado em que nasceu filhote.
 
@@ -600,7 +600,7 @@ A troca é gradual, uma função por vez, atrás da interface `Corpo`. Correçõ
 Do mais fácil de perder ao mais caro:
 
 1. Voz.
-2. Esforço do Arquiteto: baixar de `xhigh` para `high` ou `medium`.
+2. Esforço do Arquiteto: já está em `medium`; `low` ainda não foi medido.
 3. Vida própria contínua: usar o modo ajudante, ou reduzir o teto.
 4. Estrategista no Opus 5.6: aumentar o intervalo das revisões ou testar o Sonnet 5.6 (US$ 2 / US$ 10), que custa metade por token.
 5. Painel completo: ficar com chat e a tela mínima da fase 2.

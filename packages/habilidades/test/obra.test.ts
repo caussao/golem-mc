@@ -109,3 +109,50 @@ test("obra com mais de 64 blocos de lado sobe em partes, sem uma desmanchar a ou
 	assert.equal(errados.length, 0, JSON.stringify(errados.slice(0, 5)));
 	assert.equal(obra.certos, obra.total);
 });
+
+test("só falta a cama e é noite: espera dentro de casa; de dia, vai atrás da lã", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	Object.assign(ctx.corpo, { vestido: async () => [] });
+	const projeto = cabana();
+	const terreno = await escolherTerreno(ctx, projeto, m.eu);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", limpo: true, ...terreno };
+	const cama = [...materiais(projeto.blocos).keys()].find((i) => i.endsWith("_bed"))!;
+	assert.ok(cama, "a cabana tem cama");
+	m.dar([...materiais(projeto.blocos)].filter(([i]) => i !== cama));
+	m.dar([["dirt", 32]]);
+	const pedidos: string[] = [];
+	const meios = { salvar: () => {}, avancar: async (ps: readonly { tipo: string }[]) => { pedidos.push(JSON.stringify(ps)); return "andou" as const; } };
+	ctx.memoria.guardar("amanheceu", Date.now() - 15 * 60_000);
+	let r = "";
+	for (let i = 0; i < 60 && r !== "esperando"; i++) r = await avancarObra(ctx, obra, meios);
+	assert.equal(r, "esperando", ctx.diario.slice(-6).join("\n"));
+	assert.equal(pedidos.length, 0);
+	assert.ok(ctx.diario.some((l) => l.startsWith("só falta a cama")));
+	ctx.memoria.guardar("amanheceu", Date.now());
+	await avancarObra(ctx, obra, meios);
+	assert.match(pedidos[0]!, /_bed/);
+});
+
+test("levado para longe no meio do trabalho, volta à obra em vez de dá-la por perdida", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const projeto = cabana();
+	const terreno = await escolherTerreno(ctx, projeto, m.eu);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", limpo: true, ...terreno };
+	m.dar(materiais(projeto.blocos));
+	m.dar([["dirt", 32]]);
+	let fugas = 0;
+	const fugindo = Object.assign(Object.create(ctx) as typeof ctx, { registrar: (l: string) => {
+		ctx.registrar(l);
+		if (fugas < 3 && /^obra \d+\/\d+: [1-9]/.test(l)) {
+			fugas++;
+			m.eu = { x: m.eu.x + 34, y: 64, z: m.eu.z };
+		}
+	} });
+	let r = "";
+	for (let i = 0; i < 100 && r !== "pronto"; i++) r = await avancarObra(fugindo, obra, { salvar: () => {}, avancar: async () => "pronto" });
+	assert.equal(fugas, 3);
+	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
+	assert.ok(!ctx.diario.some((l) => l.includes("sem lugar de onde")), ctx.diario.join("\n"));
+});

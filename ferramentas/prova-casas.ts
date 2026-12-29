@@ -6,7 +6,9 @@
  *   npm run prova:casas                                      as cinco, até 4 mundos ao mesmo tempo
  *   npm run prova:casas -- --so pedra,torre                  só algumas
  *   npm run prova:casas -- --casa pedra --vaga 1 --dado      uma, com o material dado pelo console
+ *   npm run prova:casas -- --casa lago --frase "faz uma casa redonda" --config-ia run/ia-plano.json
  *
+ * Com `--config-ia`, o campo "ia" do data/golem.json, quem entende a frase e desenha é a IA de verdade, e GASTA.
  * `--dado` é só para acertar a construção mais depressa: não vale como prova.
  */
 import { spawn } from "node:child_process";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { CerebroClaude, lerConfigIA } from "@golem/cerebro";
 import { materiais, type Obra } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
@@ -39,6 +42,7 @@ const MINIMO = 0.98;
 const { values } = parseArgs({ options: {
 	casa: { type: "string" }, frase: { type: "string" }, semente: { type: "string" }, vaga: { type: "string", default: "1" },
 	so: { type: "string" }, jogos: { type: "string", default: "4" }, dado: { type: "boolean", default: false }, horas: { type: "string", default: "4" },
+	"config-ia": { type: "string" },
 } });
 
 interface Resultado { casa: string; passou: boolean; detalhe: string; minutos: number }
@@ -58,7 +62,7 @@ async function todas(): Promise<void> {
 		await esperar(i * 15_000);
 		for (let casa; (casa = fila.shift()); ) {
 			await rm(arquivoDe(casa), { force: true });
-			const p = spawn(process.execPath, [import.meta.filename, "--casa", casa, "--vaga", String(i + 1), "--horas", values.horas, ...(values.dado ? ["--dado"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
+			const p = spawn(process.execPath, [import.meta.filename, "--casa", casa, "--vaga", String(i + 1), "--horas", values.horas, ...(values.dado ? ["--dado"] : []), ...(values["config-ia"] ? ["--config-ia", values["config-ia"]] : [])], { stdio: ["ignore", "pipe", "inherit"] });
 			createInterface({ input: p.stdout! }).on("line", (l) => console.log(`[${casa}] ${l}`));
 			await new Promise((ok) => p.once("exit", ok));
 			resultados.push(await readFile(arquivoDe(casa), "utf8").then((t) => JSON.parse(t) as Resultado, () => ({ casa: casa!, passou: false, detalhe: "não terminou", minutos: 0 })));
@@ -88,7 +92,10 @@ async function umaCasa(casa: string, vaga: number): Promise<void> {
 		await m.placar("Golem", "deathCount").catch(() => 0);
 		await esperar(2_000);
 		const memoria = new Memoria(":memory:");
-		const gerente = new Gerente({ corpo: m.corpo, memoria, jogo, donos: [ana], modo: "ajudante", registrar: (t) => m.anotar(t) });
+		const registrar = (t: string) => m.anotar(t);
+		const ia = values["config-ia"] ? JSON.parse(await readFile(values["config-ia"], "utf8")) as object : undefined;
+		const cerebro = ia && new CerebroClaude({ config: lerConfigIA({ ...ia, tetos: { hora: 5, dia: 10 } }), jogo, arquivoDeGasto: join(pasta, `gasto-${casa}.json`), registrar });
+		const gerente = new Gerente({ corpo: m.corpo, memoria, jogo, donos: [ana], modo: "ajudante", registrar, ...(cerebro ? { cerebro } : {}) });
 		let recusou = "";
 		gerente.avisos((a) => {
 			if (a.tipo !== "fala") return;
@@ -102,6 +109,8 @@ async function umaCasa(casa: string, vaga: number): Promise<void> {
 			return id === undefined ? undefined : { ...memoria.guardado<Obra>(`obra:${id}`)!, ...(memoria.guardado<Partial<Obra>>(`obra:${id}:desenho`) ?? {}) };
 		};
 		const rodando = gerente.rodar();
+		// Ao começar, ele joga fora o que já estava no chat: um pedido feito nesse instante se perderia.
+		await esperar(3_000);
 		dizer(frase);
 		if (values.dado && await ate(60, () => obra()?.origem !== undefined)) {
 			for (const item of ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 16", "dirt 64"]) m.comando(`give Golem ${item}`);

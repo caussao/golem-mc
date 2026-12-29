@@ -7,6 +7,8 @@ import { arrumarBarra, BLOCOS_COMUNS, segurar, separarAndaime, tenho } from "./i
 import { apanhar, quebrar } from "./minerar.ts";
 import { aguardarTrajeto, centralizar, irPara } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
+import { eNoite } from "./sobreviver.ts";
+import { armadurado } from "./vestir.ts";
 
 export interface MeiosDaObra {
 	/** Um passo do planejador rumo a todos os pedidos juntos (`planejarVarios`): o que um pede, outro não gasta. */
@@ -122,6 +124,18 @@ export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra)
 	return acabou ? "pronto" : "andou";
 }
 
+/** Fica dentro da casa quase pronta. Quem tem outro pedido na fila passa a ele, porque isto devolve logo a vez. */
+async function esperarDentro(ctx: Contexto, obra: Obra): Promise<void> {
+	const lugar = obra.projeto!.blocos.find((b) => eCama(itemDe(b.estado).item));
+	if (!lugar) return;
+	const dentro = centro(noMundo(obra, lugar));
+	if (distancia(await ctx.corpo.estado(), dentro) > 4) {
+		ctx.registrar("só falta a cama: espero o dia dentro da casa para procurar ovelhas");
+		await irPara(ctx, dentro, { alcance: 2.5, prazo: 90 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
+	}
+	await ctx.respirar(3000);
+}
+
 async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte?: ParteDaObra): Promise<"pronto" | "andou" | "esperando"> {
 	const { tamanho } = obra.projeto!;
 	/** Onde fica anotado o andamento: na própria obra ou na parte dela. */
@@ -142,6 +156,11 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		obra.semCama = true;
 		lotes.delete(obra);
 		ctx.registrar("sem ovelhas por perto: a casa fica pronta sem a cama");
+	} else if (soCama && !ctx.equipe && (await tenho(ctx)).get(lote![0]!.item) === undefined && eNoite(ctx) === true && !(await armadurado(ctx))) {
+		// A casa já fecha: caçar ovelha no escuro e sem armadura custou três mortes em uma noite.
+		await esperarDentro(ctx, obra);
+		cama!.desde = Date.now();
+		return "esperando";
 	} else if (lote) {
 		const r = await meios.avancar(lote);
 		if (r !== "pronto") return r;
@@ -156,6 +175,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 	const antes = c.conferir().certos;
 	let limpou = 0;
 	let releituras = 0;
+	let retornos = 0;
 	let marca = { certos: antes, limpou: 0, voltas: 0 };
 	for (;;) {
 		const { certos, total, faltam } = c.conferir();
@@ -233,6 +253,13 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const limite = Math.min(andaime - 1, tamanho.y + 4);
 		const e = await ctx.corpo.estado();
 		const posto = c.melhorPosto(pes(e), etapa, limite);
+		// Fugiu de um monstro no meio do trabalho: de longe nenhum bloco tem posto, e as tentativas se gastariam à toa.
+		if (!posto && !c.dentro(pes(e)) && retornos < 3) {
+			retornos++;
+			await aproximar(ctx, obra, parte);
+			await ler(ctx, c, c.celulas());
+			continue;
+		}
 		if (!posto) {
 			if (await apoiar(ctx, c, pes(e), etapa)) continue;
 			// O bloco que serviria de apoio é da obra, e o material dele acabou.
@@ -244,6 +271,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			await soltar(ctx, c, obra, etapa);
 			continue;
 		}
+		retornos = 0;
 		const inicio = Date.now();
 		const feitas = await trabalharNoPosto(ctx, c, posto);
 		limpou += feitas;
