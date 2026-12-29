@@ -110,10 +110,17 @@ try {
 	m.comando("clear @a", "gamemode spectator Ana");
 	if (values.dado) m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
 	for (const n of nomes) await m.placar(n, "deathCount").catch(() => 0);
-	/** Todos juntos, a `longe` blocos do começo do mundo. */
+	/** Todos juntos, na planície mais perto de um ponto a `longe` blocos do começo do mundo. */
 	const levar = async (longe: number) => {
-		m.comando(`spreadplayers ${longe} 0 0 8 false ${nomes[0]}`);
-		await esperar(2_000);
+		if (!plano) {
+			const r = await m.perguntar(`execute positioned ${longe} 64 0 run locate biome minecraft:plains`, /nearest .* at \[(-?\d+), (?:~|-?\d+), (-?\d+)\]/);
+			const [x, z] = [Number(r[1]), Number(r[2])];
+			// Só com o terreno carregado o servidor sabe a altura do chão.
+			m.comando(`forceload add ${x} ${z}`);
+			await esperar(6_000);
+			m.comando(`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run tp ${nomes[0]} ~ ~ ~`, "forceload remove all");
+			await esperar(8_000);
+		}
 		m.comando(...nomes.slice(1).map((n) => `tp ${n} ${nomes[0]}`), `tp Ana ${nomes[0]}`);
 		await esperar(3_000);
 	};
@@ -133,7 +140,7 @@ try {
 
 	let vila: Vila | undefined;
 	for (let i = 0; i < LUGARES && !vila; i++) {
-		if (i > 0) await levar(i * 200);
+		if (i > 0) await levar(i * 700);
 		comeco.pedido = Date.now();
 		const resposta = await conversar(frase);
 		if (i === 0) conferir("o pedido pelo terminal é aceito", /vou fazer uma vila/.test(resposta), resposta);

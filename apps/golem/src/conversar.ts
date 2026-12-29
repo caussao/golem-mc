@@ -4,6 +4,7 @@
  *   npm run conversar                          abre a conversa
  *   npm run conversar -- "pega 6 ferros"       manda uma frase, mostra a resposta e sai
  *   npm run conversar -- --como Beto           fala como outro dono
+ *   npm run conversar -- --voz                 lê as respostas em voz alta
  */
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -13,10 +14,12 @@ import { setTimeout } from "node:timers/promises";
 import { parseArgs, styleText } from "node:util";
 import type { Aviso, Retrato } from "./central.ts";
 import type { ArquivoDaPorta } from "./porta.ts";
+import { Voz } from "./voz.ts";
 
 const AJUDA = `Escreva o que você quer, como no chat do jogo: "pega 6 ferros", "vem", "para", "fila".
   /painel   mostra o endereço do painel e abre no navegador
   /diario   liga ou desliga o diário do que ele está fazendo
+  /voz      liga ou desliga as respostas em voz alta (para ditar, use Win+H)
   /sair     sai da conversa; o Golem continua`;
 const DESLIGADO = `O Golem está desligado. Para ligar, abra outro terminal nesta pasta e rode:
   npm start
@@ -38,6 +41,7 @@ const lerArgumentos = () => parseArgs({
 		arquivo: { type: "string", default: join(import.meta.dirname, "../../..", "data", "porta.json") },
 		/** Para quem usa o computador de longe: `/painel` só mostra o endereço. */
 		"sem-abrir": { type: "boolean", default: false },
+		voz: { type: "boolean", default: false },
 	},
 });
 let argumentos: ReturnType<typeof lerArgumentos>;
@@ -123,7 +127,7 @@ async function conversar(): Promise<void> {
 		}
 		console.log(`O estado não veio agora: ${limpo((e as Error).message)}.`);
 	}
-	console.log(cor("dim", "/painel  /diario  /sair  /ajuda"));
+	console.log(cor("dim", "/painel  /diario  /voz  /sair  /ajuda"));
 
 	const naTela = process.stdin.isTTY && process.stdout.isTTY;
 	const leitor = createInterface({ input: process.stdin, output: process.stdout, terminal: naTela, prompt: cor("green", "você> ") });
@@ -142,7 +146,12 @@ async function conversar(): Promise<void> {
 		Object.assign(leitor, { prevRows: 0 });
 		leitor.prompt(true);
 	};
-	const falou = (t: string) => mostrar(`${cor("yellow", `${nome}>`)} ${limpo(t)}`);
+	const voz = new Voz((motivo) => mostrar(motivo));
+	if (values.voz) voz.ligar();
+	const falou = (t: string) => {
+		mostrar(`${cor("yellow", `${nome}>`)} ${limpo(t)}`);
+		voz.falar(limpo(t));
+	};
 
 	const mandar = async (frase: string) => {
 		try {
@@ -158,6 +167,10 @@ async function conversar(): Promise<void> {
 		if (frase === "/diario") {
 			diario = !diario;
 			mostrar(cor("dim", diario ? "Diário ligado." : "Diário desligado."));
+		} else if (frase === "/voz") {
+			if (voz.ligada) voz.desligar();
+			else voz.ligar();
+			mostrar(cor("dim", voz.ligada ? "Voz ligada. Para falar em vez de escrever, aperte Win+H." : "Voz desligada."));
 		} else if (frase === "/painel") {
 			lerPorta().then(({ endereco, token }) => {
 				const url = `${endereco}/#${token}`;
@@ -176,6 +189,7 @@ async function conversar(): Promise<void> {
 		// Frases vindas de outro programa (`echo status | npm run conversar`): espera as respostas.
 		if (!naTela) await Promise.all(pendentes);
 		else console.log();
+		voz.desligar();
 		fim.abort();
 		// Sair não espera resposta: o pedido já está com o Golem.
 		if (naTela) process.exit();

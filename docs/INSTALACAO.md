@@ -187,9 +187,10 @@ Com o Golem ligado, abra outro terminal no mesmo computador:
 npm run conversar
 npm run conversar -- "pega 6 ferros"
 npm run conversar -- --como Beto
+npm run conversar -- --voz
 ```
 
-Dentro da conversa, `/painel` abre uma página com vida, fila, inventário, gasto e o botão PARAR. `/diario` mostra o que ele está fazendo e `/sair` fecha só a conversa. O endereço do painel dá controle do Golem: não o compartilhe. Ele só abre neste computador e muda cada vez que o Golem liga.
+Dentro da conversa, `/painel` abre uma página com vida, fila, inventário, gasto e o botão PARAR. `/diario` mostra o que ele está fazendo, `/voz` lê as respostas em voz alta com a voz em português do Windows e `/sair` fecha só a conversa. Para falar em vez de escrever, use o ditado do Windows: aperte Win+H com o cursor na conversa. O endereço do painel dá controle do Golem: não o compartilhe. Ele só abre neste computador e muda cada vez que o Golem liga.
 
 ### Vários Golems e a vila
 
