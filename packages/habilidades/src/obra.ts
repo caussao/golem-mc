@@ -30,6 +30,11 @@ const MAX_VOLTAS = 12;
 const ACEITAVEL = 0.98;
 const EMPILHA_UM = /_bed$|_boat$|^(cake|water_bucket|lava_bucket)$/;
 
+/** A lã depende de achar ovelhas. Depois disso a casa é entregue sem a cama, e não o contrário. */
+const PRAZO_DA_CAMA_MS = 6 * 60_000;
+const eCama = (item: string) => item.endsWith("_bed");
+const camas = new WeakMap<Obra, { desde: number; desistiu?: boolean }>();
+
 /** O que falta trazer para a próxima etapa. Fica só na memória: relendo a obra, refaz-se a conta. */
 const lotes = new WeakMap<Obra, Pedido[]>();
 const canteiros = new WeakMap<object, Canteiro>();
@@ -125,7 +130,14 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		if (faltam.length > 0) lotes.set(obra, faltam.map((f) => ({ tipo: "ter", item: `stone_${f}`, quantidade: 1 })));
 	}
 	const lote = lotes.get(obra);
-	if (lote) {
+	const soCama = lote?.length === 1 && lote[0]!.tipo === "ter" && eCama(lote[0]!.item);
+	if (soCama && !camas.has(obra)) camas.set(obra, { desde: Date.now() });
+	const cama = camas.get(obra);
+	if (soCama && cama && !cama.desistiu && Date.now() - cama.desde > PRAZO_DA_CAMA_MS) {
+		cama.desistiu = true;
+		lotes.delete(obra);
+		ctx.registrar("sem ovelhas por perto: a casa fica pronta sem a cama");
+	} else if (lote) {
 		const r = await meios.avancar(lote);
 		if (r !== "pronto") return r;
 		lotes.delete(obra);
@@ -160,7 +172,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			meios.salvar();
 			continue;
 		}
-		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS;
+		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS && !(cama?.desistiu && eCama(t.item));
 		const itens = await tenho(ctx);
 		// Andaime se faz com o que sobra da obra.
 		const precisa = new Map<string, number>();
@@ -199,7 +211,9 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			return "pronto";
 		}
 		const buscar = async () => {
-			const pedidos = proximoLote(falta, itens, (await ctx.corpo.inventario()).length, andaime);
+			// A cama por último: procurar ovelha não segura o resto da casa.
+			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer === "tirar");
+			const pedidos = proximoLote(semCama.some((t) => t.fazer === "por") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, andaime);
 			ctx.registrar(`ainda vai nesta obra: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
 			lotes.set(obra, pedidos);
 			await descerParaSair(ctx, c, obra);

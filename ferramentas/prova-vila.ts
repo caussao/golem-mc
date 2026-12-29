@@ -27,7 +27,7 @@ import { RAIZ } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
 	golems: { type: "string", default: "3" }, casas: { type: "string", default: "6" }, semente: { type: "string", default: "321" }, horas: { type: "string", default: "8" },
-	dado: { type: "boolean", default: false }, derrubar: { type: "boolean", default: false }, "sem-mudanca": { type: "boolean", default: false }, frase: { type: "string" },
+	dado: { type: "boolean", default: false }, derrubar: { type: "boolean", default: false }, "sem-mudanca": { type: "boolean", default: false }, continuar: { type: "boolean", default: false }, frase: { type: "string" },
 } });
 const quantos = Number(values.golems);
 if (![1, 2, 3].includes(quantos)) throw new Error("--golems aceita de 1 a 3");
@@ -44,7 +44,10 @@ const arquivoDoResultado = (n: number) => join(pasta, `resultado-${n}.json`);
 const pastaDe = (quem: string) => join(pasta, quem.toLowerCase());
 const portaDoChefe = join(pastaDe("chefe"), "porta.json");
 await mkdir(pasta, { recursive: true });
-for (const quem of [...EQUIPE, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
+/** Quantos minutos a vila já tinha quando a prova parou. */
+const arquivoDoTempo = join(pasta, "tempo.json");
+const jaLevou = values.continuar ? JSON.parse(await readFile(arquivoDoTempo, "utf8")) as { minutos: number; trocada?: number } : undefined;
+if (!values.continuar) for (const quem of [...EQUIPE, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
 
 let falhas = 0;
 function conferir(nome: string, ok: boolean, detalhe = ""): void {
@@ -102,12 +105,13 @@ async function fechar(quem: string): Promise<void> {
 const comeco = { pedido: 0 };
 const minutos = () => Math.round((Date.now() - comeco.pedido) / 6000) / 10;
 const m = await MundoDeTeste.abrir({
-	vaga: VAGA_DA_EQUIPE, golems: nomes, semente: values.semente, diario: `vila-${quantos}`, jogadores: ["Ana"], donos: ["Ana"],
+	vaga: VAGA_DA_EQUIPE, golems: nomes, semente: values.semente, continuar: values.continuar, diario: `vila-${quantos}`, jogadores: ["Ana"], donos: ["Ana"],
 	...(plano ? { propriedades: { "level-type": "minecraft\\:flat", "generate-structures": "false" } } : {}),
 });
 try {
 	const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }];
-	m.comando("clear @a", "gamemode spectator Ana");
+	if (!values.continuar) m.comando("clear @a");
+	m.comando("gamemode spectator Ana");
 	if (values.dado) m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
 	for (const n of nomes) await m.placar(n, "deathCount").catch(() => 0);
 	/** Todos juntos, na planície mais perto de um ponto a `longe` blocos do começo do mundo. */
@@ -126,7 +130,7 @@ try {
 		m.comando(...nomes.slice(1).map((n) => `tp ${n} ${nomes[0]}`), `tp Ana ${nomes[0]}`);
 		await esperar(3_000);
 	};
-	await levar(0);
+	if (!values.continuar) await levar(0);
 
 	for (const n of nomes) {
 		await mkdir(pastaDe(n), { recursive: true });
@@ -140,7 +144,8 @@ try {
 	const equipe = async () => (await conversar("equipe")).match(/Golem\d: (?!desligado)/g)?.length ?? 0;
 	conferir("o chefe acha toda a equipe, sem conta no jogo", await ate(30, async () => await equipe() === quantos, 2_000));
 
-	let vila: Vila | undefined;
+	let vila: Vila | undefined = values.continuar ? daVila() : undefined;
+	if (jaLevou) comeco.pedido = Date.now() - jaLevou.minutos * 60_000;
 	for (let i = 0; i < LUGARES && !vila; i++) {
 		if (i > 0) await levar(i * 700);
 		comeco.pedido = Date.now();
@@ -155,8 +160,9 @@ try {
 
 	const vistas = new Set<string>();
 	let disputas = 0;
+	let gravou = 0;
 	let dito = "";
-	let trocada: number | undefined;
+	let trocada: number | undefined = jaLevou?.trocada;
 	let largada: { lote: number; por: string } | undefined;
 	let retomada = "";
 	const daHorta = ["stone_hoe", "water_bucket", "wheat_seeds 32", "oak_slab 4"];
@@ -178,6 +184,10 @@ try {
 			const l = e.lote === undefined ? undefined : lote(e.lote);
 			if (!values.dado || !l?.projeto) continue;
 			m.comando(`clear ${quem}`, ...[...ferramentas, ...(l.tipo === "plantacao" ? daHorta.map((i) => i.replace("oak", l.pedido?.madeira ?? "oak")) : [])].map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
+		}
+		if (Date.now() - gravou > 30_000) {
+			gravou = Date.now();
+			await writeFile(arquivoDoTempo, JSON.stringify({ minutos: minutos(), trocada }));
 		}
 		const prontos = agora.lotes.filter((l) => l.estado === "pronto");
 		const resumo = `${prontos.length} de ${agora.lotes.filter((l) => l.projeto).length}`;

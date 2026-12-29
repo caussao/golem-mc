@@ -91,7 +91,7 @@ export async function desligar(servidor: ChildProcess | undefined): Promise<void
 }
 
 /** Um servidor descartável com mundo novo. A vaga N usa a porta 25600+N, a do cliente `MundoN`. */
-export async function prepararMundo(vaga: number, semente: string, extras: Record<string, string> = {}, golems: readonly string[] = ["Golem"]): Promise<string> {
+export async function prepararMundo(vaga: number, semente: string, extras: Record<string, string> = {}, golems: readonly string[] = ["Golem"], continuar = false): Promise<string> {
 	const pasta = join(TESTE, `servidor${vaga}`);
 	const modelo = join(TESTE, "servidor");
 	if (!existsSync(pasta) && existsSync(join(modelo, "versions"))) {
@@ -99,7 +99,7 @@ export async function prepararMundo(vaga: number, semente: string, extras: Recor
 		await mkdir(pasta, { recursive: true });
 		for (const p of ["versions", "libraries", ".fabric"]) if (existsSync(join(modelo, p))) await cp(join(modelo, p), join(pasta, p), { recursive: true });
 	}
-	for (const p of ["world", "server.properties"]) await rm(join(pasta, p), { recursive: true, force: true });
+	for (const p of continuar ? ["server.properties"] : ["world", "server.properties"]) await rm(join(pasta, p), { recursive: true, force: true });
 	await preparar({
 		pasta, golems: golems.map(uuidOffline),
 		propriedades: {
@@ -252,6 +252,8 @@ export interface OpcoesDoMundo {
 	/** Quem o servidor deixa usar `/golem`. */
 	donos: readonly string[];
 	propriedades?: Record<string, string>;
+	/** Segue no mundo da última vez, em vez de criar outro. */
+	continuar?: boolean;
 	/** Nome do arquivo em `run/teste/diarios`, sem o final. Aparece também no painel de câmeras. */
 	diario: string;
 }
@@ -297,7 +299,7 @@ export class MundoDeTeste {
 				await anotarVaga(o.vaga + i, golems.length > 1 ? `${o.diario}: ${nome}` : o.diario, `${o.diario}.log`);
 				m.pastas.set(nome, join(TESTE, `mundo${o.vaga + i}`));
 			}
-			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades }, golems);
+			const pasta = await prepararMundo(o.vaga, o.semente, { ...SEM_COMPRESSAO, ...o.propriedades }, golems, o.continuar);
 			await writeFile(join(pasta, "config", "golem-guard.json"), JSON.stringify({
 				golems: golems.map(uuidOffline), owners: o.donos.map(uuidOffline), killCooldownSeconds: 0, tpCooldownSeconds: 0,
 			}));
