@@ -1,0 +1,54 @@
+import type { Pos } from "@golem/corpo";
+import { type Contexto, distancia, Falha } from "./contexto.ts";
+import type { Fornada } from "./fornadas.ts";
+import { tenho } from "./inventario.ts";
+import { coletar } from "./minerar.ts";
+import { eNoite } from "./sobreviver.ts";
+import { armadurado } from "./vestir.ts";
+
+/** Longe disto a fornalha para de esquentar, e a volta custaria mais que a espera. */
+const RAIO = 20;
+/** Com menos que isto para ficar pronto, sair não compensa. */
+const VALE_SAIR_MS = 12_000;
+const POR_VEZ = 8;
+
+/** O que sempre volta a faltar, na ordem em que faz mais falta, e com quanto ele se dá por satisfeito. */
+const UTEIS: readonly { item: string; soma: RegExp; chega: number; blocos: readonly string[] }[] = [
+	{ item: "coal", soma: /^(char)?coal$/, chega: 24, blocos: ["coal_ore", "deepslate_coal_ore"] },
+	{ item: "raw_iron", soma: /^(raw_iron|iron_ingot)$/, chega: 24, blocos: ["iron_ore", "deepslate_iron_ore"] },
+	...["oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "cherry", "mangrove", "pale_oak"].map((m) => ({ item: `${m}_log`, soma: /_log$/, chega: 16, blocos: [`${m}_log`] })),
+	{ item: "cobblestone", soma: /^cobblestone$/, chega: 64, blocos: ["stone"] },
+];
+
+/**
+ * Enquanto a fornalha esquenta, junta ali por perto algo de que sempre precisa. `false`: não havia nada que valesse,
+ * e é melhor esperar ao lado dela. `adiar` guarda o que não rendeu, para não tentar de novo a cada volta.
+ */
+export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<string, number>): Promise<boolean> {
+	if (fogo.faltaMs < VALE_SAIR_MS) return false;
+	const e = await ctx.corpo.estado();
+	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
+	if (eNoite(ctx) && !(await armadurado(ctx))) return false;
+	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(1, UTEIS.flatMap((u) => u.blocos), 500)];
+	const perto = visto.achados.filter((b) => b.exposto && distancia(b, fogo.onde) <= RAIO);
+	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));
+	for (const u of UTEIS) {
+		const falta = u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
+		const aVista = perto.filter((b) => u.blocos.includes(b.id) && servem.has(b.id)).length;
+		if (falta <= 0 || aVista === 0 || (adiar.get(`espera ${u.item}`) ?? 0) > Date.now()) continue;
+		ctx.registrar(`enquanto a fornalha esquenta (${Math.ceil(fogo.faltaMs / 1000)} s): ${u.item}`);
+		const antes = tem.get(u.item) ?? 0;
+		try {
+			await coletar(ctx, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio: RAIO });
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(x.message);
+		}
+		if (((await tenho(ctx)).get(u.item) ?? 0) > antes) return true;
+		adiar.set(`espera ${u.item}`, Date.now() + 120_000);
+	}
+	return false;
+}
+
+/** Um bloco de cada tipo basta para saber se a ferramenta serve. */
+const umDeCada = (bs: readonly (Pos & { id: string })[]) => [...new Map(bs.map((b) => [b.id, b])).values()];

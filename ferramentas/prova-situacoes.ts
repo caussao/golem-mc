@@ -203,6 +203,25 @@ try {
 			const terminou = await ate(90, () => novos().filter((d) => d.includes("pronto")).length === 2);
 			conferir("poucos itens: tudo na mesma fornalha", juntou && terminou && !linhas.some((l) => l === "fiz 1 furnace"), linhas.filter((l) => /no fogo/.test(l)).join("; "));
 		},
+		espera: async () => {
+			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 6", "coal 1");
+			console_("time set day");
+			const o = pes(await corpo.estado());
+			// Carvão, uma árvore e, longe demais, mais carvão: a fornalha pararia se ele fosse até lá.
+			console_(`fill ${o.x + 6} ${o.y} ${o.z + 3} ${o.x + 7} ${o.y + 1} ${o.z + 3} minecraft:coal_ore`, `fill ${o.x - 7} ${o.y} ${o.z} ${o.x - 7} ${o.y + 3} ${o.z} minecraft:oak_log`,
+				`fill ${o.x + 34} ${o.y} ${o.z} ${o.x + 36} ${o.y + 1} ${o.z} minecraft:coal_ore`);
+			await esperar(1_500);
+			linhas.length = 0;
+			let longe = 0;
+			dizer("Ana", "pega 6 iron ingot");
+			const terminou = await ate(120, async () => {
+				longe = Math.max(longe, distancia(o, await corpo.estado()));
+				return novos().some((d) => d.startsWith("Ana, pronto"));
+			});
+			const tem = await tenho(gerente.ctx);
+			conferir("com um pedido só, junta coisas úteis enquanto a fornalha esquenta", terminou && (tem.get("coal") ?? 0) >= 4 && (tem.get("oak_log") ?? 0) >= 4 && longe < 25,
+				`trouxe ${tem.get("coal") ?? 0} carvões e ${tem.get("oak_log") ?? 0} troncos, no máximo a ${longe.toFixed(0)} blocos`);
+		},
 		duasfornalhas: async () => {
 			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 32", "coal 8", "cobblestone 16", "crafting_table 1");
 			linhas.length = 0;

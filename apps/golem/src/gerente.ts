@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	acertarRelogio, aproveitarEspera, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Oportunidades, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
@@ -755,7 +755,7 @@ export class Gerente implements Central {
 			if (await this.#manter()) return;
 			if (this.#modo === "ajudante") {
 				const [fogo] = fornadas(ctx);
-				if (fogo) return await this.#buscar(fogo);
+				if (fogo) return await this.#esperarFogo();
 				this.#atividade = "esperando um pedido";
 				await ctx.respirar(400);
 				return;
@@ -866,6 +866,13 @@ export class Gerente implements Central {
 			}
 		}
 		return false;
+	}
+
+	/** Com algo no fogo e nada mais a fazer, junta por perto o que sempre falta; só fica parado quando não há nada. */
+	async #esperarFogo(): Promise<void> {
+		const fogo = [...fornadas(this.ctx)].sort((a, b) => a.faltaMs - b.faltaMs)[0]!;
+		this.#atividade = `aproveitando enquanto ${fogo.item} fica pronto`;
+		if (!(await aproveitarEspera(this.ctx, fogo, this.#adiar))) await this.#buscar(fogo);
 	}
 
 	async #buscar(f: ReturnType<typeof fornadas>[number]): Promise<void> {
@@ -980,7 +987,7 @@ export class Gerente implements Central {
 	}
 
 	/** O próximo pedaço do projeto que a IA propôs. Passo que não dá certo é pulado. */
-	async #tocarProjeto(): Promise<void> {
+	async #tocarProjeto(): Promise<Avanco> {
 		const { memoria, registrar } = this.ctx;
 		const p = projeto(memoria)!;
 		const passo: Andamento = p.passos[0]!;
@@ -995,8 +1002,8 @@ export class Gerente implements Central {
 		};
 		try {
 			const r = await fazerTarefa(this.ctx, passo, undefined, { avancar: (x) => this.#avancar(x, `projeto ${p.nome}`), salvar });
-			if (r === "esperando") return this.#buscar(fornadas(this.ctx)[0]!);
 			if (r === "pronto") pular();
+			return r;
 		} catch (e) {
 			if (e instanceof SemPlano || (!passageiro(e) && ++passo.falhas >= 3)) {
 				registrar(`projeto ${p.nome}: pulei "${descreverTarefa(passo.tarefa)}"`);
@@ -1011,14 +1018,14 @@ export class Gerente implements Central {
 		const agora = Date.now();
 		const lista = await necessidades(ctx, await ctx.corpo.estado());
 		const meu = projeto(ctx.memoria);
-		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { acao: () => this.#tocarProjeto() } });
+		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { obra: () => this.#tocarProjeto() } });
 		lista.push(...await this.#vontadesDeCampo());
 		lista.sort((a, b) => b.nota - a.nota);
 		const livres = lista.filter((x) => (this.#adiar.get(x.nome) ?? 0) < agora);
 		for (const n of livres.length > 0 ? livres : lista.slice(0, 1)) {
 			const [fogo] = fornadas(ctx);
 			// Passear não vale a pena com algo no fogo: longe dali a fornalha para.
-			if (fogo && n.nome === "curiosidade") return this.#buscar(fogo);
+			if (fogo && n.nome === "curiosidade") return this.#esperarFogo();
 			this.#atividade = this.#vontade = n.nome;
 			try {
 				if ("pedido" in n.fazer) {
@@ -1044,8 +1051,7 @@ export class Gerente implements Central {
 			}
 			return;
 		}
-		const [fogo] = fornadas(ctx);
-		if (fogo) await this.#buscar(fogo);
+		if (fornadas(ctx).length > 0) await this.#esperarFogo();
 	}
 
 	/** Cuidar do que já plantou e, quando a vida está em ordem, plantar e criar bichos perto da base. */

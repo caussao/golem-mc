@@ -306,6 +306,12 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 					certo: async () => await conta("diorite") === 0 && await conta("stone_pickaxe") === 1 && await noBau("diorite") === 64,
 					ficou: async () => `ficou com ${await conta("diorite")} dioritos; no baú há ${await noBau("diorite")}`,
 				},
+				guardamenos: {
+					frase: "guarda tudo aí no baú, menos o granito", itens: ["chest 1", "diorite 64", "granite 64", "stone_pickaxe 1"],
+					ia: [{ tipo: "trabalho", tarefa: { tipo: "guardar", menos: ["granite"] } }],
+					certo: async () => await conta("diorite") === 0 && await conta("granite") === 64 && await noBau("diorite") === 64,
+					ficou: async () => `ficou com ${await conta("diorite")} dioritos e ${await conta("granite")} granitos; no baú há ${await noBau("diorite")}`,
+				},
 				dorme: {
 					frase: "dorme", itens: ["white_bed 1"], prazo: 90,
 					// Monstro perto da cama impede de dormir, e aqui a prova é outra.

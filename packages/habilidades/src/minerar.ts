@@ -151,9 +151,12 @@ async function restoDoVeio(ctx: Contexto, veio: Map<string, Pos>, blocos: readon
 const passeiosAntes = (blocos: readonly string[]) => (blocos.some((b) => b.endsWith("coal_ore")) ? 3 : blocos.some((b) => b.endsWith("copper_ore")) ? 2 : 0);
 
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
-export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
+/** Só o que está em volta de um ponto: sem nada ali, ele desiste em vez de ir procurar longe. */
+export interface Arredores { onde: Pos; raio: number }
+
+export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
 	try {
-		await minerar(ctx, item, quantidade, blocos);
+		await minerar(ctx, item, quantidade, blocos, perto);
 	} finally {
 		ctx.equipe?.soltarTodas("area:");
 	}
@@ -176,7 +179,7 @@ async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: str
 	return colheu > 0;
 }
 
-async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[]): Promise<void> {
+async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
@@ -198,11 +201,12 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		const completo = falta <= 0;
 		await abrirEspaco(ctx, 4, [item]);
 		// Árvore começada vai até o último tronco: os do alto sempre pareceriam mais caros que o pé da vizinha.
-		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular)
+		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular, true, perto)
 			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;
 		// Um item que chega atrasado se passa pelo do bloco seguinte, e o último fica no chão.
 		if (completo && !bloco) return apanhar(ctx, item);
 		if (!bloco) {
+			if (perto) return apanhar(ctx, item);
 			if (await irAoLembrado(ctx, blocos, pular)) continue;
 			ctx.procura = { item, vezes: ctx.procura.item === item ? ctx.procura.vezes + 1 : 1 };
 			if (ctx.procura.vezes > 25) {
@@ -339,7 +343,7 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 	await irPara(ctx, { ...la, y: alturaEm(obra.dimensao, la) ?? e.y }, { alcance: 5, prazo: 40 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 }
 
-async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true): Promise<(Pos & { id: string }) | undefined> {
+async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true, arredores?: Arredores): Promise<(Pos & { id: string }) | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
 	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === e.dimensao);
@@ -349,7 +353,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
 		: (cruza(obras, e, b) ? 30 : 0) + (obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, 8)) ? 30 : 0));
-	for (const raio of [1, 3, 7]) {
+	for (const raio of arredores ? [1] : [1, 3, 7]) {
 		const v = await ctx.corpo.varrer(raio, blocos, raio === 7 ? 500 : 200);
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
 		const casas = natural ? v.pontos.filter((p) => sinalDeCasa(p.id, p.recipiente) && !meus.has(chave(p))) : [];
@@ -358,7 +362,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : LEITO.test(b.id) ? 45 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
-		const servem = v.achados.filter((b) => !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
+		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);
@@ -367,11 +371,11 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		for (const x of melhores) if (naAgua.has(chave(x.b))) x.c += 60;
 		const melhor = melhores.sort((x, y) => x.c - y.c)[0];
 		// Se o melhor está longe, uma varredura maior pode achar algo mais barato.
-		if (melhor && (melhor.c < raio * 16 || raio === 7)) {
+		if (melhor && (arredores || melhor.c < raio * 16 || raio === 7)) {
 			const perto = afastar && foraDeMao(melhor.b) > 0 ? [...obras].sort((x, y) => distancia(x.min, e) - distancia(y.min, e))[0] : undefined;
 			if (!perto) return melhor.b;
 			await afastarDaObra(ctx, perto, e);
-			return escolherBloco(ctx, blocos, pular, false);
+			return escolherBloco(ctx, blocos, pular, false, arredores);
 		}
 		if (raio === 7) for (const a of v.achados) evitarLugar(ctx, a.id, a);
 	}

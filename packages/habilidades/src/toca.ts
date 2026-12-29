@@ -1,6 +1,7 @@
 import type { Pos } from "@golem/corpo";
 import { centro, chave, type Contexto, contar, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
 import { colocar, marcarMeu } from "./fabricar.ts";
+import { fornadas, mesmaFornalha } from "./fornadas.ts";
 import { porBau } from "./guardar.ts";
 import { BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { apanhar, quebrar, temBloco } from "./minerar.ts";
@@ -114,6 +115,12 @@ export async function porCama(ctx: Contexto, c: Pos): Promise<void> {
 	if (!cama) return;
 	// Pé ao lado do centro e cabeceira no canto norte: sobra o meio para ficar de pé.
 	const pe = mais(c, -1, 0, 0);
+	// Uma bancada, uma fornalha apagada ou uma pedra que ficou no lugar dela sai; o baú, não.
+	const dimensao = (await ctx.corpo.estado()).dimensao;
+	for (const b of await ctx.corpo.blocos([pe, mais(pe, 0, 0, -1)])) {
+		const naFornada = fornadas(ctx).some((f) => f.dimensao === dimensao && mesmaFornalha(f.onde, b));
+		if (temBloco(b) && !naFornada && !/chest|barrel|shulker|_bed$/.test(b.id)) await quebrar(ctx, b);
+	}
 	if (!(await colocar(ctx, pe, cama, `${cama}[facing=north]`))) throw new Falha("a cama não coube na base");
 	marcarMeu(ctx, pe, true);
 	ctx.memoria.guardar("cama", pe);
