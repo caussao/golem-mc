@@ -466,7 +466,16 @@ Limites conhecidos:
 - **Mundo do amigo:** perfil próprio por servidor, com memória, áreas e regras separadas. Se o amigo instalar o `golem-guard`, `/kill` e `/tp` funcionam. Se não, o Golem joga sem eles; ninguém deve dar OP a ele como atalho.
 - Combinar antes com o amigo se o raio-X é aceito.
 
-**Prova:** as provas das fases 2 e 3 repetidas no modo justo e no mundo do amigo.
+**Como ficou** (código e testes de unidade; as provas no jogo ainda não foram rodadas):
+
+- **Filtro.** `CorpoJusto` fica entre as habilidades e a ponte. A linha de visão sai dos olhos até as faces do bloco, lendo os blocos do caminho em lotes de até 200, com orçamento de 300 ms por varredura e 120 ms por leitura avulsa ou de bichos. O que não couber no orçamento conta como não visto.
+- **Fronteira.** `blocos` responde sobre qualquer posição, porque andar, cavar e construir dependem disso. O que ele esconde é o tesouro: minério nunca visto vem disfarçado da rocha em volta, até durante a escavação.
+- **Memória.** Com o raio-X ligado, minério, baú alheio e bicho são gravados como `raio-x`. No modo justo eles não aparecem em busca nenhuma, e nada novo entra com essa origem. Minério gravado como visto por versões antigas passa a raio-X, porque ninguém conferia.
+- **Sem raio-X para achar minério.** Galeria: escada até a altura do minério, corredor de dois blocos de altura e ramais de 6 blocos a cada 4. Olha atrás de cada parede antes de abri-la, recusa água e lava, nunca cava sob os pés e guarda o trajeto para continuar depois.
+- **Servidor.** Perfis em `data/perfis.json`. Sem `golem-guard` não há `/kill` nem `/tp`, e uma última camada barra qualquer comando que o servidor não aceite.
+- **O que o filtro não alcança.** O navegador do MCPFabric calcula rotas com o terreno todo.
+
+**Prova:** `npm run prova:justo` (ferro completo do zero, conferido por um fiscal independente) e as provas das fases 2 e 3 repetidas no modo justo e no mundo do amigo.
 
 ### Fase 8: acabamento
 - Voz, instalação guiada, documentação, demonstração em vídeo, primeira versão pública.
