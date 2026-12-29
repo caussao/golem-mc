@@ -48,6 +48,14 @@ export class CorpoMcpFabric implements Corpo {
 		}));
 	}
 
+	async vestido(): Promise<(string | undefined)[]> {
+		const v = await this.#c("player.getEquipment");
+		return [v.helmet, v.chest, v.legs, v.boots, v.offHand].map((s: Bruto | null | undefined) => {
+			const id = s?.id ? curto(s.id) : "air";
+			return id === "air" ? undefined : id;
+		});
+	}
+
 	async varrer(raio: number, procurar: readonly string[] = [], limite = 64): Promise<Varredura> {
 		// Bancada e cama não têm dados próprios no jogo, então a ponte não as lista como pontos: vão pelo nome.
 		const [r, m] = await Promise.all([

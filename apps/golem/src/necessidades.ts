@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -22,6 +22,9 @@ const ferramenta = (i: string) => /_(pickaxe|axe|shovel|sword|hoe|helmet|chestpl
 
 /** Só repõe quando cai um quarto; senão, cada tocha usada viraria uma viagem. */
 export const faltaParaMeta = (tem: number, quer: number) => tem < quer && (quer < 4 || tem < quer * 0.75);
+
+/** De noite, sem cama e sem armadura, o lugar mais seguro é a base. */
+export const ESPERAR_O_DIA = "esperar o dia na base";
 
 export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
 	const itens = await tenho(ctx);
@@ -53,6 +56,19 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 		if (nivel(peca) >= 1 && nivel(peca) < 3) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
 	}
 
+	const vestido = await ctx.corpo.vestido();
+	const protegido = (peca: string) => vestido.some((v) => v?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(v)) || nivel(peca) >= 2;
+	const ARMADURA = [["chestplate", 45.5], ["leggings", 45.4], ["helmet", 45.3], ["boots", 45.2]] as const;
+	if (nivel("pickaxe") >= 3) {
+		if (n("shield") === 0 && !vestido.includes("shield")) lista.push({ nome: "escudo", nota: 45.6, fazer: ter("shield") });
+		for (const [peca, nota] of ARMADURA) if (!protegido(peca)) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
+		// Só com a armadura completa vale descer atrás de diamante.
+		if (ARMADURA.every(([p]) => protegido(p))) {
+			if (nivel("pickaxe") < 4) lista.push({ nome: "picareta de diamante", nota: 27, fazer: ter("diamond_pickaxe") });
+			else if (nivel("sword") < 4) lista.push({ nome: "espada de diamante", nota: 26, fazer: ter("diamond_sword") });
+		}
+	}
+
 	if (pedra) {
 		if (n("torch") < 4) lista.push({ nome: "tochas", nota: 52, fazer: ter("torch", 8) });
 		if (!base) {
@@ -69,6 +85,12 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 
 	if (base && base.dimensao === e.dimensao) {
 		const cama = ctx.memoria.guardado("cama");
+		if (!cama && !camaNaMao(itens) && eNoite(ctx) === true && comida >= 6 && noPlano(base, e) < 150 && !ARMADURA.slice(0, 2).every(([p]) => protegido(p))) {
+			lista.push({ nome: ESPERAR_O_DIA, nota: 56, fazer: { acao: async (c) => {
+				await entrarNaToca(c, base);
+				await esperarAte(c, 30_000, async () => eNoite(c) !== true);
+			} } });
+		}
 		if (cama) {
 			// Sem saber a hora, só tenta quando já está perto. Uma tentativa a cada 3 minutos.
 			const noite = eNoite(ctx);

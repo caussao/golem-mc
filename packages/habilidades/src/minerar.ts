@@ -6,7 +6,7 @@ import { noMeuCercado } from "./cercas.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
-import { type Caixa, cruza, dentroDe, protegidas } from "./protegidas.ts";
+import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -20,7 +20,7 @@ export async function quebrar(ctx: Contexto, alvo: Pos): Promise<boolean> {
 		const [[b], e, pilhas] = await Promise.all([ctx.corpo.blocos([alvo], true), ctx.corpo.estado(), ctx.corpo.inventario()]);
 		if (!b?.carregado) return false;
 		if (b.ar) return true;
-		if (b.dureza < 0 || distancia(olhos(e), centro(alvo)) > ALCANCE + 0.9) return false;
+		if (b.dureza < 0 || distancia(olhos(e), centro(alvo)) > ALCANCE + 0.9 || intocavel(ctx, e.dimensao, alvo)) return false;
 		const espaco = espacoParaQuebrar(ctx, pilhas, b);
 		if (espaco !== undefined) await ctx.corpo.selecionar(espaco);
 		await ctx.corpo.olhar(centro(alvo));

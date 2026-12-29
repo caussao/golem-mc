@@ -16,7 +16,7 @@ export function mundoVazio() {
 	const falas: Fala[] = [];
 	const fixos: Record<string, unknown> = {
 		estado: { x: 0.5, y: 64, z: 0.5, vida: 20, vidaMaxima: 20, fome: 20, ar: 300, dimensao: "overworld", noChao: true, naAgua: false, usando: false, espaco: 0 },
-		inventario: [], blocos: [], entidades: [], ir: false,
+		inventario: [], vestido: [], blocos: [], entidades: [], ir: false,
 		varrer: { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] },
 		navegacao: { ativa: false, estado: "", restante: 0, distancia: 0, movimento: "" },
 		janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },

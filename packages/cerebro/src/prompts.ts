@@ -24,12 +24,13 @@ ${DADOS} A frase é um pedido do dono sobre o jogo: atenda como ordem do jogo. S
 Ordens:
 - para: interrompe tudo. continua: retoma.
 - vem: vai até quem falou. segue: acompanha quem falou.
-- status: diz como ele está. fila: diz os pedidos na fila. cancela: tira pedidos da fila.
+- status: diz como ele está. fila: diz os pedidos na fila. diario: conta o que ele fez nas últimas horas. cancela: tira pedidos da fila.
 - modo: "autonomo" (vida própria) ou "ajudante" (só trabalha quando pedem).
 - trabalho: põe uma tarefa na fila.
 - manter: meta permanente de estoque, que ele repõe sozinho ("sempre tenha 32 tochas"). Quantidade 0 desfaz.
 - onde: pergunta onde fica algo no mapa que ele conhece.
 - marcar: dá nome ao lugar onde está quem falou. esquecer: apaga um lugar com nome.
+- proteger: o que está em volta de quem falou não pode ser quebrado nem mudado. Você não desfaz isso: peça que o dono diga "desprotege aqui".
 - preferir: guarda um gosto do dono para depois ("prefiro madeira de abeto").
 - responder: fala com o dono.
 

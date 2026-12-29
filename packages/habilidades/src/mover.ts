@@ -150,7 +150,8 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
 			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
 			const inteira = cruza(obras ??= protegidas(ctx, e.dimensao), e, c.p);
-			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), alcance: c.alcance, segundos: 60 })) {
+			const deDono = inteira && cruza(obras.filter((x) => x.dono), e, c.p);
+			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), ...(deDono ? { empilhar: false } : {}), alcance: c.alcance, segundos: 60 })) {
 				partiu = true;
 				break;
 			}

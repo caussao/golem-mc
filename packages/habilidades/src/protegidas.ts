@@ -2,7 +2,13 @@ import type { Pos } from "@golem/corpo";
 import type { Contexto } from "./contexto.ts";
 
 /** Uma construção que não se atravessa cavando nem serve de mina. `max` está dentro. */
-export interface Caixa { dimensao: string; min: Pos; max: Pos }
+export interface Caixa {
+	dimensao: string;
+	min: Pos;
+	max: Pos;
+	/** Um dono pediu para não mexer ali: nada é quebrado, posto nem caçado. Sem isto, é uma obra do próprio Golem. */
+	dono?: string;
+}
 
 const NOME = "protegidas";
 export const protegidas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Caixa[] =>
@@ -17,6 +23,25 @@ export function proteger(ctx: Pick<Contexto, "memoria">, nova: Caixa): void {
 export function desproteger(ctx: Pick<Contexto, "memoria">, dimensao: string, min: Pos): void {
 	const todas = ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
 	ctx.memoria.guardar(NOME, todas.filter((c) => c.dimensao !== dimensao || c.min.x !== min.x || c.min.y !== min.y || c.min.z !== min.z));
+}
+
+/** Protege um quadrado inteiro, do fundo ao céu, em volta de um ponto. */
+export function protegerArea(ctx: Pick<Contexto, "memoria">, dimensao: string, centro: Pos, raio: number, dono: string): void {
+	const [x, z] = [Math.floor(centro.x), Math.floor(centro.z)];
+	proteger(ctx, { dimensao, min: { x: x - raio, y: -64, z: z - raio }, max: { x: x + raio, y: 320, z: z + raio }, dono });
+}
+
+/** Desfaz as proteções de donos que cobrem o ponto. Devolve quantas eram. */
+export function desprotegerArea(ctx: Pick<Contexto, "memoria">, dimensao: string, p: Pos): number {
+	const saem = protegidas(ctx, dimensao).filter((c) => c.dono && dentroDe(c, p));
+	for (const c of saem) desproteger(ctx, dimensao, c.min);
+	return saem.length;
+}
+
+/** Um dono pediu para não mexer neste ponto? O que o próprio Golem construiu ali antes continua podendo ser cuidado. */
+export function intocavel(ctx: Pick<Contexto, "memoria">, dimensao: string, p: Pos): boolean {
+	const caixas = protegidas(ctx, dimensao).filter((c) => dentroDe(c, p));
+	return caixas.some((c) => c.dono) && !caixas.some((c) => !c.dono);
 }
 
 export const dentroDe = (c: Caixa, p: Pos, folga = 0) =>

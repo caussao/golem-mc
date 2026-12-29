@@ -28,7 +28,7 @@ export type Tarefa =
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
 export type Ordem =
-	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem" } | { tipo: "segue" } | { tipo: "status" } | { tipo: "fila" }
+	| { tipo: "para" } | { tipo: "continua" } | { tipo: "vem" } | { tipo: "segue" } | { tipo: "status" } | { tipo: "fila" } | { tipo: "diario" }
 	| { tipo: "cancela"; id?: number }
 	/** O dono viu o projeto e deixou começar. `id` é o do pedido. Só vem do código: a IA nunca aprova. Para recusar, `cancela`. */
 	| { tipo: "aprovar"; id?: number }
@@ -40,6 +40,10 @@ export type Ordem =
 	| { tipo: "marcar"; nome: string }
 	| { tipo: "esquecer"; nome: string }
 	| { tipo: "preferir"; texto: string }
+	/** Nada é quebrado, posto nem caçado a até `raio` blocos de quem falou. */
+	| { tipo: "proteger"; raio?: number }
+	/** Libera a área em volta de quem falou. Só vem do código, como aprovar. */
+	| { tipo: "desproteger" }
 	/** Conversa, resposta a pergunta ou aviso de que ainda não sabe fazer aquilo. */
 	| { tipo: "responder"; texto: string };
 

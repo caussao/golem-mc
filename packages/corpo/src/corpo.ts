@@ -64,6 +64,8 @@ export interface Fala {
 export interface Corpo {
 	estado(): Promise<Estado>;
 	inventario(): Promise<Pilha[]>;
+	/** Capacete, peitoral, calças, botas e o que está na mão esquerda. Não contam no inventário. */
+	vestido(): Promise<(string | undefined)[]>;
 	varrer(raio: number, procurar?: readonly string[], limite?: number): Promise<Varredura>;
 	blocos(posicoes: readonly Pos[], comFerramenta?: boolean): Promise<Bloco[]>;
 	entidades(raio: number, especies?: readonly Especie[]): Promise<Entidade[]>;

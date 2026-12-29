@@ -9,6 +9,7 @@ import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
 import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
+import { intocavel } from "./protegidas.ts";
 import { observar } from "./observar.ts";
 import { dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
@@ -167,9 +168,9 @@ export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: numb
 		const presa = perto.find((x) => x.tipo === bicho && !pular.has(x.uuid) && Math.abs(x.y - e.y) < 20);
 		if (presa) {
 			pular.add(presa.uuid);
-			if (await emCercado(ctx, presa)) {
+			if (await emCercado(ctx, presa) || intocavel(ctx, e.dimensao, presa)) {
 				poupados++;
-				ctx.registrar(`poupei ${bicho} em ${texto(presa)}: está em um cercado`);
+				ctx.registrar(`poupei ${bicho} em ${texto(presa)}: está em um cercado ou em área protegida`);
 				continue;
 			}
 			const vistos = await lerNomes(ctx, presa);

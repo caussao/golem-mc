@@ -64,7 +64,7 @@ const tarefa = (propria: boolean): Esquema => ({
 
 const ordens = lista({
 	anyOf: [
-		...["para", "continua", "vem", "segue", "status", "fila"].map((t) => caso(t)),
+		...["para", "continua", "vem", "segue", "status", "fila", "diario"].map((t) => caso(t)),
 		caso("cancela", { id: inteiro("Número do pedido na fila. Sem número, cancela todos os de quem falou") }, ["id"]),
 		caso("modo", { modo: { type: "string", enum: ["autonomo", "ajudante"] } }),
 		caso("trabalho", { tarefa: tarefa(false) }),
@@ -72,6 +72,7 @@ const ordens = lista({
 		caso("onde", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês, ou o nome dado por um dono") }),
 		caso("marcar", { nome: texto("Nome do lugar, como o dono disse") }),
 		caso("esquecer", { nome: texto("Nome do lugar, como o dono disse") }),
+		caso("proteger", { raio: inteiro("Em blocos, de 1 a 128. Sem ele, 16") }, ["raio"]),
 		caso("preferir", { texto: texto("A preferência, em uma frase curta") }),
 		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
 	],
