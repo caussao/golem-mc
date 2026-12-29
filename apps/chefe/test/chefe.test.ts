@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type OrdemAoChefe, type PedidoAoChefe, SemIA } from "@golem/cerebro";
 import { colunaEm, MARGEM_DA_OBRA, type Relevo, seAtrapalham } from "@golem/construcao";
+import { E_NOITE } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
 import { type EntregaDoGolem, lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
@@ -638,6 +639,23 @@ test("o que falha não tranca: com as camas dando errado, os outros seguem e que
 	await m.passar(m.chefe);
 	await m.passar(m.chefe);
 	assert.ok(das.atual && !oque(das).startsWith("white_bed"), oque(das));
+});
+
+test("à noite quem ia caçar recebe outra coisa, sem contar como falha, e de dia a caça volta", async () => {
+	const m = await comPreparo(["G1", "G2", "G3"]);
+	for (let vez = 0; vez < 4; vez++) {
+		for (const g of m.golems) if (/^(white_bed|comida)/.test(oque(g))) g.acabar(`não consegui: ${E_NOITE}`);
+		await m.passar(m.chefe);
+		await m.passar(m.chefe);
+	}
+	assert.ok(m.golems.every((g) => g.atual), m.golems.map(oque).join());
+	assert.ok(m.golems.every((g) => !/^(white_bed|comida)/.test(oque(g))), m.golems.map(oque).join());
+	await m.passar(m.chefe, 130_000);
+	for (let i = 0; i < 4 && !m.golems.some((g) => oque(g).startsWith("white_bed")); i++) {
+		for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") m.acabar(g);
+		await m.passar(m.chefe);
+	}
+	assert.ok(m.golems.some((g) => oque(g).startsWith("white_bed")), m.golems.map(oque).join());
 });
 
 test("a IA divide um pedido de itens entre os Golems, e põe um lote na frente", async () => {

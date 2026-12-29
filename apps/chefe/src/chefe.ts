@@ -5,7 +5,7 @@ import {
 	lugaresDasCamas, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import type { Caixa } from "@golem/habilidades";
+import { type Caixa, E_NOITE } from "@golem/habilidades";
 import { anotarDito, type Memoria, ultimosDitos } from "@golem/memoria";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "../../golem/src/central.ts";
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
@@ -84,6 +84,8 @@ const TERRENOS = 8;
 /** De quem está mais longe que isto da vila, o chefe não espera a caminhada: chama com /tp. */
 const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;
+/** O chefe não vê o relógio do jogo: pergunta de novo de tempos em tempos se já dá para caçar. */
+const ATE_CLAREAR = 2 * 60_000;
 /** Entre uma busca e outra da mesma coisa para a equipe. */
 const BUSCAR_DE_NOVO = 10 * 60_000;
 /** Sem lugar plano conhecido, vai a esta distância em cada direção. */
@@ -309,7 +311,9 @@ export class Chefe implements Central {
 				this.#concluir(e, d, r);
 				await soltar(e.chave);
 			} else if (d.estado === "falhou") {
-				this.#devolver(e, `${r.nome}: ${d.motivo ?? "não deu certo"}`);
+				const noite = d.motivo?.includes(E_NOITE) === true;
+				this.#devolver(e, `${r.nome}: ${d.motivo ?? "não deu certo"}`, !noite);
+				if (noite) this.#castigos.set(`${c.id} ${this.#oque(e)}`, this.#agora() + ATE_CLAREAR);
 				await soltar(e.chave);
 			} else if (r.pausado) {
 				// Um dono mandou este Golem parar. Outro pode seguir com a obra.

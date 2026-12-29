@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import type { Estado } from "@golem/corpo";
-import { type Contexto, horaDeVoltar, indefesoNoEscuro, lembrarSuperficie, passoArriscado } from "@golem/habilidades";
+import { cacaDeDia, type Contexto, horaDeVoltar, indefesoNoEscuro, lembrarSuperficie, passoArriscado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import type { Passo } from "@golem/planejador";
 import { ABRIGAR_SE, ESPERAR_O_DIA, necessidades } from "../src/necessidades.ts";
@@ -119,6 +119,24 @@ test("no escuro, o que leva para longe ou para a superfície é arriscado; pedra
 	assert.deepEqual([coletar("iron_ore"), coletar("coal_ore"), coletar("gold_ore"), coletar("diamond_ore"), coletar("oak_log"), coletar("stone")].map(arrisca), [false, true, true, true, true, false]);
 	assert.equal(arrisca({ tipo: "cacar", item: "beef", quantidade: 1, mobs: ["cow"] }), true);
 	assert.deepEqual(["10,60,0", "90,60,0"].map((bau) => arrisca({ tipo: "bau", bau, item: "x", quantidade: 1 })), [false, true]);
+	memoria.fechar();
+});
+
+test("em serviço da equipe, caçar no escuro e sem armadura espera o dia; bicho ao lado, armadura ou fome no fim, não", async () => {
+	const { memoria, ctx, vontades } = cena();
+	const caca = (mobs: string[]) => cacaDeDia(ctx, { tipo: "cacar", item: "wool", quantidade: 3, mobs }, 6);
+	await vontades({ minuto: 12, x: 5 });
+	assert.equal(await caca(["sheep"]), true);
+	assert.equal(await cacaDeDia(ctx, { tipo: "coletar", item: "cobblestone", quantidade: 3, blocos: ["stone"] }, 6), false);
+	ctx.corpo.entidades = async () => [{ tipo: "sheep" }] as never;
+	assert.deepEqual([await caca(["sheep"]), await caca(["pig"])], [false, true]);
+	ctx.corpo.entidades = async () => [];
+	await vontades({ minuto: 12, x: 5, fome: 5 });
+	assert.equal(await caca(["sheep"]), false, "com a fome no fim ele vai");
+	await vontades({ minuto: 12, x: 5, armadura: true });
+	assert.equal(await caca(["sheep"]), false);
+	await vontades({ minuto: 3, x: 5 });
+	assert.equal(await caca(["sheep"]), false, "de dia");
 	memoria.fechar();
 });
 

@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, camaNaMao, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
@@ -852,7 +852,7 @@ export class Gerente implements Central {
 		return {
 			porPerto, modo: this.#modo, atividade: this.#pausado ? "parado" : this.#atividade, vida: Math.ceil(e.vida), fome: e.fome, dimensao: e.dimensao,
 			posicao: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) },
-			inventario: Object.fromEntries(await tenho(ctx)), vestido: (await ctx.corpo.vestido().catch(() => [])).filter((v): v is string => v !== undefined),
+			inventario: Object.fromEntries(await tenho(ctx)), vestido: (await ctx.corpo.vestido().catch((): undefined[] => [])).flatMap((v) => (v ? [v] : [])),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: this.#textoDaFila(t) })),
 			lugares: lugaresParaIA(ctx, e), preferencias: preferencias(ctx.memoria),
 		};
@@ -1206,7 +1206,7 @@ export class Gerente implements Central {
 			await this.#registrarFalha(e);
 			// Só o que se consegue tentando de novo merece insistência.
 			const limite = naObra ? MAX_NA_OBRA : t.tarefa.tipo === "obter" ? MAX_FALHAS : 2;
-			if (e instanceof ObraInviavel || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
+			if (e instanceof ObraInviavel || e instanceof SoDeDia || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
 			return "andou";
 		} finally {
 			this.#fazendo = undefined;
@@ -1428,6 +1428,8 @@ export class Gerente implements Central {
 		const seguros = e && e.fome > FOME_NO_FIM ? possiveis.filter((p) => !passoArriscado(this.ctx, p, e) && primeiroPossivel([p], tem)) : possiveis;
 		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(seguros, tem) : seguros[0];
 		if (!passo) return fogo.length > 0 || possiveis.length > 0 ? "esperando" : "pronto";
+		// Na equipe sempre há outra coisa a fazer até o sol nascer.
+		if (this.fila.itens.find((t) => t.id === this.#fazendo)?.equipe !== undefined && await cacaDeDia(this.ctx, passo, FOME_NO_FIM)) throw new SoDeDia(E_NOITE);
 		this.#atividade = `${nome}: ${descrever(passo)}`;
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
