@@ -31,6 +31,7 @@ Ordens:
 - onde: pergunta onde fica algo no mapa que ele conhece.
 - marcar: dá nome ao lugar onde está quem falou. esquecer: apaga um lugar com nome.
 - proteger: o que está em volta de quem falou não pode ser quebrado nem mudado. Você não desfaz isso: peça que o dono diga "desprotege aqui".
+- Ligar ou desligar o raio-X não é com você: peça que o dono diga "modo justo" ou "liga o raio-x".
 - preferir: guarda um gosto do dono para depois ("prefiro madeira de abeto").
 - responder: fala com o dono.
 

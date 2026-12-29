@@ -44,6 +44,8 @@ export type Ordem =
 	| { tipo: "proteger"; raio?: number }
 	/** Libera a área em volta de quem falou. Só vem do código, como aprovar. */
 	| { tipo: "desproteger" }
+	/** Com raio-X (`total`) ou só o que ele vê (`justo`). Só vem do código e do dono principal: a IA nunca muda isto. */
+	| { tipo: "percepcao"; percepcao: "total" | "justo" }
 	/** Conversa, resposta a pergunta ou aviso de que ainda não sabe fazer aquilo. */
 	| { tipo: "responder"; texto: string };
 

@@ -86,6 +86,7 @@ function linhaDeEstado(r: Retrato): string {
 		r.nome, r.modo === "autonomo" ? "modo autônomo" : "modo ajudante", r.pausado ? "parado" : r.atividade,
 		c ? `vida ${Math.ceil(c.vida)}, fome ${Math.ceil(c.fome)}` : "o jogo não respondeu",
 		...(c ? [`em ${Math.floor(c.x)} ${Math.floor(c.y)} ${Math.floor(c.z)}`] : []),
+		...(r.percepcao === "justo" ? ["sem raio-X"] : []),
 		r.fila.length === 0 ? "fila vazia" : r.fila.length === 1 ? "1 pedido na fila" : `${r.fila.length} pedidos na fila`,
 	].join(" · "));
 }

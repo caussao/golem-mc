@@ -2,6 +2,7 @@ import type { Modo, Ordem, Tarefa } from "@golem/cerebro";
 import { lugarComum, semAcento } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
 import { type Contexto, lerAprovacao, lerObra } from "./frases-de-obra.ts";
+import { lerPercepcao } from "./frases-de-percepcao.ts";
 import { acharBicho, acharItem, itensComNome } from "./nomes.ts";
 
 export type { Modo, Ordem };
@@ -83,6 +84,8 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string, 
 		const sobre = m[2]!;
 		return itensComNome(sobre).length > 0 || acharItem(sobre, jogo) || acharBicho(sobre) || lugarComum(sobre) ? [{ tipo: "preferir", texto: comoEscrito(m[1]!) }] : undefined;
 	}
+	const percepcao = lerPercepcao(f);
+	if (percepcao) return percepcao;
 	if (NEGA.test(f)) return undefined;
 
 	for (const [frase, ordem] of SIMPLES) if (frase.test(f)) return [ordem];

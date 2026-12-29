@@ -126,6 +126,7 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 			}
 			// O esquema já não deixa. Se um dia deixar, aprovar uma obra continua sendo só do dono.
 			case "aprovar":
+			case "percepcao":
 			case "desproteger": return [];
 			case "proteger": return [{ tipo: "proteger", ...(o.raio === undefined ? {} : { raio: limitar(o.raio, 1, 128) }) }];
 			default: return [o];

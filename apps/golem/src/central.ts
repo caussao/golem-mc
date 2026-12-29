@@ -24,6 +24,8 @@ export interface Retrato {
 	nome: string;
 	modo: Modo;
 	pausado: boolean;
+	/** Com raio-X ou só o que ele vê. */
+	percepcao?: "total" | "justo";
 	atividade: string;
 	mortes: number;
 	/** Ausente quando o jogo não respondeu. */
