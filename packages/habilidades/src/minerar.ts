@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noModoJusto, noPlano, olhos, pes, SemSaida, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
@@ -171,6 +171,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	const conhecidos = new Set<string>();
 	/** O que já apareceu na galeria: uma vez que não serviu, ela segue adiante. */
 	const naGaleria = new Set<string>();
+	/** Quantas vezes ele não chegou, por pedaço do mapa. */
+	const semChegar = new Map<string, number>();
 	let falhas = 0;
 	let alem = 0;
 	const arvore = blocos.some((b) => TRONCO.test(b));
@@ -231,9 +233,13 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				await chegarPerto(ctx, bloco, e, completo ? 30 : 150);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
+				if (x instanceof Morreu) lugarRuim(ctx, bloco.id, bloco);
 				if (!(x instanceof Falha)) throw x;
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
+				const canto = `${bloco.id} ${Math.floor(bloco.x / 16)},${Math.floor(bloco.z / 16)}`;
+				semChegar.set(canto, (semChegar.get(canto) ?? 0) + 1);
+				if (!arvore && semChegar.get(canto)! >= 4) lugarRuim(ctx, bloco.id, bloco);
 				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
 				// Um galho alto fora do alcance não quer dizer que ele esteja preso, mas insistir na árvore toda sai caro.
 				else if (arvore && bloco.y - e.y > 5) {
@@ -329,7 +335,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
-		const servem = v.achados.filter((b) => !enterrado(b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
+		const servem = v.achados.filter((b) => !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		const melhores = (await semOsDoFundo(ctx, servem))
 			.map((b) => ({ b, c: custo(b) }))
 			.sort((x, y) => x.c - y.c).slice(0, 24);

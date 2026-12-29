@@ -46,6 +46,9 @@ export const noModoJusto = (ctx: Pick<Contexto, "corpo">) => ctx.corpo.percepcao
 const EVITAR_MS = 20 * 60_000;
 const chaveEvitar = (id: string, p: { x: number; z: number }) => `${id}:${Math.floor(p.x / 16)},${Math.floor(p.z / 16)}`;
 export const evitarLugar = (ctx: Contexto, id: string, p: { x: number; z: number }) => { ctx.evitar.set(chaveEvitar(id, p), Date.now() + EVITAR_MS); };
+/** Onde ele morreu tentando chegar, ou não chegou de jeito nenhum: buscar outro sai mais barato que insistir. */
+export const lugarRuim = (ctx: Contexto, id: string, p: { x: number; z: number }) => { ctx.evitar.set(chaveEvitar(`ruim ${id}`, p), Date.now() + 9 * EVITAR_MS); };
+export const eRuim = (ctx: Contexto, id: string, p: { x: number; z: number }) => (ctx.evitar.get(chaveEvitar(`ruim ${id}`, p)) ?? 0) > Date.now();
 /**
  * Ele não mergulha, então o que está embaixo de mar, rio ou lago não conta como fonte.
  * A varredura só omite a altura quando a superfície é líquida (no Nether, por causa do teto, omite sempre).
