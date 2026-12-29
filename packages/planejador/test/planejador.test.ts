@@ -116,9 +116,11 @@ const JAR = join(import.meta.dirname, "../../../run/servidor/versions/26.4.1/ser
 test("com os dados reais do jogo: todo plano é executável, e o da picareta de ferro sai em menos de 50 ms", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
 	const jogo = await Jogo.doJar(JAR);
 	const planejador = new Planejador(jogo);
-	const inicio = performance.now();
+	const inicio = process.cpuUsage();
 	planejador.planejar({ tipo: "ter", item: "iron_pickaxe", quantidade: 1 }, situacao({}));
-	assert.ok(performance.now() - inicio < 50, `${performance.now() - inicio} ms`);
+	// Tempo de processador, e não de relógio: o computador pode estar ocupado com outra coisa.
+	const ms = process.cpuUsage(inicio).user / 1000;
+	assert.ok(ms < 50, `${ms} ms`);
 
 	let possiveis = 0;
 	for (const item of new Set(jogo.receitas.map((r) => r.resultado))) {

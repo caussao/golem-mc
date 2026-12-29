@@ -86,9 +86,10 @@ test("2.000 blocos em menos de 1 s", () => {
 	for (let i = 0; i < 2000; i++) blocos.push({ x: i % 20, y: Math.floor(i / 400), z: Math.floor(i / 20) % 20, estado: estados[(i * 7) % 4]! });
 	const p = projeto(20, 5, 20, blocos);
 	desenhar(p, "planta");
-	const antes = performance.now();
+	const antes = process.cpuUsage();
 	desenhar(p, "nordeste");
-	assert.ok(performance.now() - antes < 1000);
+	// Tempo de processador, e não de relógio: o computador pode estar ocupado com outra coisa.
+	assert.ok(process.cpuUsage(antes).user / 1000 < 1000);
 });
 
 test("PNG bem formado, com os pixels de volta", () => {
