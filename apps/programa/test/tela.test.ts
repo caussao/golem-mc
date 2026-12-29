@@ -137,6 +137,14 @@ test("as câmeras chegam como imagem, e quem não existe não derruba nada", asy
 	assert.deepEqual([casa.escolhas.modpack, casa.escolhas.esconder], [false, false]);
 });
 
+test("só se assume um Golem com o jogo aberto, e só com teclas bem formadas", async (t) => {
+	const { chamar } = await abrir(t);
+	assert.equal((await chamar("/assumir", { nome: "Golem", sim: true }, {})).codigo, 401);
+	assert.match((await chamar("/assumir", { nome: "Golem", sim: true })).texto, /não está aberto por este programa/);
+	assert.match((await chamar("/usar", { nome: "Ninguém", e: [] })).texto, /não está aberto por este programa/);
+	for (const e of [undefined, "KeyW", Array(201).fill(["solta"])]) assert.match((await chamar("/usar", { nome: "Golem", e })).texto, /não entendi essas teclas/);
+});
+
 test("escolhe quantos Golems e um mundo da rede, e volta para o de casa", async (t) => {
 	const { chamar, casa } = await abrir(t);
 	assert.match((await chamar("/lan")).texto, /Beto - Ilha/);

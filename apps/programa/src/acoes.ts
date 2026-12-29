@@ -102,6 +102,14 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 			if (typeof frase !== "string" || !frase.trim()) throw new Error("escreva o pedido");
 			return { respostas: await casa.pedir(frase, texto(para) ?? casa.nomes[0]) };
 		},
+		"POST /assumir": async ({ nome, sim }) => {
+			if (typeof nome !== "string" || typeof sim !== "boolean") throw new Error("falta dizer qual Golem");
+			await casa.assumir(nome, sim);
+		},
+		"POST /usar": ({ nome, e }) => {
+			if (typeof nome !== "string" || !Array.isArray(e) || e.length > 200) throw new Error("não entendi essas teclas");
+			return casa.usar(nome, e);
+		},
 		"POST /painel": ({ de }) => {
 			const { endereco, token } = JSON.parse(readFileSync(casa.portaDe(texto(de) ?? casa.nomes[0]!), "utf8")) as ArquivoDaPorta;
 			abrir(`${endereco}/#${token}`);

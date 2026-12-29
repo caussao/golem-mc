@@ -37,6 +37,8 @@ const LONGE_DO_FOGO = 40;
 const VOLTA_PARA_CASA = /^(?:voltar antes da noite|dormir)$/;
 /** Andando, isto leva uns 25 segundos; morrer e renascer na cama, uns 5. */
 const LONGE_DE_CASA = 100;
+/** Quem joga por ele avisa a cada 2 segundos que continua ali. */
+const ASSUMIDO_MS = 8_000;
 const LEVA_LONGE = /^(?:comida|guardar|pôr a cama|curiosidade)$/;
 /** A areia costuma ficar longe, e toda casa tem janela: uma viagem rende para as próximas. */
 const loteDaObra = (item: string) => (item === "sand" ? 24 : 1);
@@ -159,6 +161,11 @@ export class Gerente implements Central {
 	/** Morreu porque quis, para renascer na cama: não é perigo nem lição. */
 	#deProposito = false;
 
+	/** Até quando uma pessoa joga por ele, pela janela do programa. */
+	#assumidoAte = 0;
+	/** Já largou o que fazia: o corpo é só de quem assumiu. */
+	#entregue = false;
+
 	#atividade = "começando";
 	#adiar = new Map<string, number>();
 	readonly #teimosia = new Map<string, number>();
@@ -256,6 +263,39 @@ export class Gerente implements Central {
 		}
 	}
 
+	/**
+	 * Entrega o corpo a quem quer jogar por ele, ou o pega de volta. O que ele fazia fica guardado. Vale por pouco tempo
+	 * e precisa ser renovado: se a janela fechar, ele volta sozinho ao trabalho.
+	 */
+	async assumir(sim: boolean): Promise<void> {
+		const antes = this.#assumido;
+		this.#assumidoAte = sim ? Date.now() + ASSUMIDO_MS : 0;
+		if (!sim || antes) return;
+		this.ctx.registrar("alguém assumiu o controle");
+		this.ctx.interromper("alguém assumiu o controle");
+		for (const fim = Date.now() + 6_000; !this.#entregue; await new Promise((ok) => setTimeout(ok, 50))) {
+			if (Date.now() < fim) continue;
+			this.#assumidoAte = 0;
+			throw new Error("ele não conseguiu largar o que fazia; tente de novo");
+		}
+	}
+	get #assumido(): boolean { return Date.now() < this.#assumidoAte; }
+
+	/** Mãos fora do corpo, sem nem os reflexos. Só cuida de renascer. */
+	async #entregarCorpo(): Promise<void> {
+		this.#atividade = "com você no controle";
+		this.#entregue = true;
+		try {
+			while (this.#assumido && !this.#encerrar) {
+				await new Promise((ok) => setTimeout(ok, 200));
+				if ((await this.ctx.corpo.estado()).vida <= 0) throw new Morreu("morri");
+			}
+			this.ctx.registrar("o controle voltou para mim");
+		} finally {
+			this.#entregue = false;
+		}
+	}
+
 	encerrar(): void {
 		this.#encerrar = true;
 		this.#esquecerFrases();
@@ -328,7 +368,7 @@ export class Gerente implements Central {
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
 		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
 		if (e.vida > 0 && !this.#morto) this.#comItens = tem.size > 0;
-		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
+		const quieto = this.#morto || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
 			const andou = distancia(e, this.#marco) > 6;
@@ -452,7 +492,7 @@ export class Gerente implements Central {
 		const e = await this.ctx.corpo.estado().catch(() => undefined);
 		const itens = e ? await this.ctx.corpo.inventario().catch(() => []) : [];
 		return {
-			nome: this.#nome, modo: this.#modo, pausado: this.#pausado, percepcao: this.percepcao, atividade: this.#atividade, mortes: this.#mortes,
+			nome: this.#nome, modo: this.#modo, pausado: this.#pausado, ...(this.#assumido ? { assumido: true } : {}), percepcao: this.percepcao, atividade: this.#atividade, mortes: this.#mortes,
 			...(e ? { corpo: { vida: e.vida, fome: e.fome, dimensao: e.dimensao, x: e.x, y: e.y, z: e.z } } : {}),
 			inventario: Object.fromEntries(contar(itens)),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: t.texto, atual: t.id === this.#emMaos()?.id })),
@@ -469,7 +509,7 @@ export class Gerente implements Central {
 			const e = await this.ctx.corpo.estado().catch(() => undefined);
 			return {
 				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
-				livre: e !== undefined && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
+				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
 				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {},
 			};
@@ -822,6 +862,7 @@ export class Gerente implements Central {
 		if (this.#encerrar) return;
 		if (this.#morto) return this.#voltarAVida();
 		try {
+			if (this.#assumido) return await this.#entregarCorpo();
 			if (this.#chamados[0]) return await this.#irAteDono(this.#chamados[0]);
 			if (this.#seguindo) return await this.#acompanhar(this.#seguindo);
 			if (this.#pausado) {

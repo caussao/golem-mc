@@ -242,6 +242,13 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 .visor canvas { width: 100%; height: 100%; object-fit: contain; }
 .visor span { display: grid; justify-items: center; gap: .5rem; padding: 1rem; text-align: center; }
 .grande .visor { cursor: zoom-out; }
+/* Jogando por ele: o cartão ocupa a tela inteira, ou a janela toda se a tela cheia for negada, e o visor recebe o teclado e o mouse. */
+.jogando { position: fixed; inset: 0; z-index: 9; background: #14160f; color: #f2eee8; border: 0; padding: .4rem .6rem; grid-template-rows: auto minmax(0, 1fr); }
+.jogando .barras, .jogando .fazendo { display: none; }
+.jogando .visor { width: 100%; height: 100%; aspect-ratio: auto; border: 0; cursor: default; position: relative; }
+.jogando .visor canvas { min-height: 0; min-width: 0; position: absolute; inset: 0; }
+.convite { z-index: 1; max-width: 34rem; background: rgb(20 22 15 / .88); }
+.convite b { font-size: 1.3rem; }
 .fazendo { display: flex; align-items: center; gap: .5rem; min-height: 1.5rem; }
 .fazendo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* No cartão estreito, ao lado da câmera ampliada, ficam só os desenhos. */
@@ -657,6 +664,7 @@ const DESENHOS = {
 	balao: "............ .uuuuuuuuuu. .uuuuuuuuuu. .uwwuwwuwwu. .uwwuwwuwwu. .uuuuuuuuuu. .uuuuuuuuuu. ...uuu...... ...uu....... ...u........ ............ ............",
 	enviar: "............ .....xx..... .....xxxx... .....xxxxx.. .xxxxxxxxxx. .xxxxxxxxxx. .....xxxxx.. .....xxxx... .....xx..... ............ ............ ............",
 	pino: "....rrrr.... ...rrrrrr... ..rrrwwrrr.. ..rrwwwwrr.. ..rrwwwwrr.. ..rrrwwrrr.. ...rrrrrr... ...rrrrrr... ....rrrr.... .....rr..... .....rr..... ............",
+	controle: "............ ............ ..ssssssss.. .ssssssssss. ssksssssssrs skkkssssgsss ssksssssssus ssssssssssss ssss....ssss sss......sss ............ ............",
 	caveira: "............ ...ssssss... ..ssssssss.. ..ssssssss.. ..skkssks... ..skksskks.. ..sssksss... ...ssssss... ...skskss... ............ ............ ............",
 	picareta: "............ ...cccccc... ....cccccc.. .......bbcc. ......bbbcc. .....bbb.cc. ....bbb..cc. ...bbb...cc. ..bbb....c.. .bbb........ .bb......... ............",
 	bau: "............ .BBBBBBBBBB. .BbbbbbbbbB. .BbbbbbbbbB. .BBBBssBBBB. .BbbbssbbbB. .BbbbbbbbbB. .BbbbbbbbbB. .BbbbbbbbbB. .BBBBBBBBBB. ............ ............",
@@ -1013,7 +1021,11 @@ function criarQuadro(nome) {
 	q.tela.hidden = true;
 	q.visor.type = "button";
 	q.visor.append(q.tela, q.sem);
-	q.visor.addEventListener("click", () => { grande = grande === nome ? undefined : nome; desenharQuadros(); });
+	q.visor.addEventListener("click", () => {
+		if (jogo) return;
+		grande = grande === nome ? undefined : nome;
+		desenharQuadros();
+	});
 	caixa.append(q.topo, q.visor, q.fazendo);
 	if (quais === "testes") {
 		q.topo.append(icone("camera g"), q.titulo);
@@ -1025,14 +1037,22 @@ function criarQuadro(nome) {
 		q[m] = pontos(m, nome);
 		barras.append(q[m]());
 	}
-	const falarCom = novo("button", undefined, "botao");
-	falarCom.type = "button";
-	vestir(falarCom, "balao", "Falar");
-	falarCom.addEventListener("click", () => { irPara("inicio"); $("para").value = nome; desenharSugestoes(); $("frase").focus(); });
+	q.falar = novo("button", undefined, "botao");
+	q.falar.type = "button";
+	vestir(q.falar, "balao", "Falar");
+	q.falar.addEventListener("click", () => { irPara("inicio"); $("para").value = nome; desenharSugestoes(); $("frase").focus(); });
 	q.pausa = novo("button", undefined, "botao");
 	q.pausa.type = "button";
 	aoClicar(q.pausa, () => falar(q.parado ? "continua" : "para", nome));
-	q.topo.append(rosto(nome), q.titulo, q.selo, falarCom, q.pausa);
+	q.assumir = novo("button", undefined, "botao");
+	q.assumir.type = "button";
+	vestir(q.assumir, "controle", "Assumir");
+	aoClicar(q.assumir, () => (jogo ? devolver() : assumir(q)));
+	q.convite = novo("span", undefined, "convite");
+	q.convite.hidden = true;
+	q.convite.append(novo("b", "Clique para jogar"), novo("small", "Esc solta o mouse, e aí dá para clicar em Devolver. A tecla E abre a mochila."));
+	q.visor.append(q.convite);
+	q.topo.append(rosto(nome), q.titulo, q.selo, q.assumir, q.falar, q.pausa);
 	caixa.append(barras);
 	return q;
 }
@@ -1087,7 +1107,11 @@ function desenharQuadros() {
 			const texto = g.retrato ? fazendo(g.retrato) : maiuscula(luz.texto || "Desligado");
 			vestir(q.fazendo, g.retrato ? desenhoDe(texto) : "pausa", texto);
 			for (const m of ["vida", "fome"]) q[m](g.retrato?.corpo?.[m]);
-			q.pausa.hidden = !g.retrato;
+			q.pausa.hidden = !g.retrato || jogo?.q === q;
+			q.falar.hidden = jogo?.q === q;
+			// Só na câmera ampliada, e com o jogo dele já no mundo.
+			q.assumir.hidden = !(grande === nome && camera && g.jogo.estado === "ligado");
+			vestir(q.assumir, "controle", jogo?.q === q ? "Devolver" : "Assumir");
 			q.parado = !!g.retrato?.pausado;
 			if (!q.pausa.disabled) vestir(q.pausa, q.parado ? "ligar" : "pausa", q.parado ? "Continuar" : "Parar");
 		} else {
@@ -1110,7 +1134,7 @@ async function verCameras() {
 for (const b of todos("[data-quais]")) b.addEventListener("click", () => { quais = b.dataset.quais; escolheuQuais = true; desenharQuadros(); });
 /** Quanto uma câmera espera entre duas fotos: 30 quadros por segundo com uma ou duas, e menos com muitas, para não pesar. */
 const RITMO = 33;
-const ritmoDe = (q, quantas) => (q.nome === grande ? RITMO : grande !== undefined ? 200 : Math.max(RITMO, quantas * 16));
+const ritmoDe = (q, quantas) => (jogo ? (q === jogo.q ? 16 : 1000) : q.nome === grande ? RITMO : grande !== undefined ? 200 : Math.max(RITMO, quantas * 16));
 /** Alguns destes se revezam: a câmera mais atrasada vai primeiro, e a ampliada passa na frente. */
 async function filmar() {
 	for (;;) {
@@ -1146,6 +1170,127 @@ async function filmar() {
 		q.filmando = false;
 	}
 }
+
+/* Jogar por ele */
+/** Quem está sendo controlado agora: o cartão dele, o que falta mandar e se há uma tela do jogo aberta. */
+let jogo;
+const preso = () => !!jogo && document.pointerLockElement === jogo.q.visor;
+async function assumir(q) {
+	// A tela cheia vem antes de qualquer espera: o navegador só a permite logo depois do clique.
+	const cheia = q.caixa.requestFullscreen({ navigationUI: "hide" }).catch(() => undefined);
+	try {
+		await cheia;
+		await chamar("/assumir", { nome: q.nome, sim: true });
+	} catch (e) {
+		if (document.fullscreenElement) await document.exitFullscreen();
+		throw e;
+	}
+	// Sem isto, Ctrl+W (correr) fecharia a janela, e o Esc sairia da tela cheia. O navegador pode perguntar antes: não espera.
+	navigator.keyboard?.lock?.().catch(() => undefined);
+	jogo = { q, fila: [], tela: false, falhas: 0, vez: 0 };
+	q.caixa.classList.add("jogando");
+	convidar();
+	prender();
+	void mandar(jogo);
+	desenharQuadros();
+}
+async function devolver(motivo) {
+	const j = jogo;
+	if (!j) return;
+	jogo = undefined;
+	j.q.convite.hidden = true;
+	j.q.caixa.classList.remove("jogando");
+	navigator.keyboard?.unlock?.();
+	if (document.pointerLockElement) document.exitPointerLock();
+	if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
+	desenharQuadros();
+	if (motivo) avisar(motivo);
+	await chamar("/assumir", { nome: j.q.nome, sim: false }).catch(() => undefined);
+}
+/** Prende o mouse para olhar em volta. O navegador pode recusar por um instante depois do Esc: aí vale o clique. */
+function prender() {
+	if (jogo && !jogo.tela && !preso()) Promise.resolve(jogo.q.visor.requestPointerLock()).catch(() => undefined);
+}
+const convidar = () => { if (jogo) jogo.q.convite.hidden = preso() || jogo.tela; };
+const junto = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 64 : 0) | (e.altKey ? 256 : 0);
+/** Junta os movimentos seguidos em um só: o que importa é a soma. */
+function anotar(e) {
+	const ultimo = jogo.fila.at(-1);
+	if (e[0] === "vira" && ultimo?.[0] === "vira") { ultimo[1] += e[1]; ultimo[2] += e[2]; }
+	else if (e[0] === "aponta" && ultimo?.[0] === "aponta") jogo.fila[jogo.fila.length - 1] = e;
+	else jogo.fila.push(e);
+}
+/** Um envio de cada vez, com tudo o que juntou. Sem nada novo, um sinal de vida: calado, o jogo solta as teclas e o Golem volta. */
+async function mandar(j) {
+	while (jogo === j) {
+		const agora = performance.now();
+		if (!j.fila.length && agora - j.vez < 400) { await new Promise((ok) => requestAnimationFrame(ok)); continue; }
+		j.vez = agora;
+		try {
+			const r = await chamar("/usar", { nome: j.q.nome, e: j.fila.splice(0, 60) });
+			if (jogo !== j) return;
+			j.falhas = 0;
+			if (!r.ligado) return void devolver("O controle voltou para o Golem.");
+			if (r.tela !== j.tela) {
+				j.tela = r.tela;
+				// Com a mochila aberta, o mouse aponta; sem ela, gira a cabeça.
+				if (r.tela && preso()) document.exitPointerLock();
+				else if (!r.tela) prender();
+				convidar();
+			}
+		} catch (e) {
+			if (jogo === j && ++j.falhas > 4) return void devolver(explicar(e));
+			await esperar(200);
+		}
+	}
+}
+/** Onde o mouse está dentro da imagem do jogo, de 0 a 1, descontando as faixas pretas. */
+function apontar(e) {
+	const { tela, visor } = jogo.q;
+	const v = visor.getBoundingClientRect();
+	const escala = Math.min(v.width / tela.width, v.height / tela.height);
+	const [l, a] = [tela.width * escala, tela.height * escala];
+	const dentro = (n) => Math.min(1, Math.max(0, n));
+	return ["aponta", dentro((e.clientX - v.left - (v.width - l) / 2) / l), dentro((e.clientY - v.top - (v.height - a) / 2) / a)];
+}
+const jogando = () => !!jogo && (preso() || jogo.tela);
+const noVisor = (e) => !!jogo && jogo.q.visor.contains(e.target);
+addEventListener("keydown", (e) => {
+	if (!jogo) return;
+	// Solto o mouse, o teclado volta a ser da página, para chegar ao botão Devolver.
+	if (!jogando()) return;
+	e.preventDefault();
+	if (e.code === "Escape" && !jogo.tela) return document.exitPointerLock();
+	anotar(["tecla", e.code, e.repeat ? 2 : 1, junto(e)]);
+	if (jogo.tela && e.key.length === 1 && !e.ctrlKey) anotar(["letra", e.key]);
+}, true);
+addEventListener("keyup", (e) => {
+	if (!jogo) return;
+	if (jogando()) e.preventDefault();
+	anotar(["tecla", e.code, 0, junto(e)]);
+}, true);
+addEventListener("mousemove", (e) => {
+	if (preso()) { if (e.movementX || e.movementY) anotar(["vira", e.movementX, e.movementY]); }
+	else if (jogo?.tela) anotar(apontar(e));
+});
+addEventListener("mousedown", (e) => {
+	if (!noVisor(e)) return;
+	e.preventDefault();
+	if (!jogando()) return prender();
+	if (!preso()) anotar(apontar(e));
+	anotar(["botao", e.button, 1, junto(e)]);
+});
+addEventListener("mouseup", (e) => { if (jogo) anotar(["botao", e.button, 0, junto(e)]); });
+addEventListener("wheel", (e) => { if (jogando()) anotar(["roda", -Math.sign(e.deltaY)]); });
+addEventListener("contextmenu", (e) => { if (jogo) e.preventDefault(); });
+document.addEventListener("pointerlockchange", () => {
+	if (!jogo) return;
+	anotar(["solta"]);
+	convidar();
+});
+addEventListener("blur", () => { if (jogo) anotar(["solta"]); });
+document.addEventListener("fullscreenchange", () => { if (jogo && !document.fullscreenElement) void devolver(); });
+addEventListener("beforeunload", (e) => { if (jogo) e.preventDefault(); });
 
 /* Conversa e diário */
 function juntar(lista, item) {

@@ -2,6 +2,7 @@ package dev.golemmc.cliente.mixin;
 
 import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.mojang.blaze3d.platform.FramerateLimitTracker.FramerateThrottleReason;
+import dev.golemmc.cliente.Controle;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,5 +20,11 @@ abstract class FramerateLimitTrackerMixin {
 		if (r == FramerateThrottleReason.SHORT_AFK || r == FramerateThrottleReason.LONG_AFK || r == FramerateThrottleReason.WINDOW_ICONIFIED) {
 			cir.setReturnValue(FramerateThrottleReason.NONE);
 		}
+	}
+
+	/** Os 30 quadros por segundo do Golem são poucos para quem joga com o mouse. */
+	@Inject(method = "getFramerateLimit", at = @At("RETURN"), cancellable = true)
+	private void golem$lisoParaQuemJoga(CallbackInfoReturnable<Integer> cir) {
+		if (Controle.ligado() && cir.getReturnValue() < 60) cir.setReturnValue(60);
 	}
 }

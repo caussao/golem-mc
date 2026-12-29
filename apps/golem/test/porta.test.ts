@@ -26,6 +26,10 @@ class CentralDeMentira implements Central {
 			obras: [{ id: 4, nome: "cabana", dono: "Ana", fase: "esperando-ok", pedido: 2, previa: "abc" }],
 		};
 	}
+	readonly assumido: boolean[] = [];
+	async assumir(sim: boolean): Promise<void> {
+		this.assumido.push(sim);
+	}
 	previa(obra: number, vista: string): Buffer | undefined {
 		return obra === 4 ? Buffer.from(`png ${vista}`) : undefined;
 	}
@@ -142,6 +146,15 @@ test("um pedido vale pelo dono informado, ou pelo principal", async (t) => {
 	const r = await pedir({ frase: "quebra" });
 	assert.equal(r.status, 500);
 	assert.deepEqual(await r.json(), { erro: "deu ruim" });
+});
+
+test("assumir o corpo pede o token e um sim ou não", async (t) => {
+	const { porta, autorizado, central } = await abrir(t);
+	const assumir = async (corpo: unknown, headers: Record<string, string> = autorizado) => (await fetch(`${porta.endereco}/assumir`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(corpo) })).status;
+	assert.equal(await assumir({ sim: true }, {}), 401);
+	assert.equal(await assumir({ sim: "sim" }), 400);
+	assert.deepEqual([await assumir({ sim: true }), await assumir({ sim: false })], [200, 200]);
+	assert.deepEqual(central.assumido, [true, false]);
 });
 
 test("corpo grande, de outro tipo ou malformado é recusado", async (t) => {

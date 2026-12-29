@@ -5,9 +5,9 @@ import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as esperar } from "node:timers/promises";
 import type { Aviso, Retrato } from "../../golem/src/central.ts";
-import { chamarPorta } from "../../golem/src/cliente.ts";
+import { chamarPorta, SemContato } from "../../golem/src/cliente.ts";
 import type { ArquivoDaPorta } from "../../golem/src/porta.ts";
-import { Ponte } from "@golem/corpo";
+import { type ErroDaPonte, Ponte } from "@golem/corpo";
 import { prepararCliente, TESTE, uuidOffline } from "../../../ferramentas/jogo-de-teste.ts";
 import { porModpack, tirarModpack } from "../../../ferramentas/modpack.ts";
 import { JAR_DO_SERVIDOR, JAVA, acharJava, lugaresDoJava } from "../../../ferramentas/instalacao/pecas.ts";
@@ -80,6 +80,8 @@ export class Casa {
 	#porta = PORTA_DO_MUNDO;
 	readonly #retratos = new Map<number, { quando: number; valor: Promise<Retrato | undefined> }>();
 	readonly #pontes = new Map<number, Ponte>();
+	/** Quando cada Golem assumido foi avisado de que a pessoa continua no controle. */
+	readonly #renovado = new Map<string, number>();
 	#lugar: Lugar | undefined;
 	#vigiando = false;
 	#java: string | undefined;
@@ -121,6 +123,46 @@ export class Casa {
 	}
 	get java(): string | undefined {
 		return this.#java ??= acharJava(lugaresDoJava()).find((j) => j.completo && j.versao === JAVA)?.casa;
+	}
+
+	/** Uma pessoa joga por um deles, ou devolve o controle. O Golem larga o corpo antes de o jogo aceitar o teclado dela. */
+	async assumir(nome: string, sim: boolean): Promise<void> {
+		const { i, ponte } = this.#ponteDe(nome);
+		const avisar = () => chamarPorta(this.portaDe(nome), "POST /assumir", { sim }).catch((e: unknown) => {
+			// Com o jogo aberto e o Golem desligado, não há com quem disputar o corpo.
+			if (!(e instanceof SemContato) || this.#processos[`golem${i}`]) throw e;
+		});
+		if (!sim) {
+			await ponte.chamar("golem.controle", { acao: "soltar" }).catch(() => undefined);
+			await avisar();
+			return;
+		}
+		await avisar();
+		this.#renovado.set(nome, Date.now());
+		try {
+			await ponte.chamar("golem.controle", { acao: "assumir" });
+		} catch (e) {
+			await chamarPorta(this.portaDe(nome), "POST /assumir", { sim: false }).catch(() => undefined);
+			throw (e as ErroDaPonte).codigo === "unknown_method" ? new Error("o jogo dele foi aberto antes desta novidade: desligue e ligue de novo") : e;
+		}
+	}
+
+	/** O teclado e o mouse de quem assumiu, na ordem em que chegaram. */
+	async usar(nome: string, e: unknown[]): Promise<unknown> {
+		const { ponte } = this.#ponteDe(nome);
+		const r = await ponte.chamar<{ ligado: boolean; tela: boolean }>("golem.controle", { acao: "usar", e });
+		if (r.ligado && Date.now() - (this.#renovado.get(nome) ?? 0) > 2_000) {
+			this.#renovado.set(nome, Date.now());
+			void chamarPorta(this.portaDe(nome), "POST /assumir", { sim: true }).catch(() => undefined);
+		}
+		return r;
+	}
+
+	#ponteDe(nome: string): { i: number; ponte: Ponte } {
+		const i = this.nomes.indexOf(nome);
+		const ponte = this.#pontes.get(i);
+		if (!ponte || !this.#processos[`jogo${i}`]) throw new Error("o jogo dele não está aberto por este programa");
+		return { i, ponte };
 	}
 
 	avisos(ouvinte: (a: AvisoDe) => void): () => void {

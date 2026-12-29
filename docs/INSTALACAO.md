@@ -23,6 +23,8 @@ O jogo do Golem abre com o modpack de otimização [Fabulously Optimized](https:
 
 Nas outras abas você vê a fila e o diário, escolhe a IA (o seu plano da Claude, outro serviço ou nenhuma) e acompanha o tempo, os gastos e os tokens de cada chamada, separados em entrada, cache e saída.
 
+**Jogar no lugar dele.** Na aba **Câmeras**, clique em um Golem para ampliar e depois em **Assumir**. Ele larga o que fazia, e o teclado e o mouse passam a ser os dele. Para devolver, aperte Esc e clique em **Devolver**: ele volta ao que fazia, e faz o mesmo sozinho em uns 8 segundos se a janela fechar. O chat do jogo e o menu ficam bloqueados enquanto você joga por ele; para falar, use a janela do programa.
+
 **Vários Golems.** Em **Quantos Golems**, escolha de 1 a 4. Eles jogam no mesmo mundo e um chefe divide o trabalho; dá para mudar o número com tudo ligado. Cada um abre um jogo só dele, com cerca de 1,3 GB de memória. Na conversa, escolha com quem falar: um deles, todos ou o chefe (`faz uma vila com 4 casas`). No chat do jogo, `@golem` é o primeiro, `@golem2` é o segundo, e `@todos` fala com todos.
 
 O mundo fica em `run/casa` e nunca é apagado pelo programa. Ele **só existe neste computador** e não confere contas, por isso não aceita ninguém de fora. Para jogar com amigos, use um mundo da rede, como está logo abaixo. Quem já tem um `data/golem.json` feito por lá também pode usar a janela: ela não mexe no arquivo e só liga o Golem.

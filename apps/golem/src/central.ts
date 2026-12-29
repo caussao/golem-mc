@@ -25,6 +25,8 @@ export interface Retrato {
 	nome: string;
 	modo: Modo;
 	pausado: boolean;
+	/** Uma pessoa joga por ele agora. */
+	assumido?: boolean;
 	/** Com raio-X ou só o que ele vê. */
 	percepcao?: "total" | "justo";
 	atividade: string;
@@ -58,6 +60,8 @@ export interface Central {
 	previa(obra: number, vista: Vista): Buffer | undefined;
 	/** Chama `ouvinte` a cada aviso novo. Devolve como parar de ouvir. */
 	avisos(ouvinte: (a: Aviso) => void): () => void;
+	/** Entrega o corpo a quem joga por ele, ou o pega de volta. Ausente em quem não tem corpo. */
+	assumir?(sim: boolean): Promise<void>;
 	/** Tarefas do chefe da equipe. Ausente em quem não as aceita. */
 	readonly equipe?: PortaDaEquipe;
 }

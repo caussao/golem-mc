@@ -73,6 +73,14 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 				foto = undefined;
 				return json(res, 200, { resposta });
 			}
+			case "POST /assumir": {
+				const { sim } = (await lerCorpo(req, MAX_CORPO) ?? {}) as { sim?: unknown };
+				if (!central.assumir) throw new Recusa(404, "não tenho corpo");
+				if (typeof sim !== "boolean") throw new Recusa(400, "falta dizer se assume ou devolve");
+				await comPrazo(central.assumir(sim));
+				foto = undefined;
+				return json(res, 200, {});
+			}
 			case "GET /equipe":
 				return json(res, 200, await comPrazo(daEquipe(central).retrato()));
 			case "POST /equipe": {
