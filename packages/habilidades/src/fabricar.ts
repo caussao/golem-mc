@@ -252,6 +252,16 @@ async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string 
 	if (!pronto) throw new Falha(`a receita ${r.id} não foi aceita`);
 }
 
+/** Bolas de neve empilham de 16 em 16; quatro viram um bloco, que empilha até 64. */
+export async function compactarNeve(ctx: Contexto): Promise<void> {
+	const pilhas = await ctx.corpo.inventario();
+	const vezes = Math.min(16, Math.floor((contar(pilhas).get("snowball") ?? 0) / 4));
+	const receita = ctx.jogo.receitasDe("snow_block").find((r) => r.cabeNoInventario);
+	if (pilhas.length < 30 || vezes < 8 || !receita || ctx.separado?.has("snowball")) return;
+	await fabricar(ctx, { tipo: "fabricar", receita, vezes, escolha: receita.grade.map((g) => g?.[0] ?? null), mesa: false });
+	ctx.registrar(`juntei ${vezes * 4} bolas de neve em ${vezes} blocos`);
+}
+
 const PERTO_DO_FOGO = 24;
 
 /** Até aqui, uma fornalha só. Com mais, a segunda se paga: o tempo cai pela metade e ela custa oito pedras. */

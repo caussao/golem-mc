@@ -13,7 +13,7 @@ const LIXO = [
 	"pink_petals", "wildflowers", "leaf_litter", "cornflower", "azure_bluet", "oxeye_daisy",
 ];
 /** Pode ter uso: só sai se nem sem o lixo houver lugar. */
-const QUASE_LIXO = ["bone", "string", "arrow", "leather", "raw_copper", "gunpowder"];
+const QUASE_LIXO = ["snow_block", "bone", "string", "arrow", "leather", "raw_copper", "gunpowder"];
 /** Ferramenta que outra melhor do mesmo tipo já aposentou. */
 const aposentada = (p: Pilha, pilhas: readonly Pilha[]) => {
 	const tipo = /^wooden(_(?:pickaxe|axe|shovel|sword|hoe))$/.exec(p.item)?.[1];
@@ -93,7 +93,9 @@ export function espacoSemDesgaste(pilhas: readonly Pilha[]): number | undefined 
  * O espaço certo para quebrar um bloco. A ponte indica o mais rápido, mas em empate aponta o que já está na
  * mão: a picareta se gastaria em terra sem ganhar nada.
  */
-export function espacoParaQuebrar(ctx: Pick<Contexto, "jogo">, pilhas: readonly Pilha[], bloco: { id: string; melhorEspaco?: number }): number | undefined {
+export function espacoParaQuebrar(ctx: Pick<Contexto, "jogo" | "separado">, pilhas: readonly Pilha[], bloco: { id: string; melhorEspaco?: number }): number | undefined {
+	// Limpando o terreno de uma obra, neve tirada com a mão não solta bolas: elas lotariam a mochila de 16 em 16.
+	if (bloco.id === "snow" && ctx.separado && !ctx.separado.has("snowball")) return espacoSemDesgaste(pilhas) ?? bloco.melhorEspaco;
 	const indicado = pilhas.find((p) => p.espaco === bloco.melhorEspaco);
 	if (indicado?.resistencia === undefined) return bloco.melhorEspaco;
 	const classe = ctx.jogo.classeDe(bloco.id);
@@ -130,10 +132,38 @@ async function mirarNoAberto(ctx: Contexto): Promise<void> {
 	await ctx.corpo.olhar({ x: longe.x + 0.5, y: e.y + 1.6, z: longe.z + 0.5 });
 }
 
+/** Sai de perto do que está caído no chão, sem cavar nem empilhar. Devolve se saiu. */
+async function longeDosItens(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const caidos = await ctx.corpo.entidades(16, ["item"]);
+	const perto = (p: { x: number; z: number }) => caidos.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) < 4).length;
+	if (perto(e) === 0) return false;
+	const lugares = [6, 10].flatMap((d) => Array.from({ length: 8 }, (_, i) => ({ x: e.x + Math.cos((i * Math.PI) / 4) * d, y: e.y, z: e.z + Math.sin((i * Math.PI) / 4) * d })))
+		.filter((p) => perto(p) < perto(e)).sort((a, b) => perto(a) - perto(b));
+	for (const p of lugares.slice(0, 8)) {
+		if (!(await ctx.corpo.ir(p, { alcance: 2, cavar: false, empilhar: false, segundos: 12 }))) continue;
+		for (const fim = Date.now() + 12_000; Date.now() < fim && (await ctx.corpo.navegacao()).ativa;) await ctx.respirar(100);
+		return true;
+	}
+	return false;
+}
+
 /** Joga fora o que não serve quando o inventário está enchendo. */
 export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly string[] = []): Promise<void> {
+	for (let vez = 0; await soltarSobras(ctx, livres, poupar) && vez < 2; vez++) {
+		// O que está caído em volta entra na hora no espaço que abriu.
+		await ctx.respirar(300);
+		if (36 - (await ctx.corpo.inventario()).length >= Math.min(livres, 2)) return;
+		if (!(await longeDosItens(ctx))) return;
+		ctx.registrar("a mochila encheu de novo com o que está no chão: saio de perto e jogo fora outra vez");
+	}
+}
+
+/** Uma rodada de {@link abrirEspaco}. Devolve se jogou algo fora. */
+async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly string[]): Promise<boolean> {
 	let pilhas = await ctx.corpo.inventario();
-	if (36 - pilhas.length >= livres) return;
+	const tinha = pilhas.length;
+	if (36 - tinha >= livres) return false;
 	const total = contar(pilhas);
 	const serve = (p: Pilha) => ctx.separado?.has(p.item) === true || poupar.includes(p.item);
 	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_leaves") || (p.item.endsWith("_sapling") && (!ctx.memoria.guardado("bosque") || pilhas.find((q) => q.item === p.item) !== p))));
@@ -162,13 +192,14 @@ export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly st
 	await largar(sobra, livres + 2);
 	await largar(pilhas.filter((p) => QUASE_LIXO.includes(p.item) && !serve(p)), livres);
 	// Cheia só de material de construção, nem uma bancada cabe: solta um monte repetido, de preferência do que a obra não usa.
-	if (36 - pilhas.length >= Math.min(livres, 2)) return;
+	if (36 - pilhas.length >= Math.min(livres, 2)) return pilhas.length < tinha;
 	const repetido = (p: Pilha) => pilhas.some((q) => q !== p && q.item === p.item);
 	const [monte] = pilhas.filter((p) => (BLOCOS_COMUNS.includes(p.item) || /_(?:planks|log|stem|stairs|slab|fence)$/.test(p.item)) && (repetido(p) || !serve(p)) && p.espaco !== BARRA.blocos)
 		.sort((a, b) => Number(serve(a)) - Number(serve(b)) || a.quantidade - b.quantidade);
-	if (!monte) return;
+	if (!monte) return pilhas.length < tinha;
 	ctx.registrar(`mochila cheia de material: deixo ${monte.quantidade} ${monte.item}`);
 	await largar([monte], 36);
+	return true;
 }
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

@@ -1,6 +1,6 @@
 import type { Passo } from "@golem/planejador";
-import type { Contexto } from "./contexto.ts";
-import { fabricar, fundir } from "./fabricar.ts";
+import { type Contexto, Falha } from "./contexto.ts";
+import { compactarNeve, fabricar, fundir } from "./fabricar.ts";
 import { tirarDoBau } from "./guardar.ts";
 import { abrirEspaco } from "./inventario.ts";
 import { juntarMudas } from "./bosque.ts";
@@ -19,6 +19,7 @@ export function descrever(p: Passo): string {
 
 /** Um passo do plano vira ação no jogo. Só termina bem depois de conferir o resultado. */
 export async function executarPasso(ctx: Contexto, p: Passo): Promise<void> {
+	await compactarNeve(ctx).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
 	// Com a mochila cheia, a bancada, a fornalha e o baú não têm onde entregar.
 	if (p.tipo === "bau") await abrirEspaco(ctx, 3, [p.item]);
 	else if (p.tipo === "fundir") await abrirEspaco(ctx, 2, [p.entrada, p.combustivel]);
