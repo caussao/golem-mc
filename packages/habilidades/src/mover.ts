@@ -2,6 +2,7 @@ import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
 import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
+import { atravessarCercas } from "./cercas.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
@@ -48,13 +49,13 @@ export class PuloInutil {
 }
 
 /** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível. */
-export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<string> {
+export async function aguardarTrajeto(ctx: Contexto, segundos: number, trocarDeMao = true): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
 	let restante = Infinity;
 	let progresso = Date.now();
 	// O navegador só troca de item quando ganha velocidade. Com a mão livre, terra não gasta a picareta.
-	const livre = espacoSemDesgaste(await ctx.corpo.inventario());
+	const livre = trocarDeMao ? espacoSemDesgaste(await ctx.corpo.inventario()) : undefined;
 	let cavou = true;
 	const pulo = new PuloInutil();
 	for (;;) {
@@ -141,6 +142,7 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
+		if (await atravessarCercas(ctx, e, destino)) continue;
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);
 		let partiu = false;
@@ -148,7 +150,8 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 			if (distancia(e, c.p) <= c.alcance + 0.8) continue;
 			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
 			const inteira = cruza(obras ??= protegidas(ctx, e.dimensao), e, c.p);
-			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), alcance: c.alcance, segundos: 60 })) {
+			const deDono = inteira && cruza(obras.filter((x) => x.dono), e, c.p);
+			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), ...(deDono ? { empilhar: false } : {}), alcance: c.alcance, segundos: 60 })) {
 				partiu = true;
 				break;
 			}

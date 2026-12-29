@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { lerFrase } from "../src/frases.ts";
+
+const vila = (extras: object = {}) => ({ tipo: "vila", pedido: { casas: 6, modelo: {}, plantacao: true, ...extras } });
+
+test("pedidos de vila", () => {
+	for (const [frase, ordem] of [
+		["faz uma vila", vila()],
+		["Faça uma vila com 6 casas!", vila()],
+		["quero uma vila com quatro casas de abeto", vila({ casas: 4, modelo: { madeira: "spruce" } })],
+		["chefe, construam uma vila com 3 casas grandes de pedra", vila({ casas: 3, modelo: { tamanho: "grande", estilo: "pedra" } })],
+		["faz uma vila com 6 construções em 120, -340", vila({ onde: { x: 120, z: -340 } })],
+		["faz uma vila de 5 cabanas em -10 70 20 sem plantação", vila({ casas: 5, modelo: { estilo: "cabana" }, onde: { x: -10, y: 70, z: 20 }, plantacao: false })],
+		["faz uma vila com 2 casas perto do Golem2", vila({ casas: 2, perto: "golem2" })],
+		["faz uma vila com 6 casas, praça, ruas, luz e plantação aqui", vila()],
+		["cria uma aldeia com 6 casas modernas", vila({ modelo: { estilo: "moderna" } })],
+	] as const) assert.deepEqual(lerFrase(frase), ordem, frase);
+});
+
+test("mudanças no plano e perguntas", () => {
+	for (const [frase, ordem] of [
+		["status", { tipo: "status" }], ["Como está a vila?", { tipo: "status" }], ["vila", { tipo: "status" }], ["equipe", { tipo: "equipe" }], ["mostra o plano", { tipo: "plano" }],
+		["para", { tipo: "para" }], ["continua", { tipo: "continua" }], ["cancela a vila", { tipo: "cancela" }], ["ajuda", { tipo: "ajuda" }],
+		["troca a casa 3 por uma torre", { tipo: "trocar", id: 3, pedido: { estilo: "torre" } }],
+		["troque a 2 por uma cabana grande de carvalho escuro", { tipo: "trocar", id: 2, pedido: { estilo: "cabana", tamanho: "grande", madeira: "dark_oak" } }],
+		["tira a casa 4", { tipo: "tirar", id: 4 }], ["remove o lote 5", { tipo: "tirar", id: 5 }],
+		["mais uma cabana", { tipo: "acrescentar", pedido: { estilo: "cabana" }, vezes: 1 }],
+		["acrescenta duas torres de pedra", { tipo: "acrescentar", pedido: { estilo: "torre", parede: "cobblestone" }, vezes: 2 }],
+		["muda o estilo para pedra", { tipo: "estilo", pedido: { estilo: "pedra" } }],
+		["muda o estilo da vila para moderna", { tipo: "estilo", pedido: { estilo: "moderna" } }],
+		["muda a madeira para bétula", { tipo: "estilo", pedido: { madeira: "birch" } }],
+		["@Golem2 pega 6 ferros", { tipo: "recado", golem: "Golem2", frase: "pega 6 ferros" }],
+	] as const) assert.deepEqual(lerFrase(frase), ordem, frase);
+});
+
+test("o que ele não entende não vira outra coisa", () => {
+	for (const f of ["", "pega 6 ferros", "troca a casa 3 por um dragão", "faz uma vila de chocolate", "faz uma casa", "tira"]) assert.equal(lerFrase(f), undefined, f);
+});

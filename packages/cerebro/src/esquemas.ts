@@ -27,6 +27,8 @@ const entregar = caso("entregar", { item, quantidade: inteiro("Sem quantidade, e
 export const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"] as const;
 /** `planks` e `log` usam a madeira da obra. */
 export const PAREDES = ["planks", "log", "cobblestone", "stone_bricks", "sandstone", "bricks"] as const;
+export const CAMPOS = ["plantacao", "cercado"] as const;
+export const CRIAVEIS = ["cow", "sheep", "chicken", "pig"] as const;
 const opcao = (valores: readonly string[], description: string): Esquema => ({ type: "string", enum: valores, description });
 const construir = caso("construir", {
 	pedido: objeto({
@@ -35,9 +37,12 @@ const construir = caso("construir", {
 		madeira: opcao(MADEIRAS, "Só se o dono disse"),
 		parede: opcao(PAREDES, "Só se o dono disse"),
 		andares: inteiro("De 1 a 3, só se o dono disse"),
-	}, ["estilo", "tamanho", "madeira", "parede", "andares"]),
+		campo: opcao(CAMPOS, "Só para plantar trigo ou criar bichos. Casa não tem campo"),
+		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
+	}, ["estilo", "tamanho", "madeira", "parede", "andares", "campo", "bicho"]),
 	onde: texto("Nome dado por um dono, só se a obra não for onde está quem falou"),
 }, ["onde"]);
+const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS } });
 const reparar = caso("reparar", { nome: texto("Como o dono chamou a obra. Sem nome, a mais próxima") }, ["nome"]);
 
 /** `propria`: tarefa que ele mesmo inventou, sem ninguém para receber. */
@@ -48,7 +53,7 @@ const tarefa = (propria: boolean): Esquema => ({
 			item, quantidade: inteiro("1 ou mais"),
 			...(propria ? {} : { entregar: { type: "boolean", description: "true se quem pediu quer receber" } }),
 		}),
-		...(propria ? [] : [entregar, construir, reparar]),
+		...(propria ? [] : [entregar, construir, reparar, cuidar]),
 		caso("ir", { lugar: texto("Nome dado por um dono, ou o tipo em inglês: village, iron_ore, base") }),
 		caso("cacar", { bicho: { type: "string", enum: BICHOS }, quantidade: inteiro("1 ou mais") }),
 		caso("explorar", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês") }, ["procurar"]),
@@ -59,7 +64,7 @@ const tarefa = (propria: boolean): Esquema => ({
 
 const ordens = lista({
 	anyOf: [
-		...["para", "continua", "vem", "segue", "status", "fila"].map((t) => caso(t)),
+		...["para", "continua", "vem", "segue", "status", "fila", "diario"].map((t) => caso(t)),
 		caso("cancela", { id: inteiro("Número do pedido na fila. Sem número, cancela todos os de quem falou") }, ["id"]),
 		caso("modo", { modo: { type: "string", enum: ["autonomo", "ajudante"] } }),
 		caso("trabalho", { tarefa: tarefa(false) }),
@@ -67,6 +72,7 @@ const ordens = lista({
 		caso("onde", { procurar: texto("Tipo de lugar, bloco ou bicho em inglês, ou o nome dado por um dono") }),
 		caso("marcar", { nome: texto("Nome do lugar, como o dono disse") }),
 		caso("esquecer", { nome: texto("Nome do lugar, como o dono disse") }),
+		caso("proteger", { raio: inteiro("Em blocos, de 1 a 128. Sem ele, 16") }, ["raio"]),
 		caso("preferir", { texto: texto("A preferência, em uma frase curta") }),
 		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
 	],

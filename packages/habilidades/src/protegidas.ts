@@ -2,11 +2,30 @@ import type { Pos } from "@golem/corpo";
 import type { Contexto } from "./contexto.ts";
 
 /** Uma construção que não se atravessa cavando nem serve de mina. `max` está dentro. */
-export interface Caixa { dimensao: string; min: Pos; max: Pos }
+export interface Caixa {
+	dimensao: string;
+	min: Pos;
+	max: Pos;
+	/** Um dono pediu para não mexer ali: nada é quebrado, posto nem caçado. Sem isto, é uma obra do próprio Golem. */
+	dono?: string;
+}
 
 const NOME = "protegidas";
+/** As áreas do arquivo de perfis. Vale o arquivo de agora: a que sai de lá deixa de valer, e nenhuma frase a libera. */
+const DO_PERFIL = "areas-do-perfil";
+export const protegerDoPerfil = (memoria: Pick<Contexto["memoria"], "guardar">, areas: readonly (Caixa & { dono: string })[]) => memoria.guardar(DO_PERFIL, areas);
+
 export const protegidas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Caixa[] =>
-	(ctx.memoria.guardado<Caixa[]>(NOME) ?? []).filter((c) => c.dimensao === dimensao);
+	[NOME, DO_PERFIL].flatMap((n) => ctx.memoria.guardado<Caixa[]>(n) ?? []).filter((c) => c.dimensao === dimensao);
+
+export const todasAsProtegidas = (ctx: Pick<Contexto, "memoria">): Caixa[] => ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
+
+/** Tira estas, escritas como `JSON.stringify` as escreve. */
+export function esquecerProtegidas(ctx: Pick<Contexto, "memoria">, textos: ReadonlySet<string>): void {
+	const todas = todasAsProtegidas(ctx);
+	const ficam = todas.filter((c) => !textos.has(JSON.stringify(c)));
+	if (ficam.length < todas.length) ctx.memoria.guardar(NOME, ficam);
+}
 
 export function proteger(ctx: Pick<Contexto, "memoria">, nova: Caixa): void {
 	const todas = ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
@@ -17,6 +36,25 @@ export function proteger(ctx: Pick<Contexto, "memoria">, nova: Caixa): void {
 export function desproteger(ctx: Pick<Contexto, "memoria">, dimensao: string, min: Pos): void {
 	const todas = ctx.memoria.guardado<Caixa[]>(NOME) ?? [];
 	ctx.memoria.guardar(NOME, todas.filter((c) => c.dimensao !== dimensao || c.min.x !== min.x || c.min.y !== min.y || c.min.z !== min.z));
+}
+
+/** Protege um quadrado inteiro, do fundo ao céu, em volta de um ponto. */
+export function protegerArea(ctx: Pick<Contexto, "memoria">, dimensao: string, centro: Pos, raio: number, dono: string): void {
+	const [x, z] = [Math.floor(centro.x), Math.floor(centro.z)];
+	proteger(ctx, { dimensao, min: { x: x - raio, y: -64, z: z - raio }, max: { x: x + raio, y: 320, z: z + raio }, dono });
+}
+
+/** Desfaz as proteções de donos que cobrem o ponto. Devolve quantas eram. */
+export function desprotegerArea(ctx: Pick<Contexto, "memoria">, dimensao: string, p: Pos): number {
+	const saem = (ctx.memoria.guardado<Caixa[]>(NOME) ?? []).filter((c) => c.dimensao === dimensao && c.dono && dentroDe(c, p));
+	for (const c of saem) desproteger(ctx, dimensao, c.min);
+	return saem.length;
+}
+
+/** Um dono pediu para não mexer neste ponto? O que o próprio Golem construiu ali antes continua podendo ser cuidado. */
+export function intocavel(ctx: Pick<Contexto, "memoria">, dimensao: string, p: Pos): boolean {
+	const caixas = protegidas(ctx, dimensao).filter((c) => dentroDe(c, p));
+	return caixas.some((c) => c.dono) && !caixas.some((c) => !c.dono);
 }
 
 export const dentroDe = (c: Caixa, p: Pos, folga = 0) =>

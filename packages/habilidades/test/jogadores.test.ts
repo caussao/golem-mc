@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Corpo, Pilha } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { ContextoVivo, Interrompida } from "../src/contexto.ts";
-import { entregar, ondeMirar, paraEntregar, proximoGesto, seguir } from "../src/jogadores.ts";
+import { chegarPerto, entregar, ondeMirar, paraEntregar, proximoGesto, seguir } from "../src/jogadores.ts";
 
 const ANA = { nome: "Ana", uuid: "AAAA" };
 
@@ -135,5 +135,33 @@ test("seguir solta o corpo logo que mandam parar", async () => {
 	await assert.rejects(seguindo, Interrompida);
 	assert.ok(Date.now() - pediu < 500);
 	assert.ok(m.paradas > 0);
+	memoria.fechar();
+});
+
+test("sem /tp, vai até onde viu o jogador pela última vez, sem mandar comando nenhum", async () => {
+	const ditos: string[] = [];
+	let eu = { x: 0, y: 64, z: 0 };
+	let ana: { x: number; y: number; z: number } | undefined = { x: 20, y: 64, z: 0 };
+	const longe = (p: { x: number; z: number }) => Math.hypot(p.x - eu.x, p.z - eu.z);
+	const corpo = {
+		estado: async () => ({ ...eu, dimensao: "overworld", vida: 20, noChao: true }), inventario: async () => [],
+		// Só a enxerga a até 16 blocos; no primeiro instante ela ainda estava à vista.
+		entidades: async () => (ana && (longe(ana) < 16 || eu.x === 0) ? [{ uuid: "aaaa", tipo: "player", ...ana, distancia: longe(ana) }] : []),
+		ir: async (p: { x: number; y: number; z: number }, o: { alcance?: number; cavar?: boolean }) => {
+			if (o.cavar === false) { ana = { x: 28, y: 64, z: 0 }; eu = { ...eu, x: 1 }; return false; }
+			eu = { x: p.x - (o.alcance ?? 0), y: 64, z: p.z };
+			return true;
+		},
+		navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }),
+		parar: async () => {}, fechar: async () => {}, falar: async (t: string) => void ditos.push(t), selecionar: async () => {},
+	} as unknown as Corpo;
+	const memoria = new Memoria(":memory:");
+	const ctx = new ContextoVivo({ corpo, memoria, jogo: undefined as never, registrar: () => {}, comandos: { kill: false, tp: false } });
+	await chegarPerto(ctx, ANA, 3);
+	assert.ok(longe(ana!) <= 4, `parou a ${longe(ana!)}`);
+	ana = undefined;
+	eu = { x: 25, y: 64, z: 0 };
+	await assert.rejects(chegarPerto(ctx, ANA, 3), /não vejo Ana daqui/);
+	assert.deepEqual(ditos, []);
 	memoria.fechar();
 });

@@ -71,6 +71,35 @@ test("o visto não vira raio-X, e o raio-X vira visto", () => {
 	assert.deepEqual(m.todos("recurso", "overworld").map((l) => l.origem), ["visto", "visto"]);
 });
 
+test("os blocos vistos não se misturam com os do raio-X, até o veio acabar", () => {
+	const { m } = nova();
+	const veio = (origem: "visto" | "raio-x", x: number) => m.lembrar(ferro(1, { x, origem, celula: "0,0", quantidade: x, dados: { blocos: [[x, 64, 0]] } }));
+	veio("visto", 1);
+	veio("raio-x", 9);
+	const unico = () => m.todos("recurso", "overworld")[0]!;
+	assert.deepEqual([unico().x, unico().quantidade, unico().dados, unico().origem], [1, 1, { blocos: [[1, 64, 0]] }, "visto"]);
+	m.esgotar(unico().id);
+	veio("raio-x", 9);
+	assert.deepEqual([unico().x, unico().origem], [9, "raio-x"]);
+});
+
+test("no modo justo o que veio do raio-X não aparece nem entra", () => {
+	const { m } = nova();
+	m.lembrar(ferro(1, { origem: "raio-x" }));
+	m.lembrar(ferro(40, { origem: "visto" }));
+	m.lembrar({ tipo: "perigo", chave: "spawner", dimensao: "overworld", x: 0, y: 64, z: 0, origem: "raio-x" });
+	const xs = () => m.buscar({ tipo: "recurso", chaves: ["iron_ore"], perto: aqui }).map((l) => l.x);
+	assert.deepEqual(xs().sort(), [1, 40]);
+	assert.ok(m.perigoEm(aqui) > 0);
+	m.soVisto = true;
+	m.lembrar(ferro(80, { origem: "raio-x" }));
+	assert.deepEqual(xs(), [40]);
+	assert.equal(m.perigoEm(aqui), 0);
+	assert.deepEqual([m.todos("recurso", "overworld").length, m.naCelula("overworld", "recurso", "0,0").length], [1, 0]);
+	m.soVisto = false;
+	assert.equal(xs().length, 2);
+});
+
 test("a confiança cai conforme o tipo", () => {
 	const em = (tipo: "bioma" | "bau" | "mob", horas: number) => confianca({ tipo, origem: "visto", vistoUltimo: 0 }, horas * 60 * MIN);
 	assert.equal(em("bioma", 1000), 1);

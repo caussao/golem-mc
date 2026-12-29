@@ -1,0 +1,16 @@
+{
+	"//": "Copie para data/perfis.json. A chave de cada perfil é o nome do mundo que o Golem mostra ao ligar.",
+	"nome-do-mundo-que-ele-mostra": {
+		"nome": "servidor do amigo",
+		"donos": [
+			{ "nome": "SeuNick", "uuid": "00000000-0000-0000-0000-000000000000" }
+		],
+		"percepcao": "justo",
+		"guard": false,
+		"comandos": { "kill": false, "tp": false },
+		"areas": [
+			{ "nome": "vila do amigo", "dimensao": "overworld", "de": [100, -40], "ate": [180, 60] },
+			{ "nome": "salão embaixo do lago", "de": [-20, 10, 0], "ate": [20, 40, 50] }
+		]
+	}
+}

@@ -2,6 +2,7 @@ import type { Corpo, Estado, Pilha, Pos } from "@golem/corpo";
 import type { Memoria } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
 import { setTimeout as dormir } from "node:timers/promises";
+import type { ElosDaEquipe } from "./equipe.ts";
 
 /** A habilidade não conseguiu. O motivo é legível, para o registro e, mais tarde, para a IA. */
 export class Falha extends Error {
@@ -33,7 +34,14 @@ export interface Contexto {
 	procura: { item: string; vezes: number };
 	/** Itens de uma obra em andamento: não são sobra para jogar fora. */
 	separado?: ReadonlySet<string> | undefined;
+	/** Os comandos que valem neste servidor. Ausente, os dois. */
+	readonly comandos?: Comandos | undefined;
+	/** Reservas e terras combinadas com os outros Golems. Ausente em quem joga sozinho. */
+	readonly equipe?: ElosDaEquipe | undefined;
 }
+
+export interface Comandos { kill: boolean; tp: boolean }
+export const noModoJusto = (ctx: Pick<Contexto, "corpo">) => ctx.corpo.percepcao === "justo";
 
 const EVITAR_MS = 20 * 60_000;
 const chaveEvitar = (id: string, p: { x: number; z: number }) => `${id}:${Math.floor(p.x / 16)},${Math.floor(p.z / 16)}`;
@@ -57,16 +65,20 @@ export class ContextoVivo implements Contexto {
 	readonly evitar = new Map<string, number>();
 	procura = { item: "", vezes: 0 };
 	separado: ReadonlySet<string> | undefined;
+	readonly comandos: Comandos | undefined;
+	readonly equipe: ElosDaEquipe | undefined;
 	#reflexo: Reflexo = async () => false;
 	#parar: string | undefined;
 	#dentroDoReflexo = false;
 	#ultimoReflexo = 0;
 
-	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void }) {
+	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined; equipe?: ElosDaEquipe | undefined }) {
 		this.corpo = p.corpo;
 		this.memoria = p.memoria;
 		this.jogo = p.jogo;
 		this.registrar = p.registrar;
+		this.comandos = p.comandos;
+		this.equipe = p.equipe;
 	}
 
 	usarReflexo(r: Reflexo): void {

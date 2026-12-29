@@ -13,8 +13,26 @@ const SO_ANDAR = { cavar: false, empilhar: false } as const;
 /** Entre um `/tp` e outro. O servidor recusa pedidos a menos de 10 s do último que deu certo. */
 const ENTRE_TPS = 4_000;
 
-const acharJogador = async (ctx: Contexto, j: Jogador): Promise<Entidade | undefined> =>
-	(await ctx.corpo.entidades(64, ["player"])).find((p) => p.uuid.toLowerCase() === j.uuid.toLowerCase());
+/** Onde cada jogador apareceu pela última vez. Sem `/tp`, é para lá que ele vai quando o perde de vista. */
+const ultimaVista = new Map<string, Pos & { dimensao: string; quando: number }>();
+const LEMBRAR_MS = 10 * 60_000;
+
+async function acharJogador(ctx: Contexto, j: Jogador): Promise<Entidade | undefined> {
+	const alvo = (await ctx.corpo.entidades(64, ["player"])).find((p) => p.uuid.toLowerCase() === j.uuid.toLowerCase());
+	if (alvo && !podeTp(ctx)) ultimaVista.set(j.uuid.toLowerCase(), { x: alvo.x, y: alvo.y, z: alvo.z, dimensao: (await ctx.corpo.estado()).dimensao, quando: Date.now() });
+	return alvo;
+}
+const podeTp = (ctx: Contexto) => ctx.comandos?.tp !== false;
+
+/** Sem `/tp`: abre caminho até onde o jogador está ou foi visto. `false` se não faz ideia de onde ele esteja. */
+async function abrirCaminhoAte(ctx: Contexto, j: Jogador, alcance: number, prazo: number): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const visto = ultimaVista.get(j.uuid.toLowerCase());
+	const alvo = await acharJogador(ctx, j) ?? (visto && visto.dimensao === e.dimensao && Date.now() - visto.quando < LEMBRAR_MS && distancia(visto, e) > alcance + 1 ? visto : undefined);
+	if (!alvo) return false;
+	await irPara(ctx, { x: alvo.x, y: alvo.y, z: alvo.z }, { alcance, prazo }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+	return true;
+}
 
 /** Pede o `/tp` uma vez e diz se chegou. */
 async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {
@@ -78,6 +96,16 @@ async function andarAte(ctx: Contexto, j: Jogador, alcance: number): Promise<boo
 export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3): Promise<void> {
 	// Quem pede para vir pode estar andando: a chegada vale com um passo de folga.
 	const perto = async () => ((await acharJogador(ctx, jogador))?.distancia ?? Infinity) <= alcance + 1;
+	if (!podeTp(ctx)) {
+		for (let i = 0; i < 4; i++) {
+			if (await perto() || await andarAte(ctx, jogador, alcance)) return;
+			if (!(await abrirCaminhoAte(ctx, jogador, alcance, 120))) break;
+		}
+		if (await perto()) return;
+		const e = await ctx.corpo.estado();
+		if (!(await acharJogador(ctx, jogador))) throw new Falha(`não vejo ${jogador.nome} daqui, e neste servidor só chego andando; estou em ${texto(e)}`);
+		throw new SemSaida(`não achei caminho até ${jogador.nome}; estou em ${texto(e)}`);
+	}
 	for (let i = 0; i < 4; i++) {
 		if (await perto() || await andarAte(ctx, jogador, alcance)) return;
 		const pediu = Date.now();
@@ -89,7 +117,7 @@ export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3):
 	}
 	const alvo = await acharJogador(ctx, jogador);
 	if (!alvo) throw new Falha(`não encontrei ${jogador.nome}: pode ter saído do servidor`);
-	// Sem `/tp` neste servidor, resta abrir caminho.
+	// O `/tp` não deu certo: resta abrir caminho.
 	await irPara(ctx, alvo, { alcance, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 	if (!(await perto())) throw new SemSaida(`não achei caminho até ${jogador.nome}`);
 }
@@ -227,6 +255,7 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 		const caidos = alvo ? (await nochao()).filter((x) => distancia(x, alvo) > 4) : [];
 		chegou = Math.max(0, antes - await conta() - somar(caidos));
 		const caiu = caidos.length > 0;
+		if (caiu && alvo) ctx.registrar(`joguei de ${texto(await corpo.estado())} para ${texto(alvo)}, que está a ${alvo.distancia.toFixed(1)}; caiu em ${caidos.map(texto).join(" e ")}`);
 		if (caiu && viagem < 2) {
 			ctx.registrar(`${item} caiu longe de ${jogador.nome}; vou buscar`);
 			const jaTinha = chegou;
@@ -327,7 +356,8 @@ export async function seguir(ctx: Contexto, jogador: Jogador): Promise<void> {
 			if ((!alvo || alvo.distancia > 32 || (empacado && alvo.distancia > 5)) && agora - ultimoTp > ENTRE_TPS) {
 				ultimoTp = agora;
 				destino = undefined;
-				await teleportar(ctx, jogador);
+				if (podeTp(ctx)) await teleportar(ctx, jogador);
+				else await abrirCaminhoAte(ctx, jogador, 3, 30);
 				continue;
 			}
 			// Entre 3 e 4 blocos, só termina o trecho que já começou.

@@ -2,6 +2,7 @@ import type { Modo, Ordem, Tarefa } from "@golem/cerebro";
 import { lugarComum, semAcento } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
 import { type Contexto, lerAprovacao, lerObra } from "./frases-de-obra.ts";
+import { lerPercepcao } from "./frases-de-percepcao.ts";
 import { acharBicho, acharItem, itensComNome } from "./nomes.ts";
 
 export type { Modo, Ordem };
@@ -38,6 +39,7 @@ const SIMPLES: readonly (readonly [RegExp, Ordem])[] = [
 	[/^(?:me )?(?:segue|siga|seguir|acompanha|acompanhe|acompanhar)(?: (?:eu|me|a gente))?$|^(?:vem|venha|vir) (?:comigo|junto|atras de mim|com a gente)$/, { tipo: "segue" }],
 	[new RegExp(`^status$|^(?:o )?que (?:E que )?(?:${VOCE} )?(?:esta|ta) fazendo$|^(?:esta|ta) fazendo o que$|^como (?:${VOCE} )?(?:esta|ta)$|^(?:onde|aonde|cade) ${VOCE}(?: (?:esta|ta|anda))?$|^(?:esta|ta) (?:onde|aonde)$`), { tipo: "status" }],
 	[/^(?:(?:mostra|mostre|ve|qual(?: E)?|como (?:esta|ta)) )?(?:a )?(?:sua )?fila(?: de (?:pedidos|tarefas))?$|^(?:o )?que tem na fila$|^(?:quais (?:sao )?|lista |liste |mostra )(?:os )?pedidos$/, { tipo: "fila" }],
+	[new RegExp(`^(?:(?:mostra|mostre|conta|conte|le|leia)(?: pra mim)? )?(?:(?:o |a |seu |teu )*diario|(?:o |as )?(?:novidades|resumo do dia))$|^(?:me )?(?:(?:conta|conte|fala|fale|diz|diga) (?:pra mim )?)?(?:o )?(?:que|como) (?:foi (?:o )?(?:seu |teu )?dia|(?:E que )?(?:${VOCE} )?(?:ja )?(?:fez|andou fazendo|aprontou|construiu)(?: (?:hoje|ate agora|enquanto eu (?:dormia|estava fora)|de bom|essa noite))*)$`), { tipo: "diario" }],
 	[/^(?:cancela|cancele|cancelar)(?: tudo| (?:todos )?(?:os )?meus pedidos)?$/, { tipo: "cancela" }],
 	[/^(?:guarda|guarde|guardar|deposita|deposite|depositar)(?: (?:tudo|(?:as|suas) coisas|(?:os|seus) itens))(?: (?:n?o|nos|em um|num) baus?| na base)?$|^(?:poe|coloca|coloque|bota|bote) (?:tudo|(?:as|suas) coisas|(?:os|seus) itens) n?os? baus?$|^(?:esvazia|esvazie|esvaziar) (?:o|seu) inventario$/, { tipo: "trabalho", tarefa: { tipo: "guardar" } }],
 	[/^(?:dorme|durma|dormir)(?: um pouco)?$|^(?:vai|va|ir) (?:pra|para a) cama$|^(?:vai )?(?:deita|deitar)$|^hora de dormir$/, { tipo: "trabalho", tarefa: { tipo: "dormir" } }],
@@ -82,6 +84,8 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string, 
 		const sobre = m[2]!;
 		return itensComNome(sobre).length > 0 || acharItem(sobre, jogo) || acharBicho(sobre) || lugarComum(sobre) ? [{ tipo: "preferir", texto: comoEscrito(m[1]!) }] : undefined;
 	}
+	const percepcao = lerPercepcao(f);
+	if (percepcao) return percepcao;
 	if (NEGA.test(f)) return undefined;
 
 	for (const [frase, ordem] of SIMPLES) if (frase.test(f)) return [ordem];
@@ -109,6 +113,13 @@ function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string, 
 		// "Esquece o ferro" pode ser desistir de um pedido.
 		return m[1] || !conhecido(nome) ? [{ tipo: "esquecer", nome: comoEscrito(nome) }] : undefined;
 	}
+
+	const AREA = `(?:${AQUI}|(?:ess?t?a |a )?(?:area|regiao|construcao|casa|vila)(?: (?:toda|inteira))?(?: aqui)?|tudo aqui)`;
+	if ((m = new RegExp(`^(?:protege|proteja|proteger|preserva|preserve) ${AREA}(?: (?:em|num raio de|com|de|ate) (\\d{1,3})(?: blocos)?)?$`).exec(f))) {
+		const raio = m[1] === undefined ? undefined : Number(m[1]);
+		return raio === undefined ? [{ tipo: "proteger" }] : raio >= 1 && raio <= 128 ? [{ tipo: "proteger", raio }] : undefined;
+	}
+	if (new RegExp(`^(?:desprotege|desproteja|desproteger|libera|libere|liberar|pode mexer(?: n)?) ?${AREA}$`).test(f)) return [{ tipo: "desproteger" }];
 
 	const maisPerto = "(?: mais (?:perto|proxim[oa]))?(?: daqui)?";
 	if ((m = new RegExp(`^(?:(?:me )?(?:sabe|diz|diga|fala|mostra) )?(?:onde|aonde|cade|kd) (?:(?:E )?(?:que )?(?:(tem|fica|ficam|E|eh|esta|estao|ta|tao|existe)|(?:eu |a gente )?(?:acho|encontro|consigo|pego)) )?(?:mais )?(?:(?:algum|alguma|uma?|[ao]s?) )?(.+?)${maisPerto}(?: por aqui| por perto| aqui perto| aqui)?$`).exec(f)

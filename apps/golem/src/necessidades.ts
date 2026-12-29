@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarNoBau, intocavel, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -9,7 +9,7 @@ import { metas, pesos } from "./revisor.ts";
 export interface Necessidade {
 	nome: string;
 	nota: number;
-	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> };
+	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> } | { obra: () => Promise<"pronto" | "andou" | "esperando"> };
 }
 
 const CARNES: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
@@ -22,6 +22,9 @@ const ferramenta = (i: string) => /_(pickaxe|axe|shovel|sword|hoe|helmet|chestpl
 
 /** Só repõe quando cai um quarto; senão, cada tocha usada viraria uma viagem. */
 export const faltaParaMeta = (tem: number, quer: number) => tem < quer && (quer < 4 || tem < quer * 0.75);
+
+/** De noite, sem cama e sem armadura, o lugar mais seguro é a base. */
+export const ESPERAR_O_DIA = "esperar o dia na base";
 
 export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
 	const itens = await tenho(ctx);
@@ -41,12 +44,29 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
 
+	// Guarda um pouco de trigo para os bichos do cercado.
+	const trigo = n("wheat") - 6;
+	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? 74 : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
+
 	if (nivel("pickaxe") < 1) lista.push({ nome: "picareta de pedra", nota: 80, fazer: ter("stone_pickaxe") });
 	else if (nivel("sword") < 1) lista.push({ nome: "espada de pedra", nota: 79, fazer: ter("stone_sword") });
 	else if (nivel("axe") < 1) lista.push({ nome: "machado de pedra", nota: 78, fazer: ter("stone_axe") });
 	else if (nivel("shovel") < 1) lista.push({ nome: "pá de pedra", nota: 77, fazer: ter("stone_shovel") });
 	for (const [peca, nota] of [["pickaxe", 60], ["sword", 59], ["axe", 58]] as const) {
 		if (nivel(peca) >= 1 && nivel(peca) < 3) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
+	}
+
+	const vestido = await ctx.corpo.vestido();
+	const protegido = (peca: string) => vestido.some((v) => v?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(v)) || nivel(peca) >= 2;
+	const ARMADURA = [["chestplate", 45.5], ["leggings", 45.4], ["helmet", 45.3], ["boots", 45.2]] as const;
+	if (nivel("pickaxe") >= 3) {
+		if (n("shield") === 0 && !vestido.includes("shield")) lista.push({ nome: "escudo", nota: 45.6, fazer: ter("shield") });
+		for (const [peca, nota] of ARMADURA) if (!protegido(peca)) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
+		// Só com a armadura completa vale descer atrás de diamante.
+		if (ARMADURA.every(([p]) => protegido(p))) {
+			if (nivel("pickaxe") < 4) lista.push({ nome: "picareta de diamante", nota: 27, fazer: ter("diamond_pickaxe") });
+			else if (nivel("sword") < 4) lista.push({ nome: "espada de diamante", nota: 26, fazer: ter("diamond_sword") });
+		}
 	}
 
 	if (pedra) {
@@ -65,6 +85,12 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 
 	if (base && base.dimensao === e.dimensao) {
 		const cama = ctx.memoria.guardado("cama");
+		if (!cama && !camaNaMao(itens) && eNoite(ctx) === true && comida >= 6 && noPlano(base, e) < 150 && !ARMADURA.slice(0, 2).every(([p]) => protegido(p))) {
+			lista.push({ nome: ESPERAR_O_DIA, nota: 56, fazer: { acao: async (c) => {
+				await entrarNaToca(c, base);
+				await esperarAte(c, 30_000, async () => eNoite(c) !== true);
+			} } });
+		}
 		if (cama) {
 			// Sem saber a hora, só tenta quando já está perto. Uma tentativa a cada 3 minutos.
 			const noite = eNoite(ctx);
@@ -104,7 +130,7 @@ const FOME_NA_OBRA = 14;
 const FOME_QUE_CURA = 18;
 
 /** Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora. */
-export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Necessidade["fazer"] | undefined {
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
 	const ferido = e.vida <= e.vidaMaxima / 2 && e.fome < FOME_QUE_CURA;
 	if ((e.fome > FOME_NA_OBRA && !ferido) || pontosDeComida(itens) >= 8) return undefined;
 	const crua = Object.keys(COZIDA).find((c) => (itens.get(c) ?? 0) >= 2);
@@ -121,7 +147,7 @@ function madeiraPreferida(itens: ReadonlyMap<string, number>): string {
 /** Caça o bicho comestível mais perto; sem nenhum à vista nem na memória, sai para procurar. */
 async function buscarComida(ctx: Contexto): Promise<void> {
 	const e = await ctx.corpo.estado();
-	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20);
+	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
 	const [lembrado] = ctx.memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1 });
 	const bicho = visto?.tipo ?? (lembrado && lembrado.confianca > 0.2 ? lembrado.chave : undefined);
 	if (bicho) await cacar(ctx, CARNES[bicho]!, 2, [bicho]);

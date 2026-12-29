@@ -1,19 +1,23 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
-import { type Corpo, ErroDaPonte, type Estado, type Fala } from "@golem/corpo";
+import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, tenho, texto,
+	buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
 } from "@golem/habilidades";
-import type { Vista } from "@golem/construcao";
+import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
+import { recadoAoChefe } from "./cliente.ts";
+import { anotar, contarODia, novosMarcos } from "./diario.ts";
+import { type PortaDaEquipe, SABE, TarefasDaEquipe } from "./equipe.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
+import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { comidaParaObra, faltaParaMeta, necessidades } from "./necessidades.ts";
+import { comidaParaObra, ESPERAR_O_DIA, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
-import { faltaJuntar, type Ferramentas, ObraInviavel, Obras, porcento } from "./obras.ts";
+import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, type Modo } from "./ordens.ts";
 import { Plantas } from "./plantas.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
@@ -30,18 +34,23 @@ const lote = (item: string) => (item.endsWith("_log") ? 6 : item === "coal" ? 8 
 
 /** O chat do jogo corta em 256 caracteres. */
 const LINHA = 240;
-const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base, faz uma cabana aqui.";
+const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base, faz uma cabana aqui, faz uma plantação, cria vacas.";
 const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 	desligada: "minha IA está desligada", "sem-acesso": "minha IA está sem acesso", teto: "minha IA chegou ao limite de gasto",
 	prazo: "a IA demorou demais", "fora-do-ar": "a IA está fora do ar", recusada: "a IA não quis responder isso", "resposta-invalida": "não entendi a resposta da IA",
 };
 
 /** Ordens que mandam no corpo ou no modo. Só a última dita vale, mesmo que a IA termine de ler outra depois. */
-const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo">> = { para: "corpo", vem: "corpo", segue: "corpo", continua: "corpo", modo: "modo" };
+const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo" | "percepcao">> = { percepcao: "percepcao", para: "corpo", vem: "corpo", segue: "corpo", continua: "corpo", modo: "modo" };
 /** Quantas vezes ele pode morrer, ou esbarrar no mesmo erro, antes de desistir de um pedido. */
 const MAX_TROPECOS = 4;
 /** Uma obra leva até uma hora: tropeça mais, e a conta zera quando ela avança. */
 const MAX_NA_OBRA = 12;
+/** Sem sair do lugar nem mexer no inventário por este tempo, com algo a fazer, ele está preso. */
+const PARADO_DEMAIS = 100_000;
+/** Quanto esperar antes de tentar de novo uma vontade que falhou. Dobra a cada falha seguida. */
+const ESPERA_MS = 45_000;
+const ESPERA_MAXIMA_MS = 15 * 60_000;
 /** Quantas obras cabem no painel. */
 const OBRAS_NO_PAINEL = 8;
 
@@ -63,8 +72,20 @@ export interface OpcoesGerente {
 	intervaloRevisao?: number;
 	/** Pasta com os arquivos `.schem` que os donos podem pedir pelo nome. */
 	plantas?: string;
+	/** Com raio-X ou só o que ele vê. Dito aqui, vale mais do que a última ordem do dono. */
+	percepcao?: Percepcao;
+	/** A do arquivo de configuração. A ordem do dono vale até alguém mudar o arquivo. */
+	percepcaoPadrao?: Percepcao;
+	/** O que este servidor deixa ele usar. Sem isto, os dois. */
+	comandos?: Comandos;
+	/** Avisa de cada bloco que ele passa a ver no modo justo. Para as provas. */
+	aoVer?: (v: BlocoVisto) => void;
 	/** Troca partes de como se constrói. Para os testes. */
 	obras?: Partial<Ferramentas>;
+	/** A ligação com os outros Golems do mesmo mundo. */
+	elos?: Elos | undefined;
+	/** Leva ao chefe da equipe o que um dono pediu a ele por aqui. */
+	chefe?: ((dono: Dono, frase: string) => Promise<string>) | undefined;
 }
 
 /**
@@ -73,8 +94,13 @@ export interface OpcoesGerente {
  */
 export class Gerente implements Central {
 	readonly ctx: ContextoVivo;
+	readonly #visao: CorpoJusto;
+	readonly #percepcaoPadrao: Percepcao;
 	readonly fila: Fila;
 	readonly #obras: Obras;
+	readonly #tarefas: TarefasDaEquipe;
+	readonly #elos: Elos | undefined;
+	readonly #chefe: OpcoesGerente["chefe"];
 	readonly #plantas: Plantas;
 	readonly donos: readonly Dono[];
 	readonly #nome: string;
@@ -99,6 +125,13 @@ export class Gerente implements Central {
 	#seguindo: Dono | undefined;
 	#atividade = "começando";
 	#adiar = new Map<string, number>();
+	readonly #teimosia = new Map<string, number>();
+	/** A vontade que está sendo atendida, para a vigia saber do que desistir. */
+	#vontade: string | undefined;
+	/** Onde e com o que ele estava na última vez que algo mudou. */
+	#marco = { x: 0, y: 0, z: 0, itens: "", desde: Date.now(), alarmes: 0 };
+	#vigiei = 0;
+	#destravar = false;
 	readonly #repondo = new Set<string>();
 	#preso = { x: 0, y: 0, z: 0, falhas: 0 };
 	#ultimoKill = 0;
@@ -115,7 +148,12 @@ export class Gerente implements Central {
 			if (this.#recentes.push(t) > 30) this.#recentes.shift();
 			this.#avisar("diario", t);
 		};
-		this.ctx = new ContextoVivo({ corpo: o.corpo, memoria: o.memoria, jogo: o.jogo, registrar });
+		this.#visao = new CorpoJusto(o.corpo, o.aoVer ? { aoVer: o.aoVer } : {});
+		const comandos = o.comandos ?? { kill: true, tp: true };
+		this.ctx = new ContextoVivo({ corpo: new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar }), memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
+		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
+		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
+		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
 		this.ctx.usarReflexo(new Reflexos(this.ctx).agir);
 		this.fila = new Fila(o.memoria);
 		this.donos = o.donos;
@@ -127,6 +165,9 @@ export class Gerente implements Central {
 				if (this.#fazendo === undefined && !this.#pausado && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("projeto pronto");
 			},
 		});
+		this.#elos = o.elos;
+		this.#chefe = o.chefe;
+		this.#tarefas = new TarefasDaEquipe({ ctx: this.ctx, fila: this.fila, obras: this.#obras, dono: o.donos[0]!, elos: o.elos });
 		this.#nome = o.nome ?? "Golem";
 		this.#cerebro = o.cerebro;
 		this.#revisor = o.cerebro && new Revisor({ cerebro: o.cerebro, memoria: o.memoria, registrar, ...(o.intervaloRevisao ? { intervalo: o.intervaloRevisao } : {}) });
@@ -137,9 +178,25 @@ export class Gerente implements Central {
 	}
 
 	get modo(): Modo { return this.#modo; }
+	get percepcao(): Percepcao { return this.#visao.percepcao; }
 	get pausado(): boolean { return this.#pausado; }
 	get atividade(): string { return this.#atividade; }
 	get mortes(): number { return this.#mortes; }
+
+	/** Troca o que ele percebe. O que já viu com os próprios olhos continua valendo sem raio-X. */
+	#perceber(p: Percepcao): void {
+		const { memoria } = this.ctx;
+		memoria.guardar("percepcao", { valor: p, padrao: this.#percepcaoPadrao });
+		memoria.soVisto = p === "justo";
+		this.#visao.percepcao = p;
+		// Olha em volta de novo já, com os olhos de agora.
+		this.#visto = undefined;
+		if (p === "total") return;
+		for (const d of ["overworld", "the_nether", "the_end"]) {
+			this.#visao.conhecer(d, memoria.todos("recurso", d).flatMap((l) => ((l.dados.blocos ?? []) as [number, number, number][]).map(([x, y, z]) => ({ x, y, z, id: l.chave }))));
+			for (const tipo of ["bau", "estacao"] as const) this.#visao.conhecer(d, memoria.todos(tipo, d).map((l) => ({ x: l.x, y: l.y, z: l.z, id: l.chave })));
+		}
+	}
 
 	encerrar(): void {
 		this.#encerrar = true;
@@ -173,6 +230,7 @@ export class Gerente implements Central {
 					if (dono) this.#atenderNoChat(dono, f.texto);
 				}
 				this.#obras.avisarProjetos(this.fila.itens, (t, texto) => this.#dizer(t.autor, texto, t.via));
+				await this.#vigiar();
 				this.#revisor?.talvez((motivo) => this.#paraRevisar(motivo), () => this.#livre());
 			} catch (e) {
 				this.ctx.registrar(`escuta: ${(e as Error).message}`);
@@ -188,14 +246,77 @@ export class Gerente implements Central {
 	}
 
 	async #observarSeAndou(): Promise<void> {
+		// Antes de qualquer pergunta ao jogo: as reservas de quem está vivo não podem vencer.
+		this.#elos?.pulsar(this.ctx);
 		const e = await this.ctx.corpo.estado();
 		const agora = Date.now();
 		passarTempo(this.ctx, e, agora - this.#relogio);
 		this.#relogio = agora;
-		if (this.#visto?.dimensao === e.dimensao && (noPlano(this.#visto, e) < 24 || Date.now() - this.#vistoEm < 5000)) return;
+		if (this.#visto?.dimensao === e.dimensao && (noPlano(this.#visto, e) < (this.percepcao === "justo" ? 10 : 24) || Date.now() - this.#vistoEm < 5000)) return;
 		this.#visto = e;
 		this.#vistoEm = Date.now();
 		await observar(this.ctx, 5);
+	}
+
+	/** Tem o que fazer e está parado? Muda de assunto, sai do lugar e, em último caso, usa o /kill. */
+	async #vigiar(): Promise<void> {
+		const agora = Date.now();
+		if (agora - this.#vigiei < 5_000) return;
+		this.#vigiei = agora;
+		const { corpo, memoria, registrar } = this.ctx;
+		const [e, tem] = await Promise.all([corpo.estado(), tenho(this.ctx)]);
+		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
+		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
+		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA
+			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
+		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
+			const andou = distancia(e, this.#marco) > 6;
+			this.#marco = { x: e.x, y: e.y, z: e.z, itens, desde: agora, alarmes: quieto || andou ? 0 : this.#marco.alarmes };
+			return;
+		}
+		if (agora - this.#marco.desde < PARADO_DEMAIS) return;
+		this.#marco.desde = agora;
+		this.#marco.alarmes++;
+		registrar(`parado há ${PARADO_DEMAIS / 1000} s em ${texto(e)}, fazendo: ${this.#atividade}`);
+		anotar(memoria, "preso", this.#atividade);
+		if (this.#vontade) this.#adiar.set(this.#vontade, agora + 5 * 60_000);
+		this.#destravar = true;
+		this.ctx.interromper("parado demais");
+	}
+
+	/** Depois do alarme da vigia: anda para longe dali; se nem isso der, recomeça. */
+	async #sairDaqui(): Promise<void> {
+		const { ctx } = this;
+		this.#destravar = false;
+		const e = await ctx.corpo.estado();
+		this.#atividade = "saindo de onde fiquei preso";
+		for (const [dx, dz] of [[14, 6], [-14, -6], [6, -14], [-6, 14]] as const) {
+			await irPara(ctx, { x: e.x + dx, y: e.y + 3, z: e.z + dz }, { alcance: 5, prazo: 12 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+			if (noPlano(await ctx.corpo.estado(), e) > 5) return;
+		}
+		if (this.#marco.alarmes >= 2) await this.#recomecar();
+	}
+
+	/** O último recurso, com um intervalo mínimo entre um uso e outro. */
+	async #recomecar(): Promise<boolean> {
+		if (!this.ctx.comandos?.kill) {
+			// Sem o comando, a saída é a de qualquer jogador: abrir uma escada até sair.
+			this.#marco.alarmes = 0;
+			this.ctx.registrar("sem outra saída: cavando uma escada para cima");
+			return subirCavando(this.ctx);
+		}
+		if (Date.now() - this.#ultimoKill < 300_000) return false;
+		this.#ultimoKill = Date.now();
+		this.#marco.alarmes = 0;
+		this.ctx.registrar("sem outra saída: /kill");
+		await this.ctx.corpo.falar("/kill");
+		await esperarAte(this.ctx, 3000, async () => false);
+		return true;
+	}
+
+	/** O que um dono mandou proteger ou liberar vale para todos os Golems deste mundo. */
+	#avisarEquipe<T>(mudar: () => T): T {
+		return this.#elos ? this.#elos.decidir(this.ctx, mudar) : mudar();
 	}
 
 	/** O `/golem` traz o UUID conferido pelo servidor; no chat só há o nome. */
@@ -242,7 +363,7 @@ export class Gerente implements Central {
 		const e = await this.ctx.corpo.estado().catch(() => undefined);
 		const itens = e ? await this.ctx.corpo.inventario().catch(() => []) : [];
 		return {
-			nome: this.#nome, modo: this.#modo, pausado: this.#pausado, atividade: this.#atividade, mortes: this.#mortes,
+			nome: this.#nome, modo: this.#modo, pausado: this.#pausado, percepcao: this.percepcao, atividade: this.#atividade, mortes: this.#mortes,
 			...(e ? { corpo: { vida: e.vida, fome: e.fome, dimensao: e.dimensao, x: e.x, y: e.y, z: e.z } } : {}),
 			inventario: Object.fromEntries(contar(itens)),
 			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: t.texto, atual: t.id === this.#emMaos()?.id })),
@@ -252,6 +373,26 @@ export class Gerente implements Central {
 			donos: this.donos.map((d) => d.nome),
 		};
 	}
+
+	/** O que o chefe da equipe vê e pede. */
+	readonly equipe: PortaDaEquipe = {
+		retrato: async () => {
+			const e = await this.ctx.corpo.estado().catch(() => undefined);
+			return {
+				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
+				livre: e !== undefined && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
+				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
+				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {},
+			};
+		},
+		receber: (t) => {
+			this.#tarefas.receber(t);
+			if (this.#fazendo === undefined && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("tarefa da equipe");
+		},
+		soltar: (chave) => {
+			if (this.#tarefas.soltar(chave)?.id === this.#fazendo && this.#fazendo !== undefined) this.ctx.interromper("o chefe pediu de volta");
+		},
+	};
 
 	previa(obra: number, vista: Vista): Buffer | undefined {
 		return this.#obras.previa(obra, vista);
@@ -304,6 +445,11 @@ export class Gerente implements Central {
 		const quando = Date.now();
 		const mudouDeIdeia = (sobre: string) => (this.#ultima.get(sobre) ?? 0) > chegada;
 		const cancelou = () => mudouDeIdeia(`cancela ${dono.uuid}`);
+		const recado = this.#chefe && recadoAoChefe(frase);
+		if (recado) {
+			this.ctx.registrar(`${dono.nome} pediu ao chefe: ${recado}`);
+			return this.#chefe!(dono, recado).catch((e) => `o chefe da equipe não respondeu: ${(e as Error).message}.`);
+		}
 		let ordens = lerOrdem(frase, this.ctx.jogo, this.#contextoDaFrase(dono));
 		this.ctx.registrar(`${dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
 		let daIA = false;
@@ -324,7 +470,7 @@ export class Gerente implements Central {
 			if (parar.signal.aborted) return cancelou() ? `deixei de lado: ${frase}.` : "";
 			daIA = true;
 			// Aprovar uma obra é só dos donos, com as palavras deles.
-			ordens = ordens.filter((o) => o.tipo !== "aprovar");
+			ordens = ordens.filter((o) => o.tipo !== "aprovar" && o.tipo !== "desproteger" && o.tipo !== "percepcao");
 			this.ctx.registrar(`a IA entendeu: ${ordens.map((o) => (o.tipo === "trabalho" ? descreverTarefa(o.tarefa) : o.tipo)).join("; ")}`);
 		}
 		const respostas: string[] = [];
@@ -393,10 +539,12 @@ export class Gerente implements Central {
 				const e = await corpo.estado();
 				const obras = this.#obras.lista.map((o) => [o, this.fila.itens.some((t) => t.obra === o.id)] as const).filter(([o, naFila]) => naFila || this.#obras.fase(o, naFila) === "parada");
 				const dasObras = obras.length === 0 ? "" : ` Obras: ${obras.slice(0, 3).map(([o, naFila]) => this.#obras.descrever(o, naFila)).join("; ")}.`;
-				return `${this.#pausado ? "parado" : this.#atividade}.${dasObras} Vida ${Math.ceil(e.vida)}, fome ${e.fome}, em ${texto(e)}, modo ${this.#modo === "autonomo" ? "autônomo" : "ajudante"}.`;
+				return `${this.#pausado ? "parado" : this.#atividade}.${dasObras} Vida ${Math.ceil(e.vida)}, fome ${e.fome}, em ${texto(e)}, modo ${this.#modo === "autonomo" ? "autônomo" : "ajudante"}, ${this.percepcao === "justo" ? "sem raio-X (modo justo)" : "com raio-X"}.`;
 			}
 			case "fila":
 				return this.fila.itens.length === 0 ? "a fila está vazia." : this.fila.itens.map((t) => `#${t.id} ${this.#textoDaFila(t)} (${t.autor.nome})`).join("; ");
+			case "diario":
+				return contarODia(memoria);
 			case "cancela": {
 				if (ordem.id === undefined) this.#esquecerFrases(dono);
 				const atual = this.#fazendo;
@@ -432,6 +580,14 @@ export class Gerente implements Central {
 				if (ordem.modo === "ajudante") this.#revisor?.desistir();
 				if (this.#fazendo === undefined) this.ctx.interromper("mudou de modo");
 				return ordem.modo === "ajudante" ? "modo ajudante: fico por perto esperando pedidos." : "modo autônomo: sem pedidos, cuido da minha vida.";
+			case "percepcao": {
+				if (dono.uuid !== this.donos[0]?.uuid) return `só ${this.donos[0]?.nome} pode ligar ou desligar o raio-X.`;
+				const mudou = this.percepcao !== ordem.percepcao;
+				this.#perceber(ordem.percepcao);
+				// O que ele estava indo buscar pode ter sido escolhido com os outros olhos.
+				if (mudou && !this.#pausado) this.ctx.interromper("mudou a percepção");
+				return ordem.percepcao === "justo" ? "modo justo: daqui em diante só vale o que eu vejo." : "raio-X ligado: enxergo através das paredes.";
+			}
 			case "trabalho": {
 				const { tarefa } = ordem;
 				const obra = tarefa.tipo === "construir" || tarefa.tipo === "reparar" ? await this.#prepararObra(dono, tarefa, frase) : undefined;
@@ -470,6 +626,19 @@ export class Gerente implements Central {
 			case "preferir":
 				preferir(memoria, ordem.texto, dono.nome);
 				return "vou lembrar disso.";
+			case "proteger": {
+				const { onde } = await this.#ondeEsta(dono);
+				const raio = ordem.raio ?? 16;
+				this.#avisarEquipe(() => protegerArea(this.ctx, onde.dimensao, onde, raio, dono.nome));
+				return `combinado: não mexo em nada a até ${raio} blocos de ${texto(onde)}. Para liberar, diga "desprotege aqui".`;
+			}
+			case "desproteger": {
+				const { onde } = await this.#ondeEsta(dono);
+				const liberou = this.#avisarEquipe(() => desprotegerArea(this.ctx, onde.dimensao, onde)) > 0;
+				const doArquivo = protegidas(this.ctx, onde.dimensao).find((c) => c.dono && dentroDe(c, onde));
+				if (doArquivo) return `aqui é "${doArquivo.dono}", do arquivo de perfis: só muda por lá.`;
+				return liberou ? "área liberada." : "não há área protegida aqui.";
+			}
 			case "responder":
 				return ordem.texto;
 		}
@@ -546,13 +715,17 @@ export class Gerente implements Central {
 				await ctx.respirar(400);
 				return;
 			}
+			if (this.#destravar) return await this.#sairDaqui();
 			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now());
 			if (pronta) return await this.#buscar(pronta);
 			// Pedido parado na fornalha dá a vez ao próximo.
-			for (const t of [...this.fila.itens]) {
-				// Pode ter sido cancelado enquanto ele olhava o anterior.
-				if (this.fila.itens.includes(t) && !this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
+			const vistos = new Set<number>();
+			// Relê a fila a cada volta: um pedido pode sair, ou chegar, enquanto ele olha o anterior.
+			for (let t; (t = this.fila.itens.find((x) => !vistos.has(x.id)));) {
+				vistos.add(t.id);
+				if (!this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
 			}
+			await vestir(ctx);
 			if (await this.#manter()) return;
 			if (this.#modo === "ajudante") {
 				const [fogo] = fornadas(ctx);
@@ -587,6 +760,7 @@ export class Gerente implements Central {
 		const e = (await corpo.estado().catch(() => undefined)) ?? this.#visto;
 		if (!e) return;
 		const culpados = await corpo.entidades(12, ["hostile"]).catch(() => []);
+		anotar(memoria, "morte", culpados[0] ? `perto de ${nomeEmPortugues(culpados[0].tipo, 1)}` : "sozinho");
 		registrar(`morri em ${texto(e)}, perto de: ${culpados.map((c) => c.tipo).join(", ") || "ninguém"}`);
 		const onde = { dimensao: e.dimensao, x: e.x, y: e.y, z: e.z, dados: { perto: culpados.map((c) => c.tipo) } };
 		memoria.lembrar({ ...onde, tipo: "acontecimento", chave: "morte", celula: `${Date.now()}` });
@@ -690,8 +864,15 @@ export class Gerente implements Central {
 			const r = await fazerTarefa(ctx, t, t.autor, {
 				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(),
 				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome) }),
+				cuidar: async (de) => {
+					const campo = this.#obras.campo(de, await ctx.corpo.estado());
+					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
+					return this.#obras.cuidar(campo, { avancar: (ps) => this.#darPasso(ps, nome) });
+				},
+				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, await ctx.corpo.estado(), (await ctx.corpo.estado()).dimensao)) }),
 			});
 			if (r === "esperando") return r;
+			this.#tarefas.andou(t);
 			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
 				delete t.mortes;
 				this.fila.salvar();
@@ -700,7 +881,9 @@ export class Gerente implements Central {
 				// Cancelado no último instante: quem cancelou já teve a resposta.
 				if (!this.fila.itens.includes(t)) return r;
 				this.fila.sair(t.id);
+				anotar(ctx.memoria, obra ? "obra" : "pedido", obra ? obra.nome : `${t.texto} (${t.autor.nome})`);
 				const como = obra ? ` ${this.#obras.concluir(obra)}` : "";
+				this.#tarefas.terminou(t);
 				await this.#dizer(t.autor, `pronto: ${t.texto}.${como}`, t.via);
 			} else if (t.falhas > 0 || t.erros) {
 				t.falhas = 0;
@@ -714,6 +897,7 @@ export class Gerente implements Central {
 			const naObra = this.#obras.erguendo(t);
 			const desistir = async (texto: string) => {
 				this.fila.sair(t.id);
+				this.#tarefas.terminou(t, motivoDe(e));
 				await this.#dizer(t.autor, `${texto} ${this.#obras.parar(t.obra)}`.trim(), t.via);
 			};
 			if (!(e instanceof Falha || e instanceof SemPlano)) {
@@ -770,6 +954,7 @@ export class Gerente implements Central {
 			salvar();
 			if (p.passos.length > 0) return;
 			registrar(`projeto terminado: ${p.nome}`);
+			anotar(memoria, "projeto", p.nome);
 			this.#revisor?.adiantar("terminou");
 		};
 		try {
@@ -791,31 +976,78 @@ export class Gerente implements Central {
 		const lista = await necessidades(ctx, await ctx.corpo.estado());
 		const meu = projeto(ctx.memoria);
 		if (meu) lista.splice(lista.findIndex((n) => n.nota < NOTA_PROJETO), 0, { nome: `projeto ${meu.nome}`, nota: NOTA_PROJETO, fazer: { acao: () => this.#tocarProjeto() } });
+		lista.push(...await this.#vontadesDeCampo());
+		lista.sort((a, b) => b.nota - a.nota);
 		const livres = lista.filter((x) => (this.#adiar.get(x.nome) ?? 0) < agora);
 		for (const n of livres.length > 0 ? livres : lista.slice(0, 1)) {
 			const [fogo] = fornadas(ctx);
 			// Passear não vale a pena com algo no fogo: longe dali a fornalha para.
 			if (fogo && n.nome === "curiosidade") return this.#buscar(fogo);
-			this.#atividade = n.nome;
+			this.#atividade = this.#vontade = n.nome;
 			try {
 				if ("pedido" in n.fazer) {
 					if (await this.#avancar(n.fazer.pedido, n.nome) === "esperando") continue;
+				} else if ("obra" in n.fazer) {
+					if (await n.fazer.obra() === "esperando") continue;
 				} else {
 					ctx.registrar(`vontade: ${n.nome}`);
 					await n.fazer.acao(ctx);
 				}
 				this.#preso.falhas = 0;
+				this.#teimosia.delete(n.nome);
 			} catch (e) {
 				if (passageiro(e)) throw e;
 				// Muda de assunto por um tempo em vez de insistir no que não está dando certo.
-				this.#adiar.set(n.nome, Date.now() + 45_000);
+				const vezes = (this.#teimosia.get(n.nome) ?? 0) + 1;
+				this.#teimosia.set(n.nome, vezes);
+				this.#adiar.set(n.nome, Date.now() + Math.min(ESPERA_MAXIMA_MS, ESPERA_MS * 2 ** (vezes - 1)));
 				if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
 				await this.#registrarFalha(e);
+			} finally {
+				this.#vontade = undefined;
 			}
 			return;
 		}
 		const [fogo] = fornadas(ctx);
 		if (fogo) await this.#buscar(fogo);
+	}
+
+	/** Cuidar do que já plantou e, quando a vida está em ordem, plantar e criar bichos perto da base. */
+	async #vontadesDeCampo(): Promise<Necessidade[]> {
+		const { ctx } = this;
+		const e = await ctx.corpo.estado();
+		const meios = (nome: string) => ({ avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome) });
+		const lista: Necessidade[] = this.#obras.paraCuidar(e).map((o) => {
+			const nome = `cuidar: ${o.nome}`;
+			return { nome, nota: o.pedido.campo === "plantacao" ? 49 : 34, fazer: { obra: () => this.#obras.cuidar(o, meios(nome)) } };
+		});
+		const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
+		if (!base || base.dimensao !== e.dimensao || eNoite(ctx) === true || noPlano(base, e) > 300) return lista;
+		const itens = await tenho(ctx);
+		const fazer = (pedido: PedidoDeObra, nome: string, nota: number) => {
+			lista.push({ nome, nota, fazer: { obra: async () => {
+				const o = this.#obras.propria(pedido, base);
+				const r = await this.#obras.avancar({ obra: o.id }, meios(nome));
+				if (r === "pronto") {
+					this.#obras.concluir(o);
+					anotar(ctx.memoria, "obra", o.nome);
+				}
+				return r;
+			} } });
+		};
+		const [lavoura] = this.#obras.lista.filter((o) => o.pedido.campo === "plantacao" && o.dimensao === e.dimensao);
+		const comFerro = [...itens.keys()].some((i) => /^(iron|diamond)_pickaxe$/.test(i));
+		if (comFerro && (!lavoura || (lavoura.dono === "golem" && lavoura.terminou === undefined))) fazer({ campo: "plantacao", tamanho: "media" }, "plantação", 44);
+		// Uma casa de verdade, quando já não falta o básico. Pequena: as maiores ele só faz se um dono pedir.
+		const casa = this.#obras.lista.find((o) => o.dono === "golem" && !o.pedido.campo && o.dimensao === e.dimensao);
+		if (comFerro && lavoura?.terminou !== undefined && casa?.terminou === undefined) fazer({ tamanho: "pequena" }, "casa própria", 42);
+		const curral = this.#obras.lista.find((o) => o.pedido.campo === "cercado" && o.dimensao === e.dimensao);
+		if (lavoura?.terminou !== undefined && (!curral || (curral.dono === "golem" && curral.terminou === undefined)) && ((itens.get("wheat") ?? 0) >= 6 || curral)) {
+			const [visto] = ctx.memoria.buscar({ tipo: "mob", chaves: ["cow", "sheep"], perto: { ...base }, limite: 1 });
+			const bicho = curral?.pedido.bicho ?? visto?.chave;
+			if (bicho) fazer({ campo: "cercado", bicho, tamanho: "pequena" }, "cercado", 33);
+		}
+		return lista;
 	}
 
 	/** Traz um pouco a mais do que sempre volta a faltar; o item pedido vem na quantidade exata. */
@@ -824,8 +1056,9 @@ export class Gerente implements Central {
 	}
 
 	/** Executa o próximo passo possível rumo a todos os pedidos, contando com o que já está no fogo. */
-	async #darPasso(pedidos: readonly Pedido[], nome: string, minimo: (item: string) => number = () => 1): Promise<Avanco> {
-		const s = await this.situacao();
+	async #darPasso(pedidos: readonly Pedido[], nome: string, minimo: (item: string) => number = () => 1, comBaus = true): Promise<Avanco> {
+		const { baus, ...resto } = await this.situacao();
+		const s: Situacao = comBaus && baus ? { ...resto, baus } : resto;
 		const tem = s.inventario;
 		if (pedidos.every((p) => p.tipo === "ter" && (tem.get(p.item) ?? 0) >= p.quantidade)) return "pronto";
 		const fogo = fornadas(this.ctx);
@@ -880,13 +1113,7 @@ export class Gerente implements Central {
 		await irPara(ctx, { x: e.x + 6, y: e.y + 12, z: e.z + 6 }, { alcance: 6, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 		// Se saiu do lugar, não estava preso: o motivo da falha era outro.
 		if (distancia(await ctx.corpo.estado(), e) > 4) this.#preso.falhas = 0;
-		else if (this.#preso.falhas >= 4 && Date.now() - this.#ultimoKill > 300_000) {
-			this.#ultimoKill = Date.now();
-			this.#preso.falhas = 0;
-			ctx.registrar("sem outra saída: /kill");
-			await ctx.corpo.falar("/kill");
-			await esperarAte(ctx, 3000, async () => false);
-		}
+		else if (this.#preso.falhas >= 4 && await this.#recomecar()) this.#preso.falhas = 0;
 	}
 }
 

@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	tirar, trocar, validar, type Vila, VilaInviavel,
+} from "../src/index.ts";
+
+function relevo(raio: number, y: (x: number, z: number) => number, ruim: (x: number, z: number) => boolean = () => false): Relevo {
+	const lado = raio * 2 + 1;
+	const r: Relevo = { x: -raio, z: -raio, largura: lado, fundo: lado, colunas: [] };
+	for (let z = -raio; z <= raio; z++) for (let x = -raio; x <= raio; x++) r.colunas.push({ y: y(x, z), ruim: ruim(x, z), arvore: 0 });
+	return r;
+}
+const seis: PedidoDeObra[] = ["cabana", "campo", "pedra", "cabana", "campo", "pedra"].map((estilo) => ({ estilo } as PedidoDeObra));
+const pedido = (casas: PedidoDeObra[] = seis) => ({ centro: { x: 0, y: 64, z: 0 }, dimensao: "overworld", casas, madeira: "spruce" });
+const morro = (x: number, z: number) => 64 + Math.round(3 * Math.sin(x / 14) + 2 * Math.cos(z / 17));
+const casas = (v: Vila) => v.lotes.filter((l) => l.tipo === "casa");
+const distantes = (a: Lote, b: Lote) => Math.max(a.area.x - b.area.x - b.area.largura, b.area.x - a.area.x - a.area.largura, a.area.z - b.area.z - b.area.fundo, b.area.z - a.area.z - a.area.fundo);
+
+/** O que vale para toda vila, em qualquer terreno. */
+function conferirPlano(v: Vila, r: Relevo): void {
+	const celulas = new Map<string, number>();
+	const calcadas = new Map<string, number>();
+	for (const l of v.lotes) {
+		for (const [k, y] of Object.entries(l.pisos ?? {})) calcadas.set(k, y);
+		if (!l.projeto) continue;
+		for (const b of l.projeto.blocos) {
+			assert.ok(b.x >= 0 && b.y >= 0 && b.z >= 0 && b.x < l.projeto.tamanho.x && b.y < l.projeto.tamanho.y && b.z < l.projeto.tamanho.z, `${l.nome}: bloco fora do tamanho`);
+			const k = `${l.origem!.x + b.x},${l.origem!.y + b.y},${l.origem!.z + b.z}`;
+			assert.equal(celulas.get(k), undefined, `${l.nome} e o lote ${celulas.get(k)} disputam ${k}`);
+			celulas.set(k, l.id);
+			itemDe(b.estado);
+		}
+	}
+	// O pé do poste fica na beirada da rua, ao lado do caminho da porta: ali só não podem disputar a mesma célula.
+	const semRua = v.lotes.filter((l) => l.tipo !== "rua");
+	for (const a of semRua) for (const b of semRua) if (a.id < b.id) assert.ok(distantes(a, b) >= 1, `${a.nome} encosta em ${b.nome}`);
+	for (const l of casas(v)) {
+		const { entrada } = l.projeto!;
+		const porta = { x: l.origem!.x + entrada.x, z: l.origem!.z + entrada.z };
+		const rua = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => calcadas.get(`${porta.x + x!},${porta.z + z!}`)).filter((y) => y !== undefined);
+		assert.ok(rua.length > 0, `${l.nome} não chega à rua`);
+		assert.ok(rua.some((y) => Math.abs(y - l.origem!.y) <= 1), `${l.nome}: degrau alto demais da rua para a porta`);
+	}
+	// Anda-se pela rua inteira sem pular dois blocos.
+	for (const [k, y] of calcadas) {
+		const [x, z] = k.split(",").map(Number);
+		for (const v2 of [`${x! + 1},${z}`, `${x},${z! + 1}`]) if (calcadas.has(v2)) assert.ok(Math.abs(calcadas.get(v2)! - y) <= 1, `degrau em ${k}`);
+	}
+	for (const l of v.lotes) if (l.projeto) assert.equal(chaoDoLote(v, r, l).alturas.length, (l.area.largura + 8) * (l.area.fundo + 8));
+}
+
+test("suavizar nunca deixa degrau maior que um bloco", () => {
+	const s = suavizar([64, 64, 70, 64, 60, 60, 61, 75, 75, 64]);
+	for (let i = 1; i < s.length; i++) assert.ok(Math.abs(s[i]! - s[i - 1]!) <= 1, s.join(" "));
+	assert.deepEqual(suavizar([64, 65, 66, 65]), [64, 65, 66, 65]);
+});
+
+test("vila de seis casas no plano: praça, ruas, luz, plantação, e tudo com a porta para a rua", () => {
+	const r = relevo(raioDaVila(6), () => 64);
+	const v = planejarVila(pedido(), r);
+	conferirPlano(v, r);
+	assert.equal(casas(v).length, 6);
+	assert.equal(v.lotes.filter((l) => l.tipo === "praca").length, 1);
+	assert.equal(v.lotes.filter((l) => l.tipo === "plantacao").length, 1);
+	assert.ok(v.lotes.filter((l) => l.tipo === "rua").length >= 2);
+	const publicos = v.lotes.filter((l) => l.tipo === "rua" || l.tipo === "praca").flatMap((l) => l.projeto!.blocos);
+	assert.ok(publicos.filter((b) => idDe(b.estado) === "torch").length >= 8);
+	assert.ok(publicos.some((b) => b.estado === "spruce_fence"));
+	assert.deepEqual(planejarVila(pedido(), r), v, "o mesmo pedido dá sempre o mesmo plano");
+	assert.ok(JSON.stringify(v).length < 1_000_000);
+	const estoque = lugaresDoEstoque(v, r);
+	assert.equal(estoque.length, 8);
+	for (const p of estoque) assert.ok(v.lotes.every((l) => p.x < l.area.x || p.z < l.area.z || p.x >= l.area.x + l.area.largura || p.z >= l.area.z + l.area.fundo));
+	const horta = v.lotes.find((l) => l.tipo === "plantacao")!;
+	const { origem, projeto } = horta;
+	assert.deepEqual([projeto!.tamanho.x, projeto!.tamanho.z, horta.pedido!.campo], [11, 11, "plantacao"]);
+	assert.ok(origem!.x >= horta.area.x && origem!.z >= horta.area.z && origem!.x + 11 <= horta.area.x + horta.area.largura && origem!.z + 11 <= horta.area.z + horta.area.fundo);
+	// Da porteira até a rua o chão é calçado, sem poste no meio.
+	const porta = { x: origem!.x + projeto!.entrada.x, z: origem!.z + projeto!.entrada.z };
+	const calcada = v.lotes.filter((l) => l.tipo === "rua" || l.tipo === "praca");
+	assert.ok(calcada.some((l) => l.pisos![`${porta.x},${porta.z}`] !== undefined), "a porteira dá para a rua");
+	assert.ok(!calcada.some((l) => l.projeto!.blocos.some((b) => /fence/.test(b.estado) && l.origem!.x + b.x === porta.x && l.origem!.z + b.z === porta.z)));
+});
+
+test("toda casa tem cama, porta e uma estação de trabalho, e continua boa de morar", () => {
+	const v = planejarVila(pedido(["cabana", "campo", "pedra", "moderna", "torre", "deserto"].map((estilo) => ({ estilo } as PedidoDeObra))), relevo(raioDaVila(6), () => 64));
+	for (const l of casas(v)) {
+		const ids = l.projeto!.blocos.map((b) => idDe(b.estado));
+		assert.ok(ids.some((i) => i.endsWith("_bed")), l.nome);
+		assert.ok(ids.some((i) => i.endsWith("_door")), l.nome);
+		assert.ok(ids.some((i) => /^(composter|barrel|smoker)$/.test(i)), `${l.nome} sem trabalho`);
+		const cama = l.projeto!.blocos.filter((b) => idDe(b.estado).endsWith("_bed")).map((b) => lerEstado(b.estado).props.part).sort();
+		assert.deepEqual(cama, ["foot", "head"]);
+	}
+	for (const estilo of ESTILOS) for (const tamanho of TAMANHOS) for (const vez of [0, 1, 2]) {
+		const casa = comEstacao(gerar(plantaDoEstilo(completar({ estilo, tamanho }))), vez);
+		assert.deepEqual(validar(casa), []);
+		assert.ok(casa.blocos.some((b) => /^(composter|barrel|smoker)/.test(b.estado)), `${estilo} ${tamanho}`);
+	}
+});
+
+test("terreno desigual: casas em alturas diferentes e rua sem degrau alto", () => {
+	const r = relevo(raioDaVila(6), morro);
+	const v = planejarVila(pedido(), r);
+	conferirPlano(v, r);
+	assert.ok(new Set(casas(v).map((l) => l.y)).size > 1, "o morro pede alturas diferentes");
+	for (const l of casas(v)) for (const a of l.alicerce!) assert.ok(l.origem!.y + a.y > colunaEm(r, l.origem!.x + a.x, l.origem!.z + a.z)!.y);
+});
+
+test("desvia de um lago e da casa de alguém", () => {
+	const lago = (x: number, z: number) => Math.hypot(x - 14, z - 3) < 9 || (x > -30 && x < -24 && z > 4 && z < 10);
+	const r = relevo(raioDaVila(6), () => 64, lago);
+	const v = planejarVila(pedido(), r);
+	conferirPlano(v, r);
+	for (const l of v.lotes) for (let x = 0; x < l.area.largura; x++) for (let z = 0; z < l.area.fundo; z++) assert.ok(!colunaEm(r, l.area.x + x, l.area.z + z)!.ruim, l.nome);
+});
+
+test("sem terreno, diz por quê", () => {
+	assert.throws(() => planejarVila(pedido(), relevo(40, () => 63, () => true)), VilaInviavel);
+	assert.throws(() => planejarVila(pedido([]), relevo(40, () => 63)), VilaInviavel);
+});
+
+test("mudar o plano não mexe no que está pronto nem em andamento", () => {
+	const r = relevo(raioDaVila(6), morro);
+	const v = planejarVila(pedido(), r);
+	const [a, b, c, d, e] = casas(v) as [Lote, Lote, Lote, Lote, Lote, Lote];
+	a.estado = "pronto";
+	b.estado = "fazendo";
+	const rua = v.lotes.find((l) => l.tipo === "rua")!;
+	rua.estado = "pronto";
+	const guardados = structuredClone([a, b, rua]);
+
+	assert.throws(() => tirar(v, r, a.id), /já está pronta/);
+	assert.throws(() => trocar(v, r, b.id, { estilo: "torre" }), /sendo erguida/);
+	assert.throws(() => tirar(v, r, rua.id), /só casas/);
+	assert.throws(() => tirar(v, r, 99), /não há lote/);
+	conferirPlano(v, r);
+
+	const nova = trocar(v, r, c.id, { estilo: "torre" });
+	assert.equal(nova.id, c.id);
+	assert.match(nova.nome, /torre/);
+	conferirPlano(v, r);
+	tirar(v, r, d.id);
+	assert.equal(casas(v).length, 5);
+	conferirPlano(v, r);
+	const mais = acrescentar(v, r, { estilo: "cabana" });
+	assert.ok(mais.id > e.id);
+	conferirPlano(v, r);
+	const mudadas = mudarEstilo(v, r, { estilo: "campo", madeira: "birch" });
+	assert.equal(mudadas.length, 4);
+	assert.ok(mudadas.every((l) => l.projeto!.blocos.some((x) => idDe(x.estado) === "birch_planks")));
+	conferirPlano(v, r);
+	assert.deepEqual([a.id, b.id, rua.id].map((id) => v.lotes.find((l) => l.id === id)), guardados);
+	assert.equal(new Set(v.lotes.map((l) => l.id)).size, v.lotes.length);
+});
+
+test("quem ergue uma casa não toma a rua nem o vizinho por andaime", () => {
+	const r = relevo(raioDaVila(6), morro);
+	const v = planejarVila(pedido(), r);
+	const ruas = v.lotes.filter((l) => l.tipo !== "casa" && l.pisos);
+	for (const l of casas(v)) {
+		const chao = chaoDoLote(v, r, l);
+		const em = (x: number, z: number) => (x < chao.x || z < chao.z || x >= chao.x + chao.largura ? undefined : chao.alturas[(z - chao.z) * chao.largura + x - chao.x]);
+		for (const rua of ruas) for (const [k, y] of Object.entries(rua.pisos!)) {
+			const [x, z] = k.split(",").map(Number);
+			const h = em(x!, z!);
+			if (h !== undefined) assert.ok(h >= y, `${l.nome} arrancaria a ${rua.nome} em ${k}`);
+		}
+	}
+	// Na rua, só o que ela calça.
+	const rua = ruas.find((l) => l.tipo === "rua")!;
+	const chao = chaoDoLote(v, r, rua);
+	assert.ok(chao.alturas.some((y) => y > 100) && chao.alturas.some((y) => y < 80));
+	for (const a of casas(v)) for (const b of casas(v)) assert.equal(seAtrapalham(a, b), false);
+	assert.ok(casas(v).some((c) => seAtrapalham(rua, c)));
+});
+
+test("vila maior e casas grandes também cabem", () => {
+	const doze = Array.from({ length: 12 }, (): PedidoDeObra => ({ tamanho: "media", estilo: "campo" }));
+	const r = relevo(raioDaVila(12, "media"), morro);
+	conferirPlano(planejarVila(pedido(doze), r), r);
+});

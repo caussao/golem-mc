@@ -101,7 +101,7 @@ npm start -- --modo ajudante
 - **Autônomo:** sem pedidos, ele cuida da própria vida: comida, ferramentas, estoque, base e exploração.
 - **Ajudante:** sem pedidos, fica parado. Só se mexe para se defender, comer ou sair da água.
 
-Sem `--modo`, ou pelo `Golem.cmd`, ele usa o último. Ctrl+C encerra; a fila e a memória ficam em `data/mundos`.
+Sem `--modo`, ou pelo `Golem.cmd`, ele usa o último, e o mesmo vale para o raio-X (veja [Modo justo](#modo-justo-sem-raio-x)). Ctrl+C encerra; a fila e a memória ficam em `data/mundos`.
 
 ### O que dizer
 
@@ -124,8 +124,47 @@ No chat, comece com `@golem`. Com o `golem-guard`, `/golem` faz o mesmo sem apar
 | `@golem fila` e `@golem status` | Pedidos com o nome de quem pediu; o que ele está fazendo |
 | `@golem cancela` ou `@golem cancela 3` | Cancela os seus pedidos, ou um deles pelo número. O dono principal cancela o de qualquer um |
 | `@golem modo ajudante` | Troca de modo com o jogo aberto |
+| `@golem modo justo`, `@golem liga o raio-x` | Desliga e liga o raio-X. Só o dono principal |
 
-Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Plantar chega na próxima fase.
+Dá para juntar pedidos: `@golem pega 6 ferros e depois vem`. Essas frases não usam IA. As outras só são entendidas com a IA ligada. Para plantar, `@golem faz uma plantação`.
+
+### Modo justo, sem raio-X
+
+Normalmente o Golem percebe todos os blocos carregados em volta, inclusive os enterrados. No **modo justo** só vale o que um jogador no lugar dele veria.
+
+```
+npm start -- --percepcao justo
+npm start -- --percepcao total
+```
+
+Com o Golem ligado, o dono principal troca com `@golem modo justo` e `@golem liga o raio-x`. O `status` mostra qual está valendo, e a escolha fica guardada para aquele mundo. Para ser o padrão, ponha `"percepcao": "justo"` no `data/golem.json` ou no perfil do servidor. A ordem dita no jogo vale mais que o arquivo, até alguém mudar o arquivo.
+
+O que muda no modo justo:
+
+- Minérios, baús, árvores, bichos e monstros só contam quando estão em linha de visão, a até 64 blocos, ou já foram vistos antes. As lembranças que vieram do raio-X são ignoradas, e não apagadas.
+- Sem nenhum minério conhecido, ele faz uma escada até a altura certa e abre um corredor com ramais. É bem mais lento do que ir direto ao veio.
+- Ele continua sabendo se um bloco é firme, vazio, água ou lava, mesmo sem ver, porque precisa disso para andar, cavar e construir com segurança. Um minério que ele ainda não viu aparece para ele como pedra comum.
+- Também passam sem ver: o relevo e o bioma, a pedra e a terra a até 24 blocos, o que está a até 5 blocos (dá para ouvir) e os jogadores a até 64 blocos.
+
+**Limite:** quem calcula os caminhos é o MCPFabric, que conhece o terreno inteiro. Uma rota pode ser melhor do que a de um jogador, e ele pode cavar um minério que esteja no trajeto.
+
+### Um perfil para cada servidor
+
+Para jogar no servidor de um amigo, copie `docs/perfis.exemplo.json` para `data/perfis.json`, que fica só neste computador. A memória já é separada por mundo; o perfil diz o que muda em cada um. O que faltar nele vem do `data/golem.json`.
+
+Ao ligar, o Golem mostra `Mundo: ...`. Esse nome é a chave do perfil. Ele não é o endereço do servidor: o MCPFabric entrega um código no lugar. Se preferir, dê um `nome` ao perfil e ligue com `npm start -- --perfil "servidor do amigo"`.
+
+| Campo | O que faz |
+|---|---|
+| `donos` | Quem manda nele ali. O primeiro é o principal |
+| `percepcao` | `"justo"` ou `"total"` |
+| `guard` | `true` só se o servidor tem o `golem-guard` |
+| `comandos` | Se ele pode usar `/kill` e `/tp`. Sem este campo, acompanha o `guard` |
+| `areas` | Onde ele não quebra, não põe e não abre nada. Dois cantos: `[x, z]` vale do fundo ao céu, e `[x, y, z]` limita a altura. Só mudam no arquivo |
+
+Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma proteção não falha em silêncio.
+
+**Sem o `golem-guard` no servidor**, ele joga sem `/kill` e sem `/tp`: vai até você andando, avisa se não souber onde você está e, se ficar preso, abre uma escada para cima. Não dê OP a ele para contornar isso. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
 
 ### Construir
 
@@ -151,6 +190,66 @@ npm run conversar -- --como Beto
 ```
 
 Dentro da conversa, `/painel` abre uma página com vida, fila, inventário, gasto e o botão PARAR. `/diario` mostra o que ele está fazendo e `/sair` fecha só a conversa. O endereço do painel dá controle do Golem: não o compartilhe. Ele só abre neste computador e muda cada vez que o Golem liga.
+
+### Vários Golems e a vila
+
+Vários Golems podem fazer uma vila juntos, no mesmo mundo. Quem divide o trabalho é o **chefe**, um programa à parte: ele não tem conta nem personagem no jogo. Um Golem só também serve, mais devagar.
+
+Cada Golem precisa de uma conta de Minecraft própria, de um jogo aberto (passo 3, com uma `port` diferente em cada `mcpfabric.config.json`) e do UUID dele em `golems`, no `golem-guard.json`. Faça um arquivo para cada um, como `data/golem1.json`:
+
+```json
+{
+  "ponte": "<pasta da instância 1>/config/mcpfabric.config.json",
+  "golem": "NomeDoGolem1",
+  "donos": [
+    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
+  ],
+  "guard": true,
+  "pasta": "data/golem1",
+  "porta": 25661,
+  "equipe": "data/equipe",
+  "chefe": "data/chefe/porta.json"
+}
+```
+
+- `pasta`: onde este Golem guarda memória e andamento. **Cada um precisa da sua.**
+- `porta`: onde a conversa e o painel dele atendem, só neste computador. Se estiver ocupada, ele escolhe outra.
+- `equipe`: a pasta comum, **igual em todos**. É por ela que um não mexe no que o outro reservou, e que o que um viu serve para todos.
+- `chefe`: para ele levar ao chefe o que você pedir pelo chat do jogo.
+
+E um para o chefe, `data/chefe.json`:
+
+```json
+{
+  "donos": [
+    { "nome": "SeuNome", "uuid": "11111111-1111-1111-1111-111111111111" }
+  ],
+  "golems": ["data/golem1/porta.json", "data/golem2/porta.json", "data/golem3/porta.json"]
+}
+```
+
+Ligue cada um em um terminal, em qualquer ordem:
+
+```
+npm start -- --config data/golem1.json --modo ajudante
+npm start -- --config data/golem2.json --modo ajudante
+npm start -- --config data/golem3.json --modo ajudante
+npm run chefe
+```
+
+Fale com o chefe no próprio terminal dele, em outro com `npm run conversar -- --arquivo data/chefe/porta.json` (que também abre o painel dele, com `/painel`), ou no chat do jogo: `@golem chefe, status`.
+
+| Frase | O que acontece |
+|---|---|
+| `faz uma vila com 6 casas de abeto` | Um Golem olha o terreno em volta de si, o chefe faz o plano, e a equipe começa: praça, ruas, postes, plantação e as casas, com cama e uma estação de trabalho em cada uma. Cabem de 1 a 24 casas |
+| `faz uma vila com 4 cabanas em 120 -340`, `... perto do Golem2`, `... sem plantação` | O mesmo, dizendo onde e como |
+| `status`, `equipe`, `plano` | Quanto falta; o que cada um está fazendo; os lotes, com o número de cada um |
+| `troca a casa 3 por uma torre`, `tira a casa 4`, `mais uma cabana`, `muda o estilo para pedra` | Muda o plano no meio. O que já está pronto ou em obra não muda |
+| `para` e `continua` | Para a vila inteira e retoma de onde estava |
+| `cancela a vila` | Esquece o resto do plano. O que está de pé fica |
+| `@Golem2 vem` | Uma ordem para um Golem só |
+
+Se um Golem cair, em cerca de um minuto outro assume a obra dele de onde ela parou. Se o chefe fechar, os Golems terminam o que têm em mãos, e ele retoma o plano quando voltar. O chefe não usa IA; com `ia` no `data/chefe.json`, igual à do Golem, ela só serve para ler frases que ele não entendeu.
 
 ### Ligar a IA
 
@@ -282,6 +381,8 @@ Depois disso, `npm run conferir` diz se está tudo certo, e [Jogar com ele](#jog
 | `npm run prova:casas` | Fase 3: cinco casas de estilos diferentes, uma frase para cada, do zero e com monstros. O servidor confere bloco por bloco. `-- --so pedra,torre` roda só algumas; as fotos ficam em `run/teste/casas` |
 | `npm run prova:obra` | Só a construção, com o material dado: `-- --semente 5 --so torre:media,cabana:grande` |
 | `npm run prova:arvore` | Corta madeira e confere que nenhuma árvore ficou pela metade e que o machado só se gastou em tronco |
+| `npm run prova:justo` | Fase 7: ferro completo do zero, sem raio-X e sem `/kill` nem `/tp`. Um fiscal refaz cada linha de visão e confere que nenhum minério foi escolhido sem ter sido visto: `-- --vaga 1 --semente 7 --minutos 90`. O resultado fica em `run/teste/justo` |
+| `npm run prova:vila` | Fase 6: três Golems no mesmo mundo fazem uma vila de 6 casas pedida pelo terminal, com uma mudança no meio, e o servidor confere bloco por bloco. `-- --golems 1` faz com um só, para comparar o tempo; `-- --derrubar` desliga um deles no meio de uma casa; `-- --dado` dá o material pelo console. Abre um jogo para cada Golem |
 | `npm run prova:terminal` | O programa de verdade, comandado só pelo terminal e pelo painel |
 | `npm run prova:caminho` | Rotas curtas em terreno natural, medindo quanto tempo ele pula sem sair do lugar. `-- --morro` repete a encosta em que ele ficava preso |
 | `npm run prova:habilidades` | Entregar, seguir, viajar, caçar e guardar, com um segundo jogador de verdade |

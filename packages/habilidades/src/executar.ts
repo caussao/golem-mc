@@ -2,6 +2,7 @@ import type { Passo } from "@golem/planejador";
 import type { Contexto } from "./contexto.ts";
 import { fabricar, fundir } from "./fabricar.ts";
 import { tirarDoBau } from "./guardar.ts";
+import { juntarSementes } from "./lavoura.ts";
 import { cacar, coletar } from "./minerar.ts";
 
 export function descrever(p: Passo): string {
@@ -21,7 +22,7 @@ export async function executarPasso(ctx: Contexto, p: Passo): Promise<void> {
 			const [x, y, z] = p.bau.split(",").map(Number) as [number, number, number];
 			return tirarDoBau(ctx, { x, y, z }, p.item, p.quantidade);
 		}
-		case "coletar": return coletar(ctx, p.item, p.quantidade, p.blocos);
+		case "coletar": return p.item === "wheat_seeds" ? juntarSementes(ctx, p.quantidade) : coletar(ctx, p.item, p.quantidade, p.blocos);
 		case "cacar": return cacar(ctx, p.item, p.quantidade, p.mobs);
 		case "fabricar": return fabricar(ctx, p);
 		case "fundir": return fundir(ctx, p);

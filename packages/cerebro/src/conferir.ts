@@ -1,6 +1,6 @@
 import { ESTILOS, itemDe, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
 import type { Ajustes, Ordem, PedidoDeRevisao, Tarefa } from "./contrato.ts";
-import { MADEIRAS, PAREDES } from "./esquemas.ts";
+import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
 
@@ -31,6 +31,7 @@ function pedidoDeObra(p: PedidoDeObra): PedidoDeObra {
 	const limpo = {
 		estilo: daLista(ESTILOS, p.estilo), tamanho: daLista(TAMANHOS, p.tamanho), madeira: daLista(MADEIRAS, p.madeira), parede: daLista(PAREDES, p.parede),
 		andares: Number.isSafeInteger(p.andares) ? limitar(p.andares!, 1, 3) : undefined,
+		campo: daLista(CAMPOS, p.campo), bicho: p.campo === "cercado" ? daLista(CRIAVEIS, p.bicho) : undefined,
 	};
 	return Object.fromEntries(Object.entries(limpo).filter(([, v]) => v !== undefined));
 }
@@ -124,7 +125,10 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 				return texto ? [{ ...o, texto }] : [];
 			}
 			// O esquema já não deixa. Se um dia deixar, aprovar uma obra continua sendo só do dono.
-			case "aprovar": return [];
+			case "aprovar":
+			case "percepcao":
+			case "desproteger": return [];
+			case "proteger": return [{ tipo: "proteger", ...(o.raio === undefined ? {} : { raio: limitar(o.raio, 1, 128) }) }];
 			default: return [o];
 		}
 	});

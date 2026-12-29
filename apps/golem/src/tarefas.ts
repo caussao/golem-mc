@@ -1,5 +1,6 @@
 import type { Tarefa } from "@golem/cerebro";
-import { cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, Interrompida, irAoLugar, procurar, tenho } from "@golem/habilidades";
+import type { Relevo } from "@golem/construcao";
+import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import type { Andamento, Dono } from "./fila.ts";
@@ -20,8 +21,11 @@ export function descreverTarefa(t: Tarefa): string {
 		case "guardar": return "guardar as coisas no baú";
 		case "dormir": return "dormir";
 		case "vir": return "voltar até você";
-		case "construir": return `construir uma ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
+		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
+		case "construir": return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
+		case "abastecer": return `juntar ${t.quantidade} ${n(t.item, t.quantidade)} para a equipe`;
+		case "olhar": return "olhar o terreno";
 	}
 }
 
@@ -38,6 +42,12 @@ export interface Meios {
 	salvar(): void;
 	/** O próximo pedaço da construção. Só existe para pedido de dono. */
 	obra?(): Promise<Avanco>;
+	/** Como `avancar`, sem contar com o que já está nos baús. Só para tarefa da equipe. */
+	juntar?(pedido: Pedido): Promise<Avanco>;
+	/** Recebe o terreno que o chefe pediu para olhar. */
+	guardarRelevo?(r: Relevo): Promise<void>;
+	/** Um pouco do serviço numa plantação ou num cercado que já existe. */
+	cuidar?(de: "plantacao" | "cercado"): Promise<Avanco>;
 }
 
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
@@ -96,6 +106,29 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			if (!autor) throw new Falha("não há até quem voltar");
 			await chegarPerto(ctx, autor);
 			return "pronto";
+		case "abastecer": {
+			if (!meios.juntar) throw new Falha("só o chefe pede para abastecer o estoque");
+			if (!t.entregando) {
+				t.meta ??= tarefa.quantidade + ((await tenho(ctx)).get(tarefa.item) ?? 0);
+				meios.salvar();
+				const r = await meios.juntar({ tipo: "ter", item: tarefa.item, quantidade: t.meta });
+				if (r !== "pronto") return r;
+				t.entregando = true;
+				meios.salvar();
+			}
+			// Se morreu no caminho, entrega o que ainda tiver.
+			if (await abastecer(ctx, tarefa.item, tarefa.quantidade, tarefa.baus) === "pronto") return "pronto";
+			const r = await meios.juntar({ tipo: "ter", item: "chest", quantidade: 1 });
+			return r === "pronto" ? "andou" : r;
+		}
+		case "olhar": {
+			const relevo = await olharTerreno(ctx, tarefa.centro, tarefa.raio);
+			await meios.guardarRelevo?.(relevo);
+			return "pronto";
+		}
+		case "cuidar":
+			if (!meios.cuidar) throw new Falha("não tenho plantação nem cercado");
+			return meios.cuidar(tarefa.de);
 		case "construir":
 		case "reparar":
 			if (!meios.obra) throw new Falha("só construo quando um dono pede");

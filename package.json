@@ -11,6 +11,7 @@
 		"instalar": "node ferramentas/porteiro.cjs ferramentas/instalar.ts",
 		"conferir": "node ferramentas/porteiro.cjs ferramentas/conferir.ts",
 		"start": "node apps/golem/src/main.ts",
+		"chefe": "node apps/chefe/src/main.ts",
 		"conversar": "node apps/golem/src/conversar.ts",
 		"servidor": "node ferramentas/servidor.ts",
 		"sonda": "node apps/golem/src/sonda.ts",
@@ -26,7 +27,11 @@
 		"prova:arvore": "node ferramentas/prova-arvore.ts",
 		"prova:obra": "node ferramentas/prova-obra.ts",
 		"prova:casas": "node ferramentas/prova-casas.ts",
-		"prova:terminal": "node ferramentas/prova-terminal.ts"
+		"prova:fazenda": "node ferramentas/prova-fazenda.ts",
+		"prova:vida": "node ferramentas/prova-vida.ts",
+		"prova:justo": "node ferramentas/prova-justo.ts",
+		"prova:terminal": "node ferramentas/prova-terminal.ts",
+		"prova:vila": "node ferramentas/prova-vila.ts"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.12",
