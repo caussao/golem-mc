@@ -76,7 +76,7 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 	}, async ({ g, ver, mandar, memoria }) => {
 		const antes = await ver();
 		assert.equal(antes.livre, true);
-		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar"]);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar"]);
 		await mandar({ tarefa: erguer() });
 		await mandar({ tarefa: erguer() });
 		assert.equal((await ver()).livre, false);

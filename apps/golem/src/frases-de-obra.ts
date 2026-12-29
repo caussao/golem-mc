@@ -62,6 +62,52 @@ const COLHE = new RegExp(`^(?:(?:colhe|colha|colher|replanta|replante|rega|regue
 const ALIMENTA = new RegExp(`^(?:alimenta|alimente|alimentar|cuida d|cuide d|cuidar d|da comida pr?a|da comida para) ?[oa]s? (bichos|animais|bichinhos|${CURRAL}|[a-z]+)$`);
 const DE_CASA: Readonly<Record<string, string>> = { galinheiro: "chicken", chiqueiro: "pig" };
 
+const NUMERO = "\\d{1,3}";
+const LADO = new RegExp(`^(?:(?:um(?:a area)?|uma area|area|um quadrado|num raio|raio) )?(?:de |com |em )?(${NUMERO})(?: ?(?:por|x) ?(${NUMERO}))?(?: blocos?)?(?: de (?:lado|raio))?(?= |$)`);
+const ILUMINA = /^(?:ilumina|ilumine|iluminar|clareia|clareie|clarear|(?:poe|ponha|por|coloca|coloque|colocar|bota|bote|botar|espalha|espalhe|espalhar) (?:umas |mais |as )?(?:tochas?|luz|luzes|iluminacao)|enche|encha|encher)(?: (.+))?$/;
+const APLAINA = /^(?:aplaina|aplaine|aplainar|nivela|nivele|nivelar|planifica|planifique|planificar|alisa|alise|alisar|(?:deixa|deixe|deixar) (?:plano|reto|liso)|(?:deixa|deixe|deixar)(?= .*(?:plan[oa]|ret[oa]|lis[oa])(?: aqui)?$))(?: (.+))?$/;
+const MAIOR_AREA = { luz: 128, plano: 48 } as const;
+
+/** "Ilumina a vila", "aplaina 20 por 30 aqui para fazer um celeiro". `null`: é sobre isso, mas tem algo que só a IA entende. */
+function lerTerreno(f: string, ctx: Contexto, comoEscrito: (nome: string) => string): { ordens: Ordem[]; depois?: string } | null | undefined {
+	const luz = ILUMINA.exec(f);
+	const m = luz ?? APLAINA.exec(f);
+	if (!m) return undefined;
+	const terreno = luz ? "luz" : "plano";
+	const pedido: PedidoDeObra = { terreno };
+	let onde: string | undefined;
+	let resto = (m[1] ?? "").trim();
+	if (/^(?:enche|encha|encher)/.test(f)) {
+		if (!/(?:^| )(?:de|com) (?:tochas?|luz|luzes)$/.test(resto)) return undefined;
+		resto = resto.replace(/ ?(?:de|com) (?:tochas?|luz|luzes)$/, "");
+	}
+	let depois: string | undefined;
+	if (!luz) resto = resto.replace(/(?:^| )(?:pra|para) (?:(?:fazer|construir|por|colocar|botar) )?((?:um|uma) .+|(?:a |minha )?casa)$/, (_, obra: string) => {
+		depois = `faz ${/^um/.test(obra) ? obra : "uma casa"}`;
+		return "";
+	}).trim();
+	while (resto) {
+		const antes = resto;
+		resto = resto.replace(/^(?:tudo|bem|isso|isto|aqui(?: perto)?|por aqui|(?:daqui|de mim)|por perto|em volta|ao redor|d?ess?t?[ea] (?:lugar|area|parte|pedaco|terreno|chao|morro|solo)|[oa] (?:lugar|area|terreno|chao|morro|solo|regiao)|n?[oa] terreno|(?:com|de) tochas|(?:plan|ret|lis)[oa])(?= |$)/, "").trim();
+		const lado = LADO.exec(resto);
+		if (lado && pedido.largura === undefined) {
+			const raio = /raio/.test(lado[0]);
+			const [a, b] = [Number(lado[1]) * (raio ? 2 : 1), Number(lado[2] ?? lado[1]) * (raio ? 2 : 1)];
+			if (Math.min(a, b) < 3 || Math.max(a, b) > MAIOR_AREA[terreno]) return null;
+			pedido.largura = a;
+			pedido.fundo = b;
+			resto = resto.slice(lado[0].length).trim();
+		}
+		if (resto && resto === antes) {
+			const lugar = /^(?:n[ao] |d[ao] |[ao] |em volta d[ao] |ao redor d[ao] |perto d[ao] )?(?:minha |nossa )?(.+)$/.exec(resto)![1]!;
+			if (!/^(?:vila|base|casa)$/.test(lugar) && !NOME_DE_OBRA.test(lugar) && !ctx.lugar?.(lugar)) return null;
+			onde = comoEscrito(lugar);
+			resto = "";
+		}
+	}
+	return { ordens: [{ tipo: "trabalho", tarefa: { tipo: "construir", pedido, ...(onde ? { onde } : {}) } }], ...(depois ? { depois } : {}) };
+}
+
 /** Plantações, cercados e o cuidado com eles. `null`: é sobre isso, mas tem algo que só a IA entende. */
 function lerCampo(f: string): Ordem[] | null | undefined {
 	const tarefa = (t: Tarefa): Ordem[] => [{ tipo: "trabalho", tarefa: t }];
@@ -131,12 +177,24 @@ export function lerObra(f: string, ctx: Contexto, comoEscrito: (nome: string) =>
 		if (/^(?:obra|construcao)$/.test(reparo)) return tarefa({ tipo: "reparar" });
 		return nomeLivre(reparo) ? tarefa({ tipo: "reparar", nome: comoEscrito(reparo) }) : undefined;
 	}
+	const chao = lerTerreno(f, ctx, comoEscrito);
+	if (chao === null) return undefined;
+	if (chao) {
+		const casa = chao.depois === undefined ? [] : lerObra(chao.depois, ctx, comoEscrito, nomeLivre);
+		return casa && [...chao.ordens, ...casa];
+	}
 	const campo = lerCampo(f);
 	if (campo !== undefined) return campo ?? undefined;
 	const planta = PLANTA.exec(f)?.[1];
 	if (planta) return tarefa({ tipo: "construir", pedido: { arquivo: comoEscrito(planta) } });
 	const m = PEDE.exec(f);
 	if (!m) return undefined;
+	// "Faz uma casa aqui com o terreno plano".
+	const plano = /^(.+?) (?:com|em|num|no) (?:o |um )?(?:terreno|chao|lugar) (?:bem )?(?:plano|aplainado|nivelado|reto)$/.exec(f)?.[1];
+	if (plano) {
+		const casa = lerObra(plano, ctx, comoEscrito, nomeLivre);
+		return casa && [...tarefa({ tipo: "construir", pedido: { terreno: "plano" } }), ...casa];
+	}
 	const pedido: PedidoDeObra = { ...TIPOS[m[2]!] };
 	let onde: string | undefined;
 	let rustico = false;

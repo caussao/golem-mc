@@ -1,6 +1,6 @@
 import { ESTILOS, itemDe, LUGARES, MODELOS, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
 import type { Ajustes, Ordem, PedidoDeRevisao, Tarefa } from "./contrato.ts";
-import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES } from "./esquemas.ts";
+import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES, TERRENOS } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
 
@@ -28,6 +28,12 @@ const daLista = <T extends string>(lista: readonly T[], v: unknown) => (typeof v
 
 /** Fica só o que existe nas listas; o resto `completar` decide. */
 function pedidoDeObra(p: PedidoDeObra): PedidoDeObra {
+	const terreno = daLista(TERRENOS, p.terreno);
+	if (terreno) {
+		const lado = (n: number | undefined) => (Number.isSafeInteger(n) ? limitar(n!, 3, terreno === "luz" ? 128 : 48) : undefined);
+		const [largura, fundo] = [lado(p.largura ?? p.fundo), lado(p.fundo ?? p.largura)];
+		return { terreno, ...(largura === undefined ? {} : { largura, fundo: fundo! }) };
+	}
 	const limpo = {
 		estilo: daLista(ESTILOS, p.estilo), tamanho: daLista(TAMANHOS, p.tamanho), madeira: daLista(MADEIRAS, p.madeira), parede: daLista(PAREDES, p.parede),
 		andares: Number.isSafeInteger(p.andares) ? limitar(p.andares!, 1, 3) : undefined,

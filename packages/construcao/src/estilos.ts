@@ -3,7 +3,7 @@ import { type Estilo, ESTILOS, type Modelo, MODELOS, type PedidoDeObra, type Pro
 import type { Elemento, Planta } from "./elementos.ts";
 import { envelhecer, type Luxos, plantaRustica, TAMANHO_DO_MODELO } from "./rustico.ts";
 
-export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho" | "lugar" | "modelo">> & { estilo: Estilo; tamanho: Tamanho; modelo?: Modelo };
+export type PedidoCompleto = Required<Omit<PedidoDeObra, "arquivo" | "campo" | "bicho" | "lugar" | "modelo" | "terreno" | "largura" | "fundo">> & { estilo: Estilo; tamanho: Tamanho; modelo?: Modelo };
 
 const PAREDE: Readonly<Record<Estilo, string>> = { cabana: "log", campo: "planks", pedra: "cobblestone", moderna: "planks", torre: "cobblestone", deserto: "sandstone", rustico: "log" };
 /** Material de parede que já diz o estilo de quem não escolheu um. */

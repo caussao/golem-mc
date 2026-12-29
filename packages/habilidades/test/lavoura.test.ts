@@ -52,6 +52,24 @@ for (const giro of [0, 1]) test(`ara, põe água, semeia fileiras alternadas e s
 	assert.ok(campo.proxima! > Date.now());
 });
 
+test("entre as fileiras de trigo planta o que tiver, uma de cada, e nunca duas iguais lado a lado", async () => {
+	const { m, campo, cuidar } = await plantar();
+	m.dar([["wheat_seeds", 40], ["carrot", 9], ["potato", 3]]);
+	await cuidar(true);
+	const l = lavouraDe(campo);
+	const planta = (x: number, z: number) => m.estado({ x, y: l.min.y + 1, z }).split("[")[0]!;
+	const fileira = (z: number) => new Set(Array.from({ length: l.largura }, (_, i) => planta(l.min.x + i, l.min.z + z)).filter((p) => p !== "air" && !p.includes("slab")));
+	for (let z = 0; z < l.fundo; z += 2) assert.deepEqual([...fileira(z)], ["wheat"], `fileira ${z}`);
+	assert.deepEqual([1, 3].map((z) => [...fileira(z)]).flat().sort(), ["carrots", "potatoes"]);
+	assert.equal(contar(m, /^carrots/), 9);
+	assert.equal(contar(m, /^potatoes/), 3);
+	// A cenoura rende: o que vem dela completa outra fileira, e a da batata continua sendo de batata.
+	for (const [c, e] of m.mundo) if (e.startsWith("carrots")) m.mundo.set(c, "carrots[age=7]");
+	await cuidar(false);
+	assert.equal(contar(m, /^carrots/), 27, "a de antes e as duas que estavam vazias");
+	for (let z = 1; z < l.fundo; z += 2) assert.ok(fileira(z).size <= 1 && !fileira(z).has("wheat"), `fileira ${z}`);
+});
+
 test("colhe só o que está maduro e replanta com as sementes que vieram", async () => {
 	const { m, campo, cuidar } = await plantar();
 	await cuidar(true);

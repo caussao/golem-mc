@@ -1,4 +1,4 @@
-import { type BlocoDoProjeto, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS } from "@golem/construcao";
+import { type BlocoDoProjeto, type Caixa2, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type Caixa, type Contexto, type Elos, itensDoBau, meusBaus, proteger } from "@golem/habilidades";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
@@ -12,6 +12,9 @@ export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" |
 	campo?: "plantacao";
 };
 
+/** A área da vila a clarear, com tochas em postes desta madeira. `y`: a altura do chão no meio. */
+export interface LuzDaEquipe { chave: string; nome: string; dimensao: string; area: Caixa2; y: number; poste?: string }
+
 /** O que o chefe entrega a um Golem. `chave` identifica esta entrega: a mesma, de novo, não vira outro pedido. */
 export type TarefaDeEquipe = {
 	chave: string;
@@ -20,11 +23,12 @@ export type TarefaDeEquipe = {
 	vila?: { obras: Caixa[]; terras: Caixa[] };
 } & (
 	| { tipo: "erguer"; obra: ObraDaEquipe }
+	| { tipo: "iluminar"; luz: LuzDaEquipe }
 	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[] }
 	| { tipo: "olhar"; centro: Pos; raio: number }
 );
 /** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
-export const SABE = ["erguer", "juntar", "olhar"] as const;
+export const SABE = ["erguer", "juntar", "olhar", "iluminar"] as const;
 
 export interface EntregaDoGolem {
 	chave: string;
@@ -97,6 +101,10 @@ export class TarefasDaEquipe {
 		if (t.tipo === "erguer") {
 			const obra = this.#obras.receber(this.#dono, t.obra);
 			trabalho = entrar({ tipo: "construir", pedido: {} });
+			trabalho.obra = obra.id;
+		} else if (t.tipo === "iluminar") {
+			const obra = this.#obras.receberLuz(this.#dono, t.luz);
+			trabalho = entrar({ tipo: "construir", pedido: obra.pedido });
 			trabalho.obra = obra.id;
 		} else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
@@ -231,6 +239,16 @@ function lerObra(x: unknown): ObraDaEquipe {
 	};
 }
 
+function lerLuz(x: unknown): LuzDaEquipe {
+	const o = objeto(x, "luz");
+	const a = objeto(o.area, "área");
+	return {
+		chave: palavra(o.chave, "chave da luz", 64), nome: palavra(o.nome, "nome da luz"), dimensao: id(o.dimensao, "dimensão"), y: inteiro(o.y, "y", -4096, 4096),
+		area: { x: inteiro(a.x, "área.x", -BORDA, BORDA), z: inteiro(a.z, "área.z", -BORDA, BORDA), largura: inteiro(a.largura, "largura da área", 1, 192), fundo: inteiro(a.fundo, "fundo da área", 1, 192) },
+		...(o.poste === undefined ? {} : { poste: id(o.poste, "madeira do poste") }),
+	};
+}
+
 /** Confere cada campo: nada do que chega pela porta vai para a memória sem passar por aqui. */
 export function lerTarefa(x: unknown): TarefaDeEquipe {
 	const o = objeto(x, "tarefa");
@@ -241,6 +259,7 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 	};
 	switch (o.tipo) {
 		case "erguer": return { ...base, tipo: "erguer", obra: lerObra(o.obra) };
+		case "iluminar": return { ...base, tipo: "iluminar", luz: lerLuz(o.luz) };
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 32).map((b) => lugar(b, "baú")) };
 		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
 		default: return recusar("não sei fazer esse tipo de tarefa");

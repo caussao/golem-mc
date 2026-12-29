@@ -206,6 +206,8 @@ function limpar(parte: string): string {
 		.replace(new RegExp(`^(?:quero|queria|gostaria) que (?:${VOCE} )?`), "")
 		.replace(/^(?:pode|podia|poderia|consegue|da pra|da para)(?: (?:por favor|ja))? (?=(?:me )?\w+[aei]r\b)/, "")
 		.replace(/^(?:vai|va)(?: la| logo)? (?=(?:me )?\w{2,}[aei]r\b)/, "")
+		// O motivo de iluminar não muda o pedido, e o "não" dele não nega nada.
+		.replace(/^((?:ilumin|clare|poe|bota|coloca|espalha|enche).*?)(?: que e)? (?:pra|para)(?: que)? nao (?:mais )?(?:nasc|spawn|aparec|ter|vir|surg)\w*(?: mais)?(?: (?:nenhum |os )?(?:monstros?|mobs?|bichos?|zumbis?|creepers?|nada))?(?: (?:aqui|ali|la|na vila|perto|por perto))?$/, "$1")
 		.trim();
 }
 
@@ -265,6 +267,12 @@ export function lerOrdem(frase: string, jogo: Jogo, ctx: Contexto = {}): Ordem[]
 		if (Object.keys(novas[0]!).length > 1 || novas[0]!.tipo !== ordens.at(-1)?.tipo) ordens.push(...novas);
 		// "Pega 6 ferros e 3 madeiras pra mim": quer os dois.
 		if (repete && novas.some((o) => o.tipo === "trabalho" && o.tarefa.tipo === "obter" && o.tarefa.entregar) && !entregarSerie()) return undefined;
+	}
+	// "Faz uma casa aqui e aplaina o terreno": o chão vem antes da casa.
+	const obraDe = (o: Ordem | undefined) => (o?.tipo === "trabalho" && o.tarefa.tipo === "construir" ? o.tarefa : undefined);
+	for (let i = 1; i < ordens.length; i++) {
+		const [casa, chao] = [obraDe(ordens[i - 1]), obraDe(ordens[i])];
+		if (chao?.pedido.terreno === "plano" && chao.onde === undefined && casa && !casa.pedido.terreno) [ordens[i - 1], ordens[i]] = [ordens[i]!, ordens[i - 1]!];
 	}
 	return ordens.length > 0 && ordens.length <= MAX_ORDENS ? structuredClone(ordens) : undefined;
 }

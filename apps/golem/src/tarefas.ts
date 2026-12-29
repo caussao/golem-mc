@@ -22,7 +22,9 @@ export function descreverTarefa(t: Tarefa): string {
 		case "dormir": return "dormir";
 		case "vir": return t.seguir ? "seguir você" : "voltar até você";
 		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
-		case "construir": return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
+		case "construir":
+			if (t.pedido.terreno) return `${t.pedido.terreno === "luz" ? "iluminar" : "aplainar o terreno"}${t.pedido.largura ? ` ${t.pedido.largura} por ${t.pedido.fundo ?? t.pedido.largura}` : ""}${t.onde ? ` em volta de ${t.onde}` : ""}`;
+			return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 		case "abastecer": return `juntar ${t.quantidade} ${n(t.item, t.quantidade)} para a equipe`;
 		case "olhar": return "olhar o terreno";

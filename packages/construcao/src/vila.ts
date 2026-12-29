@@ -478,6 +478,13 @@ export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
 	}));
 }
 
+/** A vila toda, com um pouco em volta: é o que precisa ficar claro à noite. */
+export function areaDaVila(v: Vila, folga = 8): Caixa2 {
+	const x = Math.min(...v.lotes.map((l) => l.area.x)) - folga;
+	const z = Math.min(...v.lotes.map((l) => l.area.z)) - folga;
+	return { x, z, largura: Math.max(...v.lotes.map((l) => l.area.x + l.area.largura)) + folga - x, fundo: Math.max(...v.lotes.map((l) => l.area.z + l.area.fundo)) + folga - z };
+}
+
 /** Dois lotes que não podem ser feitos ao mesmo tempo: o andaime de um cairia no canteiro do outro. */
 export const seAtrapalham = (a: Lote, b: Lote): boolean =>
 	// As casas já nascem com espaço entre elas, e nenhuma mexe do outro lado da rua.

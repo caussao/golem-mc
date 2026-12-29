@@ -35,7 +35,8 @@
 		"prova:vida": "node ferramentas/prova-vida.ts",
 		"prova:justo": "node ferramentas/prova-justo.ts",
 		"prova:terminal": "node ferramentas/prova-terminal.ts",
-		"prova:vila": "node ferramentas/prova-vila.ts"
+		"prova:vila": "node ferramentas/prova-vila.ts",
+		"prova:terreno": "node ferramentas/prova-terreno.ts"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.12",

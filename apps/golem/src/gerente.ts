@@ -649,7 +649,7 @@ export class Gerente implements Central {
 				this.#seguindo = undefined;
 				if (!ocupado || this.#plantado || seguia) this.ctx.interromper("pedido novo");
 				if (this.#pausado) return `anotei: ${nome}. Estou parado; diga "continua" para eu começar.`;
-				if (tarefa.tipo === "construir") return `anotei: ${nome}. Já estou fazendo o projeto${lugar === 0 ? "" : `; antes da obra, termino o que está na frente (${lugar})`}.`;
+				if (tarefa.tipo === "construir" && !tarefa.pedido.terreno) return `anotei: ${nome}. Já estou fazendo o projeto${lugar === 0 ? "" : `; antes da obra, termino o que está na frente (${lugar})`}.`;
 				return lugar === 0 ? `anotei: ${nome}. Começando.` : `anotei: ${nome}. É o ${lugar + 1}º da fila; agora estou no pedido de ${(ocupado ?? antes[0]!).autor.nome}.`;
 			}
 			case "manter": {

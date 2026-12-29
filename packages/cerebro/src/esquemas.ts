@@ -28,6 +28,7 @@ export const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak
 /** `planks` e `log` usam a madeira da obra. */
 export const PAREDES = ["planks", "log", "cobblestone", "stone_bricks", "sandstone", "bricks"] as const;
 export const CAMPOS = ["plantacao", "cercado"] as const;
+export const TERRENOS = ["luz", "plano"] as const;
 export const CRIAVEIS = ["cow", "sheep", "chicken", "pig"] as const;
 const opcao = (valores: readonly string[], description: string): Esquema => ({ type: "string", enum: valores, description });
 const construir = caso("construir", {
@@ -41,7 +42,10 @@ const construir = caso("construir", {
 		lugar: opcao(LUGARES, "Só se o dono disse. agua: na beira de lago, rio ou mar. alto: no topo de um morro"),
 		campo: opcao(CAMPOS, "Só para plantar trigo ou criar bichos. Casa não tem campo"),
 		bicho: opcao(CRIAVEIS, "Só com campo cercado"),
-	}, ["estilo", "modelo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho"]),
+		terreno: opcao(TERRENOS, "Serviço no terreno, sem casa. luz: tochas até não sobrar ponto escuro onde nasça monstro. plano: aplaina o chão. Só aceita largura e fundo"),
+		largura: inteiro("Só com terreno, se o dono disse o tamanho em blocos"),
+		fundo: inteiro("Só com terreno, se o dono disse"),
+	}, ["estilo", "modelo", "tamanho", "madeira", "parede", "andares", "lugar", "campo", "bicho", "terreno", "largura", "fundo"]),
 	onde: texto("Só se a obra não for onde está quem falou: nome dado por um dono, vila, base ou o nome de uma obra que ele fez"),
 }, ["onde"]);
 const cuidar = caso("cuidar", { de: { type: "string", enum: CAMPOS } });

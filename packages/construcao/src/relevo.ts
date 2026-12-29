@@ -33,8 +33,8 @@ export function suavizar(alturas: readonly number[]): number[] {
 	return cheio.map((c, i) => Math.floor((c + cortado[i]!) / 2));
 }
 
-/** Uma célula calçada: `y` é a altura no mundo do bloco em que se pisa. */
-export interface Piso { x: number; z: number; y: number; estado: Estado }
+/** Uma célula calçada: `y` é a altura no mundo do bloco em que se pisa. Sem `estado`, serve qualquer chão firme. */
+export interface Piso { x: number; z: number; y: number; estado?: Estado }
 
 /** Quanto fica livre em cima do calçamento, e quanto se limpa onde passa um tronco. */
 const LIVRE = 3;
@@ -48,11 +48,12 @@ export function calcar(nome: string, pisos: readonly Piso[], enfeites: readonly 
 	const vazios = new Map<string, Pos>();
 	const alicerce: Pos[] = [];
 	for (const p of pisos) {
-		blocos.set(chave(p), { x: p.x, y: p.y, z: p.z, estado: p.estado });
+		if (p.estado === undefined) alicerce.push({ x: p.x, y: p.y, z: p.z });
+		else blocos.set(chave(p), { x: p.x, y: p.y, z: p.z, estado: p.estado });
 		const c = colunaEm(relevo, p.x, p.z);
 		for (let y = p.y - 1; c && !c.ruim && y > c.y; y--) alicerce.push({ x: p.x, y, z: p.z });
-		const ate = Math.max(p.y + ((c?.arvore ?? 0) >= 4 ? LIVRE_SOB_ARVORE : LIVRE), c && !c.ruim ? c.y : 0);
-		for (let y = p.y + 1; y <= ate; y++) vazios.set(chave({ ...p, y }), { x: p.x, y, z: p.z });
+		const ate = Math.max(p.y, c && !c.ruim ? c.y : p.y) + ((c?.arvore ?? 0) >= 4 ? LIVRE_SOB_ARVORE : 0);
+		for (let y = p.y + 1; y <= Math.max(ate, p.y + LIVRE); y++) vazios.set(chave({ ...p, y }), { x: p.x, y, z: p.z });
 	}
 	for (const b of enfeites) {
 		blocos.set(chave(b), b);
@@ -72,6 +73,61 @@ export function calcar(nome: string, pisos: readonly Piso[], enfeites: readonly 
 		entrada: { ...daqui({ x: parada.x, y: parada.y + 1, z: parada.z }), rumo: "south" },
 	};
 	return { projeto, origem, alicerce: alicerce.map(daqui) };
+}
+
+/** Em volta da parte plana, o terreno vira degraus de um bloco até encontrar o que havia, em no máximo tantos passos. */
+const RAMPA = 6;
+/** Quanto pesa cada bloco de enchimento que não sai do próprio lugar. */
+const FORA = 3;
+
+export interface Plano extends ObraNoLugar {
+	/** A altura do chão plano. */
+	y: number;
+	/** Blocos a tirar e a pôr. */
+	corte: number;
+	aterro: number;
+	/** Colunas que ficam como estão: água, lava, construção ou fora de vista. */
+	ficam: number;
+}
+
+/**
+ * Deixa a área toda numa altura só: a que dá menos trabalho. `solo` é o que se põe na superfície; sem ele, terra
+ * de pedra, vale o que houver embaixo. Em volta, degraus de um bloco, para dar para subir e descer andando.
+ */
+export function aplainar(nome: string, area: { x: number; z: number; largura: number; fundo: number }, relevo: Relevo, solo?: Estado): Plano {
+	const dentro: { x: number; z: number; c: ColunaDoRelevo }[] = [];
+	let ficam = 0;
+	for (let z = area.z; z < area.z + area.fundo; z++) for (let x = area.x; x < area.x + area.largura; x++) {
+		const c = colunaEm(relevo, x, z);
+		if (c && !c.ruim) dentro.push({ x, z, c });
+		else ficam++;
+	}
+	if (dentro.length === 0) throw new Error(`${nome}: não há chão bom ali`);
+	const volta: { x: number; z: number; c: ColunaDoRelevo; d: number }[] = [];
+	for (let z = area.z - RAMPA; z < area.z + area.fundo + RAMPA; z++) for (let x = area.x - RAMPA; x < area.x + area.largura + RAMPA; x++) {
+		const d = Math.max(area.x - x, x - area.x - area.largura + 1, area.z - z, z - area.z - area.fundo + 1);
+		const c = d > 0 ? colunaEm(relevo, x, z) : undefined;
+		if (c && !c.ruim) volta.push({ x, z, c, d });
+	}
+	/** Como o chão ficaria com a área nesta altura. */
+	const aplainado = (y: number) => {
+		const pisos: Piso[] = [];
+		let [corte, aterro] = [0, 0];
+		const por = (x: number, z: number, c: ColunaDoRelevo, altura: number) => {
+			corte += Math.max(0, c.y - altura);
+			aterro += Math.max(0, altura - c.y);
+			pisos.push({ x, z, y: altura, ...(solo ? { estado: solo } : {}) });
+		};
+		for (const { x, z, c } of dentro) por(x, z, c, y);
+		for (const { x, z, c, d } of volta) if (Math.abs(c.y - y) > d) por(x, z, c, c.y > y ? y + d : y - d);
+		return { y, pisos, corte, aterro };
+	};
+	// O que se tira enche os buracos. O que faltar precisa ser cavado em outro lugar e trazido, e isso custa bem mais.
+	const trabalho = (a: { corte: number; aterro: number }) => a.corte + a.aterro + FORA * Math.max(0, a.aterro - a.corte);
+	const meio = mediana(dentro.map((d) => d.c.y));
+	const { y, pisos, corte, aterro } = Array.from({ length: 2 * RAMPA + 1 }, (_, i) => aplainado(meio + i - RAMPA))
+		.reduce((a, b) => (trabalho(b) < trabalho(a) || (trabalho(b) === trabalho(a) && Math.abs(b.y - meio) < Math.abs(a.y - meio)) ? b : a));
+	return { ...calcar(nome, pisos, [], relevo), y, corte, aterro, ficam };
 }
 
 interface ObraNoLugar { projeto: Projeto; origem: Pos; alicerce: Pos[] }

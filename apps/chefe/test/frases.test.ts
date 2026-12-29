@@ -30,6 +30,7 @@ test("mudanças no plano e perguntas", () => {
 		["muda o estilo para pedra", { tipo: "estilo", pedido: { estilo: "pedra" } }],
 		["muda o estilo da vila para moderna", { tipo: "estilo", pedido: { estilo: "moderna" } }],
 		["muda a madeira para bétula", { tipo: "estilo", pedido: { madeira: "birch" } }],
+		["ilumina a vila", { tipo: "iluminar" }], ["ilumina tudo", { tipo: "iluminar" }], ["mais luz na vila", { tipo: "iluminar" }],
 		["@Golem2 pega 6 ferros", { tipo: "recado", golem: "Golem2", frase: "pega 6 ferros" }],
 	] as const) assert.deepEqual(lerFrase(frase), ordem, frase);
 });

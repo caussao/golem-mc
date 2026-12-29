@@ -4,7 +4,7 @@ import { type Cerebro, SemIA } from "@golem/cerebro";
 import { colunaEm, MARGEM_DA_OBRA, type Relevo, seAtrapalham } from "@golem/construcao";
 import { Memoria } from "@golem/memoria";
 import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
-import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
+import { type EntregaDoGolem, lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
 import type { Contato } from "../src/contato.ts";
 
@@ -33,7 +33,7 @@ class GolemDeMentira implements Contato {
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar"], livre: this.#ativa.length === 0 && !this.pausado, pausado: this.pausado, atividade: "à toa", onde: this.onde,
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar"], livre: this.#ativa.length === 0 && !this.pausado, pausado: this.pausado, atividade: "à toa", onde: this.onde,
 			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque,
 		});
 	}
@@ -281,6 +281,40 @@ test("sem obra livre, abastece o estoque; quando abre uma, larga e vai", async (
 	await passar(chefe);
 	assert.ok(golems.filter((g) => g.atual?.tipo === "erguer").length >= 1);
 	assert.ok(golems.some((g) => g.historico.some((t) => t.tipo === "juntar")));
+});
+
+test("a luz fica para o fim, com um Golem só, e dá para pedir de novo", async () => {
+	const { golems, chefe, passar, ditos } = await comVila(["G1", "G2"], "faz uma vila com 2 casas");
+	const luzes = () => golems.flatMap((g) => g.historico).filter((t) => t.tipo === "iluminar");
+	for (let i = 0; i < 60 && luzes().length === 0; i++) {
+		for (const g of golems) if (g.atual) g.acabar();
+		await passar(chefe);
+	}
+	assert.ok(chefe.vila!.lotes.every((l) => l.estado === "pronto"));
+	const [t] = luzes() as Extract<TarefaDeEquipe, { tipo: "iluminar" }>[];
+	const { area, poste } = lerTarefa(JSON.parse(JSON.stringify(t))).tipo === "iluminar" ? t!.luz : assert.fail();
+	assert.equal(poste, "birch");
+	for (const l of chefe.vila!.lotes) assert.ok(l.area.x - 8 >= area.x && l.area.z - 8 >= area.z && l.area.x + l.area.largura + 8 <= area.x + area.largura && l.area.z + l.area.fundo + 8 <= area.z + area.fundo);
+	await passar(chefe);
+	assert.equal(luzes().length, 1);
+	assert.equal(chefe.fase, "erguendo");
+	golems.find((g) => g.atual)!.acabar();
+	await passar(chefe);
+	assert.equal(chefe.fase, "pronta");
+	assert.ok(ditos.some((d) => d.includes("iluminada")));
+	assert.match(await chefe.pedir(ana, "ilumina a vila"), /ponto escuro/);
+	await passar(chefe);
+	assert.equal(luzes().length, 2);
+});
+
+test("ninguém consegue iluminar: a vila é entregue assim mesmo, e ele diz", async () => {
+	const { golems, chefe, passar, ditos } = await comVila(["G1"], "faz uma vila com 2 casas");
+	for (let i = 0; i < 60 && chefe.fase !== "pronta"; i++) {
+		if (golems[0]!.atual) golems[0]!.acabar(golems[0]!.atual.tipo === "iluminar" ? "não enxergo" : undefined);
+		await passar(chefe, 30 * 60_000);
+	}
+	assert.equal(chefe.fase, "pronta");
+	assert.ok(ditos.some((d) => d.includes("não consegui terminar de iluminar")));
 });
 
 test("o plano reserva em volta de cada obra o mesmo que o canteiro usa", () => assert.equal(MARGEM_DA_OBRA, MARGEM));

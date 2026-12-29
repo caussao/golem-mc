@@ -24,10 +24,12 @@ export type OrdemDoChefe =
 	| { tipo: "tirar"; id: number }
 	| { tipo: "acrescentar"; pedido: PedidoDeObra; vezes: number }
 	| { tipo: "estilo"; pedido: PedidoDeObra }
+	/** Olha a vila de novo e põe tocha onde houver ponto escuro. */
+	| { tipo: "iluminar" }
 	/** Uma ordem para um Golem só: "@Golem2 vem". */
 	| { tipo: "recado"; golem: string; frase: string };
 
-export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "muda o estilo para pedra", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
+export const AJUDA = 'Peça: "faz uma vila com 6 casas de abeto", "status", "equipe", "plano", "troca a casa 3 por uma torre", "tira a casa 4", "mais uma cabana", "muda o estilo para pedra", "ilumina a vila", "para", "continua", "cancela a vila" ou "@Golem2 vem".';
 
 const NUMEROS: Readonly<Record<string, number>> = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12 };
 const NUMERO = `\\d{1,3}|${Object.keys(NUMEROS).join("|")}`;
@@ -97,6 +99,8 @@ export function lerFrase(frase: string): OrdemDoChefe | undefined {
 	if (/^(?:continua|continue|continuem|volta|voltem|segue|retoma|pode continuar)(?: (?:a vila|o trabalho))?$/.test(f)) return { tipo: "continua" };
 	if (/^(?:ajuda|help|o que (?:voce )?(?:sabe|pode) fazer)$/.test(f)) return { tipo: "ajuda" };
 	if (/^(?:cancela|cancele|esquece|esqueca|desiste|desista)(?: d?[ao])? ?(?:vila|plano|resto|tudo)$/.test(f)) return { tipo: "cancela" };
+
+	if (/^(?:ilumina|ilumine|iluminem|iluminar|clareia|clareie)(?: (?:tudo|(?:toda )?a vila(?: (?:toda|inteira))?))?$|^(?:(?:poe|ponham|coloca|coloquem|bota|botem) )?mais (?:luz|luzes|tochas?)(?: na vila)?$/.test(f)) return { tipo: "iluminar" };
 
 	const LOTE = "(?:a |o )?(?:casa |lote |obra |construcao |numero )*(\\d{1,4})";
 	const troca = new RegExp(`^(?:troca|troque|trocar|muda|mude|mudar) ${LOTE} (?:por|para|pra) (.+)$`).exec(f);

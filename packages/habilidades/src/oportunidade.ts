@@ -26,8 +26,14 @@ const MINERIOS: Readonly<Record<string, Regra>> = {
 	iron: { itens: ["raw_iron", "iron_ingot"], chega: 40, aMostra: 7, enterrado: 3 },
 	coal: { itens: ["coal"], chega: 32, aMostra: 6, enterrado: 2.5 },
 };
-const BLOCOS = Object.keys(MINERIOS).flatMap((m) => [`${m}_ore`, `deepslate_${m}_ore`]);
-const regraDo = (id: string) => MINERIOS[id.replace(/^deepslate_/, "").replace(/_ore$/, "")]!;
+/** As primeiras mudas saem das hortas dos aldeões; depois, a plantação dele as multiplica. */
+const HORTA: Readonly<Record<string, { regra: Regra; maduro: string }>> = {
+	carrots: { regra: { itens: ["carrot"], chega: 4, aMostra: 12, enterrado: 0 }, maduro: "age=7" },
+	potatoes: { regra: { itens: ["potato"], chega: 4, aMostra: 12, enterrado: 0 }, maduro: "age=7" },
+	beetroots: { regra: { itens: ["beetroot_seeds"], chega: 4, aMostra: 12, enterrado: 0 }, maduro: "age=3" },
+};
+const BLOCOS = Object.keys(MINERIOS).flatMap((m) => [`${m}_ore`, `deepslate_${m}_ore`]).concat(Object.keys(HORTA));
+const regraDo = (id: string) => HORTA[id]?.regra ?? MINERIOS[id.replace(/^deepslate_/, "").replace(/_ore$/, "")]!;
 const BICHOS: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
 /** Bicho mais longe que isto já é caçada. */
 const PERTO_DO_BICHO = 9;
@@ -75,7 +81,11 @@ export class Oportunidades {
 			return distancia(centro(b), olhos(e)) <= (b.exposto ? r.aMostra : r.enterrado) && this.#novo(chave(b)) && falta(r.itens, r.chega);
 		}).sort((a, b) => regraDo(b.id).aMostra - regraDo(a.id).aMostra || distancia(a, e) - distancia(b, e)).slice(0, 8);
 		const blocos: Bloco[] = perto.length > 0 ? await corpo.blocos(perto, true) : [];
+		// Horta sem aldeão por perto é de algum jogador.
+		const aldeao = blocos.some((b) => b.id in HORTA) && (await corpo.entidades(32, ["passive"])).some((x) => x.tipo === "villager");
 		for (const b of blocos) {
+			const horta = HORTA[b.id];
+			if (horta && (!aldeao || !b.estado.includes(horta.maduro))) continue;
 			if (b.soltaItem === false || intocavel(this.#ctx, e.dimensao, b) || !(await seguroQuebrar(this.#ctx, b))) continue;
 			this.#achado = { bloco: b };
 			return true;
@@ -134,8 +144,9 @@ export class Oportunidades {
 		const nome = alvo.id.replace(/^deepslate_/, "");
 		const blocos = [nome, `deepslate_${nome}`];
 		ctx.registrar(`no caminho: ${alvo.id} em ${texto(alvo)}`);
-		const veio = new Map<string, Pos>();
-		await conhecerVeio(ctx, alvo, blocos, veio);
+		const veio = new Map<string, Pos>([[chave(alvo), alvo]]);
+		// Da horta alheia sai um pé por vez, só até ter muda.
+		if (!(alvo.id in HORTA)) await conhecerVeio(ctx, alvo, blocos, veio);
 		const { itens } = regraDo(alvo.id);
 		for (const fim = Date.now() + 60_000; veio.size > 0 && Date.now() < fim; ) {
 			const e = await ctx.corpo.estado();

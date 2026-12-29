@@ -7,7 +7,7 @@ import { Oportunidades } from "../src/oportunidade.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const eu = { x: 0.5, y: 64, z: 0.5, dimensao: "overworld", noChao: true, naAgua: false, vida: 20, vidaMaxima: 20, fome: 20 };
-interface Cena { minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean }
+interface Cena { minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean; estado?: string }
 
 async function vale(c: Cena, pode = true): Promise<boolean> {
 	const corpo = {
@@ -15,7 +15,7 @@ async function vale(c: Cena, pode = true): Promise<boolean> {
 		inventario: async () => (c.tem ?? []).map(([item, quantidade], espaco) => ({ item, quantidade, espaco })),
 		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: c.minerios ?? [] }),
 		entidades: async () => (c.vivos ?? []).map((v, i) => ({ uuid: String(i), x: 4, y: 64, z: 0, distancia: 4, especie: "passive", ...v })),
-		blocos: async (ps: readonly Pos[], ferramenta?: boolean) => ps.map((p) => ({ ...p, id: ferramenta ? c.minerios?.[0]?.id ?? "stone" : c.lava ? "lava" : p.y < 64 ? "stone" : "air", ar: p.y >= 64, carregado: true, altura: p.y < 64 ? 1 : 0, soltaItem: c.solta ?? true }) as Bloco),
+		blocos: async (ps: readonly Pos[], ferramenta?: boolean) => ps.map((p) => ({ ...p, id: ferramenta ? c.minerios?.[0]?.id ?? "stone" : c.lava ? "lava" : p.y < 64 ? "stone" : "air", ar: p.y >= 64, carregado: true, altura: p.y < 64 ? 1 : 0, soltaItem: c.solta ?? true, estado: c.estado ?? "" }) as Bloco),
 	} as unknown as Corpo;
 	const memoria = new Memoria(":memory:");
 	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo, memoria };
@@ -35,6 +35,14 @@ test("minério à mostra e perto vale o desvio; longe, enterrado ou sobrando, n�
 	assert.equal(await vale({ minerios: [minerio("iron_ore", 5)], tem: [["raw_iron", 30], ["iron_ingot", 10]] }), false);
 	assert.equal(await vale({ minerios: [minerio("diamond_ore", 5)], solta: false }), false, "sem picareta que sirva");
 	assert.equal(await vale({ minerios: [minerio("diamond_ore", 5)], lava: true }), false, "lava encostada");
+});
+
+test("muda de cenoura: só a madura, da horta de aldeões, e até ter com que começar", async () => {
+	const c: Cena = { minerios: [minerio("carrots", 5)], estado: "carrots[age=7]", vivos: [{ tipo: "villager", distancia: 20 }] };
+	assert.equal(await vale(c), true);
+	assert.equal(await vale({ ...c, estado: "carrots[age=3]" }), false, "ainda verde");
+	assert.equal(await vale({ ...c, vivos: [] }), false, "sem aldeão, é de alguém");
+	assert.equal(await vale({ ...c, tem: [["carrot", 4]] }), false, "já tem muda");
 });
 
 test("bicho no caminho: só com pouca comida, sem monstro por perto e sem estar ferido", async () => {

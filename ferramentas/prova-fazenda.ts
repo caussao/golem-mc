@@ -89,7 +89,7 @@ try {
 	};
 
 	if (values.dado) {
-		for (const i of ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 32", "oak_log 64", "cobblestone 32", "coal 8", "iron_ingot 6", "dirt 64"]) m.comando(`give Golem ${i}`);
+		for (const i of ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 32", "oak_log 64", "cobblestone 32", "coal 8", "iron_ingot 6", "dirt 64", "carrot 4", "potato 4"]) m.comando(`give Golem ${i}`);
 		if (partes.includes("plantacao")) {
 			const r = await pedir(`faz uma plantação ${values.tamanho} aqui`, 900);
 			linha(/pronto/.test(r), r);
@@ -107,6 +107,8 @@ try {
 					const antes = await m.quantos("Golem", "wheat");
 					const c = await pedir("colhe o trigo", 240);
 					linha(/pronto/.test(c) && await m.quantos("Golem", "wheat") > antes, `colheita ${i}: trigo ${antes} → ${await m.quantos("Golem", "wheat")}, replantou ${await contarNo(o, 1, "wheat")}`);
+					const [cenouras, batatas] = [await contarNo(o, 1, "carrots"), await contarNo(o, 1, "potatoes")];
+					linha(cenouras >= 4 * i && batatas >= 4 * i, `entre as fileiras de trigo: ${cenouras} cenouras e ${batatas} batatas`);
 				}
 			}
 		}

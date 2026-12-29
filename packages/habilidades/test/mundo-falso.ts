@@ -4,7 +4,7 @@ import type { Contexto } from "../src/contexto.ts";
 import { BLOCOS_COMUNS } from "../src/inventario.ts";
 
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
-const PLANTA = /^(short_grass|snow|water|wheat)$|torch$|carpet$/;
+const PLANTA = /^(short_grass|snow|water|wheat|carrots|potatoes|beetroots)$|torch$|carpet$/;
 const altura = (e: string) => {
 	const { id, props } = lerEstado(e);
 	if (id === "air" || PLANTA.test(id) || id === "ladder") return id === "ladder" ? 1 : 0;
@@ -159,15 +159,17 @@ export class MundoFalso {
 		const cima = { ...p, y: p.y + 1 };
 		if (this.estado(cima) !== "air" || !this.itens.get(item)) return;
 		if (item.endsWith("_hoe") && /^(dirt|grass_block)$/.test(chao)) this.mundo.set(k(p), "farmland[moisture=0]");
-		if (item === "wheat_seeds" && chao === "farmland") {
+		const planta = ({ wheat_seeds: "wheat", carrot: "carrots", potato: "potatoes", beetroot_seeds: "beetroots" } as Record<string, string>)[item];
+		if (planta && chao === "farmland") {
 			this.dar([[item, -1]]);
-			this.mundo.set(k(cima), "wheat[age=0]");
+			this.mundo.set(k(cima), `${planta}[age=0]`);
 		}
 	}
 
 	#quebrar(p: Pos): void {
 		const e = this.estado(p);
 		this.mundo.set(k(p), "air");
+		if (e.startsWith("carrots[")) return this.dar([["carrot", e.includes("age=7") ? 3 : 1]]);
 		if (e.startsWith("wheat[")) return this.dar(e.includes("age=7") ? [["wheat", 1], ["wheat_seeds", 2]] : [["wheat_seeds", 1]]);
 		const { item } = itemDe(e);
 		if (!/^(air|short_grass|snow)$/.test(item)) this.dar([[item === "grass_block" ? "dirt" : item, 1]]);

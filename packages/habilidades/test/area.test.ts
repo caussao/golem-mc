@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Cena, escurosEm, type Obra, type PedidoDeObra } from "@golem/construcao";
+import { avancarObra, escolherTerreno, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
+import { cabana } from "./cabana.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+async function fazer(m: MundoFalso, ctx: ReturnType<MundoFalso["contexto"]>, pedido: PedidoDeObra, t: Terreno, voltas = 200) {
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "terreno", pedido, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...(pedido.terreno === "luz" ? { limpo: true } : {}), ...t };
+	const pedidos: string[] = [];
+	const avancar = async (ps: readonly { item: string; quantidade: number }[]) => {
+		const falta = ps.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
+		pedidos.push(...falta.map(([i]) => i));
+		m.dar(falta);
+		return falta.length === 0 ? "pronto" as const : "andou" as const;
+	};
+	let r = "";
+	for (let i = 0; i < voltas && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar });
+	return { r, obra, pedidos };
+}
+
+test("ilumina um campo torto: mede, põe as tochas e, medindo de novo, não sobra ponto escuro", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 65, z: 0.5 }, (x, z) => 63 + Math.round(Math.sin(x / 7) + Math.cos(z / 8)));
+	const ctx = m.contexto();
+	const area = { x: -14, z: -14, largura: 29, fundo: 29 };
+	const luz = await prepararLuz(ctx, area, 64);
+	assert.ok(luz.obra && luz.escuros > 700 && luz.semJeito === 0);
+	const { r, obra, pedidos } = await fazer(m, ctx, { terreno: "luz" }, luz.obra);
+	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
+	assert.equal(obra.certos, obra.total);
+	assert.ok(pedidos.every((i) => i === "torch"), `só pediu tocha: ${pedidos}`);
+	assert.deepEqual(protegidas(ctx, "overworld"), [], "a área iluminada continua livre para construir");
+	assert.deepEqual(await prepararLuz(ctx, area, 64), { tochas: 0, escuros: 0, semJeito: 0 });
+	const c = new Cena({ x: -24, y: 58, z: -24 }, { x: 49, y: 20, z: 49 });
+	for (let i = 0; i < c.celulas.length; i++) c.por(c.posicao(i), m.estado(c.posicao(i)));
+	assert.deepEqual(escurosEm(c, { area }), []);
+});
+
+test("a área que um dono protegeu não ganha tocha", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	protegerArea(ctx, "overworld", { x: 0, y: 64, z: 0 }, 40, "Ana");
+	assert.deepEqual(await prepararLuz(ctx, { x: -10, z: -10, largura: 21, fundo: 21 }, 64), { tochas: 0, escuros: 0, semJeito: 0 });
+});
+
+test("aplaina uma ladeira, sem deixar andaime, e a casa cabe ali", async () => {
+	const ladeira = (x: number, z: number) => 63 + Math.floor(Math.max(-12, Math.min(12, x)) / 3) + (z > 40 ? 1 : 0);
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, ladeira);
+	const ctx = m.contexto();
+	const area = { x: -8, z: -8, largura: 17, fundo: 17 };
+	const { recado, ...t } = await prepararPlano(ctx, area, 64);
+	assert.match(recado, /tirar \d+ blocos e pôr \d+/);
+	const { r, obra } = await fazer(m, ctx, { terreno: "plano" }, t);
+	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
+	assert.equal(obra.certos, obra.total);
+	const topo = (x: number, z: number) => { for (let y = 80; ; y--) if (m.estado({ x, y, z }) !== "air") return y; };
+	const y = topo(0, 0);
+	for (let z = area.z; z < area.z + 17; z++) for (let x = area.x; x < area.x + 17; x++) assert.equal(topo(x, z), y, `${x},${z}`);
+	for (let x = -13; x < 13; x++) assert.ok(Math.abs(topo(x, 0) - topo(x + 1, 0)) <= 1, `degrau em ${x}`);
+	const casa = await escolherTerreno({ ...ctx, memoria: new MundoFalso(m.eu).contexto().memoria }, cabana(), m.eu, undefined, area);
+	assert.ok(casa.origem.x >= area.x - 1 && casa.origem.z >= area.z - 1 && casa.origem.y === y);
+});
+
+test("não aplaina por cima de uma obra nem dentro d'água", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const area = { x: -8, z: -8, largura: 16, fundo: 16 };
+	proteger(ctx, { dimensao: "overworld", min: { x: 4, y: 60, z: 4 }, max: { x: 12, y: 70, z: 12 } });
+	await assert.rejects(prepararPlano(ctx, area, 64), /já há uma construção/);
+	const lago = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	for (let x = -8; x < 8; x++) for (let z = -8; z < 0; z++) lago.mundo.set(`${x},63,${z}`, "water");
+	await assert.rejects(prepararPlano(lago.contexto(), area, 64), /tem água/);
+});

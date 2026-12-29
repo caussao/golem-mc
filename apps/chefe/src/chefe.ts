@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type Ordem, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, areaDaVila, chaoDoLote, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista,
 } from "@golem/construcao";
 import type { Caixa } from "@golem/habilidades";
@@ -32,7 +32,7 @@ type Fase = "sem-vila" | "olhando" | "erguendo" | "pronta";
 interface Entrega {
 	chave: string;
 	golem: string;
-	tipo: "olhar" | "erguer" | "juntar";
+	tipo: "olhar" | "erguer" | "juntar" | "iluminar";
 	texto: string;
 	lote?: number;
 	item?: string;
@@ -55,6 +55,8 @@ interface Estado {
 	feitas: number;
 	/** Por lote, o que o último que mexeu nele contou. */
 	obras: Record<number, ObraEmCurso>;
+	/** Falta clarear a vila. Fica para o fim: só com tudo de pé se vê onde sobra sombra. */
+	escura?: boolean;
 	comecou?: number;
 	terminou?: number;
 }
@@ -253,6 +255,9 @@ export class Chefe implements Central {
 				const [prontos, total] = this.#contagem();
 				this.#falar(`pronto: ${l.nome}, por ${r.nome}. ${prontos} de ${total}.`);
 			}
+		} else if (e.tipo === "iluminar") {
+			this.#estado.escura = false;
+			this.#falar(`a vila está iluminada, por ${r.nome}.`);
 		} else this.#registrar(`${r.nome} trouxe ${e.quantidade} ${e.item} para o estoque`);
 		this.#salvar();
 	}
@@ -281,6 +286,7 @@ export class Chefe implements Central {
 		this.#relevo = relevo;
 		this.#memoria.guardar("relevo", relevo);
 		this.#estado.fase = "erguendo";
+		this.#estado.escura = true;
 		this.#estado.comecou = this.#agora();
 		this.#salvarVila();
 		const { x, y, z } = this.#vila.centro;
@@ -289,6 +295,12 @@ export class Chefe implements Central {
 
 	#conferirFim(): void {
 		if (this.#estado.fase !== "erguendo" || this.#lotes().some((l) => l.estado !== "pronto")) return;
+		if (this.#estado.escura) {
+			// Sem ninguém que consiga, a vila não fica esperando para sempre.
+			if ((this.#falhas.get("iluminar ") ?? 0) < 4) return;
+			this.#estado.escura = false;
+			this.#falar("não consegui terminar de iluminar a vila. Peça \"ilumina a vila\" para eu tentar de novo.");
+		}
 		this.#estado.fase = "pronta";
 		this.#estado.terminou = this.#agora();
 		this.#salvar();
@@ -355,6 +367,11 @@ export class Chefe implements Central {
 		const vila = this.#vila;
 		const lote = this.#proximoLote(c, r);
 		if (lote) return { lote: lote.id, tarefa: { ...this.#obra(lote), vila: this.#cercas() } };
+		const { escura } = this.#estado;
+		if (escura && this.#lotes().every((l) => l.estado === "pronto")) {
+			if (entregas.some((e) => e.tipo === "iluminar") || !r.sabe.includes("iluminar") || this.#castigado(c.id, "iluminar ")) return undefined;
+			return { tarefa: { tipo: "iluminar", texto: "iluminar a vila", luz: { chave: `${this.#estado.vila}/luz`, nome: "luz da vila", dimensao: vila.dimensao, area: areaDaVila(vila), y: vila.centro.y, poste: vila.madeira }, vila: this.#cercas() } };
+		}
 		// Ninguém mais cabe nas obras agora: abastece quem está nelas.
 		const casas = this.#lotes().filter((l) => l.estado === "livre");
 		const ha = { ...r.estoque };
@@ -490,6 +507,15 @@ export class Chefe implements Central {
 				const mudadas = mudarEstilo(vila, relevo, o.pedido);
 				return this.#mudou(mudadas.length === 0 ? "todas as casas já começaram; vale para as próximas que você pedir." : `mudei ${mudadas.length === 1 ? "a casa que ainda não tinha começado" : `as ${mudadas.length} casas que ainda não tinham começado`}. O que já está de pé fica como está.`);
 			}
+			case "iluminar": {
+				this.#aberta();
+				this.#estado.escura = true;
+				this.#falhas.delete("iluminar ");
+				const falta = this.#lotes().some((l) => l.estado !== "pronto");
+				this.#estado.fase = "erguendo";
+				this.#salvar();
+				return falta ? "a vila vai ser toda iluminada assim que as obras acabarem." : "vou mandar olhar a vila e pôr tocha em todo ponto escuro.";
+			}
 			case "recado": {
 				const c = this.#contatos.find((x) => this.#vistos.get(x.id)?.retrato.nome.toLowerCase() === o.golem.toLowerCase());
 				if (!c) return `não conheço ${o.golem}. Na equipe: ${[...this.#vistos.values()].map((v) => v.retrato.nome).join(", ") || "ninguém ainda"}.`;
@@ -521,7 +547,11 @@ export class Chefe implements Central {
 	}
 
 	#mudou(resposta: string): string {
-		if (this.#estado.fase === "pronta" && this.#lotes().some((l) => l.estado !== "pronto")) this.#estado.fase = "erguendo";
+		if (this.#estado.fase === "pronta" && this.#lotes().some((l) => l.estado !== "pronto")) {
+			this.#estado.fase = "erguendo";
+			// O que entra agora faz sombra nova.
+			this.#estado.escura = true;
+		}
 		this.#salvarVila();
 		this.#salvar();
 		return resposta;
@@ -563,7 +593,7 @@ export class Chefe implements Central {
 		const [prontos, total] = this.#contagem();
 		return {
 			nome: "Chefe", modo: "ajudante", pausado: parado, mortes: 0, metas: {}, donos: this.donos.map((d) => d.nome),
-			atividade: { "sem-vila": "esperando um pedido", olhando: "planejando a vila", erguendo: `vila: ${prontos} de ${total} obras prontas`, pronta: "a vila está pronta" }[fase],
+			atividade: { "sem-vila": "esperando um pedido", olhando: "planejando a vila", erguendo: prontos === total ? "iluminando a vila" : `vila: ${prontos} de ${total} obras prontas`, pronta: "a vila está pronta" }[fase],
 			inventario: { ...[...this.#vistos.values()].sort((a, b) => b.quando - a.quando)[0]?.retrato.estoque },
 			fila: entregas.map((e, i) => ({ id: i + 1, autor: this.#nome(e.golem), texto: e.texto, atual: true })),
 			obras: this.#lotes().map((l): RetratoDaObra => {

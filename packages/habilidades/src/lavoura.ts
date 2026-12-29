@@ -30,6 +30,9 @@ const VOLTAR_MS = 7 * 60_000;
 const ALCANCE_NO_CHAO = 3.8;
 export const CAPIM = ["short_grass", "tall_grass", "fern", "large_fern"];
 const MADURO: Readonly<Record<string, string>> = { wheat: "7", carrots: "7", potatoes: "7", beetroots: "3" };
+const TRIGO = "wheat_seeds";
+/** O que se planta entre as fileiras de trigo, conforme o que ele tiver, e a planta que nasce. */
+const OUTRAS: Readonly<Record<string, string>> = { carrot: "carrots", potato: "potatoes", beetroot_seeds: "beetroots" };
 const ARAVEL = new Set(["dirt", "grass_block", "coarse_dirt", "rooted_dirt", "dirt_path"]);
 
 export function lavouraDe(o: Obra): Lavoura {
@@ -44,17 +47,42 @@ export function celulasDe(l: Lavoura): Pos[] {
 	const agua = new Set(pocos(l).map(chave));
 	return Array.from({ length: l.largura * l.fundo }, (_, i) => mais(l.min, i % l.largura, 0, Math.floor(i / l.largura))).filter((p) => !agua.has(chave(p)));
 }
-/** Uma fileira sim, outra não: assim cada pé cresce no dobro da velocidade, e sobra por onde andar. */
+/** Trigo em uma fileira sim, outra não: sem outro igual ao lado, cada pé cresce no dobro da velocidade. */
 export const temFileira = (l: Lavoura, p: Pos) => (p.z - l.min.z) % 2 === 0;
+
+/** A semente de cada fileira do meio: segue a que já está nela; vazia, recebe a que houver na mochila, uma de cada. */
+function fileirasDoMeio(l: Lavoura, ver: (p: Pos) => Bloco | undefined, tem: ReadonlyMap<string, number>): Map<number, string> {
+	const r = new Map<number, string>();
+	const vazias: number[] = [];
+	for (let z = l.min.z + 1; z < l.min.z + l.fundo; z += 2) {
+		const plantas = Array.from({ length: l.largura }, (_, x) => ver({ x: l.min.x + x, y: l.min.y + 1, z })?.id);
+		const ja = Object.keys(OUTRAS).find((s) => plantas.includes(OUTRAS[s]!));
+		if (ja) r.set(z, ja);
+		else vazias.push(z);
+	}
+	const usadas = (s: string) => [...r.values()].filter((v) => v === s).length;
+	const resta = new Map(Object.keys(OUTRAS).map((s) => [s, (tem.get(s) ?? 0) - usadas(s) * l.largura]));
+	for (const z of vazias) {
+		const [s] = [...resta].filter(([s, n]) => (tem.get(s) ?? 0) > 0 && (n > 0 || usadas(s) === 0)).sort((a, b) => usadas(a[0]) - usadas(b[0]) || b[1] - a[1])[0] ?? [];
+		if (!s) break;
+		r.set(z, s);
+		resta.set(s, resta.get(s)! - l.largura);
+	}
+	return r;
+}
 
 /** A tampa é uma laje dentro da própria água: não congela na neve, molha igual e dá para pisar. */
 const tampado = (b: Bloco | undefined) => b !== undefined && b.id.endsWith("_slab") && b.estado.includes("waterlogged=true");
 
-export interface Servico { molhar: Pos[]; tampar: Pos[]; limpar: Pos[]; colher: Pos[]; arar: Pos[]; semear: Pos[]; crescendo: number }
+export interface Servico { molhar: Pos[]; tampar: Pos[]; limpar: Pos[]; colher: Pos[]; arar: Pos[]; crescendo: number;
+	/** De cada semente, onde ela vai. */
+	semear: Map<string, Pos[]>;
+}
 
-/** O que a terra pede agora, pelo que se vê nela. */
-export function oQueFazer(l: Lavoura, ver: (p: Pos) => Bloco | undefined): Servico {
-	const s: Servico = { molhar: [], tampar: [], limpar: [], colher: [], arar: [], semear: [], crescendo: 0 };
+/** O que a terra pede agora, pelo que se vê nela e pelas sementes que há. */
+export function oQueFazer(l: Lavoura, ver: (p: Pos) => Bloco | undefined, tem: ReadonlyMap<string, number> = new Map()): Servico {
+	const s: Servico = { molhar: [], tampar: [], limpar: [], colher: [], arar: [], semear: new Map(), crescendo: 0 };
+	const meio = fileirasDoMeio(l, ver, tem);
 	for (const p of pocos(l)) {
 		const poco = ver(p);
 		if (poco?.id === "water") s.tampar.push(p);
@@ -75,7 +103,8 @@ export function oQueFazer(l: Lavoura, ver: (p: Pos) => Bloco | undefined): Servi
 		}
 		if (!planta.ar) s.limpar.push(em);
 		if (ARAVEL.has(chao.id)) s.arar.push(p);
-		if ((ARAVEL.has(chao.id) || chao.id === "farmland") && temFileira(l, p)) s.semear.push(p);
+		const semente = temFileira(l, p) ? TRIGO : meio.get(p.z);
+		if (semente && (ARAVEL.has(chao.id) || chao.id === "farmland")) s.semear.set(semente, [...(s.semear.get(semente) ?? []), p]);
 	}
 	return s;
 }
@@ -84,7 +113,7 @@ async function olharTerra(ctx: Contexto, l: Lavoura): Promise<Servico> {
 	const celulas = [...celulasDe(l), ...pocos(l)].flatMap((p) => [p, mais(p, 0, 1, 0)]);
 	const vistos = new Map<string, Bloco>();
 	for (let i = 0; i < celulas.length; i += 200) for (const b of await ctx.corpo.blocos(celulas.slice(i, i + 200))) vistos.set(chave(b), b);
-	return oQueFazer(l, (p) => vistos.get(chave(p)));
+	return oQueFazer(l, (p) => vistos.get(chave(p)), await tenho(ctx));
 }
 
 /** Percorre a terra parando onde alcança mais alvos de cada vez. */
@@ -270,10 +299,11 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 		const r = await conseguir(laje, s.molhar.length + s.tampar.length);
 		if (r !== "pronto") return r;
 	}
-	const vagas = s.semear.length + s.crescendo + s.colher.length;
+	const trigo = () => s.semear.get(TRIGO) ?? [];
+	const vagas = trigo().length + s.crescendo + s.colher.length;
 	const faltam = Math.min(SEMENTES_PARA_COMECAR, vagas) - s.crescendo - s.colher.length;
-	if (faltam > await conta("wheat_seeds")) {
-		const r = await conseguir("wheat_seeds", faltam);
+	if (faltam > await conta(TRIGO)) {
+		const r = await conseguir(TRIGO, faltam);
 		if (r !== "pronto") return r;
 	}
 
@@ -318,19 +348,25 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 			});
 			s = await olharTerra(ctx, l);
 		}
-		for (let volta = 0; volta < 2 && s.semear.length > 0 && await conta("wheat_seeds") > 0; volta++) {
-			await percorrer(ctx, l, s.semear, async (perto) => {
-				if (await conta("wheat_seeds") === 0) return false;
-				await segurar(ctx, "wheat_seeds");
-				for (const p of perto) {
-					await ctx.corpo.usarEm(p);
-					await ctx.respirar(20);
-				}
-				return true;
-			});
+		for (let volta = 0; volta < 2; volta++) {
+			let semeou = false;
+			for (const [semente, onde] of s.semear) {
+				if (await conta(semente) === 0) continue;
+				semeou = true;
+				await percorrer(ctx, l, onde, async (perto) => {
+					if (await conta(semente) === 0) return false;
+					await segurar(ctx, semente);
+					for (const p of perto) {
+						await ctx.corpo.usarEm(p);
+						await ctx.respirar(20);
+					}
+					return true;
+				});
+			}
+			if (!semeou) break;
 			s = await olharTerra(ctx, l);
 		}
-		if (colhidos > 0) ctx.registrar(`colhi ${colhidos} pés; ${s.crescendo} crescendo, ${s.semear.length} lugares sem semente`);
+		if (colhidos > 0) ctx.registrar(`colhi ${colhidos} pés; ${s.crescendo} crescendo, ${trigo().length} lugares sem semente`);
 	} finally {
 		await arrumarBarra(ctx).catch(() => undefined);
 	}

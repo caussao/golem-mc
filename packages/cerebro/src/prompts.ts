@@ -40,6 +40,7 @@ ${TAREFAS}
 - entregar: leva a quem pediu algo que ele já tem ou está nos baús dele.
 - construir: ergue uma casa, cabana ou torre. Em pedido, ponha só o que o dono escolheu; o código decide o resto, projeta, junta o material e ergue. "Aqui" não vira onde. Perto de água ou no alto de um morro é pedido.lugar, e não onde. Obras grandes esperam a aprovação do dono depois que ele vê o projeto.
   Com campo plantacao, faz uma plantação de trigo cercada e irrigada; com campo cercado, faz um cercado e, se vier o bicho, traz alguns e os cria.
+  Com terreno luz, espalha tochas até não sobrar ponto escuro onde nasça monstro; com terreno plano, aplaina o chão. Para uma casa em chão plano, são duas tarefas: primeiro terreno plano, depois a casa.
 - reparar: conserta uma obra que ele fez, ou termina a que ficou parada.
 - cuidar: colhe e replanta a plantação que já existe, ou alimenta os bichos do cercado.
 
@@ -74,6 +75,7 @@ Exemplos:
 "ergue uma cabana do lado da vila" → trabalho construir, estilo cabana, onde "vila"
 "o creeper estragou a cabana, dá um jeito" → trabalho reparar "cabana"
 "queria ter trigo sempre, planta uns pra gente" → trabalho construir, campo plantacao
+"tá nascendo muito mob em volta de casa, resolve isso" → trabalho construir, terreno luz, onde "casa"
 "vê se já dá pra colher" → trabalho cuidar plantacao
 "faz um muro em volta da vila" → responder "Ainda não sei fazer muros, só casas, cabanas e torres."
 "valeu, golem" → responder "De nada!"`;

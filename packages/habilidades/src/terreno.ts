@@ -1,4 +1,4 @@
-import { type ColunaDoRelevo, colunaEm, girar, type Lugar, type Obra, type Projeto, type Relevo } from "@golem/construcao";
+import { type Caixa2, type ColunaDoRelevo, colunaEm, girar, type Lugar, type Obra, type Projeto, type Relevo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { MARGEM } from "./canteiro.ts";
 import { type Contexto, Falha, noPlano, texto } from "./contexto.ts";
@@ -138,9 +138,9 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 }
 
 /** O chão em volta de `c`, coluna a coluna. */
-export async function lerRelevo(ctx: Contexto, c: Pos, raio: number): Promise<Relevo> {
+export async function lerRelevo(ctx: Contexto, c: Pos, raio: number, acima = ACIMA, abaixo = ABAIXO): Promise<Relevo> {
 	const mapa: Relevo = { x: c.x - raio, z: c.z - raio, largura: raio * 2 + 1, fundo: raio * 2 + 1, colunas: [] };
-	const altura = ACIMA + ABAIXO + 1;
+	const altura = acima + abaixo + 1;
 	let fila: Pos[] = [];
 	const lidos: Bloco[] = [];
 	const ler = async () => {
@@ -149,7 +149,7 @@ export async function lerRelevo(ctx: Contexto, c: Pos, raio: number): Promise<Re
 		await ctx.respirar(0);
 	};
 	for (let z = 0; z < mapa.fundo; z++) for (let x = 0; x < mapa.largura; x++) {
-		for (let y = ACIMA; y >= -ABAIXO; y--) {
+		for (let y = acima; y >= -abaixo; y--) {
 			fila.push({ x: mapa.x + x, y: c.y + y, z: mapa.z + z });
 			if (fila.length === 500) await ler();
 		}
@@ -206,8 +206,9 @@ const NO_LUGAR: Readonly<Record<Lugar, string>> = { agua: "na beira da água", a
 /**
  * Acha onde a obra cabe perto de `perto`, já com a frente virada para lá. Lança `Falha` se não houver lugar.
  * `semLugar`: não há por perto o lugar pedido, ou ela não cabe nele, e foi para outro.
+ * `plano`: um pedaço que ele aplainou para isto. Se couber, é ali.
  */
-export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Pos, lugar?: Lugar): Promise<Terreno & { semLugar?: true }> {
+export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Pos, lugar?: Lugar, plano?: Caixa2): Promise<Terreno & { semLugar?: true }> {
 	const { dimensao } = await ctx.corpo.estado();
 	const raio = RAIO + Math.ceil(Math.max(projeto.tamanho.x, projeto.tamanho.z) / 2);
 	// A base dele fica debaixo da terra: a obra vai na superfície, em cima dela.
@@ -217,6 +218,15 @@ export async function escolherTerreno(ctx: Contexto, projeto: Projeto, perto: Po
 	const proibido = (x: number, z: number) => outras.some((o) => x >= o.min.x - 3 && x <= o.max.x + 3 && z >= o.min.z - 3 && z <= o.max.z + 3);
 	const daqui = { x: Math.floor(perto.x), y: Math.floor(y), z: Math.floor(perto.z) };
 	const mapa = await lerRelevo(ctx, daqui, raio);
+	if (plano) {
+		const cabe: Gosto = (l) => (l.x >= plano.x - 1 && l.z >= plano.z - 1 && l.x + l.largura <= plano.x + plano.largura + 1 && l.z + l.fundo <= plano.z + plano.fundo + 1
+			? Math.hypot(l.x + (l.largura - plano.largura) / 2 - plano.x, l.z + (l.fundo - plano.fundo) / 2 - plano.z) : undefined);
+		const achado = escolher(mapa, projeto, perto, proibido, cabe);
+		if (achado) {
+			ctx.registrar(`terreno para ${projeto.nome} em ${texto(achado.origem)}, no pedaço aplainado`);
+			return achado;
+		}
+	}
 	if (lugar) {
 		const gostoEm = (m: Mapa) => (lugar === "agua" ? naBeira(m) : noTopo(m, daqui));
 		const tentar = (m: Mapa) => {

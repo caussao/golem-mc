@@ -57,6 +57,11 @@ export interface PedidoDeObra {
 	campo?: "plantacao" | "cercado";
 	/** Que bicho criar no cercado: `cow`, `sheep`, `chicken`, `pig`. */
 	bicho?: string;
+	/** Serviço no terreno em vez de casa: tochas até não sobrar ponto escuro, ou deixar o chão plano. */
+	terreno?: "luz" | "plano";
+	/** Só com `terreno`: o tamanho da área, em blocos. */
+	largura?: number;
+	fundo?: number;
 	/** Nome de um arquivo `.schem` que a pessoa guardou. Com ele, o resto não vale. */
 	arquivo?: string;
 }

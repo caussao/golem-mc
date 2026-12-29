@@ -30,6 +30,8 @@ const REPESCAGENS = 2;
 /** Idas a um posto sem que nenhum bloco a mais fique certo. */
 const MAX_VOLTAS = 12;
 const ACEITAVEL = 0.98;
+/** Uma tocha que não deu para pôr muda de lugar quando a área for olhada de novo. */
+const ACEITAVEL_NA_LUZ = 0.5;
 const EMPILHA_UM = /_bed$|_boat$|^(cake|water_bucket|lava_bucket)$/;
 
 /** A lã depende de achar ovelhas. Depois disso a casa é entregue sem a cama, e não o contrário. */
@@ -109,9 +111,10 @@ export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra)
 	if (!obra.projeto || !obra.origem) throw new Falha("a obra ainda não tem projeto ou terreno");
 	const { tamanho, blocos } = obra.projeto;
 	ctx.separado = new Set([...blocos.map((b) => itemDe(b.estado).item), "sand", "red_sand", "clay_ball", "cobblestone"]);
-	proteger(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
+	// Entre as tochas passa gente e nascem casas: a área iluminada não é uma construção.
+	if (obra.pedido.terreno !== "luz") proteger(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
 	obra.comecou ??= Date.now();
-	obra.partes ??= dividir(tamanho);
+	obra.partes ??= dividir(tamanho)?.map((p) => ({ ...p, ...(obra.limpo ? { limpo: true } : {}) }));
 	if (!obra.partes) return avancarParte(ctx, obra, meios);
 	// Um reparo confere todas de novo.
 	if (obra.partes.every((p) => p.pronta)) for (const p of obra.partes) delete p.pronta;
@@ -237,7 +240,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			if (faltam.length > 0) ctx.registrar(`ficaram por fazer: ${faltam.slice(0, 5).map((b) => `${b.estado} em ${texto(noMundo(obra, b))}`).join("; ")}`);
 			canteiros.delete(ficha);
 			ctx.separado = undefined;
-			if (certos < total * ACEITAVEL) throw new Falha(`não consegui pôr ${total - certos} dos ${total} blocos`);
+			if (certos < total * (obra.pedido.terreno === "luz" ? ACEITAVEL_NA_LUZ : ACEITAVEL)) throw new Falha(`não consegui pôr ${total - certos} dos ${total} blocos`);
 			if (!parte) obra.terminou = Date.now();
 			meios.salvar();
 			return "pronto";
@@ -245,7 +248,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const buscar = async () => {
 			// A cama por último: procurar ovelha não segura o resto da casa.
 			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer !== "por");
-			const pedidos = proximoLote(semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, andaime);
+			const pedidos = proximoLote(semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" ? Infinity : andaime);
 			ctx.registrar(`ainda vai nesta obra: ${pedidos.map((x) => `${x.quantidade} ${x.item}`).join(", ")}`);
 			lotes.set(obra, pedidos);
 			await descerParaSair(ctx, c, obra);

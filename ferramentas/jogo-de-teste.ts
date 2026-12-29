@@ -386,6 +386,12 @@ export class MundoDeTeste {
 		for (const c of cs) this.#servidor!.stdin!.write(`${c}\n`);
 	}
 
+	/** Cada linha que o servidor escrever, até chamar o que isto devolve. */
+	ouvir(fazer: (linha: string) => void): () => void {
+		this.#ouvintes.add(fazer);
+		return () => void this.#ouvintes.delete(fazer);
+	}
+
 	/** Manda um comando e espera a linha da resposta. */
 	perguntar(comando: string, resposta: RegExp): Promise<RegExpExecArray> {
 		const vez = this.#perguntas.then(() => this.#perguntar(comando, resposta));

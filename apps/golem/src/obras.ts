@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { acabar, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDoCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, type MeiosDaObra, meusBaus, noPlano, reservaDaObra, texto } from "@golem/habilidades";
+import { avancarObra, type Campo, cercaDe, type Contexto, cuidarDaLavoura, cuidarDoRebanho, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, type MeiosDaObra, meusBaus, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
-import type { ObraDaEquipe } from "./equipe.ts";
+import type { LuzDaEquipe, ObraDaEquipe } from "./equipe.ts";
 import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
 import { comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
@@ -19,15 +19,21 @@ export interface Ferramentas extends Oficina {
 	avancarObra: typeof avancarObra;
 	cuidarDaLavoura: typeof cuidarDaLavoura;
 	cuidarDoRebanho: typeof cuidarDoRebanho;
+	prepararLuz: typeof prepararLuz;
+	prepararPlano: typeof prepararPlano;
 }
-const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDaLavoura, cuidarDoRebanho };
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDaLavoura, cuidarDoRebanho, prepararLuz, prepararPlano };
 
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
  * `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos.
  * `equipe`: é de uma vila, e só um Golem mexe nela por vez. `recado`: o que falta contar a quem pediu.
+ * `area`: num serviço de terreno, onde ele é feito. `luz`: o que já se fez para clarear, e de que é o poste.
  */
-export type ObraGuardada = Campo & { frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string };
+export type ObraGuardada = Campo & {
+	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string;
+	luz?: { voltas: number; tochas: number; antes: number; sobrou: number };
+};
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao">;
 type Onde = Pos & { dimensao: string };
 
@@ -41,6 +47,13 @@ const MUITOS_BLOCOS = 700;
 const LADO_GRANDE = 20;
 /** Juntar material também leva tempo, mas não tanto. */
 const PACIENCIA = 60 * 60_000;
+/** Lado da área, quando ninguém diz. A luz passa um pouco das obras que houver ali. */
+const LADO_DA_LUZ = 33;
+const LADO_DO_PLANO = 16;
+const EM_VOLTA = 8;
+const MAIOR_LUZ = 128;
+/** Quantas vezes se olha de novo se sobrou escuro. */
+const VOLTAS_DA_LUZ = 4;
 /** Entre uma tentativa e outra, quando o aviso não saiu. */
 const AVISAR_DE_NOVO = 10_000;
 const MADEIRAS = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "poplar"];
@@ -94,7 +107,7 @@ export class Obras {
 		for (const o of this.lista) {
 			const pedida = fila.some((t) => t.obra === o.id);
 			if (!pedida && o.comecou === undefined) this.parar(o.id);
-			else if (pedida && !o.projeto) this.#projetar(o);
+			else if (pedida && !o.projeto && !o.pedido.terreno) this.#projetar(o);
 			else if (pedida) this.#pedirAprovacao(o);
 		}
 	}
@@ -127,7 +140,8 @@ export class Obras {
 		this.#itens.set(o.id, o);
 		this.#gravarLista();
 		this.salvar(o);
-		this.#projetar(o);
+		// Para mexer no terreno é preciso estar lá e olhar.
+		if (!pedido.terreno) this.#projetar(o);
 		return o;
 	}
 
@@ -150,6 +164,19 @@ export class Obras {
 		this.#itens.set(o.id, o);
 		this.#gravarLista();
 		this.#comecar(o);
+		this.salvar(o);
+		return o;
+	}
+
+	/** A luz da vila, que se mede quando as obras já estão de pé. */
+	receberLuz(autor: Dono, { chave, y, area, poste, ...dados }: LuzDaEquipe): ObraGuardada {
+		const antes = this.lista.find((o) => o.equipe === chave);
+		const o: ObraGuardada = {
+			...dados, id: antes?.id ?? this.#proximo++, equipe: chave, dono: autor.uuid, nomeDoDono: autor.nome, pedido: { terreno: "luz" }, frase: dados.nome, fase: "projetando", desenho: "estilo",
+			area, ...(poste ? { poste } : {}), perto: { x: area.x + Math.floor(area.largura / 2), y, z: area.z + Math.floor(area.fundo / 2) },
+		};
+		this.#itens.set(o.id, o);
+		this.#gravarLista();
 		this.salvar(o);
 		return o;
 	}
@@ -227,7 +254,7 @@ export class Obras {
 		const semProjeto = this.#semProjeto.get(o.id);
 		if (semProjeto !== undefined) throw new ObraInviavel(`não consegui um projeto que servisse: ${semProjeto}`);
 		if (o.fase === "esperando-ok") return "esperando";
-		if (!o.projeto) {
+		if (!o.projeto && !o.pedido.terreno) {
 			this.#projetar(o);
 			return "esperando";
 		}
@@ -235,8 +262,10 @@ export class Obras {
 		const { equipe } = this.#ctx;
 		if (o.equipe !== undefined && equipe && !equipe.pegar(reservaDaObra(o.equipe))) throw new ObraInviavel(`${o.nome} está com ${equipe.alheias().get(reservaDaObra(o.equipe)) ?? "outro Golem"}`);
 		if (e.dimensao !== o.dimensao) throw new Falha("a obra fica em outra dimensão, e ainda não sei trocar de dimensão");
+		// Um conserto da luz mede tudo de novo.
+		if (o.pedido.terreno && (!o.origem || o.fase !== "erguendo")) return this.#medir(o);
 		if (!o.origem) {
-			const { projeto, origem, alicerce, chao, semLugar } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto, o.perto, o.pedido.lugar);
+			const { projeto, origem, alicerce, chao, semLugar } = await this.#ferramentas.escolherTerreno(this.#ctx, o.projeto!, o.perto, o.pedido.lugar, this.#aplainadoPerto(o));
 			// Cancelada enquanto ele procurava o lugar.
 			if (this.achar(o.id) !== o) return "andou";
 			Object.assign(o, { projeto, origem, alicerce, chao });
@@ -257,12 +286,68 @@ export class Obras {
 			o.erguida = true;
 			r = await this.#servir(o, tudo, true);
 		}
+		if (r === "pronto" && o.pedido.terreno === "luz") r = await this.#medir(o);
 		const antes = this.#semAvanco.get(o.id);
 		const certos = o.certos ?? 0;
 		const ms = antes && certos <= antes.certos ? antes.ms + Date.now() - comeco : 0;
 		this.#semAvanco.set(o.id, { certos, ms });
-		if (r !== "pronto" && ms > PACIENCIA) throw new ObraInviavel("faz uma hora que trabalho nela sem conseguir pôr mais nenhum bloco");
+		// Cavar um morro não põe bloco nenhum, e quem cuida de não rodar à toa ali é o canteiro.
+		if (r !== "pronto" && ms > PACIENCIA && !(o.pedido.terreno === "plano" && !o.limpo)) throw new ObraInviavel("faz uma hora que trabalho nela sem conseguir pôr mais nenhum bloco");
 		return r;
+	}
+
+	/** Vai ao lugar, olha e desenha o serviço. Na luz, repete até não sobrar ponto escuro. */
+	async #medir(o: ObraGuardada): Promise<"pronto" | "andou" | "esperando"> {
+		if (o.pedido.terreno === "plano") {
+			// A casa que vem em seguida diz de que tamanho o chão precisa ser.
+			const casa = o.pedido.largura === undefined ? this.lista.find((c) => c.id > o.id && !c.pedido.terreno && !c.origem && c.dimensao === o.dimensao && noPlano(c.perto, o.perto) < 12) : undefined;
+			if (casa && this.#desenhando.has(casa.id)) return "esperando";
+			o.area = areaEm(o.perto, o.pedido.largura ?? (casa?.projeto ? Math.max(casa.projeto.tamanho.x, casa.projeto.tamanho.z) + 6 : LADO_DO_PLANO), o.pedido.fundo);
+			const { recado, ...terreno } = await this.#ferramentas.prepararPlano(this.#ctx, o.area, o.perto.y);
+			if (this.achar(o.id) !== o) return "andou";
+			Object.assign(o, terreno);
+			o.recado = recado;
+			delete o.limpo;
+			this.#comecar(o);
+			this.salvar(o);
+			return "andou";
+		}
+		if (o.fase !== "erguendo") delete o.luz;
+		o.area ??= this.#areaDaLuz(o);
+		const luz = await this.#ferramentas.prepararLuz(this.#ctx, o.area, o.perto.y, o.poste);
+		if (this.achar(o.id) !== o) return "andou";
+		// Só se sabe quantas tochas ficaram de pé quando a volta acaba.
+		const feitas = o.luz ? o.luz.tochas + Math.min(o.projeto?.blocos.filter((b) => b.estado === "torch").length ?? 0, o.certos ?? Infinity) : 0;
+		o.luz = { voltas: (o.luz?.voltas ?? 0) + 1, tochas: feitas, antes: o.luz?.antes ?? luz.escuros, sobrou: luz.escuros };
+		const acabou = !luz.obra || o.luz.voltas > VOLTAS_DA_LUZ;
+		if (!acabou) {
+			Object.assign(o, luz.obra, { limpo: true });
+			for (const k of ["partes", "certos", "total"] as const) delete o[k];
+			this.#comecar(o);
+		}
+		this.salvar(o);
+		return acabou ? "pronto" : "andou";
+	}
+
+	/** O pedaço pedido; sem tamanho, um quadrado em volta de quem pediu e das obras que houver ali. */
+	#areaDaLuz(o: ObraGuardada): Caixa2 {
+		const { largura, fundo } = o.pedido;
+		if (largura !== undefined) return areaEm(o.perto, largura, fundo);
+		let area = areaEm(o.perto, LADO_DA_LUZ);
+		for (const c of this.lista) {
+			if (!c.origem || !c.projeto || c.pedido.terreno || c.dimensao !== o.dimensao) continue;
+			const { x: X, z: Z } = c.projeto.tamanho;
+			const { x, z } = c.origem;
+			if (Math.max(x - o.perto.x, o.perto.x - x - X, z - o.perto.z, o.perto.z - z - Z) > EM_VOLTA) continue;
+			const [x0, z0] = [Math.min(area.x, x - EM_VOLTA), Math.min(area.z, z - EM_VOLTA)];
+			area = { x: x0, z: z0, largura: Math.max(area.x + area.largura, x + X + EM_VOLTA) - x0, fundo: Math.max(area.z + area.fundo, z + Z + EM_VOLTA) - z0 };
+		}
+		return { ...area, largura: Math.min(area.largura, MAIOR_LUZ), fundo: Math.min(area.fundo, MAIOR_LUZ) };
+	}
+
+	/** O pedaço que ele aplainou ali, se já não há nada em cima. */
+	#aplainadoPerto(o: ObraGuardada): Caixa2 | undefined {
+		return this.lista.find((p) => p.pedido.terreno === "plano" && p.fase === "pronta" && p.dono === o.dono && p.dimensao === o.dimensao && p.area && noPlano(p.perto, o.perto) < Math.max(p.area.largura, p.area.fundo) / 2 + 6)?.area;
 	}
 
 	async #servir(o: ObraGuardada, meios: MeiosDaObra, comecar: boolean): Promise<"pronto" | "andou" | "esperando"> {
@@ -315,6 +400,10 @@ export class Obras {
 		this.salvar(o);
 		this.#lembrar(o);
 		this.#soltar(o);
+		if (o.pedido.terreno) {
+			if (o.luz) return contarLuz(o.luz);
+			return o.origem && o.area ? `O chão ficou plano, ${o.area.largura} por ${o.area.fundo}.` : "";
+		}
 		const p = porcento(o);
 		return p === undefined ? "" : `A obra (${o.nome}) está com ${p}% dos blocos no lugar.${o.semCama ? " Faltou a cama: não achei ovelhas por perto." : ""}`;
 	}
@@ -389,6 +478,8 @@ export class Obras {
 	}
 
 	#soltar(o: ObraGuardada): void {
+		// O chão plano é para usar: dali em diante se constrói e se cava nele.
+		if (o.pedido.terreno === "plano" && o.origem) desproteger(this.#ctx, o.dimensao, o.origem);
 		if (o.equipe !== undefined) this.#ctx.equipe?.soltar(reservaDaObra(o.equipe));
 	}
 
@@ -397,6 +488,7 @@ export class Obras {
 	}
 
 	#lembrar(o: ObraGuardada): void {
+		if (o.pedido.terreno) return;
 		const { entrada } = o.projeto!;
 		this.#ctx.memoria.lembrar({
 			tipo: "construcao", chave: o.nome, dimensao: o.dimensao, celula: `obra ${o.id}`,
@@ -528,6 +620,15 @@ async function luxosPorPerto(ctx: Contexto, dimensao: string): Promise<Luxos> {
 		lantern: n("lantern") + Math.floor((9 * n("iron_ingot", "raw_iron") + n("iron_nugget")) / 8) + perto(4, "iron_ore", "deepslate_iron_ore"),
 		flower_pot: n("flower_pot") + Math.floor(n("brick", "clay_ball") / 3) + perto(6, "clay"),
 	};
+}
+
+/** Um retângulo com `p` no meio. */
+const areaEm = (p: Pos, largura: number, fundo = largura): Caixa2 => ({ x: p.x - Math.floor(largura / 2), z: p.z - Math.floor(fundo / 2), largura, fundo });
+
+function contarLuz({ tochas, antes, sobrou }: NonNullable<ObraGuardada["luz"]>): string {
+	if (antes === 0) return "Já estava tudo claro: monstro nenhum nasce ali.";
+	const feito = `Pus ${tochas} ${tochas === 1 ? "tocha" : "tochas"} e cobri os ${antes} pontos escuros`;
+	return sobrou === 0 ? `${feito}: monstro nenhum nasce mais ali.` : `Pus ${tochas} ${tochas === 1 ? "tocha" : "tochas"}. Ainda ${sobrou === 1 ? "sobra 1 ponto escuro" : `sobram ${sobrou} pontos escuros`} que não alcancei, dos ${antes} que havia.`;
 }
 
 const grande = (o: Obra) =>
