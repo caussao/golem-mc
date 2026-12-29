@@ -403,6 +403,43 @@ Limites conhecidos:
 
 **Prova:** cinco casas de estilos diferentes, cada uma pedida em uma frase, com 98% dos blocos corretos e sem ajuda.
 
+**Resultado (29/12/2026), com clientes de desenvolvimento, contas de teste e sem IA de verdade:**
+
+| Casa pedida em uma frase, do zero, com noite e monstros | Blocos certos | Tempo | Mortes |
+|---|---|---|---|
+| "faz uma cabana pequena aqui" | 304 de 304 | 28 min | 1 |
+| "ergue uma torre pequena pra mim" | 343 de 343 | 27 min | 1 |
+| "quero uma casa de campo pequena" | 247 de 247 | 33 min | 1 |
+| "faz uma casa moderna pequena" | 265 de 265 | 25 min | 0 |
+| "constrói uma casa pequena de pedra" | 270 de 270 | 22 min | 5 |
+| "constrói uma casa de arenito pequena" (extra) | 249 de 249 | 29 min | 2 |
+
+As seis passaram. Cada uma foi feita em um mundo diferente, escolhido por ter perto o material que o estilo pede. Quem conferiu os blocos foi o servidor, não o Golem.
+
+| Outras provas | Resultado |
+|---|---|
+| Obras com o material dado, em terreno natural | Cabana grande 967 de 967 em 8,7 min; casa de pedra grande 872 de 872 em 8,3 min; moderna média 479 de 480 em 4,4 min; deserto média 356 de 356 em 2,9 min; torre grande 730 de 730 em 5,4 min; casa de campo grande 876 de 876 em 7,9 min |
+| Os seis estilos nos três tamanhos | 18 de 18 completos em um mundo simulado, sem sobrar andaime |
+| Ritmo | Cerca de 0,2 s por bloco posto e 1,4 s por pedra minerada |
+| Árvore inteira | 29 de 29 troncos, nenhum flutuando, e o machado não se gasta mais nas folhas |
+
+O que as provas no jogo ensinaram, já corrigido:
+
+- **Ele se emparedava.** De pé num vão da fundação, punha o bloco acima da própria cabeça. Agora não põe e, se mesmo assim ficar preso, abre o teto e sai.
+- **Blocos que falharam ganham outra chance** no fim, com o resto de pé e o andaime fora.
+- **Material enterrado embaixo da obra, ou no fundo do mar,** custava minutos de tentativas. Agora ele se afasta e procura outro.
+- **O jogo ficava até seis vezes mais lento** quando ninguém mexia no teclado. O `golem-cliente` tira essa economia de energia.
+- **O servidor às vezes desfaz um bloco recém-posto.** Ele relê a obra inteira antes de dizer que terminou.
+
+Limites conhecidos:
+
+- **A IA de verdade ainda não projetou nenhuma casa.** As casas acima vêm dos estilos prontos. O Arquiteto só foi testado com uma IA de mentira; falta medir a qualidade, o custo e a diferença entre os níveis de esforço.
+- **Juntar material é a parte demorada:** a obra sobe em poucos minutos, e o resto do tempo é madeira, pedra, areia e lã. Longe de árvores ou de ovelhas, demora mais.
+- **Noite e fome ainda matam** quando ele anda longe sem armadura nem comida. Ele renasce com tudo e continua, mas perde tempo. Isso é assunto das fases 4 e 5.
+- **Arquivos `.schem`** foram testados só com plantas geradas aqui, não com uma baixada da internet.
+- **Árvores gigantes** são cortadas até 10 blocos de altura; o resto da copa fica.
+- **Derrubar ou reformar** uma construção pronta ainda não existe. Ele repara a própria obra se você pedir para terminá-la.
+
 ### Fase 4: cultivar
 - Plantações irrigadas, colheita contínua, animais, estoque de comida.
 
