@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Estado } from "@golem/corpo";
-import { comidaParaObra } from "../src/necessidades.ts";
+import type { Contexto } from "@golem/habilidades";
+import { Memoria } from "@golem/memoria";
+import { comidaParaObra, necessidades } from "../src/necessidades.ts";
 
 const corpo = (vida: number, fome: number) => ({ vida, vidaMaxima: 20, fome }) as Estado;
 
@@ -16,4 +18,21 @@ test("na obra, só para para comer com fome ou ferido sem poder se curar", () =>
 
 test("com carne crua e picareta de pedra, assa em vez de caçar", () => {
 	assert.deepEqual(comidaParaObra(new Map([["beef", 2], ["stone_pickaxe", 1]]), corpo(20, 10)), { pedido: { tipo: "ter", item: "cooked_beef", quantidade: 2 } });
+});
+
+test("comida em uma fornalha longe não conta, e o trigo do baú vira pão", async () => {
+	const memoria = new Memoria(":memory:");
+	const estado = { ...corpo(20, 10), x: 0, y: 64, z: 0, dimensao: "overworld" } as unknown as Estado;
+	const ctx = { memoria, corpo: { inventario: async () => [], vestido: async () => [], estado: async () => estado, entidades: async () => [] } } as unknown as Contexto;
+	const nomes = async () => (await necessidades(ctx, estado)).map((v) => v.nome);
+	const bife = (z: number) => memoria.guardar("fornadas", [{ onde: { x: 0, y: 64, z }, dimensao: "overworld", item: "cooked_beef", quantidade: 3, faltaMs: 0, pus: false, falhas: 0 }]);
+	bife(130);
+	assert.ok((await nomes()).includes("comida"));
+	bife(10);
+	assert.ok(!(await nomes()).includes("comida"));
+	assert.ok(!(await nomes()).includes("pão"));
+	memoria.guardar("meus", ["3,64,3"]);
+	memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", x: 3, y: 64, z: 3, dados: { dono: "golem", itens: { wheat: 12 } } });
+	assert.ok((await nomes()).includes("pão"));
+	memoria.fechar();
 });

@@ -5,9 +5,9 @@
  *   node ferramentas/prova-fazenda.ts --vaga 1 --dias 10       a de verdade: sem nada, com monstros, por 10 dias do jogo
  *
  * A de verdade pede a plantação e depois o deixa no modo autônomo: ele precisa mantê-la sozinho e ter
- * comida sobrando no fim. `--so plantacao` ou `--so cercado` faz só uma parte da rápida.
+ * comida sobrando no fim. Com `--continuar`, segue de onde a última parou. `--so plantacao` ou `--so cercado` faz só uma parte da rápida.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import { SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
 	vaga: { type: "string", default: "1" }, semente: { type: "string", default: "77" }, dado: { type: "boolean", default: false }, so: { type: "string", default: "plantacao,cercado" },
-	dias: { type: "string", default: "10" }, bicho: { type: "string", default: "vacas" }, tamanho: { type: "string", default: "" },
+	dias: { type: "string", default: "10" }, bicho: { type: "string", default: "vacas" }, continuar: { type: "boolean", default: false }, tamanho: { type: "string", default: "" },
 } });
 const partes = values.so.split(",");
 const comeco = Date.now();
@@ -30,18 +30,24 @@ const minutos = () => ((Date.now() - comeco) / 60_000).toFixed(1);
 const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
 const ana: Dono = { nome: "Ana", uuid: uuidOffline("Ana") };
 const diario = values.dado ? `fazenda-${values.vaga}` : "fazenda";
-const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), semente: values.semente, diario, jogadores: ["Ana"], donos: ["Ana"] });
+const pastaDela = join(TESTE, "fazenda");
+await mkdir(pastaDela, { recursive: true });
+/** A memória do Golem e os minutos já passados, para poder continuar. */
+const [arquivoDaMemoria, arquivoDoTempo] = [join(pastaDela, "golem.db"), join(pastaDela, "tempo.json")];
+const jaPassou = values.continuar ? (JSON.parse(await readFile(arquivoDoTempo, "utf8")) as { minutos: number }).minutos : 0;
+if (!values.continuar && !values.dado) for (const fim of ["", "-wal", "-shm"]) await rm(arquivoDaMemoria + fim, { force: true });
+const m = await MundoDeTeste.abrir({ continuar: values.continuar, vaga: Number(values.vaga), semente: values.semente, diario, jogadores: ["Ana"], donos: ["Ana"] });
 let ruins = 0;
 const linha = (ok: boolean, t: string) => { if (!ok) ruins++; const l = `${ok ? "✔" : "✖"} ${t} (${minutos()} min)`; m.anotar(l); console.log(l); };
-await mkdir(join(TESTE, "fazenda"), { recursive: true });
 
 try {
 	await esperar(5_000);
-	m.comando("clear Golem", "execute at Golem positioned ~4 ~ ~ positioned over motion_blocking_no_leaves run tp Ana ~ ~ ~");
+	if (!values.continuar) m.comando("clear Golem");
+	m.comando("execute at Golem positioned ~4 ~ ~ positioned over motion_blocking_no_leaves run tp Ana ~ ~ ~");
 	if (values.dado) m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
 	await m.placar("Golem", "deathCount").catch(() => 0);
 	await esperar(2_000);
-	const memoria = new Memoria(":memory:");
+	const memoria = new Memoria(values.dado ? ":memory:" : arquivoDaMemoria);
 	const gerente = new Gerente({ corpo: m.corpo, memoria, jogo, donos: [ana], modo: "ajudante", registrar: (t) => m.anotar(t) });
 	const falas: string[] = [];
 	gerente.avisos((a) => { if (a.tipo === "fala") { m.anotar(`disse: ${a.texto}`); falas.push(a.texto); } });
@@ -119,14 +125,17 @@ try {
 		}
 	} else {
 		const dias = Number(values.dias);
-		const r = await pedir("faz uma plantação aqui", 3 * 3600);
-		linha(/pronto/.test(r), r);
+		if (!values.continuar) {
+			const r = await pedir("faz uma plantação aqui", 3 * 3600);
+			linha(/pronto/.test(r), r);
+		}
 		m.anotar("Ana: modo autônomo");
 		m.jogador("Ana").falar("@golem modo autônomo");
-		const inicio = Date.now();
+		const inicio = Date.now() - jaPassou * 60_000;
 		const comidaDe = async () => pontosDeComida(await tenho({ corpo: m.corpo } as never));
 		let fomeZero = 0;
-		await ate(dias * 20 * 60, async () => {
+		await ate((dias * 20 - jaPassou) * 60, async () => {
+			await writeFile(arquivoDoTempo, JSON.stringify({ minutos: Math.round((Date.now() - inicio) / 60_000) }));
 			const o = obra("plantacao")!;
 			const e = await m.corpo.estado();
 			if (e.fome === 0) fomeZero++;

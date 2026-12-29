@@ -1,6 +1,6 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarTudo, intocavel, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, sobras, tenho,
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, esperarAte, explorar, fazerToca, fornadas, guardarTudo, intocavel, itensDoBau, meusBaus, noMeuCercado, noPlano, porCama, pontosDeComida, sobras, tenho,
 } from "@golem/habilidades";
 import type { Pedido } from "@golem/planejador";
 import { metas, pesos } from "./revisor.ts";
@@ -17,7 +17,7 @@ const COZIDA: Readonly<Record<string, string>> = { beef: "cooked_beef", porkchop
 const NIVEL = ["wooden", "stone", "copper", "iron", "diamond", "netherite"];
 
 /** O que carrega sempre; o resto vai para o baú quando o inventário enche. */
-const FICAR = new Map(Object.entries({ cobblestone: 64, dirt: 32, coal: 16, torch: 32, stick: 8, oak_log: 8 }));
+const FICAR = new Map(Object.entries({ cobblestone: 64, dirt: 32, coal: 16, torch: 32, stick: 8, oak_log: 8, wheat: 64, wheat_seeds: 32 }));
 const ferramenta = (i: string) => /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bucket|crafting_table|furnace)$/.test(i) || /^cooked_|^bread$/.test(i);
 
 /** Só repõe quando cai um quarto; senão, cada tocha usada viraria uma viagem. */
@@ -44,7 +44,9 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	/** O que leva para longe, a céu aberto, espera o dia enquanto ele não tiver a armadura inteira. */
 	const naRua = (nota: number) => (aberto ? nota * 0.45 : nota);
 
-	const comida = pontosDeComida(itens) + pontosDeComida(new Map(fornadas(ctx).map((f) => [f.item, f.quantidade])));
+	// Só o fogo de perto: longe, a fornalha para, e ele passaria fome contando com um bife que nunca vai buscar.
+	const noFogo = fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64);
+	const comida = pontosDeComida(itens) + pontosDeComida(new Map(noFogo.map((f) => [f.item, f.quantidade])));
 	const pedra = nivel("pickaxe") >= 1;
 	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : naRua(e.fome < 15 ? 75 : pedra ? 45 : 20), fazer: { acao: buscarComida } });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
@@ -52,7 +54,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
 
 	// Guarda um pouco de trigo para os bichos do cercado.
-	const trigo = n("wheat") - 6;
+	const nosBaus = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < 100).reduce((s, b) => s + (itensDoBau(b).get("wheat") ?? 0), 0);
+	const trigo = n("wheat") + nosBaus - 6;
 	if (trigo >= 3 && n("bread") < 32) lista.push({ nome: "pão", nota: comida < 12 ? 74 : 47, fazer: ter("bread", n("bread") + Math.min(16, Math.floor(trigo / 3))) });
 
 	if (nivel("pickaxe") < 1) lista.push({ nome: "picareta de pedra", nota: 80, fazer: ter("stone_pickaxe") });
