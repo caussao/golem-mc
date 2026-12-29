@@ -227,9 +227,15 @@ test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore 
 	assert.deepEqual(sobrou().filter((c) => !deixa(c)), []);
 	assert.equal(m.estado({ x: o.x + bau[0], y: o.y + bau[1], z: o.z + bau[2] }), "chest");
 	assert.match(m.estado({ x: o.x + tronco[0], y: o.y + 3, z: o.z + tronco[2] }), /grass_block/, "a árvore não fica no ar");
+	// Terra debaixo do beiral, que é da casa: sai também.
+	const noChao = new Set(volta.map((v) => `${v.x},${v.y},${v.z}`));
+	const beiral = p.blocos.find((b) => b.y >= 2 && !b.estado.startsWith("air") && noChao.has(`${b.x},${b.y - 1},${b.z}`) && ![tronco, agua, bau].some(([x, , z]) => Math.abs(b.x - x) + Math.abs(b.z - z) <= 1))!;
+	assert.ok(beiral, "a cabana tem beiral");
+	m.mundo.set(la(beiral.x, beiral.y - 1, beiral.z), "dirt");
 	// Uma casa já pronta: só tira a terra, sem pedir nada.
 	const limpa = [parede + 1, 1, p.tamanho.z - 3] as const;
 	m.mundo.set(la(...limpa), "dirt");
 	assert.equal(await fazer(), "pronto");
 	assert.equal(m.estado({ x: o.x + limpa[0], y: o.y + 1, z: o.z + limpa[2] }), "air");
+	assert.equal(m.estado({ x: o.x + beiral.x, y: o.y + beiral.y - 1, z: o.z + beiral.z }), "air");
 });

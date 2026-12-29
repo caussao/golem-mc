@@ -193,6 +193,8 @@ export class Canteiro {
 		for (let p = { ...b, y: b.y + 1 }; ; p = { ...p, y: p.y + 1 }) {
 			const c = this.ver(p);
 			if (!c || c.ar) return true;
+			// Viga ou beiral da própria casa: não é árvore e não cai.
+			if ((this.#quer.get(this.indice(p)) ?? "air") !== "air") return true;
 			if (/_(log|stem|wood)$/.test(c.id)) return false;
 			if (!this.#volta.has(this.indice(p))) return SUBSTITUI.test(c.id) || c.altura <= 0.2;
 		}
