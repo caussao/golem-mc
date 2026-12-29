@@ -93,9 +93,11 @@ async function rodarTudo(): Promise<void> {
 async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 	const DONOS: Dono[] = ["Ana", "Beto"].map((nome) => ({ nome, uuid: uuidOffline(nome) }));
 	const resultados: Resultado[] = [];
-	const ia = await new IADeMentira().ligar();
-	// Neste grupo a API precisa cair e voltar na hora certa, e isso só a de mentira faz.
 	const real = REAL && grupo !== "sem-ia";
+	const ia = new IADeMentira();
+	// Com a IA de verdade, a de mentira nem liga: nenhuma resposta pronta pode entrar por engano.
+	if (!real) await ia.ligar();
+	// Neste grupo a API precisa cair e voltar na hora certa, e isso só a de mentira faz.
 	if (!real) ia.isolar();
 	let mundo: MundoDeTeste | undefined;
 	let terminou = false;
@@ -675,7 +677,7 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 	} finally {
 		await writeFile(arquivoDe(grupo, vaga), JSON.stringify({ ia: real ? "real" : "mentira", terminou, resultados }, null, "\t"));
 		await mundo?.fechar();
-		await ia.desligar();
+		if (!real) await ia.desligar();
 	}
 	process.exitCode = terminou && resultados.every((r) => r.passou) ? 0 : 1;
 }

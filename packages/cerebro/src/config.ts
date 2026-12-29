@@ -39,6 +39,9 @@ const PADRAO: ConfigIA = {
 	prazos: { triagem: 15, estrategista: 60, arquiteto: 300 },
 };
 
+/** No plano não se paga por frase, e ele respondeu mais depressa que o Haiku, que pensa mais (medido em 29/12/2026). */
+const TRIAGEM_DO_PLANO = "claude-sonnet-5-6";
+
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */
 export function lerConfigIA(bruto: unknown): ConfigIA {
 	const ia = objeto(bruto, "ia", { ...PADRAO, servico: 0, plano: 0 });
@@ -52,7 +55,7 @@ export function lerConfigIA(bruto: unknown): ConfigIA {
 		...(outro ? { servico: outro.servico } : {}),
 		...(ia.plano ? { plano: true as const } : {}),
 		modelos: outro ? grupo(ia.modelos, "modelos", (v) => typeof v === "string" && v !== "", "o nome de um modelo", { triagem: outro.modelo, estrategista: outro.modelo, arquiteto: outro.modelo })
-			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`),
+			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`, ia.plano ? { ...PADRAO.modelos, triagem: TRIAGEM_DO_PLANO } : PADRAO.modelos),
 		esforco: grupo(ia.esforco, "esforco", (v) => ESFORCOS.includes(v as Esforco), `um destes: ${ESFORCOS.join(", ")}`),
 		tetos: grupo(ia.tetos, "tetos", (v) => Number.isFinite(v) && (v as number) >= 0, "um valor em dólares, zero ou mais"),
 		prazos: grupo(ia.prazos, "prazos", (v) => Number.isFinite(v) && (v as number) >= 1 && (v as number) <= 600, "um número de segundos, de 1 a 600"),

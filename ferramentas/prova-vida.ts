@@ -5,12 +5,13 @@
  *
  * Mede o maior tempo parado, se a área que Ana protegeu ficou intacta (quem compara é o servidor), quantas
  * vezes consultou a IA e o que ele conseguiu. A IA é de mentira: propõe projetos prontos e não gasta nada.
+ * Com `--config-ia arquivo.json`, o campo "ia" do data/golem.json, é a de verdade quem decide, e GASTA.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { type Cerebro, SemIA, type Tarefa } from "@golem/cerebro";
+import { type Cerebro, CerebroClaude, lerConfigIA, SemIA, type Tarefa } from "@golem/cerebro";
 import { distancia, dentroDe, protegidas, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
@@ -20,7 +21,8 @@ import { Gerente } from "../apps/golem/src/gerente.ts";
 import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "1" }, semente: { type: "string", default: "77" }, horas: { type: "string", default: "8" } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "1" }, semente: { type: "string", default: "77" }, horas: { type: "string", default: "8" }, "config-ia": { type: "string" } } });
+const IA_REAL = values["config-ia"] ? JSON.parse(await readFile(values["config-ia"], "utf8")) : undefined;
 const HORAS = Number(values.horas);
 const RAIO = 12;
 const LIMITE_PARADO = 5 * 60_000;
@@ -38,12 +40,26 @@ const PROJETOS: { nome: string; tarefas: Tarefa[] }[] = [
 	{ nome: "vidro para janelas", tarefas: [item("glass", 16), { tipo: "guardar" }] },
 ];
 let revisoes = 0;
-const cerebro: Cerebro = {
+const cerebro: Cerebro = IA_REAL ? deVerdade() : {
 	entender: () => Promise.reject(new SemIA("desligada")),
 	projetar: () => Promise.reject(new SemIA("desligada")),
 	rever: async () => ({ pesos: [], metas: [], projeto: PROJETOS[revisoes++ % PROJETOS.length], motivo: "ideia de mentira" }),
 	gasto: () => ({ hora: 0, dia: 0, vidaPropriaDia: 0, total: 0, chamadas: revisoes, tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 } }),
 };
+
+/** A de verdade, contando as revisões e anotando o que ela decidiu. */
+function deVerdade(): Cerebro {
+	const c = new CerebroClaude({ config: lerConfigIA({ ...IA_REAL, tetos: { hora: 5, dia: 40, vidaPropriaDia: 40 } }), jogo, arquivoDeGasto: join(TESTE, "vida", `gasto-${values.vaga}.json`), registrar: (t) => m.anotar(t) });
+	return {
+		entender: (p, s) => c.entender(p, s), projetar: (p, s) => c.projetar(p, s), gasto: () => c.gasto(),
+		rever: async (p, s) => {
+			const a = await c.rever(p, s);
+			revisoes++;
+			m.anotar(`IA decidiu (${p.motivo}): ${JSON.stringify(a)}`);
+			return a;
+		},
+	};
+}
 
 await mkdir(join(TESTE, "vida"), { recursive: true });
 try {

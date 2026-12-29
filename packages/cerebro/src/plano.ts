@@ -1,8 +1,10 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** O Claude Code instalado neste computador, com o login de quem roda o Golem. */
 export const PROGRAMA = "claude";
@@ -34,8 +36,11 @@ export function ambienteDoPlano(ambiente: NodeJS.ProcessEnv = process.env): Node
 /**
  * Um `fetch` que faz a pergunta ao Claude Code (`claude -p`) e devolve a resposta no formato da API. O consumo sai
  * do plano. Vai sem ferramentas, sem MCP e sem as configurações da pessoa: ele só lê o texto e responde.
+ *
+ * Abrir o Claude Code leva perto de 1 segundo. Depois da primeira frase, o próximo já fica aberto à espera.
  */
 export function fetchDoPlano(programa: readonly string[] = [PROGRAMA]): typeof fetch {
+	let pronto: { chave: string; processo: Processo; desde: number } | undefined;
 	// Uma pasta vazia: nenhum CLAUDE.md de projeto entra na conversa.
 	const pasta = join(tmpdir(), "golem-ia");
 	return async (_, opcoes) => {
@@ -51,39 +56,81 @@ export function fetchDoPlano(programa: readonly string[] = [PROGRAMA]): typeof f
 			"--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		];
 		const entrada = p.messages.map((m) => `${JSON.stringify({ type: "user", message: m })}\n`).join("");
-		let saida: string;
+		const env = { ...ambienteDoPlano(), CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(p.max_tokens) };
+		const comando = [...programa, ...argumentos];
+		const chave = JSON.stringify([comando, p.max_tokens]);
+		const abrirOutro = () => abrir(comando, env, join(pasta, "vazia"));
+		const sinal = opcoes?.signal ?? undefined;
 		try {
-			saida = await rodar([...programa, ...argumentos], entrada, { ...ambienteDoPlano(), CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(p.max_tokens) }, join(pasta, "vazia"), opcoes?.signal ?? undefined);
+			const adiantado = pronto?.chave === chave && Date.now() - pronto.desde < VALIDADE && pronto.processo.exitCode === null ? pronto.processo : undefined;
+			if (pronto && (adiantado || pronto.chave === chave)) {
+				if (!adiantado) pronto.processo.kill();
+				pronto = undefined;
+			}
+			let fim = await perguntar(adiantado ?? abrirOutro(), entrada, sinal);
+			// O que estava à espera pode ter morrido sem aviso.
+			if (!fim && adiantado) fim = await perguntar(abrirOutro(), entrada, sinal);
+			if (fim && sistema === SISTEMA_TRIAGEM && !pronto) pronto = { chave, processo: descansar(abrirOutro()), desde: Date.now() };
+			return resposta(fim, p.model);
 		} catch (erro) {
 			if ((erro as NodeJS.ErrnoException).code === "ENOENT") return falha(401, "claude_code_nao_instalado", "");
 			throw erro;
 		}
-		return resposta(saida, p.model);
 	};
 }
 
-function rodar([programa, ...argumentos]: string[], entrada: string, env: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<string> {
+type Processo = ChildProcessByStdio<Writable, Readable, null>;
+/** Mais velho que isso, o processo que espera é trocado por um novo. */
+const VALIDADE = 60 * 60_000;
+
+function abrir([programa, ...argumentos]: string[], env: NodeJS.ProcessEnv, cwd: string): Processo {
+	return spawn(programa!, argumentos, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+}
+
+/** Deixa o processo à espera sem prender o Golem aberto. Quando o Golem fecha, a entrada fecha e ele sai sozinho. */
+function descansar(f: Processo): Processo {
+	f.on("error", () => {});
+	f.stdin.on("error", () => {});
+	f.unref();
+	for (const s of [f.stdin, f.stdout] as unknown as { unref?(): void }[]) s.unref?.();
+	return f;
+}
+
+/** Devolve a linha final assim que ela sai, sem esperar o programa fechar. Nada, se ele fechou sem responder. */
+function perguntar(f: Processo, entrada: string, sinal?: AbortSignal): Promise<Fim | undefined> {
 	return new Promise((ok, erro) => {
-		const f = spawn(programa!, argumentos, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], ...(signal ? { signal } : {}) });
-		let saida = "";
-		f.stdout.setEncoding("utf8").on("data", (d: string) => { saida += d; });
+		const cortar = () => { f.kill(); erro(sinal!.reason); };
+		const pronto = (fim?: Fim) => { sinal?.removeEventListener("abort", cortar); ok(fim); };
+		if (sinal?.aborted) return cortar();
+		sinal?.addEventListener("abort", cortar, { once: true });
+		f.ref();
+		for (const s of [f.stdin, f.stdout] as unknown as { ref?(): void }[]) s.ref?.();
+		let resto = "";
+		f.stdout.setEncoding("utf8").on("data", (d: string) => {
+			const linhas = (resto + d).split("\n");
+			resto = linhas.pop()!;
+			const fim = linhas.map(lerFim).find(Boolean);
+			if (fim) pronto(fim);
+		});
 		f.once("error", erro);
-		f.once("close", () => ok(saida));
+		f.once("close", () => pronto(lerFim(resto)));
 		// Se ele fechar antes de ler tudo, quem conta o motivo é a saída.
 		f.stdin.on("error", () => {});
 		f.stdin.end(entrada);
 	});
 }
 
-function resposta(saida: string, modelo: string): Response {
-	let fim: Fim | undefined;
-	for (const linha of saida.split("\n")) {
-		if (!linha.startsWith("{")) continue;
-		try {
-			const l = JSON.parse(linha) as Fim;
-			if (l.type === "result") fim = l;
-		} catch { /* Linha cortada no meio. */ }
+function lerFim(linha: string): Fim | undefined {
+	if (!linha.startsWith("{")) return undefined;
+	try {
+		const l = JSON.parse(linha) as Fim;
+		return l.type === "result" ? l : undefined;
+	} catch {
+		return undefined;
 	}
+}
+
+function resposta(fim: Fim | undefined, modelo: string): Response {
 	if (!fim) return falha(500, "sem_resposta", "");
 	const semFormato = fim.subtype === "error_max_structured_output_retries";
 	if (fim.is_error && !semFormato) {

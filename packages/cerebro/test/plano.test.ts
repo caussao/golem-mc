@@ -27,7 +27,7 @@ test("plano: pergunta ao Claude Code sem ferramentas e sem a chave da API", asyn
 	assert.deepEqual(await c.entender(fala("chega mais")), [{ tipo: "vem" }]);
 	const { a, entrada, sistema, chave } = f.visto();
 	const de = (o: string) => a[a.indexOf(o) + 1];
-	assert.deepEqual([de("--model"), de("--effort"), de("--tools"), de("--setting-sources"), chave], ["claude-haiku-5-5", "low", "", "", null]);
+	assert.deepEqual([de("--model"), de("--effort"), de("--tools"), de("--setting-sources"), chave], ["claude-sonnet-5-6", "low", "", "", null]);
 	assert.equal(JSON.parse(de("--json-schema")!).type, "object");
 	assert.match(entrada, /chega mais/);
 	assert.match(sistema, /Golem/);
@@ -45,6 +45,15 @@ test("plano: limite, falta de login e falta do programa viram o motivo certo e n
 		const c = criar("", { config: plano(), programa });
 		await assert.rejects(c.rever(revisao), (e: SemIA) => e.motivo === motivo && detalhe.test(e.message));
 		assert.equal(c.gasto().total, 0);
+	}
+});
+
+test("plano: a segunda frase usa um programa que já estava aberto", async () => {
+	const f = claudeFalso(certo(VEM));
+	const c = criar("", { config: plano(), programa: f.programa });
+	for (const frase of ["primeira", "segunda", "terceira"]) {
+		assert.deepEqual(await c.entender(fala(frase)), [{ tipo: "vem" }]);
+		assert.match(f.visto().entrada, new RegExp(frase));
 	}
 });
 
