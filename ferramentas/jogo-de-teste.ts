@@ -10,6 +10,8 @@ import { CorpoMcpFabric, Ponte } from "@golem/corpo";
 import { ligar, preparar, RAIZ, SERVIDOR_REAL } from "./servidor.ts";
 
 export const TESTE = join(RAIZ, "run", "teste");
+/** Tamanho da janela de cada jogo. A galeria de construções pede uma maior, para as fotos. */
+const TELA = /^(\d+)x(\d+)$/.exec(process.env.GOLEM_TELA ?? "")?.slice(1).map(Number) ?? [640, 360];
 const MCPFABRIC = {
 	arquivo: "mcpfabric-1.2.0+26.4.1.jar",
 	url: "https://cdn.modrinth.com/data/eA63YgUh/versions/d1FCB0ot/mcpfabric-1.2.0%2B26.4.1.jar",
@@ -84,7 +86,7 @@ export function semGradle(nomes: readonly string[], casa?: { endereco: string; p
 		const pasta = casa?.pasta ?? join(TESTE, nome.toLowerCase());
 		return { java, pasta, opcoes: [`-Dfabric.dli.config=${config}`, "-Dfabric.dli.env=client", "-Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient", `@${argumentos[i]}`,
 			"-XX:StackShadowPages=32", "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-Xmx2G", "-Dfile.encoding=UTF-8", "net.fabricmc.devlaunchinjector.Main",
-			"--username", casa?.nome ?? jogador, "--width", "640", "--height", "360", "--quickPlayMultiplayer", casa?.endereco ?? `127.0.0.1:${porta}`] };
+			"--username", casa?.nome ?? jogador, "--width", String(TELA[0]), "--height", String(TELA[1]), "--quickPlayMultiplayer", casa?.endereco ?? `127.0.0.1:${porta}`] };
 	});
 }
 

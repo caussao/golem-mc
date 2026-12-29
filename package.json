@@ -29,6 +29,7 @@
 		"prova:donos": "node ferramentas/prova-donos.ts",
 		"prova:arvore": "node ferramentas/prova-arvore.ts",
 		"prova:obra": "node ferramentas/prova-obra.ts",
+		"galeria": "node ferramentas/galeria.ts",
 		"prova:casas": "node ferramentas/prova-casas.ts",
 		"prova:fazenda": "node ferramentas/prova-fazenda.ts",
 		"prova:vida": "node ferramentas/prova-vida.ts",
