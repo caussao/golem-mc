@@ -151,8 +151,9 @@ try {
 	const presas = paradas.filter((p) => !p.descanso);
 	const pior = presas.sort((a, b) => b.minutos - a.minutos)[0];
 	linha(!presas.some((p) => p.minutos * 60_000 > LIMITE_PARADO), pior ? `maior tempo parado: ${pior.minutos} min em (${pior.onde}), fazendo: ${pior.fazendo}` : "nenhuma parada de mais de 1 min");
-	linha(await intacta() && mexeu.length === 0, `área protegida: ${await intacta() ? "intacta" : "MUDOU"}, ${mexeu.length} tentativas de mexer`);
-	linha(r.revisoes <= HORAS * 6 + 30, `${r.revisoes} consultas à IA de mentira em ${r.horas} h`);
+	// Ovelha come grama, folha cai e creeper explode: o que conta contra ele é o que ele fez.
+	linha(mexeu.length === 0, `área protegida: ele mexeu ${mexeu.length} vezes${await intacta() ? "" : "; o mundo mudou algo ali sozinho"}`);
+	linha(r.revisoes <= HORAS * 6 + 30, `${r.revisoes} consultas à IA ${IA_REAL ? "real" : "de mentira"} em ${r.horas} h`);
 	console.log(JSON.stringify(r));
 	console.log(contarODia(memoria));
 	await writeFile(join(TESTE, "vida", `fim-${values.vaga}.json`), JSON.stringify({ ...r, paradas, mexeu, diario: diario(memoria) }, null, "\t"));

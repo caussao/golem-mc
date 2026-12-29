@@ -18,7 +18,7 @@ export type Tarefa =
 	/** `menos`: o que quem pediu disse para deixar com ele. */
 	| { tipo: "guardar"; menos?: string[] }
 	/** Voltar a quem pediu depois do resto: "pega 6 ferros e depois vem". */
-	| { tipo: "vir" }
+	| { tipo: "vir"; seguir?: boolean }
 	/** `onde`: lugar que um dono batizou. Sem ele, é onde está quem pediu. */
 	| { tipo: "construir"; pedido: PedidoDeObra; onde?: string }
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
@@ -66,6 +66,8 @@ export interface Situacao {
 	fila: readonly { id: number; autor: string; texto: string }[];
 	/** Lugares com nome e o que ele conhece por perto, um por linha. */
 	lugares: readonly string[];
+	/** Bichos e monstros à vista dele agora, e quantos de cada: é a eles que "aqueles ali" se refere. */
+	porPerto?: Readonly<Record<string, number>>;
 	preferencias: readonly string[];
 }
 

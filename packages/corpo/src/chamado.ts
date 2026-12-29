@@ -8,19 +8,20 @@ export interface Chamado {
 }
 
 /**
- * Lê um pedido no formato `@golem <pedido>`, só no começo da frase.
+ * Lê um pedido no formato `@golem <pedido>`, só no começo da frase. Com vários Golems no mundo, cada um atende
+ * por `nomes`: o dele e os que valem para todos.
  *
  * O texto do evento vem como aparece na tela, `<Nome> frase`. O autor sai de `sender`, que é
  * preenchido pelo jogo; o que está escrito na frase nunca define quem falou.
  */
-export function lerChamado(evento: Evento): Chamado | undefined {
+export function lerChamado(evento: Evento, nomes: readonly string[] = ["golem"]): Chamado | undefined {
 	const { sender, kind, text, self } = evento.data;
 	if (evento.type !== "chat" || kind !== "chat" || self === true) return undefined;
 	if (typeof sender !== "string" || typeof text !== "string") return undefined;
 	const nomeNaTela = /^<([^>]*)>\s*/.exec(text);
 	const frase = nomeNaTela?.[1]?.includes(sender) ? text.slice(nomeNaTela[0].length) : text;
-	const pedido = /^\s*@golem(?:[,:]\s*|\s+)(\S.*)$/is.exec(frase)?.[1]?.trim();
-	return pedido ? { de: sender, pedido } : undefined;
+	const [, nome, pedido] = /^\s*@(\w{1,16})(?:[,:]\s*|\s+)(\S.*)$/s.exec(frase) ?? [];
+	return nome && pedido && nomes.some((n) => n.toLowerCase() === nome.toLowerCase()) ? { de: sender, pedido: pedido.trim() } : undefined;
 }
 
 /**

@@ -20,7 +20,7 @@ export function descreverTarefa(t: Tarefa): string {
 		case "explorar": return t.procurar ? `procurar ${n(t.procurar)}` : "explorar";
 		case "guardar": return `guardar as coisas no baú${t.menos ? `, menos ${t.menos.map((i) => nomeEmPortugues(i)).join(", ")}` : ""}`;
 		case "dormir": return "dormir";
-		case "vir": return "voltar até você";
+		case "vir": return t.seguir ? "seguir você" : "voltar até você";
 		case "cuidar": return t.de === "plantacao" ? "cuidar da plantação" : "cuidar dos bichos";
 		case "construir": return `construir ${t.pedido.campo === "cercado" ? "um" : "uma"} ${nomeDaObra(t.pedido)}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;

@@ -306,10 +306,23 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 					certo: async () => await conta("diorite") === 0 && await conta("stone_pickaxe") === 1 && await noBau("diorite") === 64,
 					ficou: async () => `ficou com ${await conta("diorite")} dioritos; no baú há ${await noBau("diorite")}`,
 				},
+				depoissegue: {
+					frase: "pega 3 terras e depois me segue", itens: ["iron_shovel 1"], prazo: 60,
+					ia: [{ tipo: "trabalho", tarefa: { tipo: "obter", modo: "fazer", item: "dirt", quantidade: 3, entregar: false } }, { tipo: "segue" }],
+					// Só vale seguir se já tem a terra: quem segue antes de pegar trocou a ordem.
+					certo: async () => {
+						if (await conta("dirt") < 3 || await longeDe("Ana") > 6) return false;
+						await porPerto("Ana", 14);
+						return ate(15, async () => await longeDe("Ana") <= 5);
+					},
+					ficou: async () => `com ${await conta("dirt")} terras, a ${(await longeDe("Ana")).toFixed(1)} blocos dela`,
+				},
 				guardamenos: {
 					frase: "guarda tudo aí no baú, menos o granito", itens: ["chest 1", "diorite 64", "granite 64", "stone_pickaxe 1"],
 					ia: [{ tipo: "trabalho", tarefa: { tipo: "guardar", menos: ["granite"] } }],
-					certo: async () => await conta("diorite") === 0 && await conta("granite") === 64 && await noBau("diorite") === 64,
+					// O caso anterior pode ter deixado diorito no mesmo baú.
+					preparar: async () => { antes = await noBau("diorite"); },
+					certo: async () => await conta("diorite") === 0 && await conta("granite") === 64 && await noBau("diorite") === antes + 64,
 					ficou: async () => `ficou com ${await conta("diorite")} dioritos e ${await conta("granite")} granitos; no baú há ${await noBau("diorite")}`,
 				},
 				dorme: {
@@ -330,13 +343,15 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 					ficou: async () => `Ana tem ${await comAna("#pickaxes")} picaretas, ${await comAna("torch")} tochas`,
 				},
 				churrasco: {
-					frase: "aqueles bichos ali dariam um belo churrasco", itens: ["iron_sword 1"], ia: [{ tipo: "trabalho", tarefa: { tipo: "cacar", bicho: "pig", quantidade: 2 } }],
+					frase: "aqueles bichos ali dariam um belo churrasco", itens: ["iron_sword 1", "furnace 1", "coal 4"], prazo: 150, ia: [{ tipo: "trabalho", tarefa: { tipo: "cacar", bicho: "pig", quantidade: 2 } }],
 					preparar: async () => {
 						m.comando(...[7, 8, 9].map((x) => `execute at Golem positioned ~${x} ~ ~3 positioned over motion_blocking_no_leaves run summon pig ~ ~ ~`));
 						antes = await m.placar("Golem", "minecraft.killed:minecraft.pig");
 						await esperar(1_000);
 					},
-					certo: async () => await m.placar("Golem", "minecraft.killed:minecraft.pig") - antes >= 2, ficou: () => "não caçou os porcos",
+					// Um porco só já pode dar três carnes. O que vale é a carne assada na mão de quem pediu.
+					certo: async () => await m.placar("Golem", "minecraft.killed:minecraft.pig") > antes && await comAna("cooked_porkchop") > 0,
+					ficou: async () => `caçou ${await m.placar("Golem", "minecraft.killed:minecraft.pig") - antes} porcos, e Ana ficou com ${await comAna("cooked_porkchop")} carnes assadas`,
 				},
 				cama: {
 					frase: "vai escurecer e eu não tenho onde deitar", itens: [...MESA, "white_wool 3", "oak_planks 3"], ia: [trabalho("white_bed", 1)],

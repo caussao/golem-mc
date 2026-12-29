@@ -47,6 +47,16 @@ test("quantidades e textos saem dentro do limite, e nada vira comando no chat", 
 	assert.ok(c?.tipo === "responder" && c.texto.length <= 200 && c.texto.startsWith("tp Beto a a"), JSON.stringify(c));
 });
 
+test("guardar leva junto o que é para ficar com ele, e só o que existe", async (t) => {
+	const guardar = (...menos: string[]) => ({ tipo: "trabalho", tarefa: { tipo: "guardar", menos } });
+	const s = await servidor(t, ordens(guardar("minecraft:iron_ingot", "cobblestone")), ordens(guardar("mithril_ingot")));
+	const c = criar(s.baseURL);
+	assert.deepEqual(await c.entender(fala("guarda tudo menos o ferro e a pedra")), [guardar("iron_ingot", "cobblestone")]);
+	const [o, aviso] = await c.entender(fala("guarda tudo menos o mithril"));
+	assert.deepEqual(o, { tipo: "trabalho", tarefa: { tipo: "guardar" } });
+	assert.equal(aviso?.tipo, "responder", "o que ele não reconhece não some em silêncio");
+});
+
 test("lista vazia vira uma pergunta", async (t) => {
 	const s = await servidor(t, ordens());
 	assert.equal((await criar(s.baseURL).entender(fala("blergh")))[0]!.tipo, "responder");
@@ -273,7 +283,7 @@ test("a segunda tentativa também respeita o teto", async (t) => {
 
 test("configuração: padrões, valores próprios e erros claros", () => {
 	assert.deepEqual(lerConfigIA(undefined), {
-		ligada: true, modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6", arquiteto: "claude-opus-5-6" }, esforco: { triagem: "low", estrategista: "low", arquiteto: "xhigh" },
+		ligada: true, modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6", arquiteto: "claude-opus-5-6" }, esforco: { triagem: "low", estrategista: "low", arquiteto: "medium" },
 		tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 }, prazos: { triagem: 15, estrategista: 60, arquiteto: 300 },
 	});
 	const c = lerConfigIA({ ligada: false, tetos: { dia: 3 }, modelos: { estrategista: "claude-sonnet-5-6" } });

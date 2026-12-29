@@ -34,13 +34,16 @@ export interface ConfigIA {
 const PADRAO: ConfigIA = {
 	ligada: true,
 	modelos: { triagem: "claude-haiku-5-5", estrategista: "claude-opus-5-6", arquiteto: "claude-opus-5-6" },
-	esforco: { triagem: "low", estrategista: "low", arquiteto: "xhigh" },
+	// Em `xhigh` o desenho passou dos 300 s; em `medium` saiu tão bom quanto em `high`, na metade do tempo (29/12/2026).
+	esforco: { triagem: "low", estrategista: "low", arquiteto: "medium" },
 	tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 },
 	prazos: { triagem: 15, estrategista: 60, arquiteto: 300 },
 };
 
 /** No plano não se paga por frase, e ele respondeu mais depressa que o Haiku, que pensa mais (medido em 29/12/2026). */
 const TRIAGEM_DO_PLANO = "claude-sonnet-5-6";
+/** O normal é de 2 a 5 s, mas com o computador cheio de jogos abertos ele já passou de 15. */
+const PRAZO_DO_PLANO = 30;
 
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */
 export function lerConfigIA(bruto: unknown): ConfigIA {
@@ -58,7 +61,7 @@ export function lerConfigIA(bruto: unknown): ConfigIA {
 			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`, ia.plano ? { ...PADRAO.modelos, triagem: TRIAGEM_DO_PLANO } : PADRAO.modelos),
 		esforco: grupo(ia.esforco, "esforco", (v) => ESFORCOS.includes(v as Esforco), `um destes: ${ESFORCOS.join(", ")}`),
 		tetos: grupo(ia.tetos, "tetos", (v) => Number.isFinite(v) && (v as number) >= 0, "um valor em dólares, zero ou mais"),
-		prazos: grupo(ia.prazos, "prazos", (v) => Number.isFinite(v) && (v as number) >= 1 && (v as number) <= 600, "um número de segundos, de 1 a 600"),
+		prazos: grupo(ia.prazos, "prazos", (v) => Number.isFinite(v) && (v as number) >= 1 && (v as number) <= 600, "um número de segundos, de 1 a 600", ia.plano ? { ...PADRAO.prazos, triagem: PRAZO_DO_PLANO } : PADRAO.prazos),
 	};
 }
 

@@ -42,6 +42,8 @@ interface Config {
 	porta?: number;
 	/** Pasta comum dos Golems que jogam no mesmo mundo: reservas, o que cada um viu e o estoque. */
 	equipe?: string;
+	/** Com outros Golems no mundo: `@golem` é com o primeiro, e este só atende pelo próprio nome ou por `@golems`. */
+	soPeloNome?: boolean;
 	/** Arquivo da porta do chefe, para levar a ele o que os donos pedirem pelo chat. */
 	chefe?: string;
 }
@@ -73,7 +75,7 @@ if (!destravar) falhar("Já há um Golem aberto nesta pasta. Feche o outro antes
 
 const ponte = await Ponte.daConfiguracao(resolve(RAIZ, config.ponte));
 await ponte.conferir(config.golem);
-const jogador = new CorpoMcpFabric(ponte);
+const jogador = new CorpoMcpFabric(ponte, [...(config.soPeloNome ? [] : ["golem"]), config.golem, "golems", "todos"]);
 const mundo = await jogador.mundo();
 const perfil = acharPerfil(perfis, mundo, values.perfil);
 const guard = perfil?.guard ?? config.guard === true;

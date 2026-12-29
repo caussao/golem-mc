@@ -16,10 +16,13 @@ const MOBILIA = ["crafting_table", ...CORES.map((c) => `${c}_bed`)];
 /** O corpo do Golem através do mod MCPFabric. */
 export class CorpoMcpFabric implements Corpo {
 	readonly #ponte: Ponte;
+	readonly #nomes: readonly string[] | undefined;
 	#ultimoEvento = -1;
 
-	constructor(ponte: Ponte) {
+	/** `nomes`: por quais ele atende no chat, depois do `@`. */
+	constructor(ponte: Ponte, nomes?: readonly string[]) {
 		this.#ponte = ponte;
+		this.#nomes = nomes;
 	}
 
 	async #c(metodo: string, p: Record<string, unknown> = {}): Promise<Bruto> {
@@ -230,7 +233,7 @@ export class CorpoMcpFabric implements Corpo {
 		this.#ultimoEvento = ultimo;
 		return eventos.flatMap((e: Evento): Fala[] => {
 			if (e.type === "system_message") return [lerPedidoDoServidor(e) ?? { texto: String(e.data.text), sistema: true }];
-			const chamado = lerChamado(e);
+			const chamado = lerChamado(e, this.#nomes);
 			return chamado ? [{ de: chamado.de, texto: chamado.pedido, sistema: false }] : [];
 		});
 	}

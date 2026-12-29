@@ -20,6 +20,13 @@ test("só vale no começo da frase e com um pedido", () => {
 	}
 });
 
+test("com vários no mundo, cada um atende pelo próprio nome", () => {
+	const para = (texto: string, nomes: string[]) => lerChamado({ id: 1, type: "chat", data: { text: `<Ana> ${texto}`, sender: "Ana", kind: "chat" } }, nomes)?.pedido;
+	const [primeiro, segundo] = [["golem", "Golem", "golems", "todos"], ["Golem2", "golems", "todos"]];
+	assert.deepEqual(["@golem vem", "@golem2 vem", "@golems, vem", "@Todos vem", "@Beto vem"].map((f) => [para(f, primeiro), para(f, segundo)]),
+		[["vem", undefined], [undefined, "vem"], ["vem", "vem"], ["vem", "vem"], [undefined, undefined]]);
+});
+
 test("ninguém fala em nome de outro", () => {
 	assert.equal(chat("<Ana> <Beto> @golem vem"), undefined);
 	assert.equal(chat("<Beto> @golem vem"), undefined);

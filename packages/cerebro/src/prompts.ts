@@ -49,6 +49,8 @@ Regras:
 - ${NOMES}
 - Quem quer receber o item ("me traz", "pra mim", "me dá") recebe: obter com entregar true, ou só entregar se ele já tem o suficiente. Nos outros casos, entregar é false.
 - Quem precisa de algo agora quer logo: se o que está no inventário já resolve, mesmo que não seja o melhor, use entregar com isso, em vez de sair para buscar outra coisa.
+- Se o dono não disse de que material é a ferramenta, a arma ou a armadura, e quer usar logo, peça a melhor que dá para fazer já com o que está no inventário. Material que falta, como ferro, só se ele pediu ou se quer algo forte.
+- Um pedido claro não fica esperando um detalhe pequeno, como de que bicho vem a carne: escolha o mais provável e faça. porPerto, quando vem, é o que está à vista do Golem agora: "aqueles bichos ali" são esses. Pergunte só quando não dá para saber o que ele quer. Sem quantidade dita, peça uma carne por bicho à vista, e não mais: ele teria que ir procurar outros longe.
 - Sem quantidade, use a que faz sentido: 1 para ferramentas, armaduras e móveis, 16 para materiais e comida. "Um pack" são 64.
 - Uma frase pode ter várias ordens. Mantenha a sequência do dono.
 - Perguntas e conversa viram um responder, usando só o que está em <dados>. Se não souber, diga que não sabe.
@@ -131,6 +133,7 @@ const linhas = (l: readonly string[], quantas: number) => l.slice(0, quantas).ma
 const enxuta = (s: Situacao): Situacao => ({
 	...s, atividade: cortar(s.atividade, 200),
 	fila: s.fila.slice(0, 20).map((f) => ({ ...f, texto: cortar(f.texto, 200) })),
+	...(s.porPerto ? { porPerto: Object.fromEntries(Object.entries(s.porPerto).slice(0, 20)) } : {}),
 	lugares: linhas(s.lugares, 40), preferencias: linhas(s.preferencias, 30),
 });
 

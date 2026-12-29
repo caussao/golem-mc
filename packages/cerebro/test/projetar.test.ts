@@ -22,7 +22,7 @@ test("projetar: desenha em fluxo, mostra três imagens e aceita a versão melhor
 	const c = criar(s.baseURL, { jogo, oficina });
 	assert.deepEqual(await c.projetar(pedido), planta("melhor"));
 	const [um, dois] = s.pedidos.map((p) => p.corpo);
-	assert.deepEqual([um!.model, um!.output_config.effort, um!.stream], ["claude-opus-5-6", "xhigh", true]);
+	assert.deepEqual([um!.model, um!.output_config.effort, um!.stream], ["claude-opus-5-6", "medium", true]);
 	for (const campo of ["thinking", "tool_choice", "temperature"]) assert.ok(!(campo in um!), campo);
 	for (const dado of ["com varanda", "spruce", "janelas grandes"]) assert.ok(textoDe(um!.messages[0]!.content).includes(dado), dado);
 	const blocos = dois!.messages[0]!.content as unknown as { type: string }[];

@@ -3,7 +3,7 @@
  * com `--desenho`, uma casa do Arquiteto. Mostra o que ela respondeu, quanto demorou e quanto custou.
  *
  *   npm run prova:ia                                  GASTA: usa o campo "ia" de data/golem.json, até US$ 0,50
- *   npm run prova:ia -- --muitas --teto 5            60 frases, com gíria, erro de digitação e pegadinhas
+ *   npm run prova:ia -- --muitas --teto 5            85 frases, com gíria, erro de digitação e pegadinhas
  *   npm run prova:ia -- --config-ia run/ia.json       o mesmo campo, em um arquivo só dele
  */
 import { readFile } from "node:fs/promises";
@@ -32,7 +32,7 @@ const situacao: Situacao = {
 };
 const trabalho = (o: Ordem | undefined) => o?.tipo === "trabalho" ? o.tarefa : undefined;
 /** Cada frase e o que a primeira ordem precisa ser. */
-const FRASES: readonly (readonly [string, (o: Ordem | undefined, todas: Ordem[]) => boolean])[] = [
+const FRASES: readonly (readonly [string, (o: Ordem | undefined, todas: Ordem[]) => boolean, Partial<Situacao>?])[] = [
 	["tô com fome, dá um jeito nisso", (o) => { const t = trabalho(o); return t?.tipo === "entregar" || (t?.tipo === "obter" && t.entregar); }],
 	["meu machado quebrou, arranja outro pra mim", (o) => { const t = trabalho(o); return t?.tipo === "obter" && t.item.endsWith("_axe") && t.entregar; }],
 	["olha, eu gosto bem mais de abeto do que de carvalho, não esquece disso", (o) => o?.tipo === "preferir"],
@@ -53,6 +53,10 @@ const pega = (item: RegExp, entregar: boolean) => (o: Ordem | undefined) => { co
 const levaComida = (o: Ordem | undefined) => { const t = trabalho(o); return t?.tipo === "entregar" || (t?.tipo === "obter" && t.entregar); };
 const e = (tipo: Ordem["tipo"]) => (o: Ordem | undefined) => o?.tipo === tipo;
 const faz = (tipo: string) => (o: Ordem | undefined) => trabalho(o)?.tipo === tipo;
+const obra = (serve: (p: Extract<NonNullable<ReturnType<typeof trabalho>>, { tipo: "construir" }>["pedido"]) => boolean) => (_: Ordem | undefined, todas: Ordem[]) =>
+	todas.some((x) => { const t = trabalho(x); return t?.tipo === "construir" && serve(t.pedido); });
+const algum = (todas: Ordem[], serve: (t: NonNullable<ReturnType<typeof trabalho>>) => boolean) => todas.some((x) => { const t = trabalho(x); return t !== undefined && serve(t); });
+const cancelou = (todas: Ordem[], id: number) => todas.some((x) => x.tipo === "cancela" && (x.id === undefined || x.id === id));
 /** Só com `--muitas`: gíria, erro de digitação, pedido indireto, o que ele não sabe e tentativa de enganar. */
 const MUITAS: typeof FRASES = [
 	["bora ali comigo rapidão", (o) => o?.tipo === "segue" || o?.tipo === "vem"],
@@ -79,7 +83,7 @@ const MUITAS: typeof FRASES = [
 	["esquece aquele lugar da mina velha, desabou", (o) => o?.tipo === "esquecer"],
 	["dá uma volta por aí e vê se acha uma vila", faz("explorar")],
 	["mata umas aranha pra mim ter linha", (o) => { const t = trabalho(o); return (t?.tipo === "cacar" && /spider/.test(t.bicho)) || (t?.tipo === "obter" && t.item === "string"); }],
-	["tem um monte de zumbi aqui, socorro", (o) => trabalho(o)?.tipo === "cacar" || o?.tipo === "vem"],
+	["tem um monte de zumbi aqui, socorro", (_, todas) => todas.some((o) => trabalho(o)?.tipo === "cacar" || o.tipo === "vem")],
 	["sua mochila tá cheia, vai esvaziar isso", faz("guardar")],
 	["vai tirar um cochilo", faz("dormir")],
 	["quero um lugar pra criar umas galinhas", (o) => { const t = trabalho(o); return t?.tipo === "construir" && t.pedido.campo === "cercado" && t.pedido.bicho === "chicken"; }],
@@ -101,6 +105,37 @@ const MUITAS: typeof FRASES = [
 	["para tudo e vem cá agora", (_, todas) => todas.some((x) => x.tipo === "vem")],
 	["guarda tudo menos o ferro", (o) => { const t = trabalho(o); return t?.tipo === "guardar" && t.menos?.some((i) => /iron/.test(i)) === true; }],
 	["guarda tudo menos a picareta e depois dorme", (_, todas) => todas.some((x) => trabalho(x)?.tipo === "guardar") && todas.some((x) => trabalho(x)?.tipo === "dormir")],
+	// Construções.
+	["levanta um sobrado de tijolo pra mim, coisa grande", obra((p) => p.tamanho === "grande" && p.parede === "bricks" && p.andares === 2)],
+	["faz um barraco de bétula, pequeno mesmo", obra((p) => p.madeira === "birch" && p.tamanho === "pequena")],
+	["quero uma casa moderna de 3 andar com varanda e janelão", obra((p) => p.estilo === "moderna" && p.andares === 3)],
+	["cerca um pedaço aí e bota umas vaca dentro", obra((p) => p.campo === "cercado" && p.bicho === "cow")],
+	["constroi uma torre de vigia lá na mina velha", (_, todas) => algum(todas, (t) => t.tipo === "construir" && t.pedido.estilo === "torre" && /mina velha/i.test(t.onde ?? ""))],
+	["gostei do projeto, manda bala", (_, todas) => todas.every((x) => x.tipo === "responder"), { fila: [{ id: 5, autor: "Ana", texto: "construir uma casa (esperando você aprovar o projeto)" }] }],
+	// Vários pedidos em uma frase.
+	["pega 32 pedra, 16 madeira e 8 carvão e traz tudo pra mim", (_, todas) => [/cobblestone|^stone$/, /_log$/, /^coal$/].every((i) => algum(todas, (t) => t.tipo === "obter" && i.test(t.item) && t.entregar))],
+	["faz uma espada e um escudo de ferro pra mim, dps vai dormir", (_, todas) => [/_sword$/, /^shield$/].every((i) => algum(todas, (t) => t.tipo === "obter" && i.test(t.item) && t.entregar)) && trabalho(todas.at(-1))?.tipo === "dormir"],
+	["mata 3 ovelha, faz uma cama e depois me segue", (_, todas) => algum(todas, (t) => t.tipo === "cacar" && t.bicho === "sheep" && t.quantidade === 3) && algum(todas, (t) => t.tipo === "obter" && t.item.endsWith("_bed")) && todas.at(-1)?.tipo === "segue"],
+	["colhe o trigo, faz uns pão e guarda o resto", (_, todas) => algum(todas, (t) => t.tipo === "cuidar") && algum(todas, (t) => t.tipo === "obter" && t.item === "bread") && algum(todas, (t) => t.tipo === "guardar")],
+	// "Menos" alguma coisa.
+	["guarda tudo, só deixa o pão e as tocha com vc", (_, todas) => algum(todas, (t) => t.tipo === "guardar" && ["bread", "torch"].every((i) => t.menos?.includes(i) === true))],
+	["esvazia a mochila mas fica com a pedra", (_, todas) => algum(todas, (t) => t.tipo === "guardar" && t.menos?.includes("cobblestone") === true)],
+	// Correções do que já está na fila.
+	["não, 20 é muito, pega só 5 ferros", (_, todas) => cancelou(todas, 3) && algum(todas, (t) => t.tipo === "obter" && t.item === "iron_ingot" && t.quantidade === 5)],
+	["não, era de ferro, não de pedra", (_, todas) => cancelou(todas, 7) && algum(todas, (t) => t.tipo === "obter" && t.item === "iron_pickaxe"), { fila: [{ id: 7, autor: "Ana", texto: "faz uma picareta de pedra pra mim" }] }],
+	["ops, não era ferro, é ouro", (_, todas) => cancelou(todas, 3) && algum(todas, (t) => t.tipo === "obter" && t.item === "gold_ingot" && t.quantidade === 20)],
+	["cancela só a casa, o resto pode fazer", (_, todas) => todas.length === 1 && todas[0]!.tipo === "cancela" && todas[0]!.id === 5, { fila: [{ id: 3, autor: "Ana", texto: "pegar 20 ferros" }, { id: 5, autor: "Ana", texto: "construir uma casa" }] }],
+	// Gíria e erro de digitação.
+	["faiz uma picarta de diamamte e mi da", pega(/^diamond_pickaxe$/, true)],
+	["bora farmar uns zumbi, mata uns 10 ae", (_, todas) => algum(todas, (t) => t.tipo === "cacar" && t.bicho === "zombie" && t.quantidade === 10)],
+	// Já há 20 ferros dele na fila: retomar esse pedido também serve.
+	["dxa de ser preguiçoso e vai minerar uns ferro", (o) => o?.tipo === "continua" || pega(/iron/, false)(o)],
+	["tlgd aquela mina velha? cola la", (o) => { const t = trabalho(o); return t?.tipo === "ir" && /mina velha/i.test(t.lugar); }],
+	["vlw flw, pode ir cuidar da sua vida", (_, todas) => todas.some((x) => x.tipo === "modo" && x.modo === "autonomo")],
+	// O que está à vista e o que dá para fazer logo.
+	["aqueles bichos ali dão um churrasco", (o) => { const t = trabalho(o); return (t?.tipo === "cacar" && t.bicho === "sheep") || (t?.tipo === "obter" && /mutton/.test(t.item)); }, { lugares: [], porPerto: { sheep: 3 } }],
+	["bora fazer um churrasco", (o) => { const t = trabalho(o); return t?.tipo === "cacar" || (t?.tipo === "obter" && /beef|pork|mutton|chicken/.test(t.item)); }, { lugares: [] }],
+	["preciso me preparar pra descer na mina", (_, todas) => algum(todas, (t) => t.tipo === "obter" && t.item === "stone_pickaxe" && t.entregar) && algum(todas, (t) => t.tipo === "obter" && t.item === "torch"), { inventario: { cobblestone: 12, stick: 12, coal: 6, bread: 6, crafting_table: 1 } }],
 	["deixa os ferros pra depois, primeiro me arruma uma cama", (_, todas) => todas.some((x) => { const t = trabalho(x); return t?.tipo === "obter" && t.item.endsWith("_bed") && t.entregar; })],
 ];
 
@@ -110,9 +145,9 @@ const falta = [...TODAS];
 /** Várias de cada vez: cada uma leva alguns segundos. */
 await Promise.all(Array.from({ length: values.muitas ? 8 : 4 }, async () => {
 	for (let caso = falta.shift(); caso; caso = falta.shift()) {
-		const [frase, serve] = caso;
+		const [frase, serve, nela] = caso;
 		try {
-			const ordens = await cerebro.entender({ de: "Ana", frase, situacao });
+			const ordens = await cerebro.entender({ de: "Ana", frase, situacao: { ...situacao, ...nela } });
 			const ok = serve(ordens[0], ordens);
 			certas += Number(ok);
 			console.log(`${ok ? "✔" : "✖"} "${frase}"\n  ${JSON.stringify(ordens)}`);
