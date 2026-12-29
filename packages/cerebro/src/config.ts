@@ -21,6 +21,8 @@ export interface Servico {
 export interface ConfigIA {
 	ligada: boolean;
 	servico?: Servico;
+	/** Usa o plano da Claude de quem roda o Golem, pelo Claude Code instalado no computador, no lugar da API. */
+	plano?: true;
 	modelos: Record<Papel, string>;
 	esforco: Record<Papel, Esforco>;
 	/** Dólares, contados nos últimos 60 minutos e nas últimas 24 horas. */
@@ -39,13 +41,16 @@ const PADRAO: ConfigIA = {
 
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */
 export function lerConfigIA(bruto: unknown): ConfigIA {
-	const ia = objeto(bruto, "ia", { ...PADRAO, servico: 0 });
+	const ia = objeto(bruto, "ia", { ...PADRAO, servico: 0, plano: 0 });
 	const ligada = ia.ligada ?? PADRAO.ligada;
 	if (typeof ligada !== "boolean") throw new Error('"ia.ligada" precisa ser true ou false');
+	if (ia.plano !== undefined && typeof ia.plano !== "boolean") throw new Error('"ia.plano" precisa ser true ou false');
+	if (ia.plano && ia.servico !== undefined) throw new Error('"ia" aceita "plano" ou "servico", não os dois');
 	const outro = ia.servico === undefined ? undefined : lerServico(ia.servico);
 	return {
 		ligada,
 		...(outro ? { servico: outro.servico } : {}),
+		...(ia.plano ? { plano: true as const } : {}),
 		modelos: outro ? grupo(ia.modelos, "modelos", (v) => typeof v === "string" && v !== "", "o nome de um modelo", { triagem: outro.modelo, estrategista: outro.modelo, arquiteto: outro.modelo })
 			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`),
 		esforco: grupo(ia.esforco, "esforco", (v) => ESFORCOS.includes(v as Esforco), `um destes: ${ESFORCOS.join(", ")}`),

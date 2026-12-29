@@ -15,7 +15,7 @@ export interface Opcoes {
 	raiz: string;
 	/** `data/golem.json`, ou outro. */
 	config: string;
-	acessoIA(modelos: readonly string[], opcoes?: { servico?: Servico }): Promise<Acesso>;
+	acessoIA(modelos: readonly string[], opcoes?: { servico?: Servico; plano?: true }): Promise<Acesso>;
 }
 
 /** Os mesmos que `Ponte.conferir` recusa; um teste confere. */
@@ -187,9 +187,9 @@ export async function diagnosticar(o: Opcoes): Promise<Item[]> {
 			return falha("IA", 'o campo "ia" de data/golem.json tem um valor errado', "veja o formato em docs/INSTALACAO.md");
 		}
 		if (!ia.ligada) return ok("IA", "desligada em data/golem.json");
-		const acesso = await o.acessoIA(Object.values(ia.modelos), ia.servico ? { servico: ia.servico } : {});
+		const acesso = await o.acessoIA(Object.values(ia.modelos), { ...(ia.servico ? { servico: ia.servico } : {}), ...(ia.plano ? { plano: ia.plano } : {}) });
 		if (acesso.ok) return ok("IA", `com acesso, até US$ ${ia.tetos.hora} por hora e US$ ${ia.tetos.dia} por dia (não dá para ver daqui se há crédito)`);
 		if (acesso.motivo === "sem-conexao") return aviso("IA", acesso.detalhe, "confira a internet e tente de novo; enquanto isso, as frases comuns funcionam");
-		falha("IA", `sem acesso: ${acesso.detalhe}`, ia.servico ? "confira a chave e a conta no site do serviço. As frases comuns funcionam sem ela" : "npm run instalar -- --ia explica como entrar. As frases comuns funcionam sem ela");
+		falha("IA", `sem acesso: ${acesso.detalhe}`, ia.plano ? "instale o Claude Code e rode: claude auth login. As frases comuns funcionam sem ela" : ia.servico ? "confira a chave e a conta no site do serviço. As frases comuns funcionam sem ela" : "npm run instalar -- --ia explica como entrar. As frases comuns funcionam sem ela");
 	}
 }

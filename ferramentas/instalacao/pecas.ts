@@ -1,10 +1,11 @@
 /** O que o assistente (`npm run instalar`) e o diagnóstico (`npm run conferir`) têm em comum. */
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
-import { lerChave, type Servico } from "@golem/cerebro";
+import { ambienteDoPlano, lerChave, PROGRAMA, type Servico } from "@golem/cerebro";
 import { lerZip } from "../../packages/planejador/src/zip.ts";
 
 export const RAIZ = join(import.meta.dirname, "..", "..");
@@ -192,7 +193,8 @@ export type Acesso = { ok: true } | { ok: false; motivo: "sem-credencial" | "rec
  * Pergunta à API só se os modelos existem para esta conta. Não gera texto, então não gasta nada; por isso também
  * não descobre se há crédito. O detalhe só traz erros da própria API: os outros podem carregar a chave.
  */
-export async function acessoIA(modelos: readonly string[], { servico, ...opcoes }: { baseURL?: string; apiKey?: string; servico?: Servico } = {}): Promise<Acesso> {
+export async function acessoIA(modelos: readonly string[], { servico, plano, ...opcoes }: { baseURL?: string; apiKey?: string; servico?: Servico; plano?: true } = {}): Promise<Acesso> {
+	if (plano) return acessoPlano();
 	if (servico) return acessoServico(modelos, servico);
 	try {
 		const cliente = new Anthropic({ ...opcoes, maxRetries: 0, timeout: 10_000, logLevel: "off" });
@@ -211,6 +213,19 @@ export async function acessoIA(modelos: readonly string[], { servico, ...opcoes 
 		if (e instanceof Anthropic.APIError && e.status !== undefined) return { ok: false, motivo: "sem-conexao", detalhe: `a API respondeu ${e.status}` };
 		return { ok: false, motivo: "sem-credencial", detalhe: "nenhuma credencial neste computador" };
 	}
+}
+
+/** Pergunta ao Claude Code se há login. Não gasta. */
+function acessoPlano(): Promise<Acesso> {
+	return new Promise((ok) => execFile(PROGRAMA, ["auth", "status"], { env: ambienteDoPlano(), timeout: 20_000, windowsHide: true }, (erro, saida) => {
+		if (erro && (erro as NodeJS.ErrnoException).code === "ENOENT") return ok({ ok: false, motivo: "sem-credencial", detalhe: "o Claude Code não está instalado" });
+		let login = false;
+		try {
+			const s = JSON.parse(saida) as { loggedIn?: boolean; authMethod?: string };
+			login = s.loggedIn === true;
+		} catch { /* Versão antiga ou sem login. */ }
+		ok(login ? { ok: true } : { ok: false, motivo: "sem-credencial", detalhe: "o Claude Code está sem login" });
+	}));
 }
 
 /** O mesmo, em um serviço no formato da OpenAI. Só lê a lista de modelos: não gasta. */

@@ -263,6 +263,14 @@ A IA entende as frases livres e, no modo autônomo, revê os planos a cada 10 mi
 "ia": { "tetos": { "hora": 1, "dia": 5, "vidaPropriaDia": 2 } }
 ```
 
+**Com o seu plano da Claude, sem API.** Se você tem o [Claude Code](https://code.claude.com/docs) instalado e com login neste computador, ponha no `data/golem.json`:
+
+```json
+"ia": { "plano": true }
+```
+
+O Golem pergunta ao Claude Code, sem ferramentas e sem acesso aos seus arquivos, e o consumo sai dos limites do seu plano, os mesmos que você usa para o resto. Os tetos continuam valendo, com o preço que a API cobraria. É para o seu próprio Golem, com o seu próprio login: não ligue o seu plano no Golem de outra pessoa. Uma `ANTHROPIC_API_KEY` no sistema é ignorada neste caso.
+
 **Com outro serviço, como o DeepSeek.** Serve qualquer um no formato `/chat/completions`. Guarde a chave, sozinha, no arquivo `.golem/chave-ia.txt` da sua pasta de usuário (nunca dentro do projeto) e ponha no `data/golem.json`:
 
 ```json
@@ -386,7 +394,7 @@ Depois disso, `npm run conferir` diz se está tudo certo, e [Jogar com ele](#jog
 | `npm run prova:fase1` | Do zero ao ferro e à base em 10 mundos, 5 por vez. Pede uns 25 GB de memória livre; use `-- --sementes 1,2` para menos e `--noite` para começar ao anoitecer, o pior caso |
 | `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
 | `npm run prova:ordens` | Fase 2: 20 ordens pelo chat, tempo do `para`, queda no meio do trabalho e 10 minutos sem a API. Usa uma IA de mentira, que não gasta; `-- --ia real` usa a sua conta |
-| `npm run prova:ia` | A IA de verdade, sem abrir o jogo: 10 frases livres e uma revisão da vida própria, com o tempo e o gasto. `-- --desenho` pede também uma casa ao Arquiteto. **Gasta**, até US$ 0,50 |
+| `npm run prova:ia` | A IA de verdade, sem abrir o jogo: 14 frases livres e uma revisão da vida própria, com o tempo e o gasto. `-- --desenho` pede também uma casa ao Arquiteto. **Gasta**, até US$ 0,50 |
 | `npm run prova:donos` | Dois donos ao mesmo tempo, intrusos e 30 minutos parado no modo ajudante |
 | `npm run prova:casas` | Fase 3: cinco casas de estilos diferentes, uma frase para cada, do zero e com monstros. O servidor confere bloco por bloco. `-- --so pedra,torre` roda só algumas; as fotos ficam em `run/teste/casas` |
 | `npm run prova:obra` | Só a construção, com o material dado: `-- --semente 5 --so torre:media,cabana:grande` |

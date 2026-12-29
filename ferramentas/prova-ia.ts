@@ -1,5 +1,5 @@
 /**
- * A IA de verdade, sem abrir o jogo: frases que o código não entende sozinho, uma revisão da vida própria e,
+ * A IA de verdade, sem abrir o jogo: 14 frases que o código não entende sozinho, uma revisão da vida própria e,
  * com `--desenho`, uma casa do Arquiteto. Mostra o que ela respondeu, quanto demorou e quanto custou.
  *
  *   npm run prova:ia                                  GASTA: usa o campo "ia" de data/golem.json, até US$ 0,50
@@ -42,20 +42,28 @@ const FRASES: readonly (readonly [string, (o: Ordem | undefined, todas: Ordem[])
 	["quero morar num lugar com cara de castelo, com dois andares", (o) => trabalho(o)?.tipo === "construir"],
 	["dá um pulo na mina velha, traz 5 ferros e depois volta pra cá", (o, todas) => todas.length >= 2 && todas.some((x) => trabalho(x)?.tipo === "obter")],
 	["o que você acha de creepers?", (o) => o?.tipo === "responder"],
+	["não comi nada o dia todo", (o) => { const t = trabalho(o); return t?.tipo === "entregar" || (t?.tipo === "obter" && t.entregar); }],
+	["minhas tochas acabaram bem no meio da caverna", (o) => { const t = trabalho(o); return t?.tipo === "obter" && t.item === "torch" && t.entregar; }],
+	["e você, tá precisando comer?", (o) => o?.tipo === "responder"],
+	["junta umas pedras aí pra você ir se virando", (o) => { const t = trabalho(o); return t?.tipo === "obter" && /stone/.test(t.item) && !t.entregar; }],
 ];
 
 let certas = 0;
-for (const [frase, serve] of FRASES) {
-	console.log(`\n"${frase}"`);
-	try {
-		const ordens = await cerebro.entender({ de: "Ana", frase, situacao });
-		const ok = serve(ordens[0], ordens);
-		certas += Number(ok);
-		console.log(`${ok ? "✔" : "✖"} ${JSON.stringify(ordens)}`);
-	} catch (e) {
-		console.log(`✖ ${(e as Error).message}`);
+const falta = [...FRASES];
+/** Quatro de cada vez: cada uma leva alguns segundos. */
+await Promise.all(Array.from({ length: 4 }, async () => {
+	for (let caso = falta.shift(); caso; caso = falta.shift()) {
+		const [frase, serve] = caso;
+		try {
+			const ordens = await cerebro.entender({ de: "Ana", frase, situacao });
+			const ok = serve(ordens[0], ordens);
+			certas += Number(ok);
+			console.log(`${ok ? "✔" : "✖"} "${frase}"\n  ${JSON.stringify(ordens)}`);
+		} catch (e) {
+			console.log(`✖ "${frase}"\n  ${(e as Error).message}`);
+		}
 	}
-}
+}));
 
 console.log("\nRevisão da vida própria");
 let reviu = false;

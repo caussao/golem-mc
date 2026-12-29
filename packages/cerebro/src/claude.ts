@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, validar, type Vista } from "@golem/construcao";
 import { type Acertar, Caixa } from "./caixa.ts";
 import { fetchCompativel, lerChave } from "./compativel.ts";
+import { fetchDoPlano } from "./plano.ts";
 import { blocosProibidos, type Conhecido, conferirAjustes, conferirOrdens } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
 import { type Ajustes, type Cerebro, type Gasto, type Ordem, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
@@ -35,6 +36,8 @@ export interface OpcoesDoCerebro {
 	registrar?: (texto: string) => void;
 	/** Outro servidor no lugar da API, para os testes. */
 	baseURL?: string;
+	/** Outro programa no lugar do Claude Code, para os testes. */
+	programa?: readonly string[];
 	agora?: () => number;
 	oficina?: Oficina;
 }
@@ -55,17 +58,19 @@ export class CerebroClaude implements Cerebro {
 	readonly #caixa: Caixa;
 	readonly #registrar: (texto: string) => void;
 	readonly #baseURL: string | undefined;
+	readonly #programa: readonly string[] | undefined;
 	readonly #agora: () => number;
 	readonly #oficina: Oficina;
 	#cliente: Anthropic | undefined;
 	#falhas = 0;
 	#esperarAte = 0;
 
-	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, agora = Date.now, oficina = { gerar, validar, desenhar, paraPng } }: OpcoesDoCerebro) {
+	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, programa, agora = Date.now, oficina = { gerar, validar, desenhar, paraPng } }: OpcoesDoCerebro) {
 		this.#config = config;
 		this.#jogo = jogo;
 		this.#registrar = registrar;
 		this.#baseURL = baseURL;
+		this.#programa = programa;
 		this.#agora = agora;
 		this.#oficina = oficina;
 		this.#caixa = new Caixa({ arquivo: arquivoDeGasto, tetos: config.tetos, agora, registrar });
@@ -212,7 +217,7 @@ export class CerebroClaude implements Cerebro {
 				}],
 			};
 			// Um desenho leva minutos: sem o fluxo, uma conexão tanto tempo calada cairia no caminho.
-			const resposta = await (papel === "arquiteto" && !this.#config.servico ? this.#cliente.messages.stream(corpo, opcoes).finalMessage() : this.#cliente.messages.create(corpo, opcoes));
+			const resposta = await (papel === "arquiteto" && !this.#config.servico && !this.#config.plano ? this.#cliente.messages.stream(corpo, opcoes).finalMessage() : this.#cliente.messages.create(corpo, opcoes));
 			this.#falhas = 0;
 			return resposta;
 		} catch (erro) {
@@ -231,7 +236,9 @@ export class CerebroClaude implements Cerebro {
 	}
 
 	#ligacao(): { baseURL?: string; apiKey?: string; fetch?: typeof fetch } {
-		const { servico } = this.#config;
+		const { servico, plano } = this.#config;
+		// A chave é só para o SDK não reclamar: quem tem o login é o Claude Code.
+		if (plano) return { apiKey: "plano", fetch: fetchDoPlano(this.#programa) };
 		if (!servico) return this.#baseURL ? { baseURL: this.#baseURL } : {};
 		const chave = lerChave(servico);
 		return { baseURL: servico.endereco, apiKey: chave, fetch: fetchCompativel(servico, chave) };

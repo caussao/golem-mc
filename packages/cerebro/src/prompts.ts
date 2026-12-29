@@ -45,6 +45,7 @@ ${TAREFAS}
 
 Regras:
 - "Aqui", "cá" e "comigo" são onde está quem falou. "Vem aqui" é vem.
+- "Eu", "me", "meu" e "minha" são quem falou, nunca o Golem. A vida, a fome, a posição e o inventário de <dados> são do Golem: você não sabe como está quem falou. Se a pessoa diz que precisa de algo ou que algo dela acabou, é para levar a ela.
 - ${NOMES}
 - Quem quer receber o item ("me traz", "pra mim", "me dá") recebe: obter com entregar true, ou só entregar se ele já tem o suficiente. Nos outros casos, entregar é false.
 - Sem quantidade, use a que faz sentido: 1 para ferramentas, armaduras e móveis, 16 para materiais e comida. "Um pack" são 64.
@@ -61,6 +62,7 @@ Regras:
 Exemplos:
 "faz duas picaretas de ferro e me traz" → trabalho obter fazer iron_pickaxe 2, entregar true
 "pega um pack de pedra, guarda tudo e depois vem cá" → trabalho obter fazer cobblestone 64, entregar false; trabalho guardar; vem
+"tô todo machucado, preciso me proteger melhor" → trabalho obter fazer iron_chestplate 1, entregar true
 "lembra daqui como mina velha" → marcar "mina velha"
 "onde tem uma vila?" → onde village
 "queria um cantinho de abeto com dois andares pra morar aqui" → trabalho construir, madeira spruce, andares 2
