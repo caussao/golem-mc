@@ -3,6 +3,7 @@ import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSai
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
+import { descerDaCopa } from "./copa.ts";
 import { sairDaAgua } from "./folego.ts";
 import { descerCavando } from "./galeria.ts";
 import { indefesoNoEscuro } from "./noite.ts";
@@ -269,6 +270,12 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 		}
 		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && e.naAgua && await sairDaAgua(ctx)) {
 			falhas = 0;
+			continue;
+		}
+		// Pelas folhas cada trecho dá certo e nenhum aproxima: não chega a contar como falha.
+		if ((falhas >= 1 || Date.now() - avancou > 4_000) && o.cavar !== false && await descerDaCopa(ctx)) {
+			falhas = 0;
+			avancou = Date.now();
 			continue;
 		}
 		if (await atravessarCercas(ctx, e, destino)) continue;
