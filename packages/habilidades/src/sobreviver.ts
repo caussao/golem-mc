@@ -252,10 +252,13 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	const perigo = (await corpo.entidades(16, ["hostile"]))[0];
 	const ordem = perigo ? paredes(p).sort((a, b) => (a.y === teto.y ? 1 : 0) - (b.y === teto.y ? 1 : 0) || noPlano(centro(a), perigo) - noPlano(centro(b), perigo)) : paredes(p);
 	for (let volta = 0; volta < 3; volta++) {
+		let pegou = false;
 		for (const celula of ordem) {
 			if (celula.y === teto.y && !(await por(celula))) await por(mais(p, 1, 2, 0));
-			if (!(await por(celula)) && celula.y === p.y) await por(mais(celula, 0, -1, 0));
+			if (await por(celula) || (celula.y === p.y && await por(mais(celula, 0, -1, 0)))) pegou = true;
 		}
+		// Na beira de uma copa ou de um barranco não há onde encostar bloco nenhum: insistir é ficar apanhando.
+		if (!pegou) break;
 		if (await estaFechado(ctx)) {
 			ctx.registrar(`abrigo fechado em ${texto(p)}`);
 			return;
