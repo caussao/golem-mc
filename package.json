@@ -26,6 +26,7 @@
 		"prova:casas": "node ferramentas/prova-casas.ts",
 		"prova:fazenda": "node ferramentas/prova-fazenda.ts",
 		"prova:vida": "node ferramentas/prova-vida.ts",
+		"prova:justo": "node ferramentas/prova-justo.ts",
 		"prova:terminal": "node ferramentas/prova-terminal.ts"
 	},
 	"devDependencies": {
