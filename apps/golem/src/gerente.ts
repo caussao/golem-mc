@@ -34,6 +34,9 @@ const FOGO_LOGO_MS = 45_000;
 /** Mais longe que isto da fornalha que ele pôs no campo, ele espera: além de 64 blocos o fogo para, e haveria a volta. */
 const LONGE_DO_FOGO = 40;
 /** O que o leva embora sem passar pelo planejador. */
+const VOLTA_PARA_CASA = /^(?:voltar antes da noite|dormir)$/;
+/** Andando, isto leva uns 25 segundos; morrer e renascer na cama, uns 5. */
+const LONGE_DE_CASA = 100;
 const LEVA_LONGE = /^(?:comida|guardar|pôr a cama|curiosidade)$/;
 /** A areia costuma ficar longe, e toda casa tem janela: uma viagem rende para as próximas. */
 const loteDaObra = (item: string) => (item === "sand" ? 24 : 1);
@@ -150,7 +153,11 @@ export class Gerente implements Central {
 	readonly #comTp = new Set<string>();
 	readonly #limites: CorpoLimitado;
 	#cavouEm = 0;
+	/** Tinha algo na mochila da última vez que foi visto vivo. */
+	#comItens = false;
 	#tinhaAoMorrer = false;
+	/** Morreu porque quis, para renascer na cama: não é perigo nem lição. */
+	#deProposito = false;
 
 	#atividade = "começando";
 	#adiar = new Map<string, number>();
@@ -320,6 +327,7 @@ export class Gerente implements Central {
 		const [e, tem] = await Promise.all([corpo.estado(), tenho(this.ctx)]);
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
 		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
+		if (e.vida > 0 && !this.#morto) this.#comItens = tem.size > 0;
 		const quieto = this.#morto || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
@@ -373,6 +381,25 @@ export class Gerente implements Central {
 		await this.ctx.corpo.falar("/kill");
 		await esperarAte(this.ctx, 3000, async () => false);
 		return true;
+	}
+
+	/**
+	 * Longe de casa, `/kill` nele mesmo leva de volta à cama em segundos, como fazem os jogadores. Só onde a morte não
+	 * custa o inventário. Se deu certo, quem chamou recebe `Morreu` e recomeça já em casa; se não, segue andando.
+	 */
+	async #atalhoParaCasa(destino: Pos | null | undefined): Promise<void> {
+		const { comandos, corpo, memoria, registrar } = this.ctx;
+		const cama = memoria.guardado<Pos | null>("cama");
+		if (!destino || !cama || !comandos?.kill || (comandos.incerto && memoria.guardado<boolean>(PERDE_TUDO) !== false)) return;
+		const e = await corpo.estado();
+		if (e.dimensao !== "overworld" || noPlano(cama, destino) > 48 || noPlano(cama, e) < LONGE_DE_CASA) return;
+		if (Date.now() - this.#ultimoKill < 300_000 || memoria.guardado("renasce-fora") === texto(cama)) return;
+		this.#ultimoKill = Date.now();
+		this.#deProposito = true;
+		registrar(`volto para casa pelo atalho: /kill, a ${Math.round(noPlano(cama, e))} blocos da cama`);
+		await corpo.falar("/kill");
+		await esperarAte(this.ctx, 3_000, async () => false);
+		this.#deProposito = false;
 	}
 
 	/** O que um dono mandou proteger ou liberar vale para todos os Golems deste mundo. */
@@ -858,9 +885,10 @@ export class Gerente implements Central {
 
 	async #renascer(): Promise<void> {
 		const { corpo, memoria, registrar } = this.ctx;
-		this.#mortes++;
 		this.#morto = true;
-		this.#tinhaAoMorrer = this.#marco.itens !== "";
+		this.#tinhaAoMorrer = this.#comItens;
+		if (this.#deProposito) return;
+		this.#mortes++;
 		const e = (await corpo.estado().catch(() => undefined)) ?? this.#visto;
 		if (!e) return;
 		const vistos = await corpo.entidades(12, ["hostile"]).catch(() => []);
@@ -885,8 +913,19 @@ export class Gerente implements Central {
 		const e = await corpo.estado().catch(() => undefined);
 		if (!e || e.vida <= 0) return;
 		this.#morto = false;
-		const itens = this.#tinhaAoMorrer ? await corpo.inventario().catch(() => undefined) : undefined;
-		if (itens) this.ctx.memoria.guardar(PERDE_TUDO, itens.length === 0);
+		if (this.#tinhaAoMorrer) {
+			// O inventário e a posição novos demoram um instante a chegar.
+			const ficaram = await esperarAte(this.ctx, 3_000, async () => (await corpo.inventario()).length > 0);
+			this.ctx.memoria.guardar(PERDE_TUDO, !ficaram);
+			this.ctx.registrar(ficaram ? "renasci com os meus itens" : "renasci sem nada: neste mundo a morte custa os itens");
+		}
+		if (!this.#deProposito) return;
+		this.#deProposito = false;
+		const cama = this.ctx.memoria.guardado<Pos | null>("cama");
+		if (cama && !(await esperarAte(this.ctx, 3_000, async () => noPlano(await corpo.estado(), cama) < 16))) {
+			this.ctx.registrar("não renasci na minha cama: não uso mais este atalho");
+			this.ctx.memoria.guardar("renasce-fora", texto(cama));
+		}
 	}
 
 	/** Para quem não pode usar um comando, o servidor diz que não o conhece: não adianta insistir. */
@@ -1019,6 +1058,7 @@ export class Gerente implements Central {
 		const certos = obra?.certos ?? 0;
 		try {
 			if (this.#obras.erguendo(t) && await this.#comerNaObra(nome)) return "andou";
+			if (t.tarefa.tipo === "ir") await this.#atalhoParaCasa(acharDestino(ctx, t.tarefa.lugar, await ctx.corpo.estado()));
 		} catch (e) {
 			this.#fazendo = undefined;
 			throw e;
@@ -1172,6 +1212,7 @@ export class Gerente implements Central {
 					if (await n.fazer.obra() === "esperando") continue;
 				} else {
 					ctx.registrar(`vontade: ${n.nome}`);
+					if (VOLTA_PARA_CASA.test(n.nome)) await this.#atalhoParaCasa(ctx.memoria.guardado<Pos | null>("base"));
 					await n.fazer.acao(ctx);
 				}
 				this.#preso.falhas = 0;

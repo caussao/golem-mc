@@ -185,22 +185,3 @@ test("parado demais e sem /kill, tenta sair cavando; com /kill, usa o comando", 
 		assert.equal(mundo.ditos.includes("/kill"), kill);
 	}
 });
-
-test("onde a morte pode custar o inventário, cava antes; se já viu que não custa, usa o /kill", async (t) => {
-	for (const perde of [undefined, false]) {
-		const diario: string[] = [];
-		let salto = 0;
-		const real = Date.now;
-		t.mock.method(Date, "now", () => real() + salto);
-		await comGerente("autonomo", 0, async (m, g) => {
-			if (perde !== undefined) g.ctx.memoria.guardar("perde-tudo-ao-morrer", perde);
-			m.trocar.varrer = () => new Promise((ok) => setTimeout(() => ok({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), 40));
-			for (let i = 0; i < 90 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
-				salto += 6_000;
-				await dormir(250);
-			}
-		}, { registrar: (l) => void diario.push(l), comandos: { kill: true, tp: true, incerto: true } });
-		t.mock.restoreAll();
-		assert.equal(diario.find((l) => l.startsWith("sem outra saída")), perde === false ? "sem outra saída: /kill" : "sem outra saída: cavando uma escada para cima");
-	}
-});

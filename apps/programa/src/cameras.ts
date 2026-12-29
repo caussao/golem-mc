@@ -68,6 +68,7 @@ export class Cameras {
 	#caiu = 0;
 	#esconder = false;
 	#fechado = false;
+	#icone: string | undefined;
 
 	constructor({ raiz }: { raiz: string }) {
 		this.#diarios = join(raiz, "run", "teste", "diarios");
@@ -105,6 +106,14 @@ export class Cameras {
 		this.#esconder = sim;
 		// Sem ajudante aberto, não há nada escondido para devolver.
 		if (sim ? this.#abrir() : this.#ajudante) this.#ajudante!.stdin!.write(`esconder ${sim ? 1 : 0}\n`);
+	}
+
+	/** Dá à janela do programa um ícone nítido na barra de tarefas. `perfil` diz qual janela do Edge é a dele. */
+	vestir(arquivo: string, perfil: string): void {
+		const b64 = (t: string) => Buffer.from(t).toString("base64");
+		this.#icone = `icone ${b64(arquivo)} ${b64(perfil)}\n`;
+		if (this.#ajudante) this.#ajudante.stdin!.write(this.#icone);
+		else this.#abrir();
 	}
 
 	async fechar(): Promise<void> {
@@ -152,6 +161,7 @@ export class Cameras {
 		p.once("exit", acabou);
 		p.stdin.on("error", () => undefined);
 		this.#ler(p);
+		if (this.#icone) p.stdin.write(this.#icone);
 		if (this.#esconder) p.stdin.write("esconder 1\n");
 		return p;
 	}

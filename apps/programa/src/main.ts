@@ -5,13 +5,14 @@
  *   npm run programa -- --sem-janela                  só mostra o endereço
  *   npm run programa -- --dados pasta --casa pasta    outra configuração e outro mundo, para testes
  */
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { chamarPorta, SemContato } from "../../golem/src/cliente.ts";
 import { travar } from "../../golem/src/trava.ts";
+import { icone } from "../../../ferramentas/atalho.ts";
 import { montarAcoes } from "./acoes.ts";
 import { Cameras } from "./cameras.ts";
 import { Casa } from "./casa.ts";
@@ -60,6 +61,11 @@ const abrir = (url: string) => abrirJanela(url, perfil);
 const mostrar = () => abrir(`${tela.endereco}/#${tela.token}`);
 const tela = await abrirTela({ ...montarAcoes(casa, { cameras, lan }, abrir), "POST /janela": () => mostrar() }, PORTA);
 casa.avisos((a) => tela.avisar(a));
+if (process.platform === "win32" && !values["sem-janela"]) {
+	const desenho = join(dados, "golem.ico");
+	writeFileSync(desenho, icone());
+	cameras.vestir(desenho, perfil);
+}
 gravar(arquivo, JSON.stringify({ endereco: tela.endereco, token: tela.token }));
 
 let saindo = false;

@@ -1,5 +1,5 @@
 ﻿# Ajudante de cameras.ts: fotografa as janelas dos jogos deste projeto, mesmo atrás de outras ou fora da tela.
-# Entra por stdin, uma linha por pedido: "listar 1", "foto 2 <janela> <largura>", "esconder 1|0".
+# Entra por stdin, uma linha por pedido: "listar 1", "foto 2 <janela> <largura>", "esconder 1|0", "icone <arquivo> <perfil>" (em base64).
 # Sai por stdout: "<pedido> <tamanho>\n" e os bytes. Quando o stdin fecha, devolve as janelas ao lugar e termina.
 Add-Type -ReferencedAssemblies System.Drawing, System.Management, System.Windows.Forms -TypeDefinition @'
 using System;
@@ -18,6 +18,10 @@ using System.Threading;
 public static class Cameras {
 	[StructLayout(LayoutKind.Sequential)] struct Area { public int E, T, D, B; }
 	delegate bool Visita(IntPtr j, IntPtr nada);
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr j, StringBuilder s, int max);
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr nada, string arquivo, uint tipo, int l, int a, uint opcoes);
+	[DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr j, uint m, IntPtr w, IntPtr l, uint opcoes, uint prazo, out IntPtr r);
+	[DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr j);
 	[DllImport("user32.dll")] static extern bool EnumWindows(Visita v, IntPtr nada);
 	[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr j);
 	[DllImport("user32.dll")] static extern bool IsWindow(IntPtr j);
@@ -46,6 +50,8 @@ public static class Cameras {
 	static readonly Dictionary<IntPtr, Point> escondidas = new Dictionary<IntPtr, Point>();
 	static readonly object trava = new object(), saida = new object();
 	static bool esconder;
+	static string icone, perfil;
+	static readonly Dictionary<int, IntPtr> icones = new Dictionary<int, IntPtr>();
 	static Stream fora;
 	static ImageCodecInfo jpeg;
 
@@ -59,7 +65,7 @@ public static class Cameras {
 		using (var b = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId=" + p.Id))
 			foreach (ManagementObject o in b.Get()) linha = o["CommandLine"] as string;
 		// A do jogo da pessoa pode trazer a senha da sessão: não fica guardada.
-		if (linha == null || !DO_PROJETO.IsMatch(linha)) linha = null;
+		if (linha == null || !(DO_PROJETO.IsMatch(linha) || (perfil != null && linha.IndexOf(perfil, StringComparison.OrdinalIgnoreCase) >= 0))) linha = null;
 		comandos[p.Id] = new KeyValuePair<long, string>(comeco, linha);
 		return linha;
 	}
@@ -148,6 +154,36 @@ public static class Cameras {
 		}
 	}
 
+	/// O Edge estica o desenho pequeno da página para a barra de tarefas. Aqui a janela ganha o do tamanho exato da tela.
+	static void VestirJanela() {
+		if (icone == null) return;
+		EnumWindows((j, nada) => {
+			var t = new StringBuilder(64);
+			GetWindowText(j, t, 64);
+			if (!t.ToString().StartsWith("Golem") || !IsWindowVisible(j)) return true;
+			GetClassName(j, t, 64);
+			if (!t.ToString().StartsWith("Chrome_WidgetWin")) return true;
+			int processo;
+			GetWindowThreadProcessId(j, out processo);
+			if (!DaJanela(processo)) return true;
+			for (int grande = 0; grande < 2; grande++) {
+				int lado = (int)(GetDpiForWindow(j) * (grande == 1 ? 24 : 16) / 96);
+				IntPtr novo, atual;
+				if (!icones.TryGetValue(lado, out novo)) icones[lado] = novo = LoadImage(IntPtr.Zero, icone, 1, lado, lado, 0x10);
+				if (novo == IntPtr.Zero) continue;
+				// A página troca o ícone quando recarrega: só mexe se não for mais o nosso.
+				SendMessageTimeout(j, 0x7F, new IntPtr(grande), IntPtr.Zero, 2, 500, out atual);
+				if (atual != novo) SendMessageTimeout(j, 0x80, new IntPtr(grande), novo, 2, 500, out atual);
+			}
+			return true;
+		}, IntPtr.Zero);
+	}
+
+	/// A janela do programa é a do Edge que usa o perfil dele; a do navegador da pessoa, não.
+	static bool DaJanela(int processo) {
+		try { using (var p = Process.GetProcessById(processo)) lock (trava) return Comando(p) != null; } catch (ArgumentException) { return false; }
+	}
+
 	/// Roda sempre no mesmo fio: a barra de tarefas é um objeto dele.
 	static void CuidarDasJanelas() {
 		ITaskbarList barra = null;
@@ -155,6 +191,7 @@ public static class Cameras {
 			bool agora;
 			lock (trava) { Monitor.Wait(trava, 1500); agora = esconder; }
 			try {
+				VestirJanela();
 				if (agora) {
 					Procurar();
 					lock (trava) foreach (var j in jogos.Values) {
@@ -216,6 +253,10 @@ public static class Cameras {
 					var janela = new IntPtr(long.Parse(p[2]));
 					int largura = int.Parse(p[3]);
 					Responder(p[1], () => Foto(janela, largura));
+				} else if (p[0] == "icone" && p.Length == 3) lock (trava) {
+					perfil = Encoding.UTF8.GetString(Convert.FromBase64String(p[2]));
+					icone = Encoding.UTF8.GetString(Convert.FromBase64String(p[1]));
+					Monitor.PulseAll(trava);
 				} else if (p[0] == "esconder" && p.Length == 2) lock (trava) { esconder = p[1] == "1"; Monitor.PulseAll(trava); }
 			}
 		}

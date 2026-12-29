@@ -156,7 +156,12 @@ export async function recuperarItensPresos(ctx: Contexto): Promise<void> {
 	const pilhas = await corpo.inventario();
 	const vaga = Array.from({ length: 36 }, (_, s) => s).find((s) => !pilhas.some((p) => p.espaco === s));
 	const nenhuma = { aberta: false, tipo: "", tamanho: 0 };
-	if (vaga !== undefined) await corpo.clicar(espacoNaJanela(nenhuma, vaga), "pegar");
+	if (vaga !== undefined) {
+		await corpo.clicar(espacoNaJanela(nenhuma, vaga), "pegar");
+		// Um item que chegou ali neste instante foi pego em vez de largado: o segundo clique o devolve.
+		await ctx.respirar(300);
+		if (!(await corpo.inventario()).some((p) => p.espaco === vaga)) await corpo.clicar(espacoNaJanela(nenhuma, vaga), "pegar");
+	}
 	for (let s = 1; s <= 4; s++) await corpo.clicar(s, "mover");
 }
 

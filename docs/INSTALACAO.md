@@ -192,7 +192,7 @@ Ao ligar, o Golem mostra `Mundo: ...`. Esse nome é a chave do perfil. Ele não 
 
 Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma proteção não falha em silêncio.
 
-**Sem o `golem-guard` no servidor**, quem limita os comandos é o código do Golem: só saem `/kill`, sem alvo, e `/tp` seguido de um nome. Se o servidor recusar um deles, ele desiste daquele: vai até você andando e, se ficar preso, abre uma escada para cima. Como ali a morte pode custar os itens, ele cava antes de usar o `/kill`, até ver que o mundo guarda o inventário. Não dê OP a ele para contornar uma recusa. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
+**Sem o `golem-guard` no servidor**, quem limita os comandos é o código do Golem: só saem `/kill`, sem alvo, e `/tp` seguido de um nome. Se o servidor recusar um deles, ele desiste daquele: vai até você andando e, se ficar preso, abre uma escada para cima. Como ali a morte pode custar os itens, ele cava antes de usar o `/kill`, até ver que o mundo guarda o inventário. Depois de ver isso, usa o `/kill` também para voltar para casa quando está a mais de 100 blocos da cama. Não dê OP a ele para contornar uma recusa. Combine antes com o dono do servidor se programas como este são aceitos ali, e se o raio-X é.
 
 ### Construir
 
