@@ -2,7 +2,7 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Vista as BlocoVisto } from "@golem/corpo";
 import {
 	acertarRelogio, armadurado, buscarFornada, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, esperarAte, estacoes, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, passoDaNoite, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, passarTempo, passoDaNoite, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vestir,
 } from "@golem/habilidades";
 import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
 import { aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical } from "@golem/memoria";
@@ -1022,9 +1022,11 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
 		const meios = (nome: string) => ({ avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome, loteDaObra) });
+		// Com fome e sem comida, o trigo de casa vem antes de sair atrás de bicho.
+		const colherJa = e.fome < 15 && pontosDeComida(await tenho(ctx)) < 8;
 		const lista: Necessidade[] = this.#obras.paraCuidar(e).map((o) => {
 			const nome = `cuidar: ${o.nome}`;
-			return { nome, nota: o.pedido.campo === "plantacao" ? 49 : 34, fazer: { obra: () => this.#obras.cuidar(o, meios(nome)) } };
+			return { nome, nota: o.pedido.campo === "plantacao" ? (colherJa ? 76 : 49) : 34, fazer: { obra: () => this.#obras.cuidar(o, meios(nome)) } };
 		});
 		const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
 		if (!base || base.dimensao !== e.dimensao || eNoite(ctx) === true || noPlano(base, e) > 300) return lista;

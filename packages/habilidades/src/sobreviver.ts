@@ -170,9 +170,9 @@ export class Reflexos {
 
 export async function comer(ctx: Contexto): Promise<boolean> {
 	const comida = melhorComida(await ctx.corpo.inventario());
-	const { fome: antes, vida } = await ctx.corpo.estado();
-	// Carne crua espera a fornalha, a não ser que a fome já esteja machucando.
-	if (!comida || (eCrua(comida.item) && antes > 6 && vida > VIDA_CRITICA)) return false;
+	const { fome: antes } = await ctx.corpo.estado();
+	// Carne crua espera a fornalha: comida na hora, enche três vezes menos, e ele passaria o dia caçando. Frango cru ainda envenena.
+	if (!comida || (eCrua(comida.item) && antes > (comida.item === "chicken" ? 0 : 2))) return false;
 	await ctx.corpo.parar();
 	await ctx.corpo.fechar();
 	await segurar(ctx, comida.item);
