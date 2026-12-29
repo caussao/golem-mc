@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, esperarAte, evitarLugar, Falha, mais, noPlano, olhos, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { explorar } from "./explorar.ts";
 import { abrirEspaco, arrumarBarra, BARRA, espacoParaQuebrar, espacoSemDesgaste, melhorArma, tenho } from "./inventario.ts";
@@ -133,8 +133,8 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 				pular.add(chave(bloco));
 				ctx.registrar(x.message);
 				if (distancia(await ctx.corpo.estado(), e) > 4) evitarLugar(ctx, bloco.id, bloco);
-				else if (semSair.push(bloco) >= 3) throw new Falha(`não consigo sair de ${texto(e)}`);
-				if (!completo && ++falhas > 12) throw new Falha(`não consigo chegar em nenhum ${blocos.join("/")}`);
+				else if (semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
+				if (!completo && ++falhas > 12) throw new SemSaida(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
 		}

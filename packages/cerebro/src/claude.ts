@@ -81,13 +81,14 @@ export class CerebroClaude implements Cerebro {
 			messages: [{ role: "user", content: dados }],
 			output_config: { effort: this.#config.esforco[papel], format: { type: "json_schema", schema: esquema } },
 		} satisfies Anthropic.MessageCreateParamsNonStreaming;
-		const acertar = this.#caixa.reservar(piorCaso(modelo, corpo, corpo.max_tokens), vidaPropria);
+		const reservar = () => this.#caixa.reservar(piorCaso(modelo, corpo, corpo.max_tokens), vidaPropria);
+		let acertar = reservar();
 
 		const comeco = performance.now();
 		const contar = (fim: string) => this.#registrar(`IA (${papel}): ${fim}, ${((performance.now() - comeco) / 1000).toFixed(1)} s`);
 		let resposta: Anthropic.Message;
 		try {
-			resposta = await this.#chamar(corpo, this.#config.prazos[papel] * 1000, acertar, sinal);
+			resposta = await this.#chamar(corpo, this.#config.prazos[papel] * 1000, (valor) => acertar(valor), () => { acertar = reservar(); }, sinal);
 		} catch (erro) {
 			const s = erro as SemIA;
 			contar(`${s.motivo} (${s.message})`);
@@ -102,11 +103,17 @@ export class CerebroClaude implements Cerebro {
 		return ler<T>(resposta, esquema);
 	}
 
-	/** Uma chamada à API. Só rejeita com `SemIA`; quando a API não cobrou, desfaz a reserva. */
-	async #chamar(corpo: Anthropic.MessageCreateParamsNonStreaming, prazo: number, acertar: Acertar, sinal?: AbortSignal): Promise<Anthropic.Message> {
+	/**
+	 * Uma chamada à API. Só rejeita com `SemIA`; quando a API não cobrou, desfaz a reserva. O SDK tenta de
+	 * novo sozinho: se a tentativa anterior pode ter sido cobrada, `reservarOutra` separa dinheiro para a nova.
+	 */
+	async #chamar(corpo: Anthropic.MessageCreateParamsNonStreaming, prazo: number, acertar: Acertar, reservarOutra: () => void, sinal?: AbortSignal): Promise<Anthropic.Message> {
 		const relogio = AbortSignal.timeout(prazo);
 		/** Última resposta HTTP. Vazia enquanto uma tentativa está no ar. */
 		let ultima: Response | undefined;
+		/** A tentativa saiu e não teve resposta: a API pode ter recebido e cobrado. */
+		let perdida = false;
+		let semTeto: SemIA | undefined;
 		try {
 			// Criado aqui porque uma credencial malfeita pode falhar já na criação.
 			this.#cliente ??= new Anthropic({ ...(this.#baseURL ? { baseURL: this.#baseURL } : {}), maxRetries: 1, logLevel: "off" });
@@ -115,8 +122,23 @@ export class CerebroClaude implements Cerebro {
 				// Quem corta é o relógio acima, que vale para as duas tentativas somadas.
 				timeout: prazo * 2,
 				middleware: [async (pedido, seguir) => {
+					if (perdida) {
+						try {
+							reservarOutra();
+						} catch (erro) {
+							throw semTeto = erro as SemIA;
+						}
+					}
 					ultima = undefined;
-					return ultima = await seguir(pedido);
+					perdida = true;
+					try {
+						ultima = await seguir(pedido);
+						perdida = !ultima.ok ? false : perdida;
+						return ultima;
+					} catch (erro) {
+						perdida = !semLigacao(erro);
+						throw erro;
+					}
 				}],
 			});
 			this.#falhas = 0;
@@ -125,7 +147,8 @@ export class CerebroClaude implements Cerebro {
 			const cancelada = sinal?.aborted === true;
 			const recusou = ultima !== undefined && !ultima.ok;
 			// Cortada no meio, a API pode cobrar mesmo assim: fica valendo o pior caso.
-			if (recusou || !(cancelada || relogio.aborted || erro instanceof SyntaxError)) acertar(0);
+			if (!perdida) acertar(0);
+			if (semTeto) throw semTeto;
 			if (cancelada) throw new SemIA("prazo", "cancelada");
 			const s = recusou && relogio.aborted ? new SemIA("fora-do-ar", `a API respondeu ${ultima!.status}`) : relogio.aborted ? new SemIA("prazo", `passou de ${prazo / 1000} s`) : traduzir(erro);
 			this.#anotarFalha(s, ultima);
@@ -151,6 +174,15 @@ export class CerebroClaude implements Cerebro {
  * O detalhe vai para o registro. Mensagens de erros que não vêm da API ficam de fora:
  * a de um cabeçalho inválido, por exemplo, traz a chave inteira.
  */
+const NEM_LIGOU = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+/** A conexão nem abriu: o pedido não saiu daqui. */
+function semLigacao(erro: unknown): boolean {
+	for (let e = erro as { code?: string; cause?: unknown; errors?: unknown[] } | undefined; e; e = (e.cause ?? e.errors?.[0]) as typeof e) {
+		if (e.code && NEM_LIGOU.has(e.code)) return true;
+	}
+	return false;
+}
+
 function traduzir(erro: unknown): SemIA {
 	if (erro instanceof Anthropic.APIConnectionError) return new SemIA("fora-do-ar", "sem conexão com a API");
 	if (erro instanceof Anthropic.APIError && erro.status !== undefined) {

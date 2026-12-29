@@ -63,13 +63,13 @@ class RequestPolicyTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"para", "pare", "PARA", "Pare!", "pára", "para..."})
+	@ValueSource(strings = {"para", "pare", "PARA", "Pare!", "pára", "para...", "parar", "stop", "para, para!", "Para tudo!", "fica parado", "para o que você está fazendo"})
 	void pararNaoEspera(String text) {
 		assertTrue(RequestPolicy.isStop(text));
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"para casa", "parede", "não para", "continua", "para, vem"})
+	@ValueSource(strings = {"para casa", "parede", "não para", "continua", "para, vem", "para o que fazer", "fica aqui"})
 	void oRestoEspera(String text) {
 		assertFalse(RequestPolicy.isStop(text));
 	}

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { CorpoMcpFabric, type Fala } from "@golem/corpo";
-import { colocar, distancia, dormirNaCama, estaFechado, guardarNoBau, itensDoBau, mais, meusBaus, pes, porBau, tenho, tirarDoBau } from "@golem/habilidades";
+import { colocar, distancia, PuloInutil, dormirNaCama, estaFechado, guardarNoBau, itensDoBau, mais, meusBaus, pes, porBau, tenho, tirarDoBau } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { Gerente } from "../apps/golem/src/gerente.ts";
@@ -305,6 +305,27 @@ try {
 			dizer("Ana", "pega 1 oak log");
 			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
 			conferir("sobe um morro de neve sem ficar pulando no lugar", terminou, `${((Date.now() - antes) / 1000).toFixed(0)} s`);
+		},
+		encosta: async () => {
+			// Um morro de pedra com degraus de 1 e 2 blocos e buracos, sem picareta: escorregar faz parte.
+			await comecar();
+			const o = pes(await corpo.estado());
+			const alturas: string[] = [];
+			for (let x = 0; x < 9; x++) for (let z = -5; z <= 5; z++) {
+				const h = Math.max(1, x + ((x * 7 + z * 13 + x * z * 5) % 3 + 3) % 3);
+				alturas.push(`fill ${o.x + 3 + x} ${o.y} ${o.z + z} ${o.x + 3 + x} ${o.y + h - 1} ${o.z + z} minecraft:stone`);
+			}
+			console_(...alturas, `fill ${o.x + 12} ${o.y} ${o.z - 5} ${o.x + 14} ${o.y + 9} ${o.z + 5} minecraft:stone`, `setblock ${o.x + 13} ${o.y + 10} ${o.z} minecraft:oak_log`);
+			await esperar(1_500);
+			const inicio = Date.now();
+			let pior = 0;
+			const pulo = new PuloInutil();
+			dizer("Ana", "pega 1 oak log");
+			const terminou = await ate(120, async () => {
+				pior = Math.max(pior, pulo.ver(await corpo.estado()));
+				return novos().some((d) => d.startsWith("Ana, pronto"));
+			});
+			conferir("sobe uma encosta irregular sem ficar pulando no lugar", terminou && pior < 3_000, `${((Date.now() - inicio) / 1000).toFixed(0)} s; no máximo ${(pior / 1000).toFixed(1)} s pulando parado`);
 		},
 		prisao: async () => {
 			await comecar();

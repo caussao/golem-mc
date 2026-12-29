@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { CorpoMcpFabric } from "../src/mcpfabric.ts";
 import { ErroDaPonte, Ponte } from "../src/ponte.ts";
 
 type Tratador = (params: Record<string, unknown>) => unknown;
@@ -85,4 +86,16 @@ test("lê porta e token da configuração do mod", async () => {
 	} finally {
 		await rm(pasta, { recursive: true });
 	}
+});
+
+test("se o jogo do Golem reabre, ele volta a ouvir desde o começo da contagem nova", async () => {
+	let bus: { id: number; type: string; data: Record<string, unknown> }[] = [{ id: 50, type: "chat", data: { message: "@golem antiga", sender: "Ana", text: "@golem antiga" } }];
+	metodos["events.getRecent"] = (p) => ({ events: bus.filter((x) => x.id > Number(p.sinceId)), lastId: bus.at(-1)?.id ?? 0 });
+	const corpo = new CorpoMcpFabric(ponte());
+	assert.deepEqual(await corpo.ouvir(), [], "o que veio antes não vale");
+	bus = [{ id: 1, type: "system_message", data: { text: "oi" } }];
+	assert.deepEqual((await corpo.ouvir()).map((f) => f.texto), ["oi"]);
+	assert.deepEqual(await corpo.ouvir(), []);
+	bus.push({ id: 2, type: "system_message", data: { text: "de novo" } });
+	assert.deepEqual((await corpo.ouvir()).map((f) => f.texto), ["de novo"]);
 });

@@ -16,10 +16,12 @@
 		"prova:fase0": "node ferramentas/prova-fase0.ts",
 		"prova:fase1": "node ferramentas/prova-fase1.ts",
 		"prova:habilidades": "node ferramentas/prova-habilidades.ts",
+		"prova:caminho": "node ferramentas/prova-caminho.ts",
 		"prova:memoria": "node ferramentas/prova-memoria.ts",
 		"prova:situacoes": "node ferramentas/prova-situacoes.ts",
 		"prova:ordens": "node ferramentas/prova-ordens.ts",
-		"prova:donos": "node ferramentas/prova-donos.ts"
+		"prova:donos": "node ferramentas/prova-donos.ts",
+		"prova:terminal": "node ferramentas/prova-terminal.ts"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.12",

@@ -99,6 +99,7 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 		}
 	});
 	const dizer = (texto: string) => ordens.push({ tipo: "responder", texto: limpo(texto, 200) });
+	if (brutas.length > MAIS_ORDENS) dizer(`Foi muita coisa de uma vez: anotei só as ${MAIS_ORDENS} primeiras. Peça o resto depois.`);
 	if (filtro.perigoso) dizer("Só mexo com TNT, lava ou fogo se um dono pedir isso com todas as letras.");
 	if (filtro.desconhecidos.size > 0) dizer(`Não conheço ${[...filtro.desconhecidos].slice(0, 3).map((n) => `"${n}"`).join(", ")}. Pode explicar melhor?`);
 	if (ordens.length === 0) dizer("Não entendi. Pode falar de outro jeito?");

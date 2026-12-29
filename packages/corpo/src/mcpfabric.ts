@@ -197,8 +197,11 @@ export class CorpoMcpFabric implements Corpo {
 			this.#ultimoEvento = (await this.#ponte.eventos(0, [])).ultimo;
 			return [];
 		}
-		const { eventos, ultimo } = await this.#ponte.eventos(this.#ultimoEvento, ["chat", "system_message"]);
-		this.#ultimoEvento = Math.max(ultimo, this.#ultimoEvento);
+		const tipos = ["chat", "system_message"];
+		let { eventos, ultimo } = await this.#ponte.eventos(this.#ultimoEvento, tipos);
+		// O jogo do Golem foi reaberto, e a contagem recomeçou do zero.
+		if (ultimo < this.#ultimoEvento) ({ eventos, ultimo } = await this.#ponte.eventos(0, tipos));
+		this.#ultimoEvento = ultimo;
 		return eventos.flatMap((e: Evento): Fala[] => {
 			if (e.type === "system_message") return [lerPedidoDoServidor(e) ?? { texto: String(e.data.text), sistema: true }];
 			const chamado = lerChamado(e);

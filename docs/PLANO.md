@@ -295,7 +295,7 @@ As duas formas fazem a mesma coisa. Uma frase que só cita o Golem no meio não 
 - Há uma lista de donos, por UUID. Todos podem pedir, e o primeiro da lista é o principal.
 - Cada pedido guarda quem pediu, de onde e quando. As respostas citam o nome da pessoa.
 - **Trabalhos entram em uma fila**, por ordem de chegada. Se ele estiver ocupado, avisa: "Ana, anotei. Você é a segunda da fila; estou na casa do Beto".
-- **Pedidos rápidos**, como `vem`, pausam o trabalho e depois ele volta. Se dois donos chamarem juntos, ele atende um e em seguida o outro.
+- **Pedidos rápidos**, como `vem`, pausam o trabalho e depois ele volta. Se dois donos chamarem juntos, ele atende um e em seguida o outro. A última ordem dita é a que vale, mesmo que a IA termine de ler uma frase mais antiga depois.
 - **`para` vale na hora, venha de qual dono vier.** Pausa sem apagar nada, e quem pediu o trabalho é avisado.
 - Cada um cancela os próprios pedidos. O principal pode cancelar e reordenar os de todos.
 - Pedidos que se contradizem, como derrubar o que outro dono mandou construir, esperam a confirmação de quem pediu a obra ou do principal.

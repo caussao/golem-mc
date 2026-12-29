@@ -500,8 +500,10 @@ async function rodarGrupo(grupo: Grupo, vaga: number): Promise<void> {
 				return [await dano() > antes[0] ? "batia" : "", await quebrados() > antes[1] ? "quebrava blocos" : ""].filter(Boolean).join(" e ");
 			})();
 			while (Date.now() - pediu < 4_000) {
-				const [e, n, j] = await Promise.all([golem(), corpo.navegacao(), corpo.janela()]);
-				const andou = distancia(e, anterior);
+				const [e, n, j, vizinhos] = await Promise.all([golem(), corpo.navegacao(), corpo.janela(), corpo.entidades(1.5)]);
+				// Bicho encostado empurra devagar, e isso não é ele andando.
+				const empurrado = vizinhos.some((v) => v.especie !== "item") && !n.ativa && distancia(e, anterior) < 0.12;
+				const andou = empurrado ? 0 : distancia(e, anterior);
 				const sinais = [n.ativa && "navegava", j.aberta && "tela aberta", corpoAgiu.quebrando && "quebrava", andou > 0.03 && `andou ${andou.toFixed(2)} (altura ${(e.y - anterior.y).toFixed(2)}${e.naAgua ? ", na água" : ""})`].filter(Boolean);
 				if (sinais.length > 0) {
 					mexeu = Date.now();

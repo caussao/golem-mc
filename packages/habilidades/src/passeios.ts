@@ -1,10 +1,10 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import type { Lugar, Tipo } from "@golem/memoria";
 import { COMIDAS, Planejador, SemPlano } from "@golem/planejador";
-import { centro, chave, type Contexto, distancia, esperarAte, Falha, Interrompida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
-import { colocar, marcarMeu, recolher } from "./fabricar.ts";
+import { colocar, marcarMeu, planosPerto, recolher, RUMOS } from "./fabricar.ts";
 import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
 import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
@@ -38,7 +38,7 @@ export async function irAoLugar(ctx: Contexto, destino: Pos & { dimensao: string
 			semAvanco = 0;
 			continue;
 		}
-		if (++semAvanco >= 5) throw new Falha(`não consegui chegar a ${texto(destino)}: parei a ${Math.round(falta)} blocos. ${falha.message}`);
+		if (++semAvanco >= 5) throw new SemSaida(`não consegui chegar a ${texto(destino)}: parei a ${Math.round(falta)} blocos. ${falha.message}`);
 		// Lago, penhasco ou muro no caminho: tenta passar por um lado e depois pelo outro.
 		const a = Math.atan2(destino.z - agora.z, destino.x - agora.x) + (lado * Math.PI) / 2;
 		lado = -lado;
@@ -285,21 +285,38 @@ async function lugarParaBau(ctx: Contexto): Promise<Pos> {
 	throw new Falha(`sem lugar para pôr um baú perto de ${texto(p)}`);
 }
 
-const RUMOS = [["east", 1, 0], ["west", -1, 0], ["south", 0, 1], ["north", 0, -1]] as const;
-
 /** Põe a cama da mochila ao lado dele. A cabeceira fica para o lado oposto. */
 async function porCamaAqui(ctx: Contexto, cama: string): Promise<Pos> {
-	const p = pes(await ctx.corpo.estado());
-	for (const [rumo, x, z] of RUMOS) {
-		const pe = mais(p, x, 0, z);
-		const cabeceira = mais(p, x * 2, 0, z * 2);
-		const b = await ctx.corpo.blocos([pe, cabeceira, mais(pe, 0, 1, 0), mais(cabeceira, 0, 1, 0), mais(pe, 0, -1, 0), mais(cabeceira, 0, -1, 0)]);
-		if (b.slice(0, 4).some((c) => c.altura > 0 || /water|lava/.test(c.id)) || !b.slice(4).every(temBloco)) continue;
-		if (await colocar(ctx, pe, cama, `${cama}[facing=${rumo}]`)) {
-			marcarMeu(ctx, pe, true);
-			return pe;
+	const { corpo } = ctx;
+	const daqui = async (cavar: boolean): Promise<Pos | undefined> => {
+		const p = pes(await corpo.estado());
+		for (const [rumo, x, z] of RUMOS) {
+			const pe = mais(p, x, 0, z);
+			const cabeceira = mais(p, x * 2, 0, z * 2);
+			const b = await corpo.blocos([pe, cabeceira, mais(pe, 0, 1, 0), mais(cabeceira, 0, 1, 0), mais(pe, 0, -1, 0), mais(cabeceira, 0, -1, 0)]);
+			if (!b.slice(4).every(temBloco) || b.slice(0, 4).some((c) => /water|lava/.test(c.id))) continue;
+			const fechados = b.slice(0, 4).filter((c) => c.altura > 0);
+			if (fechados.length > 0 && (!cavar || fechados.some((c) => c.dureza < 0 || c.dureza > 5 || DE_ALGUEM.test(c.id)))) continue;
+			let livre = true;
+			for (const c of fechados) livre &&= await quebrar(ctx, c);
+			if (livre && await colocar(ctx, pe, cama, `${cama}[facing=${rumo}]`)) {
+				marcarMeu(ctx, pe, true);
+				return pe;
+			}
 		}
+		return undefined;
+	};
+	const aqui = await daqui(false);
+	if (aqui) return aqui;
+	// Em barranco: procura três blocos planos em fila por perto; sem eles, abre espaço no morro.
+	const e = await corpo.estado();
+	for (const p of (await planosPerto(ctx, pes(e), 2)).slice(0, 3)) {
+		await irPara(ctx, centro(p), { alcance: 0.8, prazo: 20 }).catch(soFalha);
+		const la = await daqui(false);
+		if (la) return la;
 	}
+	const cavada = await daqui(true);
+	if (cavada) return cavada;
 	throw new Falha("não achei lugar plano aqui para pôr a cama");
 }
 

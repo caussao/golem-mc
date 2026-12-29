@@ -17,6 +17,10 @@ export interface Andamento {
 	/** Quantos tinha ao começar a entregar. Se ainda está aqui ao voltar, o programa caiu no meio, e a diferença já saiu. */
 	levava?: number;
 	falhas: number;
+	/** Quantas vezes morreu fazendo isto. */
+	mortes?: number;
+	/** Erros seguidos que não são da tarefa, como uma resposta estranha do jogo. */
+	erros?: number;
 }
 
 export interface Trabalho extends Andamento {
@@ -52,9 +56,14 @@ export class Fila {
 		return this.#itens[0];
 	}
 
-	entrar(autor: Dono, texto: string, tarefa: Tarefa, via: Via = "chat"): Trabalho {
-		const t: Trabalho = { id: this.#proximo++, autor, texto, tarefa, via, criado: Date.now(), falhas: 0 };
-		this.#itens.push(t);
+	/**
+	 * Entra por ordem de quando o pedido foi feito: a IA pode demorar a ler um, e quem falou depois não passa
+	 * na frente. O que já está sendo feito (`fazendo`) não perde a vez.
+	 */
+	entrar(autor: Dono, texto: string, tarefa: Tarefa, via: Via = "chat", criado = Date.now(), fazendo?: number): Trabalho {
+		const t: Trabalho = { id: this.#proximo++, autor, texto, tarefa, via, criado, falhas: 0 };
+		const antes = this.#itens.findLastIndex((x) => x.criado <= criado || x.id === fazendo);
+		this.#itens.splice(antes + 1, 0, t);
 		this.salvar();
 		return t;
 	}

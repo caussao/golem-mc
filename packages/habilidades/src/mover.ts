@@ -1,5 +1,5 @@
 import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
-import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
+import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 
@@ -19,6 +19,33 @@ export const alturaEm = (dimensao: string, p: { x: number; z: number }) =>
 /** Está de pé em algo mais baixo que um bloco, como neve acumulada ou meia laje. */
 const emBlocoBaixo = (e: Estado) => e.noChao && e.y - Math.floor(e.y) > 0.2 && e.y - Math.floor(e.y) < 0.95;
 
+/**
+ * Percebe quem pula sem sair do lugar, olhando o corpo. O que o navegador informa não serve: ele dá um
+ * passo por feito sem conferir a altura e, para quem escorregou para um buraco, diz que está cavando.
+ */
+export class PuloInutil {
+	#de: Pos | undefined;
+	#desde = 0;
+	#noAr = 0;
+	#chao = 0;
+
+	/** Há quantos ms ele pula à toa. Zero se está andando, subindo, nadando ou cavando com os pés no chão. */
+	ver(e: Estado, agora = Date.now()): number {
+		if (!e.noChao) this.#chao = agora;
+		// Entre um pulo e outro ele mal toca o chão. Ficou nele: está cavando ou pensando.
+		const pousou = agora - this.#chao > 700;
+		const saiu = pousou || !this.#de || noPlano(this.#de, e) > 0.8 || (e.noChao && Math.abs(e.y - this.#de.y) > 0.4);
+		if (saiu || e.naAgua) {
+			this.#de = { x: e.x, y: e.y, z: e.z };
+			this.#desde = agora;
+			this.#noAr = 0;
+		} else if (!e.noChao) {
+			this.#noAr++;
+		}
+		return this.#noAr >= 5 ? agora - this.#desde : 0;
+	}
+}
+
 /** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível. */
 export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
@@ -28,6 +55,7 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<
 	// O navegador só troca de item quando ganha velocidade. Com a mão livre, terra não gasta a picareta.
 	const livre = espacoSemDesgaste(await ctx.corpo.inventario());
 	let cavou = true;
+	const pulo = new PuloInutil();
 	for (;;) {
 		if (await ctx.respirar(120)) return "reflexo";
 		const n = await ctx.corpo.navegacao();
@@ -41,8 +69,8 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<
 			progresso = Date.now();
 		}
 		const parado = Date.now() - progresso;
-		// O navegador conta neve alta como bloco inteiro e pula de 1 onde faltam quase 2.
-		if (parado > 1500 && n.movimento === "jump" && emBlocoBaixo(await ctx.corpo.estado())) {
+		// Se até aqui não subiu, não vai subir: é neve alta, que o navegador conta como bloco inteiro, ou uma parede de 2.
+		if (pulo.ver(await ctx.corpo.estado()) > 1500) {
 			await ctx.corpo.parar();
 			return "degrau";
 		}
@@ -51,6 +79,16 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number): Promise<
 			return "preso";
 		}
 	}
+}
+
+/** Espera os pés no chão. No alto de um pulo, o caminho sairia calculado de um bloco acima. */
+async function assentar(ctx: Contexto): Promise<Estado> {
+	let e = await ctx.corpo.estado();
+	await esperarAte(ctx, 1_000, async () => {
+		e = await ctx.corpo.estado();
+		return e.noChao || e.naAgua;
+	});
+	return e;
 }
 
 /** Pontos de passagem até o destino: direto primeiro, depois abrindo em leque para contornar. */
@@ -88,16 +126,18 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 	const fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
 	let melhor = Infinity;
+	/** Onde um pulo não subiu da última vez. */
+	let degrau: Pos | undefined;
 	for (;;) {
-		const e = await ctx.corpo.estado();
+		const e = await assentar(ctx);
 		const falta = distancia(e, destino);
 		if (falta <= alcance + (alcance < 1 ? 0.3 : 0.8)) return;
 		if (falta < melhor - 3) {
 			melhor = falta;
 			falhas = 0;
 		}
-		if (Date.now() > fim) throw new Falha(`demorou demais para chegar a ${texto(destino)}`);
-		if (falhas >= 6) throw new Falha(`sem caminho de ${texto(e)} até ${texto(destino)}`);
+		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
+		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
 		// Ferramenta que quebrou no caminho: a reserva sai da mochila. O navegador só enxerga a barra.
 		await arrumarBarra(ctx);
@@ -117,8 +157,13 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		}
 		const motivo = await aguardarTrajeto(ctx, 60);
 		if (motivo === "reflexo") await ctx.corpo.parar();
-		else if (motivo === "degrau" && await subirDegrau(ctx, destino)) continue;
-		else if (motivo !== "reached") {
+		else if (motivo === "degrau") {
+			// Do chão o caminho costuma sair certo. No mesmo lugar outra vez, só cavando a subida.
+			const aqui = await assentar(ctx);
+			const deNovo = emBlocoBaixo(aqui) || (degrau !== undefined && distancia(degrau, aqui) < 2);
+			degrau = aqui;
+			if (deNovo && !(await subirDegrau(ctx, destino)) && ++falhas >= 2) await desencalhar(ctx, destino, falhas);
+		} else if (motivo !== "reached") {
 			falhas++;
 			if (falhas >= 2) await desencalhar(ctx, destino, falhas);
 		} else if (distancia(await ctx.corpo.estado(), e) < 0.5) {
@@ -142,15 +187,20 @@ export async function centralizar(ctx: Contexto, celula: Pos): Promise<void> {
 export const DE_ALGUEM = /planks|glass|door|chest|barrel|bed$|brick|wool|table|furnace|fence|stairs|slab|carpet|shulker|sign|lantern/;
 const LADOS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
-/** De cima de um bloco baixo, tira o bloco de cima do degrau vizinho e sobe nele. */
+/** Cava um degrau na parede ao lado, o espaço do corpo acima dele, e sobe. */
 async function subirDegrau(ctx: Contexto, destino: Pos): Promise<boolean> {
 	const { corpo } = ctx;
 	const p = pes(await corpo.estado());
 	for (const [dx, dz] of [...LADOS].sort((a, b) => noPlano(mais(p, a[0], 0, a[1]), destino) - noPlano(mais(p, b[0], 0, b[1]), destino))) {
 		const pe = mais(p, dx, 0, dz);
-		const [base, topo] = await corpo.blocos([pe, mais(pe, 0, 1, 0)]);
-		if (!temBloco(base) || !temBloco(topo) || topo!.dureza < 0 || topo!.dureza > 5 || DE_ALGUEM.test(topo!.id)) continue;
-		if (!(await quebrar(ctx, topo!))) continue;
+		const [base, ...espaco] = await corpo.blocos([pe, mais(p, 0, 2, 0), mais(pe, 0, 2, 0), mais(pe, 0, 1, 0)], true);
+		if (!temBloco(base)) continue;
+		const fechados = espaco.filter((b) => b.altura > 0);
+		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id))) continue;
+		if ((await corpo.blocos(fechados.flatMap(vizinhos))).some((b) => b.id === "lava")) continue;
+		let livre = true;
+		for (const b of fechados) livre &&= await quebrar(ctx, b);
+		if (!livre) continue;
 		const meio = { x: pe.x + 0.5, y: pe.y + 1, z: pe.z + 0.5 };
 		await corpo.olhar({ ...meio, y: pe.y + 2 });
 		await corpo.teclas({ frente: true, pular: true });

@@ -18,6 +18,7 @@ import type { Dono } from "./fila.ts";
 import { Gerente } from "./gerente.ts";
 import type { Modo } from "./ordens.ts";
 import { abrirPorta } from "./porta.ts";
+import { travar } from "./trava.ts";
 
 const RAIZ = join(import.meta.dirname, "../../..");
 const { values } = parseArgs({ options: { modo: { type: "string" }, config: { type: "string", default: join(RAIZ, "data", "golem.json") }, "sem-ia": { type: "boolean", default: false } } });
@@ -34,6 +35,9 @@ if (!existsSync(values.config)) falhar(`Crie ${values.config}. O formato está e
 const config = JSON.parse(await readFile(values.config, "utf8")) as Config;
 if (!config.ponte || !config.golem || !Array.isArray(config.donos) || config.donos.length === 0) falhar(`${values.config} precisa de "ponte", "golem" e pelo menos um dono`);
 if (config.donos.some((d) => !d.nome || !/^[0-9a-f-]{36}$/i.test(d.uuid))) falhar("cada dono precisa de nome e uuid");
+
+const destravar = travar(join(RAIZ, "data", "golem.trava"));
+if (!destravar) falhar("Já há um Golem aberto nesta pasta. Feche o outro antes de abrir este.");
 
 const ponte = await Ponte.daConfiguracao(resolve(RAIZ, config.ponte));
 await ponte.conferir(config.golem);
@@ -65,4 +69,5 @@ try {
 } finally {
 	await porta.fechar();
 	memoria.fechar();
+	destravar();
 }

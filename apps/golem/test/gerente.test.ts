@@ -23,15 +23,18 @@ function mundoVazio() {
 		navegacao: { ativa: false, estado: "", restante: 0, distancia: 0, movimento: "" },
 		janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },
 	};
+	/** Respostas que um teste troca no meio do caminho. */
+	const trocar: Record<string, () => unknown> = {};
 	const corpo = new Proxy({}, {
 		get: (_, nome: string) => async (...args: unknown[]) => {
+			if (trocar[nome]) return trocar[nome]();
 			if (nome === "ouvir") return falas.splice(0);
 			if (nome === "falar") return void ditos.push(String(args[0]));
 			if (["ir", "quebrar", "colocar", "atacar", "teclas"].includes(nome)) acoes.push(nome);
 			return fixos[nome];
 		},
 	}) as Corpo;
-	return { corpo, acoes, ditos, dizer: (de: string, texto: string, uuid?: string) => falas.push({ de, texto, sistema: false, ...(uuid ? { uuid } : {}) }) };
+	return { corpo, acoes, ditos, fixos, trocar, dizer: (de: string, texto: string, uuid?: string) => falas.push({ de, texto, sistema: false, ...(uuid ? { uuid } : {}) }) };
 }
 
 async function comGerente(modo: Modo, ms: number, roteiro: (m: ReturnType<typeof mundoVazio>, g: Gerente, memoria: Memoria) => Promise<void>, extras: Partial<OpcoesGerente> = {}) {
@@ -174,4 +177,90 @@ test("vem depois de um trabalho espera a vez; antes, vale na hora", async () => 
 		assert.equal(g.pausado, false);
 		assert.match(r, /quando eu terminar/);
 	}, { cerebro });
+});
+
+const obter = (item: string): Ordem => ({ tipo: "trabalho", tarefa: { tipo: "obter", modo: "ter", item, quantidade: 1, entregar: false } });
+
+test("uma frase lida devagar não passa por cima de quem falou depois, e nenhum pedido some", async () => {
+	const { cerebro } = cerebroFalso(async () => { await dormir(400); return [{ tipo: "modo", modo: "autonomo" }, { tipo: "vem" }, obter("coal")]; });
+	await comGerente("ajudante", 0, async (_, g) => {
+		const lenta = g.pedir(donos[0]!, LIVRE);
+		await dormir(50);
+		await g.pedir(donos[1]!, "modo ajudante");
+		await g.pedir(donos[1]!, "para");
+		await g.pedir(donos[1]!, "explora");
+		const r = await lenta;
+		assert.equal(g.modo, "ajudante");
+		assert.equal(g.pausado, true);
+		assert.match(r, /recebi outra ordem depois/);
+		assert.deepEqual(g.fila.itens.map((t) => t.autor.nome), ["Ana", "Beto"], "por ordem de quem falou primeiro");
+	}, { cerebro });
+});
+
+test("cancela sem número também vale para a frase que a IA está lendo; com número, não", async () => {
+	const { cerebro } = cerebroFalso(async (_p, sinal) => { await dormir(300); sinal?.throwIfAborted(); return [obter("coal")]; });
+	await comGerente("ajudante", 0, async (_, g) => {
+		await g.pedir(donos[1]!, "para");
+		const a = g.pedir(donos[0]!, LIVRE);
+		await dormir(50);
+		await g.pedir(donos[0]!, "cancela 7");
+		assert.match(await a, /anotei/);
+		const b = g.pedir(donos[0]!, LIVRE);
+		await dormir(50);
+		await g.pedir(donos[0]!, "cancela");
+		assert.match(await b, /deixei de lado/);
+		assert.equal(g.fila.itens.length, 0);
+	}, { cerebro });
+});
+
+test("todas as ordens de uma frase longa entram", async () => {
+	const { cerebro } = cerebroFalso(async () => Array.from({ length: 10 }, () => obter("coal")));
+	await comGerente("ajudante", 0, async (_, g) => {
+		await g.pedir(donos[1]!, "para");
+		await g.pedir(donos[0]!, LIVRE);
+		assert.equal(g.fila.itens.length, 10);
+	}, { cerebro });
+});
+
+test("um erro que se repete não trava a fila, e quem pediu fica sabendo", async () => {
+	const m = await comGerente("ajudante", 0, async (mundo, g) => {
+		mundo.trocar.inventario = () => { throw new Error("posição inválida"); };
+		g.fila.entrar(donos[0]!, "pega carvão", (obter("coal") as Extract<Ordem, { tipo: "trabalho" }>).tarefa);
+		await dormir(6500);
+		assert.equal(g.fila.itens.length, 0);
+	});
+	assert.ok(m.ditos.some((d) => /^Ana, desisti: pega carvão\. Motivo: posição inválida/.test(d)), m.ditos.join("|"));
+});
+
+test("a ponte falhando enquanto ele renasce não derruba o programa", async () => {
+	await comGerente("ajudante", 0, async (mundo, g) => {
+		mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 0 };
+		await dormir(700);
+		mundo.trocar.estado = () => { throw new Error("a ponte não respondeu"); };
+		await dormir(2500);
+		delete mundo.trocar.estado;
+		mundo.fixos.estado = { ...(mundo.fixos.estado as object), vida: 20 };
+		await dormir(1800);
+		assert.equal(g.mortes, 1);
+		assert.equal(g.atividade, "esperando um pedido");
+	});
+});
+
+test("pedido impossível não é sinal de que está preso", async () => {
+	const notas: string[] = [];
+	await comGerente("ajudante", 0, async (_, g) => {
+		for (const l of ["mina velha", "torre alta"]) await g.pedir(donos[0]!, `vai pra ${l}`);
+		await dormir(3500);
+		assert.equal(g.fila.itens.length, 0);
+	}, { registrar: (t) => notas.push(t) });
+	assert.ok(notas.some((n) => n.includes("não sei onde fica")), notas.join("|"));
+	assert.ok(!notas.some((n) => n.includes("preso")));
+});
+
+test("resposta longa: a continuação nunca começa com uma barra", async () => {
+	const texto = `${"a".repeat(225)} /kill ${"b".repeat(200)}`;
+	const { cerebro } = cerebroFalso(async () => [{ tipo: "responder", texto }]);
+	const m = await comGerente("ajudante", 0, async (mundo) => { mundo.dizer("Ana", LIVRE); await dormir(800); }, { cerebro });
+	assert.ok(m.ditos.length > 1);
+	assert.ok(m.ditos.every((d) => !d.startsWith("/") && d.length <= 256));
 });

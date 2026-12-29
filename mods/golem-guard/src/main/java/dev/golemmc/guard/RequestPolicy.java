@@ -1,7 +1,9 @@
 package dev.golemmc.guard;
 
+import java.text.Normalizer;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -18,7 +20,11 @@ public final class RequestPolicy {
 	// Controle, formatação invisível, uso privado (inclui a marca), quebras de linha e cores do jogo.
 	private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Co}\\p{Cs}\\p{Zl}\\p{Zp}§\\s]+");
 	// As mesmas formas que o programa entende como ordem de parar.
-	private static final Pattern STOP = Pattern.compile("p[aá]r[ae][.!?]*", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+	private static final Pattern STOP = Pattern.compile(
+		"(para|pare|parar|stop)( (para|pare|tudo|quieto|parado|imediatamente|com isso))*"
+			+ "|(para|pare) o que ((voce|vc|tu) )?(esta|ta) fazendo|(fica|fique) parado");
+	private static final Pattern ACCENTS = Pattern.compile("\\p{M}+");
+	private static final Pattern PUNCTUATION = Pattern.compile("[\\s,.!?]+");
 
 	private RequestPolicy() {}
 
@@ -61,7 +67,8 @@ public final class RequestPolicy {
 	}
 
 	static boolean isStop(String text) {
-		return STOP.matcher(text).matches();
+		String plain = ACCENTS.matcher(Normalizer.normalize(text, Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);
+		return STOP.matcher(PUNCTUATION.matcher(plain).replaceAll(" ").strip()).matches();
 	}
 
 	/** A linha que o programa do Golem lê. */

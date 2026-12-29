@@ -7,6 +7,8 @@ import { setTimeout as dormir } from "node:timers/promises";
 export class Falha extends Error {
 	override name = "Falha";
 }
+/** Não conseguiu sair do lugar ou chegar aonde ia. Várias seguidas, no mesmo ponto, são sinal de que está preso. */
+export class SemSaida extends Falha {}
 /** Um dono mandou parar, ou entrou algo mais urgente. Não é erro: a tarefa volta depois. */
 export class Interrompida extends Error {
 	override name = "Interrompida";

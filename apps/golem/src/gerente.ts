@@ -1,8 +1,8 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA } from "@golem/cerebro";
-import type { Corpo, Estado, Fala } from "@golem/corpo";
+import { type Corpo, ErroDaPonte, type Estado, type Fala } from "@golem/corpo";
 import {
 	buscarFornada, chegarPerto, type Contexto, ContextoVivo, contar, descrever, distancia, esperarAte, executarPasso, Falha, fornadas, Interrompida, irPara, itensDoBau, meusBaus, Morreu,
-	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, serve, tenho, texto,
+	mesmaFornalha, noPlano, observar, passarTempo, primeiroPossivel, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, tenho, texto,
 } from "@golem/habilidades";
 import { aprender, despreferir, esquecerMarcado, licoes, marcar, type Memoria, preferencias, preferir } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
@@ -26,12 +26,20 @@ const lote = (item: string) => (item.endsWith("_log") ? 6 : item === "coal" ? 8 
 
 /** O chat do jogo corta em 256 caracteres. */
 const LINHA = 240;
-const MAX_ORDENS = 8;
 const AJUDA = "Tente: vem, me segue, para, continua, status, fila, cancela, pega 6 ferros, me traz 3 tochas, onde tem ferro?, vai pra base.";
 const DEMOROU: Readonly<Record<SemIA["motivo"], string>> = {
 	desligada: "minha IA está desligada", "sem-acesso": "minha IA está sem acesso", teto: "minha IA chegou ao limite de gasto",
 	prazo: "a IA demorou demais", "fora-do-ar": "a IA está fora do ar", recusada: "a IA não quis responder isso", "resposta-invalida": "não entendi a resposta da IA",
 };
+
+/** Ordens que mandam no corpo ou no modo. Só a última dita vale, mesmo que a IA termine de ler outra depois. */
+const COMANDO: Partial<Record<Ordem["tipo"], "corpo" | "modo">> = { para: "corpo", vem: "corpo", segue: "corpo", continua: "corpo", modo: "modo" };
+/** Quantas vezes ele pode morrer, ou esbarrar no mesmo erro, antes de desistir de um pedido. */
+const MAX_TROPECOS = 4;
+
+/** Não diz nada sobre a tarefa: foi interrompida, ou o jogo está fora do ar. */
+const passageiro = (e: unknown) => e instanceof Interrompida || (e instanceof ErroDaPonte && e.codigo === "inacessivel");
+const motivoDe = (e: unknown) => (e instanceof Morreu ? "morri no caminho" : (e as Error).message);
 
 export interface OpcoesGerente {
 	corpo: Corpo;
@@ -60,8 +68,15 @@ export class Gerente implements Central {
 	readonly #revisor: Revisor | undefined;
 	readonly #ouvintes = new Set<(a: Aviso) => void>();
 	readonly #recentes: string[] = [];
-	/** Frases que a IA ainda está lendo. `para` descarta todas. */
+	/** Frases que a IA ainda está lendo. */
 	readonly #pensando = new Map<AbortController, Dono>();
+	/** Conta as frases pela ordem em que chegaram. */
+	#frases = 0;
+	/** A frase mais nova que mandou no corpo, no modo ou cancelou os pedidos de alguém. */
+	readonly #ultima = new Map<string, number>();
+	/** O pedido em execução. Nem sempre é o primeiro da fila: esse pode estar esperando a fornalha. */
+	#fazendo: number | undefined;
+	#morto = false;
 	readonly #planejador: Planejador;
 	#modo: Modo;
 	#pausado: boolean;
@@ -192,7 +207,8 @@ export class Gerente implements Central {
 		if (via === "terminal") return;
 		for (let resto = frase, i = 0; resto && i < 4; i++) {
 			const corte = resto.length <= LINHA ? resto.length : Math.max(resto.lastIndexOf(" ", LINHA), LINHA / 2);
-			await this.ctx.corpo.falar(resto.slice(0, corte));
+			// Uma linha que começasse com "/" seria um comando do jogo.
+			await this.ctx.corpo.falar((i > 0 ? "… " : "") + resto.slice(0, corte));
 			resto = resto.slice(corte).trimStart();
 		}
 	}
@@ -204,14 +220,23 @@ export class Gerente implements Central {
 			nome: this.#nome, modo: this.#modo, pausado: this.#pausado, atividade: this.#atividade, mortes: this.#mortes,
 			...(e ? { corpo: { vida: e.vida, fome: e.fome, dimensao: e.dimensao, x: e.x, y: e.y, z: e.z } } : {}),
 			inventario: Object.fromEntries(contar(itens)),
-			fila: this.fila.itens.map((t, i) => ({ id: t.id, autor: t.autor.nome, texto: t.texto, atual: i === 0 })),
+			fila: this.fila.itens.map((t) => ({ id: t.id, autor: t.autor.nome, texto: t.texto, atual: t.id === this.#emMaos()?.id })),
 			metas: Object.fromEntries(Object.entries(metas(this.ctx.memoria)).map(([i, m]) => [i, m.quantidade])),
 			...(this.#cerebro ? { gasto: this.#cerebro.gasto() } : {}),
 			donos: this.donos.map((d) => d.nome),
 		};
 	}
 
+	/** O pedido em execução ou, entre um e outro, o próximo. */
+	#emMaos(): Trabalho | undefined {
+		return this.fila.itens.find((t) => t.id === this.#fazendo) ?? this.fila.atual;
+	}
+
 	async #atender(dono: Dono, frase: string, via: Via): Promise<string> {
+		const chegada = ++this.#frases;
+		const quando = Date.now();
+		const mudouDeIdeia = (sobre: string) => (this.#ultima.get(sobre) ?? 0) > chegada;
+		const cancelou = () => mudouDeIdeia(`cancela ${dono.uuid}`);
 		let ordens = lerOrdem(frase, this.ctx.jogo);
 		this.ctx.registrar(`${dono.nome} pediu: ${frase}${ordens ? ` → ${ordens.map((o) => o.tipo).join(", ")}` : ""}`);
 		let daIA = false;
@@ -220,17 +245,16 @@ export class Gerente implements Central {
 			const parar = new AbortController();
 			this.#pensando.set(parar, dono);
 			try {
-				ordens = (await this.#cerebro.entender({ de: dono.nome, frase, situacao: await this.#paraIA() }, parar.signal)).slice(0, MAX_ORDENS);
+				ordens = await this.#cerebro.entender({ de: dono.nome, frase, situacao: await this.#paraIA() }, parar.signal);
 			} catch (e) {
-				if (parar.signal.aborted) return "";
+				if (parar.signal.aborted) return cancelou() ? `deixei de lado: ${frase}.` : "";
 				if (!(e instanceof SemIA)) throw e;
 				this.ctx.registrar(`sem IA (${e.motivo}): ${e.message}`);
 				return `não entendi, e ${DEMOROU[e.motivo]}. ${AJUDA}`;
 			} finally {
 				this.#pensando.delete(parar);
 			}
-			// Enquanto a IA pensava, alguém mandou parar ou este dono desistiu.
-			if (parar.signal.aborted) return "";
+			if (parar.signal.aborted) return cancelou() ? `deixei de lado: ${frase}.` : "";
 			daIA = true;
 			this.ctx.registrar(`a IA entendeu: ${ordens.map((o) => (o.tipo === "trabalho" ? descreverTarefa(o.tarefa) : o.tipo)).join("; ")}`);
 		}
@@ -244,9 +268,21 @@ export class Gerente implements Central {
 				respostas.push(`"${o.tipo}" você me pede quando eu terminar.`);
 				continue;
 			}
+			// Enquanto a IA lia ou ele cumpria o começo da frase, alguém pode ter dito outra coisa.
+			const manda = COMANDO[o.tipo];
+			if (manda && mudouDeIdeia(manda)) {
+				respostas.push(`"${o.tipo}" ficou para trás: recebi outra ordem depois.`);
+				continue;
+			}
+			if (manda) this.#ultima.set(manda, chegada);
+			if (o.tipo === "cancela" && o.id === undefined) this.#ultima.set(`cancela ${dono.uuid}`, chegada);
+			if (o.tipo === "trabalho" && cancelou()) {
+				respostas.push(`deixei de lado: ${descreverTarefa(o.tarefa)}.`);
+				continue;
+			}
 			trabalhou ||= o.tipo === "trabalho";
 			const descrita = daIA || ordens.length > 1;
-			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via);
+			const r = await this.#cumprir(dono, o, o.tipo === "trabalho" && descrita ? descreverTarefa(o.tarefa) : frase, via, quando);
 			if (r) respostas.push(r);
 		}
 		return respostas.join(" ") || "certo.";
@@ -256,18 +292,17 @@ export class Gerente implements Central {
 		for (const [c, dono] of this.#pensando) if (!de || dono.uuid === de.uuid) c.abort();
 	}
 
-	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via): Promise<string> {
+	async #cumprir(dono: Dono, ordem: Ordem, nome: string, via: Via, quando: number): Promise<string> {
 		const { memoria, corpo, jogo } = this.ctx;
 		switch (ordem.tipo) {
 			case "para": {
-				this.#esquecerFrases();
 				this.#chamados = [];
 				this.#seguindo = undefined;
 				this.#pausar(true);
 				await corpo.parar();
-				const outro = this.fila.atual?.autor;
+				const { autor: outro, via: por } = this.#emMaos() ?? {};
 				if (outro && outro.uuid !== dono.uuid) {
-					if (via === "terminal") void this.#dizer(outro, `${dono.nome} me mandou parar. Seu pedido ficou guardado.`, this.fila.atual!.via).catch(() => undefined);
+					if (via === "terminal") void this.#dizer(outro, `${dono.nome} me mandou parar. Seu pedido ficou guardado.`, por!).catch(() => undefined);
 					else return `parei. ${outro.nome}, seu pedido ficou guardado.`;
 				}
 				return "parei.";
@@ -292,8 +327,8 @@ export class Gerente implements Central {
 			case "fila":
 				return this.fila.itens.length === 0 ? "a fila está vazia." : this.fila.itens.map((t) => `#${t.id} ${t.texto} (${t.autor.nome})`).join("; ");
 			case "cancela": {
-				this.#esquecerFrases(dono);
-				const atual = this.fila.atual?.id;
+				if (ordem.id === undefined) this.#esquecerFrases(dono);
+				const atual = this.#fazendo;
 				const saiu = this.fila.cancelar(dono, this.donos[0], ordem.id);
 				if (saiu.some((t) => t.id === atual)) this.ctx.interromper("cancelado");
 				return saiu.length === 0 ? "não achei um pedido seu para cancelar." : `cancelei ${saiu.map((t) => `#${t.id}`).join(", ")}.`;
@@ -302,16 +337,17 @@ export class Gerente implements Central {
 				this.#modo = ordem.modo;
 				memoria.guardar("modo", this.#modo);
 				if (ordem.modo === "ajudante") this.#revisor?.desistir();
-				if (this.fila.itens.length === 0) this.ctx.interromper("mudou de modo");
+				if (this.#fazendo === undefined) this.ctx.interromper("mudou de modo");
 				return ordem.modo === "ajudante" ? "modo ajudante: fico por perto esperando pedidos." : "modo autônomo: sem pedidos, cuido da minha vida.";
 			case "trabalho": {
-				const antes = this.fila.itens.length;
-				this.fila.entrar(dono, nome, ordem.tarefa, via);
+				const ocupado = this.fila.itens.find((t) => t.id === this.#fazendo);
+				const novo = this.fila.entrar(dono, nome, ordem.tarefa, via, quando, this.#fazendo);
+				const lugar = this.fila.itens.indexOf(novo);
 				const seguia = this.#seguindo;
 				this.#seguindo = undefined;
-				if (antes === 0 || this.#plantado || seguia) this.ctx.interromper("pedido novo");
+				if (!ocupado || this.#plantado || seguia) this.ctx.interromper("pedido novo");
 				if (this.#pausado) return `anotei: ${nome}. Estou parado; diga "continua" para eu começar.`;
-				return antes === 0 ? `anotei: ${nome}. Começando.` : `anotei: ${nome}. É o ${antes + 1}º da fila; agora estou no pedido de ${this.fila.atual!.autor.nome}.`;
+				return lugar === 0 ? `anotei: ${nome}. Começando.` : `anotei: ${nome}. É o ${lugar + 1}º da fila; agora estou no pedido de ${(ocupado ?? this.fila.atual!).autor.nome}.`;
 			}
 			case "manter": {
 				if (!jogo.conhece(ordem.item)) return `não conheço ${ordem.item}.`;
@@ -375,6 +411,7 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		ctx.liberar();
 		if (this.#encerrar) return;
+		if (this.#morto) return this.#voltarAVida();
 		try {
 			if (this.#chamados[0]) return await this.#irAteDono(this.#chamados[0]);
 			if (this.#seguindo) return await this.#acompanhar(this.#seguindo);
@@ -383,10 +420,13 @@ export class Gerente implements Central {
 				await ctx.respirar(400);
 				return;
 			}
-			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0);
+			const pronta = fornadas(ctx).find((f) => f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now());
 			if (pronta) return await this.#buscar(pronta);
 			// Pedido parado na fornalha dá a vez ao próximo.
-			for (const t of this.fila.itens) if (await this.#trabalhar(t) !== "esperando") return;
+			for (const t of [...this.fila.itens]) {
+				// Pode ter sido cancelado enquanto ele olhava o anterior.
+				if (this.fila.itens.includes(t) && await this.#trabalhar(t) !== "esperando") return;
+			}
 			if (await this.#manter()) return;
 			if (this.#modo === "ajudante") {
 				const [fogo] = fornadas(ctx);
@@ -417,7 +457,9 @@ export class Gerente implements Central {
 	async #renascer(): Promise<void> {
 		const { corpo, memoria, registrar } = this.ctx;
 		this.#mortes++;
-		const e = await corpo.estado();
+		this.#morto = true;
+		const e = (await corpo.estado().catch(() => undefined)) ?? this.#visto;
+		if (!e) return;
 		const culpados = await corpo.entidades(12, ["hostile"]).catch(() => []);
 		registrar(`morri em ${texto(e)}, perto de: ${culpados.map((c) => c.tipo).join(", ") || "ninguém"}`);
 		const onde = { dimensao: e.dimensao, x: e.x, y: e.y, z: e.z, dados: { perto: culpados.map((c) => c.tipo) } };
@@ -425,12 +467,16 @@ export class Gerente implements Central {
 		memoria.lembrar({ ...onde, tipo: "perigo", chave: "morte" });
 		aprender(memoria, `morte:${culpados[0]?.tipo ?? "outra"}`, culpados[0] ? `${culpados[0].tipo} já me matou mais de uma vez` : "já morri mais de uma vez sem inimigo por perto: queda, fogo ou falta de ar");
 		this.#revisor?.adiantar("morte");
-		for (let i = 0; i < 20; i++) {
-			await new Promise((ok) => setTimeout(ok, 1000));
-			await corpo.renascer().catch(() => undefined);
-			if ((await corpo.estado()).vida > 0) return;
-		}
-		throw new Error("não consegui renascer");
+	}
+
+	/** Uma tentativa por ciclo, pelo tempo que precisar: a ponte pode falhar enquanto o jogo troca de tela. */
+	async #voltarAVida(): Promise<void> {
+		const { corpo } = this.ctx;
+		this.#atividade = "renascendo";
+		await new Promise((ok) => setTimeout(ok, 1000));
+		await corpo.renascer().catch(() => undefined);
+		const e = await corpo.estado().catch(() => undefined);
+		if (e && e.vida > 0) this.#morto = false;
 	}
 
 	async #irAteDono(dono: Dono): Promise<void> {
@@ -438,8 +484,11 @@ export class Gerente implements Central {
 		try {
 			await chegarPerto(this.ctx, dono, 3);
 		} catch (e) {
+			if (passageiro(e)) throw e;
+			// Morrer de novo no mesmo caminho não ajuda ninguém: quem chamou decide se insiste.
+			this.#chamados = this.#chamados.filter((d) => d.uuid !== dono.uuid);
+			await this.#dizer(dono, `não consegui chegar até você: ${motivoDe(e)}.`, "chat");
 			if (!(e instanceof Falha)) throw e;
-			await this.#dizer(dono, `não consegui chegar até você: ${e.message}.`, "chat");
 		}
 		this.#chamados = this.#chamados.filter((d) => d.uuid !== dono.uuid);
 		// Quem chama quer o Golem ali; os trabalhos continuam depois de um instante.
@@ -451,8 +500,10 @@ export class Gerente implements Central {
 		try {
 			await seguir(this.ctx, dono);
 		} catch (e) {
+			if (passageiro(e)) throw e;
+			this.#seguindo = undefined;
+			await this.#dizer(dono, `parei de seguir: ${motivoDe(e)}.`, "chat");
 			if (!(e instanceof Falha)) throw e;
-			await this.#dizer(dono, `parei de seguir: ${e.message}.`, "chat");
 		}
 		this.#seguindo = undefined;
 	}
@@ -471,8 +522,9 @@ export class Gerente implements Central {
 			try {
 				if (await this.#avancar({ tipo: "ter", item, quantidade: m.quantidade }, nome) === "andou") return true;
 			} catch (e) {
-				if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
+				if (passageiro(e)) throw e;
 				this.#adiar.set(nome, Date.now() + 120_000);
+				if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
 				await this.#registrarFalha(e);
 				return true;
 			}
@@ -486,6 +538,8 @@ export class Gerente implements Central {
 		try {
 			await buscarFornada(this.ctx, f);
 		} catch (e) {
+			if (passageiro(e)) throw e;
+			this.#adiar.set(`fornada ${texto(f.onde)}`, Date.now() + 60_000);
 			if (!(e instanceof Falha)) throw e;
 			await this.#registrarFalha(e);
 		} finally {
@@ -497,19 +551,33 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const nome = `${t.texto} (${t.autor.nome})`;
 		this.#atividade = nome;
+		this.#fazendo = t.id;
 		try {
 			const r = await fazerTarefa(ctx, t, t.autor, { avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar() });
 			if (r === "esperando") return r;
 			if (r === "pronto") {
 				this.fila.sair(t.id);
 				await this.#dizer(t.autor, `pronto: ${t.texto}.`, t.via);
-			} else if (t.falhas > 0) {
+			} else if (t.falhas > 0 || t.erros) {
 				t.falhas = 0;
+				delete t.erros;
 				this.fila.salvar();
 			}
+			this.#preso.falhas = 0;
 			return r;
 		} catch (e) {
-			if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
+			if (passageiro(e)) throw e;
+			if (!(e instanceof Falha || e instanceof SemPlano)) {
+				if (e instanceof Morreu) t.mortes = (t.mortes ?? 0) + 1;
+				else t.erros = (t.erros ?? 0) + 1;
+				this.fila.salvar();
+				if (Math.max(t.mortes ?? 0, t.erros ?? 0) >= MAX_TROPECOS) {
+					this.fila.sair(t.id);
+					const motivo = e instanceof Morreu ? `já morri ${t.mortes} vezes tentando` : (e as Error).message;
+					await this.#dizer(t.autor, `desisti: ${t.texto}. Motivo: ${motivo}.`, t.via).catch(() => undefined);
+				}
+				throw e;
+			}
 			t.falhas++;
 			this.fila.salvar();
 			await this.#registrarFalha(e);
@@ -519,6 +587,8 @@ export class Gerente implements Central {
 				await this.#dizer(t.autor, `não consegui: ${t.texto}. Motivo: ${e.message}.`, t.via);
 			}
 			return "andou";
+		} finally {
+			this.#fazendo = undefined;
 		}
 	}
 
@@ -540,7 +610,7 @@ export class Gerente implements Central {
 			if (r === "esperando") return this.#buscar(fornadas(this.ctx)[0]!);
 			if (r === "pronto") pular();
 		} catch (e) {
-			if (e instanceof SemPlano || (e instanceof Falha && ++passo.falhas >= 3)) {
+			if (e instanceof SemPlano || (!passageiro(e) && ++passo.falhas >= 3)) {
 				registrar(`projeto ${p.nome}: pulei "${descreverTarefa(passo.tarefa)}"`);
 				pular();
 			} else salvar();
@@ -569,9 +639,10 @@ export class Gerente implements Central {
 				}
 				this.#preso.falhas = 0;
 			} catch (e) {
-				if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
+				if (passageiro(e)) throw e;
 				// Muda de assunto por um tempo em vez de insistir no que não está dando certo.
-				this.#adiar.set(n.nome, agora + 45_000);
+				this.#adiar.set(n.nome, Date.now() + 45_000);
+				if (!(e instanceof Falha || e instanceof SemPlano)) throw e;
 				await this.#registrarFalha(e);
 			}
 			return;
@@ -624,6 +695,8 @@ export class Gerente implements Central {
 		const licao = erro.message.replace(/\s*\(-?\d+ -?\d+ -?\d+\)/g, "").replace(/\d+/g, "N");
 		aprender(ctx.memoria, licao, licao);
 		await ctx.corpo.fechar();
+		// "Ainda é de dia" ou "não sei onde fica" não dizem nada sobre o lugar.
+		if (!(erro instanceof SemSaida)) return;
 		await observar(ctx, 4);
 		const e = await ctx.corpo.estado();
 		if (distancia(e, this.#preso) > 6) this.#preso = { x: e.x, y: e.y, z: e.z, falhas: 0 };

@@ -173,6 +173,8 @@ Sem `ia` no arquivo, ou com `npm start -- --sem-ia`, nada é gasto. Quando um te
 | `npm run prova:memoria` | Explora, reinicia e volta aos lugares; baú esvaziado e veio minerado por outra pessoa |
 | `npm run prova:ordens` | Fase 2: 20 ordens pelo chat, tempo do `para`, queda no meio do trabalho e 10 minutos sem a API. Usa uma IA de mentira, que não gasta; `-- --ia real` usa a sua conta |
 | `npm run prova:donos` | Dois donos ao mesmo tempo, intrusos e 30 minutos parado no modo ajudante |
+| `npm run prova:terminal` | O programa de verdade, comandado só pelo terminal e pelo painel |
+| `npm run prova:caminho` | Rotas curtas em terreno natural, medindo quanto tempo ele pula sem sair do lugar. `-- --morro` repete a encosta em que ele ficava preso |
 | `npm run prova:habilidades` | Entregar, seguir, viajar, caçar e guardar, com um segundo jogador de verdade |
 | `npm run prova:situacoes` | Fome, carne, monstros, morte, sono, cura, fornalha, dois donos, baú, ferramenta certa, veio inteiro, morro de neve e prisão. Use `-- --so cama,fome` para rodar só alguns casos; repetir um nome repete o caso. Com `--vaga 8` em outro terminal, os casos rodam em dois jogos |
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Corpo, Pos } from "@golem/corpo";
+import type { Corpo, Estado, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { type Contexto, Falha } from "../src/contexto.ts";
+import { planosPerto } from "../src/fabricar.ts";
+import { PuloInutil } from "../src/mover.ts";
 import { emCercado, irAoLugar, podeCacar, sobras, temNome } from "../src/passeios.ts";
 
 const ALTURA: Readonly<Record<string, number>> = { oak_fence: 1.5, stone: 1, dirt: 1, oak_planks: 1, oak_fence_gate: 1.5 };
@@ -64,4 +66,29 @@ test("outra dimensão é recusada com explicação", async () => {
 test("ao guardar tudo, ficam ferramentas, um pouco de comida e de blocos", () => {
 	const itens = new Map([["iron_pickaxe", 2], ["bread", 5], ["cobblestone", 100], ["iron_ingot", 3], ["torch", 9], ["cooked_beef", 40]]);
 	assert.deepEqual(sobras(itens), ["cobblestone", "iron_ingot", "cooked_beef"]);
+});
+
+test("percebe o pulo inútil pelo corpo: cavar, subir e nadar não contam", () => {
+	const e = (y: number, noChao: boolean, x = 0.7, naAgua = false) => ({ x, y, z: 0.5, noChao, naAgua }) as Estado;
+	const ver = (passos: Estado[]) => { const p = new PuloInutil(); return passos.map((s, i) => p.ver(s, i * 150)).at(-1)!; };
+	const pulos = Array.from({ length: 16 }, (_, i) => e(67 + [0, 0.8, 1.2, 0.8][i % 4]!, i % 4 === 0));
+	assert.ok(ver(pulos) > 1500);
+	assert.equal(ver(pulos.map((s) => ({ ...s, noChao: true, y: 67 }))), 0, "cavando com os pés no chão");
+	assert.equal(ver([...pulos, ...Array.from({ length: 8 }, () => e(67, true))]), 0, "pulou à toa, depois parou para cavar");
+	assert.equal(ver(pulos.map((s) => ({ ...s, naAgua: true }))), 0, "nadando");
+	assert.equal(ver(pulos.map((s, i) => ({ ...s, x: i * 0.5 }))), 0, "andando aos pulos");
+	assert.equal(ver(pulos.map((s, i) => ({ ...s, y: s.y + Math.floor(i / 4) }))), 0, "subindo um bloco por pulo");
+});
+
+test("acha onde pôr a cama ou a bancada em terreno torto, e nunca na água", async () => {
+	// Tudo é água no nível dele, menos uma faixa seca de três blocos um degrau acima.
+	const seco = new Set(["3,65,0", "4,65,0", "5,65,0"]);
+	const corpo = { blocos: async (ps: Pos[]) => ps.map((p) => {
+		const solido = p.y < 64 || seco.has(`${p.x},${p.y + 1},${p.z}`);
+		return { ...p, carregado: true, id: solido ? "stone" : p.y === 64 ? "water" : "air", estado: "", ar: !solido && p.y > 64, altura: solido ? 1 : 0, dureza: 1 };
+	}) } as unknown as Corpo;
+	const p = { x: 0, y: 64, z: 0 };
+	assert.deepEqual((await planosPerto({ corpo }, p, 2)).map((c) => `${c.x},${c.y},${c.z}`), ["3,65,0", "5,65,0"]);
+	assert.equal((await planosPerto({ corpo }, p, 1)).length, 3);
+	assert.equal((await planosPerto({ corpo }, p, 3)).length, 0);
 });

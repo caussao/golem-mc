@@ -1,4 +1,4 @@
-import type { Janela, Pilha, Pos } from "@golem/corpo";
+import type { Bloco, Janela, Pilha, Pos } from "@golem/corpo";
 import type { Passo, Receita } from "@golem/planejador";
 import {
 	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, texto,
@@ -22,22 +22,56 @@ export async function colocar(ctx: Contexto, onde: Pos, item: string, estado = i
 	return esperarAte(ctx, 800, async () => (await ctx.corpo.blocos([onde]))[0]?.id === item);
 }
 
-/** Acha um lugar ao lado para um bloco; em túnel apertado, abre um. */
+export const RUMOS = [["east", 1, 0], ["west", -1, 0], ["south", 0, 1], ["north", 0, -1]] as const;
+
+/** Lugares secos a até 5 blocos onde ele cabe em pé, com `livres` células planas em fila ao lado. Os mais próximos primeiro. */
+export async function planosPerto(ctx: Pick<Contexto, "corpo">, p: Pos, livres: number): Promise<Pos[]> {
+	const R = 5;
+	const celulas: Pos[] = [];
+	for (let x = -R - livres; x <= R + livres; x++) for (let z = -R - livres; z <= R + livres; z++) for (let y = -4; y <= 4; y++) celulas.push(mais(p, x, y, z));
+	const blocos = new Map<string, Bloco>();
+	// Em partes: a ponte recusa listas muito grandes.
+	for (let i = 0; i < celulas.length; i += 200) for (const b of await ctx.corpo.blocos(celulas.slice(i, i + 200))) blocos.set(chave(b), b);
+	const vazio = (c: Pos) => {
+		const b = blocos.get(chave(c));
+		return b !== undefined && b.altura === 0 && !/water|lava|fire/.test(b.id);
+	};
+	const cabe = (c: Pos) => vazio(c) && vazio(mais(c, 0, 1, 0)) && temBloco(blocos.get(chave(mais(c, 0, -1, 0))));
+	return celulas.filter((c) => Math.abs(c.x - p.x) <= R && Math.abs(c.z - p.z) <= R && Math.abs(c.y - p.y) <= 3 && cabe(c)
+		&& RUMOS.some(([, x, z]) => Array.from({ length: livres }, (_, i) => mais(c, x * (i + 1), 0, z * (i + 1))).every(cabe)))
+		.sort((a, b) => distancia(a, p) - distancia(b, p));
+}
+
+/** Acha um lugar para um bloco: ao lado; em túnel apertado, abrindo um; ou a alguns passos, no seco. */
 async function colocarPerto(ctx: Contexto, item: string): Promise<Pos> {
+	const e = await ctx.corpo.estado();
+	const p = pes(e);
+	const aqui = await colocarAoLado(ctx, item, false);
+	if (aqui) return aqui;
+	// Dentro da água, cavar demora cinco vezes mais.
+	const cavado = e.naAgua ? undefined : await colocarAoLado(ctx, item, true);
+	if (cavado) return cavado;
+	for (const c of (await planosPerto(ctx, p, 1)).slice(0, 3)) {
+		await irPara(ctx, centro(c), { alcance: 0.8, prazo: 20 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+		const la = await colocarAoLado(ctx, item, false);
+		if (la) return la;
+	}
+	throw new Falha(`sem lugar para pôr ${item} perto de ${texto(p)}`);
+}
+
+async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promise<Pos | undefined> {
 	const p = pes(await ctx.corpo.estado());
 	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] as const;
 	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
 	const blocos = await ctx.corpo.blocos(celulas);
-	for (const cavar of [false, true]) {
-		for (let i = 0; i < lados.length; i++) {
-			const onde = blocos[i * 2]!;
-			if (!temBloco(blocos[i * 2 + 1])) continue;
-			const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
-			if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
-			if (await colocar(ctx, onde, item)) return onde;
-		}
+	for (let i = 0; i < lados.length; i++) {
+		const onde = blocos[i * 2]!;
+		if (!temBloco(blocos[i * 2 + 1])) continue;
+		const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
+		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
+		if (await colocar(ctx, onde, item)) return onde;
 	}
-	throw new Falha(`sem lugar para pôr ${item} perto de ${texto(p)}`);
+	return undefined;
 }
 
 export function marcarMeu(ctx: Contexto, p: Pos, meu: boolean): void {

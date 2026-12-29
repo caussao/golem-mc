@@ -1,4 +1,4 @@
-import { type Contexto, Falha, noPlano, texto } from "./contexto.ts";
+import { type Contexto, Falha, noPlano, SemSaida, texto } from "./contexto.ts";
 import { alturaEm, irPara } from "./mover.ts";
 import { observar } from "./observar.ts";
 
@@ -37,5 +37,5 @@ export async function explorar(ctx: Contexto): Promise<void> {
 		}
 	}
 	// Nem uma direção deu certo: quem chamou decide o que fazer.
-	throw new Falha(`não consegui sair de ${texto(e)} para explorar`);
+	throw new SemSaida(`não consegui sair de ${texto(e)} para explorar`);
 }

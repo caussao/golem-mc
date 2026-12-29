@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { lerConfigIA, type SemIAMotivo, SemIA } from "../src/index.ts";
 import { certo, CHAVE, criar, derruba, erro, fala, mensagem, mudo, revisao, servidor, situacao } from "./falso.ts";
@@ -226,7 +229,36 @@ test("quedas seguidas: espera cada vez mais e volta quando a rede volta", async 
 	assert.equal(s.pedidos.length, 6, "agora espera 30 s");
 	agora += 1000;
 	assert.deepEqual(await c.entender(fala("vem")), [{ tipo: "vem" }]);
-	assert.equal(c.gasto().chamadas, 1);
+	assert.equal(c.gasto().chamadas, 7, "cada pedido que saiu sem resposta conta, porque pode ter sido cobrado");
+});
+
+test("conexão que cai conta o pior caso de cada tentativa; a que nem abriu não conta", async (t) => {
+	const s = await servidor(t, derruba, ordens({ tipo: "vem" }));
+	const c = criar(s.baseURL);
+	assert.deepEqual(await c.entender(fala("oi")), [{ tipo: "vem" }]);
+	assert.equal(s.pedidos.length, 2);
+	assert.equal(c.gasto().chamadas, 2);
+	assert.ok(c.gasto().total > 0.0002, String(c.gasto().total));
+
+	// Uma porta que estava livre agora mesmo: ninguém atende nela.
+	const livre = createServer().listen(0, "127.0.0.1");
+	await once(livre, "listening");
+	const { port } = livre.address() as AddressInfo;
+	await new Promise((ok) => livre.close(ok));
+	const fechada = criar(`http://127.0.0.1:${port}`);
+	await assert.rejects(fechada.entender(fala("oi")), semIA("fora-do-ar"));
+	assert.equal(fechada.gasto().total, 0);
+});
+
+test("a segunda tentativa também respeita o teto", async (t) => {
+	const s = await servidor(t, derruba, ordens({ tipo: "vem" }));
+	const uma = criar(s.baseURL);
+	await uma.entender(fala("oi"));
+	const pior = uma.gasto().total;
+	const s2 = await servidor(t, derruba, ordens({ tipo: "vem" }));
+	const c = criar(s2.baseURL, { config: { tetos: { hora: pior * 1.1, dia: 5, vidaPropriaDia: 2 } } });
+	await assert.rejects(c.entender(fala("oi")), semIA("teto"));
+	assert.equal(s2.pedidos.length, 1);
 });
 
 test("configuração: padrões, valores próprios e erros claros", () => {

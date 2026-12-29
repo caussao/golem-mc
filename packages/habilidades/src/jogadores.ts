@@ -1,8 +1,9 @@
 import type { Entidade, Pilha, Pos } from "@golem/corpo";
-import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano } from "./contexto.ts";
+import { type Contexto, distancia, esperarAte, Falha, Interrompida, noPlano, SemSaida } from "./contexto.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { espacoNaJanela } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
+import { apanhar } from "./minerar.ts";
 import { irPara } from "./mover.ts";
 
 export interface Jogador { nome: string; uuid: string }
@@ -90,7 +91,7 @@ export async function chegarPerto(ctx: Contexto, jogador: Jogador, alcance = 3):
 	if (!alvo) throw new Falha(`não encontrei ${jogador.nome}: pode ter saído do servidor`);
 	// Sem `/tp` neste servidor, resta abrir caminho.
 	await irPara(ctx, alvo, { alcance, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
-	if (!(await perto())) throw new Falha(`não achei caminho até ${jogador.nome}`);
+	if (!(await perto())) throw new SemSaida(`não achei caminho até ${jogador.nome}`);
 }
 
 const resta = (p: Pilha) => (p.resistencia ? 1 - (p.desgaste ?? 0) / p.resistencia : 1);
@@ -129,8 +130,9 @@ export function proximoGesto(pilhas: readonly Pilha[], falta: number, temVaga: b
  * Joga a quantidade exata na direção do jogador e espera ele apanhar. Devolve quanto saiu, também se
  * for interrompido no meio: quem chamou precisa saber, ou entregaria de novo o que já foi.
  */
-async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean): Promise<number> {
+async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: number, tudo: boolean, buscarSeCair: boolean): Promise<number> {
 	const { corpo } = ctx;
+	const jaEstavam = new Set((await corpo.entidades(24, ["item"])).map((x) => x.uuid));
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
 	const antes = await conta();
 	try {
@@ -158,7 +160,15 @@ async function jogar(ctx: Contexto, jogador: Jogador, item: string, quantidade: 
 		}
 		// Item recém-jogado só pode ser apanhado depois de 2 s, por qualquer um: até lá ele precisa estar longe.
 		await darEspaco(ctx, jogador);
-		await esperarAte(ctx, 4_000, async () => !(await corpo.entidades(8, ["item"])).some((x) => x.item?.id === item));
+		const nochao = async () => (await corpo.entidades(24, ["item"])).filter((x) => x.item?.id === item && !jaEstavam.has(x.uuid));
+		await esperarAte(ctx, 4_000, async () => (await nochao()).length === 0);
+		if (!buscarSeCair) return antes - await conta();
+		// Em barranco, o que se joga pode rolar para longe de quem ia apanhar.
+		const alvo = await acharJogador(ctx, jogador);
+		if (alvo && (await nochao()).some((x) => distancia(x, alvo) > 3)) {
+			ctx.registrar(`${item} caiu longe de ${jogador.nome}; vou buscar`);
+			await apanhar(ctx, item, 24);
+		}
 	} catch (x) {
 		if (!(x instanceof Interrompida) || await conta() >= antes) throw x;
 	}
@@ -204,7 +214,7 @@ export async function entregar(ctx: Contexto, jogador: Jogador, item: string, qu
 			tive = true;
 			await chegarPerto(ctx, jogador, 3);
 			await darEspaco(ctx, jogador);
-			const foi = await jogar(ctx, jogador, item, n, tudo);
+			const foi = await jogar(ctx, jogador, item, n, tudo, viagem < 2);
 			entregue += Math.max(0, foi);
 			ctx.registrar(`entreguei ${foi} de ${n} ${item} a ${jogador.nome}`);
 		} catch (x) {

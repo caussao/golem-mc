@@ -76,7 +76,7 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 				return ouvir(req, res);
 			case "POST /pedir": {
 				const { dono, frase } = conferirPedido(central, await lerCorpo(req));
-				// Vazia quando alguém manda parar enquanto a IA ainda lia a frase.
+				// Vazia quando o programa fecha enquanto a IA ainda lia a frase.
 				const resposta = await central.pedir(dono, frase) || "deixei esse pedido de lado.";
 				// Quem perguntar daqui em diante já vê o efeito do pedido.
 				foto = undefined;
