@@ -48,6 +48,11 @@ export class CorpoMcpFabric implements Corpo {
 		}));
 	}
 
+	async hora(): Promise<number | undefined> {
+		const { clockTime } = await this.#c("session.info");
+		return typeof clockTime === "number" ? clockTime : undefined;
+	}
+
 	async vestido(): Promise<(string | undefined)[]> {
 		const v = await this.#c("player.getEquipment");
 		return [v.helmet, v.chest, v.legs, v.boots, v.offHand].map((s: Bruto | null | undefined) => {

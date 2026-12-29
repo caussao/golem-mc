@@ -290,9 +290,20 @@ const DIA_MS = 20 * 60_000;
 const ANOITECE_MS = 10.5 * 60_000;
 
 /**
- * O cliente não informa a hora. Depois de dormir uma vez ele sabe quando amanheceu e conta daí;
- * antes disso, `undefined`.
+ * Lê a hora do mundo, que o golem-cliente informa, no máximo uma vez por minuto. Sem ele, só se sabe a hora
+ * contando a partir de quando acordou em uma cama.
  */
+export async function acertarRelogio(ctx: Contexto): Promise<void> {
+	if (Date.now() - (relogios.get(ctx.memoria) ?? 0) < 60_000) return;
+	relogios.set(ctx.memoria, Date.now());
+	try {
+		const hora = await ctx.corpo.hora();
+		if (hora !== undefined) ctx.memoria.guardar("amanheceu", Date.now() - hora * 50);
+	} catch { /* sem a hora ele continua contando */ }
+}
+const relogios = new WeakMap<object, number>();
+
+/** `undefined` quando ele não tem como saber. */
 export function eNoite(ctx: Contexto, agora = Date.now()): boolean | undefined {
 	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
 	return amanheceu === undefined ? undefined : (agora - amanheceu) % DIA_MS > ANOITECE_MS;

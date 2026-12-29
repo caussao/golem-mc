@@ -38,9 +38,15 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
 
 	// O que já está no fogo conta: sem isso, ele caçaria de novo enquanto a carne assa.
+	const vestido = await ctx.corpo.vestido();
+	const protegido = (peca: string) => vestido.some((v) => v?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(v)) || nivel(peca) >= 2;
+	const aberto = eNoite(ctx) === true && !["chestplate", "leggings", "helmet", "boots"].every(protegido);
+	/** O que leva para longe, a céu aberto, espera o dia enquanto ele não tiver a armadura inteira. */
+	const naRua = (nota: number) => (aberto ? nota * 0.45 : nota);
+
 	const comida = pontosDeComida(itens) + pontosDeComida(new Map(fornadas(ctx).map((f) => [f.item, f.quantidade])));
 	const pedra = nivel("pickaxe") >= 1;
-	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
+	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : naRua(e.fome < 15 ? 75 : pedra ? 45 : 20), fazer: { acao: buscarComida } });
 	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
 	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
 	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
@@ -57,8 +63,6 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 		if (nivel(peca) >= 1 && nivel(peca) < 3) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
 	}
 
-	const vestido = await ctx.corpo.vestido();
-	const protegido = (peca: string) => vestido.some((v) => v?.endsWith(`_${peca}`) && !/^(?:leather|golden)_/.test(v)) || nivel(peca) >= 2;
 	const ARMADURA = [["chestplate", 45.5], ["leggings", 45.4], ["helmet", 45.3], ["boots", 45.2]] as const;
 	if (nivel("pickaxe") >= 3) {
 		if (n("shield") === 0 && !vestido.includes("shield")) lista.push({ nome: "escudo", nota: 45.6, fazer: ter("shield") });
@@ -78,7 +82,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 			else if (n("cobblestone") + n("dirt") < 24) lista.push({ nome: "pedra para a base", nota: 50.5, fazer: ter("cobblestone", 32) });
 			else lista.push({ nome: "base", nota: 50, fazer: { acao: async (c) => { await fazerToca(c); } } });
 		}
-		if (soma("_log") < 8) lista.push({ nome: "madeira", nota: 32, fazer: ter(madeiraPreferida(itens), n(madeiraPreferida(itens)) + 8 - soma("_log")) });
+		if (soma("_log") < 8) lista.push({ nome: "madeira", nota: naRua(32), fazer: ter(madeiraPreferida(itens), n(madeiraPreferida(itens)) + 8 - soma("_log")) });
 		if (n("cobblestone") < 32) lista.push({ nome: "pedra", nota: 31, fazer: ter("cobblestone", 48) });
 		if (n("coal") < 8) lista.push({ nome: "carvão", nota: 30, fazer: ter("coal", 12) });
 		if (n("iron_ingot") < 8) lista.push({ nome: "ferro", nota: 28, fazer: ter("iron_ingot", 8) });
@@ -87,7 +91,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	if (base && base.dimensao === e.dimensao) {
 		const cama = ctx.memoria.guardado("cama");
 		if (!cama && !camaNaMao(itens) && eNoite(ctx) === true && comida >= 6 && noPlano(base, e) < 150 && !ARMADURA.slice(0, 2).every(([p]) => protegido(p))) {
-			lista.push({ nome: ESPERAR_O_DIA, nota: 56, fazer: { acao: async (c) => {
+			lista.push({ nome: ESPERAR_O_DIA, nota: e.vida <= e.vidaMaxima / 2 ? 56 : 29, fazer: { acao: async (c) => {
 				await entrarNaToca(c, base);
 				await esperarAte(c, 30_000, async () => eNoite(c) !== true);
 			} } });
@@ -102,7 +106,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 		} else if (camaNaMao(itens)) {
 			lista.push({ nome: "pôr a cama", nota: 53, fazer: { acao: async (c) => { await entrarNaToca(c, base); await porCama(c, base); } } });
 		} else if (ctx.memoria.buscar({ tipo: "mob", chaves: ["sheep"], perto: e, limite: 1 }).length > 0) {
-			lista.push({ nome: "cama", nota: 46, fazer: ter("white_bed") });
+			lista.push({ nome: "cama", nota: naRua(46), fazer: ter("white_bed") });
 		}
 	}
 
@@ -119,7 +123,7 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 			if (m.de === "ia" && faltaParaMeta(n(item), m.quantidade)) lista.push({ nome: `meta: ${item}`, nota: 35, fazer: ter(item, m.quantidade) });
 		}
 	}
-	lista.push({ nome: "curiosidade", nota: 10, fazer: { acao: explorar } });
+	lista.push({ nome: "curiosidade", nota: naRua(10), fazer: { acao: explorar } });
 	const fatores = pesos(ctx.memoria);
 	// Sobreviver não se negocia: a IA pode subir uma vontade urgente, não baixar.
 	for (const v of lista) v.nota *= Math.max(v.nota >= 70 ? 1 : 0.5, Math.min(1.5, fatores[v.nome] ?? 1));

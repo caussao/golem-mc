@@ -13,6 +13,7 @@ export class CorpoEnvolto implements Corpo {
 	estado(): Promise<Estado> { return this.dentro.estado(); }
 	inventario(): Promise<Pilha[]> { return this.dentro.inventario(); }
 	vestido(): Promise<(string | undefined)[]> { return this.dentro.vestido(); }
+	hora(): Promise<number | undefined> { return this.dentro.hora(); }
 	varrer(raio: number, procurar?: readonly string[], limite?: number): Promise<Varredura> { return this.dentro.varrer(raio, procurar, limite); }
 	blocos(posicoes: readonly Pos[], comFerramenta?: boolean): Promise<Bloco[]> { return this.dentro.blocos(posicoes, comFerramenta); }
 	entidades(raio: number, especies?: readonly Especie[]): Promise<Entidade[]> { return this.dentro.entidades(raio, especies); }

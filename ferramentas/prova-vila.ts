@@ -118,7 +118,9 @@ try {
 			// Só com o terreno carregado o servidor sabe a altura do chão.
 			m.comando(`forceload add ${x} ${z}`);
 			await esperar(6_000);
-			m.comando(`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run tp ${nomes[0]} ~ ~ ~`, "forceload remove all");
+			m.comando(`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run tp ${nomes[0]} ~ ~ ~`,
+				// Quem morrer renasce perto da vila, como quem dorme em uma cama ali.
+				`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run setworldspawn ~ ~ ~`, "forceload remove all");
 			await esperar(8_000);
 		}
 		m.comando(...nomes.slice(1).map((n) => `tp ${n} ${nomes[0]}`), `tp Ana ${nomes[0]}`);
