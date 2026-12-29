@@ -9,6 +9,7 @@
 		"tipos": "tsc",
 		"test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"ferramentas/test/**/*.test.ts\"",
 		"instalar": "node ferramentas/porteiro.cjs ferramentas/instalar.ts",
+		"conferir": "node ferramentas/porteiro.cjs ferramentas/conferir.ts",
 		"start": "node apps/golem/src/main.ts",
 		"conversar": "node apps/golem/src/conversar.ts",
 		"servidor": "node ferramentas/servidor.ts",
