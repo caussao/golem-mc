@@ -21,13 +21,19 @@ const DESCANSO_MS = 10_000;
 /** O PowerShell não abre solto, sem um console. Este Node abre, e dá a ele um console escondido. */
 const ABRIDOR = `require("node:child_process").spawn("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", process.argv[1]], { stdio: "inherit", windowsHide: true }).on("exit", (c) => process.exit(c ?? 1)).on("error", () => process.exit(1))`;
 
+const PORTA_DOS_TESTES = 25600;
+
 /** Quem joga, pela linha de comando do jogo. `undefined`: não é um jogo deste projeto. */
 export function lerComando(comando: string): { nome: string; casa: boolean; endereco?: string } | undefined {
 	const cliente = /argFiles[\\/]runCliente(Mundo\d+|Golem|Dono|Casa)\b/.exec(comando)?.[1];
 	if (!cliente) return undefined;
 	if (cliente !== "Casa") return { nome: cliente, casa: false };
 	const endereco = /\s--quickPlayMultiplayer\s+"?([\w.:]+)/.exec(comando)?.[1];
-	return { nome: /\s--username\s+"?(\w+)/.exec(comando)?.[1] ?? "Golem", casa: true, ...(endereco ? { endereco } : {}) };
+	const nome = /\s--username\s+"?(\w+)/.exec(comando)?.[1] ?? "Golem";
+	// Os ensaios abrem o mesmo jogo do programa, com os mesmos nomes. O mundo deles fica sempre neste computador, na porta 25600 + vaga.
+	const vaga = Number(/^127\.0\.0\.1:(\d+)$/.exec(endereco ?? "")?.[1]) - PORTA_DOS_TESTES;
+	if (vaga > 0 && vaga < 400) return { nome: `Vaga${vaga} ${nome}`, casa: false };
+	return { nome, casa: true, ...(endereco ? { endereco } : {}) };
 }
 
 /** A última linha de um diário. As provas terminam com o resultado em JSON. */
@@ -36,21 +42,32 @@ export function ultimaLinha(fim: string): string {
 	return l.startsWith("{") ? (l.includes('"passou":true') ? "terminou: PASSOU" : "terminou: não passou") : l;
 }
 
+/** Os últimos bytes de um diário, mesmo com a prova escrevendo nele. */
+async function fimDe(caminho: string, bytes: number): Promise<string> {
+	const arquivo = await open(caminho);
+	try {
+		const { size } = await arquivo.stat();
+		const { buffer, bytesRead } = await arquivo.read(Buffer.alloc(bytes), 0, bytes, Math.max(0, size - bytes));
+		return buffer.toString("utf8", 0, bytesRead);
+	} finally {
+		await arquivo.close();
+	}
+}
+
 /** O que a prova desta vaga diz que está fazendo. Lê só o fim do diário, mesmo com a prova escrevendo nele. */
 export async function legenda(diarios: string, nome: string): Promise<{ titulo: string; linha: string }> {
+	const [, ensaio, golem] = /^Vaga(\d+) (\w+)$/.exec(nome) ?? [];
+	if (ensaio) {
+		const fim = await fimDe(join(diarios, `ensaio-${ensaio}.log`), 40_000).catch(() => "");
+		const dele = fim.split("\n").findLast((l) => l.includes(`[${golem}]`)) ?? "";
+		return { titulo: `Vila ${ensaio} · ${golem}`, linha: dele.replace(/^.*?\]\s+(?:\d\d:\d\d:\d\d\s+)?/, "").trim() };
+	}
 	const vaga = /^Mundo(\d+)$/.exec(nome)?.[1];
 	if (!vaga) return { titulo: nome, linha: "" };
 	try {
 		const { titulo, diario } = JSON.parse(await readFile(join(diarios, `vaga-${vaga}.json`), "utf8")) as { titulo: string; diario: string };
-		const arquivo = await open(join(diarios, diario)).catch(() => undefined);
-		if (!arquivo) return { titulo, linha: "" };
-		try {
-			const { size } = await arquivo.stat();
-			const { buffer, bytesRead } = await arquivo.read(Buffer.alloc(600), 0, 600, Math.max(0, size - 600));
-			return { titulo, linha: ultimaLinha(buffer.toString("utf8", 0, bytesRead)) };
-		} finally {
-			await arquivo.close();
-		}
+		const fim = await fimDe(join(diarios, diario), 600).catch(() => undefined);
+		return { titulo, linha: fim === undefined ? "" : ultimaLinha(fim) };
 	} catch {
 		return { titulo: nome, linha: "" };
 	}
