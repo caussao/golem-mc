@@ -4,6 +4,7 @@ export * from "./contrato.ts";
 export * from "./desenho.ts";
 export * from "./estados.ts";
 export * from "./luz.ts";
+export * from "./malucas.ts";
 export * from "./materiais.ts";
 export * from "./mina.ts";
 export * from "./planta.ts";
