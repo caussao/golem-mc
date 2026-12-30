@@ -11,6 +11,7 @@ const ALCANCE = 4;
 const GOTA = 1.05;
 /** Machucam sem encostar: estando por perto, o golpe pode ter sido deles. */
 const A_DISTANCIA = new Set(["skeleton", "stray", "bogged", "parched", "pillager", "witch", "blaze", "ghast", "breeze", "guardian", "elder_guardian", "evoker", "illusioner", "piglin", "shulker", "wither", "warden", "ender_dragon", "drowned"]);
+export const atiraDeLonge = (tipo: string) => A_DISTANCIA.has(tipo);
 export const MACHUCA = /^(?:fire|soul_fire|lava|magma_block|campfire|soul_campfire|cactus|sweet_berry_bush|wither_rose|pointed_dripstone)$/;
 /** Leituras mais afastadas que isto não dizem o que houve no meio. */
 const VALE_MS = 2_000;

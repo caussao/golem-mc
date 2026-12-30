@@ -15,6 +15,7 @@ export * from "./fabricar.ts";
 export * from "./fornadas.ts";
 export * from "./galeria.ts";
 export * from "./guardar.ts";
+export * from "./isca.ts";
 export * from "./inventario.ts";
 export * from "./jogadores.ts";
 export * from "./mina.ts";

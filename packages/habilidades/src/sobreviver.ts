@@ -13,6 +13,7 @@ import { colegaAdiantado, colegaNaCama, quemEstaNaCama, refugioNoColega } from "
 import type { LugarDeDormir } from "./mutirao.ts";
 import { SoDeDia } from "./noite.ts";
 import { deitadoEm, levantar } from "./toca.ts";
+import { levarParaLonge } from "./isca.ts";
 import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
 
@@ -1326,6 +1327,8 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 		if (!perto) continue;
 		if (vez === 0) ctx.registrar(`${perto.tipo} perto demais da cama: espero ele ir embora`);
 		await esperarAte(ctx, 5_000, async () => await apanhou() || (await monstros()).length === 0);
+		// Dali ele vê gente, e fica. Quem tem armadura sai primeiro; os outros, se ninguém saiu.
+		if (vez % 4 === (await armadurado(ctx) ? 0 : 2) && !(await apanhou()) && (await monstros()).some((x) => x.uuid === perto.uuid)) await levarParaLonge(ctx, cama, perto, PERTO_DA_CAMA);
 	}
 	ctx.registrar("dormindo");
 	// Em equipe a noite só passa com o último na cama, e ele pode estar vindo de longe.

@@ -140,6 +140,8 @@ interface Estado {
 }
 /** Sem lugar para tudo, que parte do pedido tentar, e o menor que ainda é uma vila. */
 const PARTES = [1, 0.85, 0.75, 0.5, 0.35];
+/** Com esta parte do pedido, o terreno serve e ninguém procura outro. */
+const QUASE_INTEIRA = 0.8;
 /** Daqui para cima, o raio de sempre não mostra chão para todos nem em terreno liso: olha até onde um Golem enxerga. */
 const VILA_GRANDE = 14;
 const RAIO_MAXIMO = 96;
@@ -1130,9 +1132,12 @@ export class Chefe implements Central {
 	/** A vila em pedaços que dá para enxergar de uma vez, com uma faixa em volta. */
 	#pedacosDeLuz(): Caixa2[] {
 		const a = areaDaVila(this.#vila!, 16);
-		const [aoLongo, atravessado] = a.largura >= a.fundo ? ["largura", "x"] as const : ["fundo", "z"] as const;
-		const n = Math.ceil(a[aoLongo] / PEDACO_DE_LUZ), lado = Math.ceil(a[aoLongo] / n);
-		return Array.from({ length: n }, (_, i) => ({ ...a, [atravessado]: a[atravessado] + i * lado, [aoLongo]: Math.min(lado, a[aoLongo] - i * lado) }));
+		const cortar = (de: number, quanto: number) => {
+			const n = Math.ceil(quanto / PEDACO_DE_LUZ), lado = Math.ceil(quanto / n);
+			return Array.from({ length: n }, (_, i): [number, number] => [de + i * lado, Math.min(lado, quanto - i * lado)]);
+		};
+		// Vila com travessa é larga também.
+		return cortar(a.z, a.fundo).flatMap(([z, fundo]) => cortar(a.x, a.largura).map(([x, largura]) => ({ x, z, largura, fundo })));
 	}
 
 	/**
@@ -1629,7 +1634,7 @@ export class Chefe implements Central {
 		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: this.#jaCortada(centro) ?? d.madeira });
 		const quer = pedido.casas + (pedido.torres ?? 0);
 		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira, e fora de encosta enquanto há outro para olhar.
-		const mandou = pedido.perto || pedido.onde, coube = plano.cabem >= quer * (mandou ? 0.5 : 0.8), sobe = plano.vila ? subida(plano.vila) : 0;
+		const mandou = pedido.perto || pedido.onde, coube = plano.cabem >= quer * (mandou ? 0.5 : QUASE_INTEIRA), sobe = plano.vila ? subida(plano.vila) : 0;
 		if (plano.vila && coube && (mandou || sobe <= ENCOSTA)) {
 			this.#vila = plano.vila;
 			if (plano.cabem < quer) this.#falar(`aqui cabem ${plano.cabem} das ${quer} casas e torres. Faço essas primeiro; dá para pedir mais depois.`);
@@ -1724,22 +1729,27 @@ export class Chefe implements Central {
 	/** A maior parte do pedido que cabe neste terreno. As construções vêm da mais importante para a menos. */
 	#caber(pedido: PedidoDaVila, relevo: Relevo, { centro, dimensao, madeira }: { centro: Pos; dimensao: string; madeira: string | undefined }): { vila?: Vila; cabem: number; motivo?: string } {
 		const { modelo, plantacao } = pedido;
-		const simples = casasSimples(pedido);
-		let motivo: string | undefined;
+		const simples = casasSimples(pedido), mandou = pedido.onde || pedido.perto;
+		let motivo: string | undefined, ingreme: { vila: Vila; cabem: number } | undefined;
 		for (const parte of PARTES) for (const todas of pedido.obras ? [pedido.obras, simples] : [simples]) {
 			const torres = todas.filter((o) => o.estilo === "torre" && modelo.estilo !== "torre"), casas = todas.filter((o) => !torres.includes(o));
 			const n = Math.ceil(casas.length * parte);
 			if (parte < 1 && n < MENOR_VILA) continue;
-			const estas = [...casas.slice(0, n), ...torres.slice(0, Math.ceil(torres.length * parte))];
+			const estas = [...casas.slice(0, n), ...torres.slice(0, Math.ceil(torres.length * parte))], quase = estas.length >= todas.length * QUASE_INTEIRA;
+			if (ingreme && !quase) break;
 			try {
-				const vila = planejarVila({ centro, dimensao, madeira: modelo.madeira ?? madeira ?? MADEIRA, ...(modelo.estilo ? { estilo: modelo.estilo } : {}), plantacao, uteis: uteisDe(pedido), casas: estas, dormitorio: todas.length >= CASAS_PARA_UTEIS }, relevo);
-				return { vila, cabem: estas.length };
+				const vila = planejarVila({ centro, dimensao, madeira: modelo.madeira ?? madeira ?? MADEIRA, ...(modelo.estilo ? { estilo: modelo.estilo } : {}), plantacao, uteis: uteisDe(pedido), casas: estas, dormitorio: todas.length >= CASAS_PARA_UTEIS, longe: !mandou && quase }, relevo);
+				const sobe = subida(vila);
+				if (mandou || !quase || sobe <= ENCOSTA) return { vila, cabem: estas.length };
+				// Numa encosta, casas menores ou uma a menos talvez fiquem todas embaixo. Numa serra, não.
+				ingreme ??= { vila, cabem: estas.length };
+				if (sobe > 2 * ENCOSTA) return ingreme;
 			} catch (x) {
 				if (!(x instanceof VilaInviavel)) throw x;
 				motivo ??= x.message;
 			}
 		}
-		return { cabem: 0, ...(motivo ? { motivo } : {}) };
+		return ingreme ?? { cabem: 0, ...(motivo ? { motivo } : {}) };
 	}
 
 	/** O Golem que a pessoa chamou por um nome ou por um número: "golem 1" é o primeiro da lista. */

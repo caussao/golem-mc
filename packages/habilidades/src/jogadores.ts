@@ -169,7 +169,7 @@ export async function refugioNoColega(ctx: Contexto, de: Pos, longe = 60, quem =
 const refugiado = new WeakMap<Corpo, number>();
 
 /** Pede o `/tp` uma vez e diz se chegou. */
-async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {
+export async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {
 	const saiu = await ctx.corpo.estado();
 	await ctx.corpo.parar();
 	await ctx.corpo.fechar();

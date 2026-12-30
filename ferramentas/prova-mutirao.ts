@@ -1,10 +1,11 @@
 /**
  * Prova do mutirão da cama, no jogo de verdade, em sobrevivência e com monstros: o chefe de verdade e quatro Golems.
  *
- *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2] [--cedo]
+ *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2] [--cedo] [--creeper]
  *
  * Dormitório de pé, quatro camas num baú da praça, ninguém com cama armada e todos espalhados quando escurece. O chefe só liga
  * depois que eles já se fecharam no chão; com --cedo, liga uns dois minutos e meio antes de escurecer. Vale se a noite passar com os quatro na cama e ninguém morrer. A regra é a de uma partida: um acordado segura a noite.
+ * Com --creeper, um deles aparece do lado de fora da parede assim que o primeiro Golem chega: com ele ali, o jogo não deixa ninguém dormir.
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ import { Gerente } from "../apps/golem/src/gerente.ts";
 import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" }, cedo: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" }, cedo: { type: "boolean", default: false }, creeper: { type: "boolean", default: false } } });
 const nomes = ["Golem", "Golem2", "Golem3", "Golem4"], ana = { nome: "Ana", uuid: uuidOffline("Ana") };
 const pasta = join(TESTE, `mutirao${values.vaga}`), quadro = join(pasta, "quadro.db");
 await rm(pasta, { recursive: true, force: true });
@@ -87,10 +88,15 @@ try {
 		linha(`noite ${vez}: hora ${await hora()}, ${(await Promise.all(contatos.map(async (c) => { const r = await c.retrato(); return `${r.nome} a ${Math.round(Math.hypot(r.onde!.x - o.x, r.onde!.z - o.z))} blocos${r.fechado ? ", fechado" : ""}`; }))).join("; ")}`);
 		const chefe = new Chefe({ contatos, donos: [ana], memoria: doChefe, registrar: (x) => linha(`  [chefe] ${x}`) });
 		const deitaram = new Map<string, number>();
-		let h = await hora(), passou = false, escureceu = !values.cedo;
+		let h = await hora(), passou = false, escureceu = !values.cedo, posto = !values.creeper;
 		while (s() < (values.cedo ? 450 : 300) && !passou) {
 			await chefe.passo();
 			for (const n of nomes) if (!deitaram.has(n) && await deitado(n)) { deitaram.set(n, s()); linha(`  ${n} deitou, ${s()} s, hora ${await hora()}`); }
+			if (!posto && (await Promise.all(nomes.map((n) => m.posicao(n)))).some((q) => q.x > o.x && q.x < o.x + t.x && q.z > o.z && q.z < o.z + t.z)) {
+				posto = true;
+				m.comando(`execute positioned ${o.x + t.x + 1} ~ ${o.z + Math.floor(t.z / 2)} positioned over motion_blocking_no_leaves run summon creeper ~ ~ ~ {PersistenceRequired:1b}`);
+				linha(`  creeper do lado de fora, ${s()} s`);
+			}
 			h = await hora();
 			escureceu ||= h > 12_500;
 			passou = escureceu && h < 12_000;

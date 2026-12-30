@@ -34,6 +34,7 @@ const MAIOR_CORTE = 5;
 const MAIOR_ATERRO = 3;
 /** Quanto o centro pedido pode andar para achar terreno melhor. */
 const FOLGA_DO_CENTRO = 12;
+const FOLGA_LONGE = 36;
 /** Até onde a mina pode ir para os lados e para trás da casa dela, por baixo da terra. */
 const LADO_DA_MINA = 16;
 const FUNDO_DA_MINA = 96;
@@ -77,6 +78,8 @@ export interface Lote {
 	soLimpar?: true;
 	/** Trecho da rua, em blocos a partir do centro. */
 	trecho?: [number, number];
+	/** Dá para a travessa, ou é um trecho dela. */
+	travessa?: true;
 }
 
 export interface Vila {
@@ -88,6 +91,8 @@ export interface Vila {
 	eixo: "x" | "z";
 	/** Altura da rua em cada ponto usável, do primeiro ao último. O zero é o centro. */
 	rua: { de: number; alturas: number[] };
+	/** A segunda rua, que cruza a primeira na praça. Só onde uma rua reta não bastou. */
+	travessa?: Vila["rua"];
 	madeira: string;
 	estilo?: PedidoDeObra["estilo"];
 	/** Do que se calçam as ruas. */
@@ -108,6 +113,8 @@ export interface PedidoDeVila {
 	plantacao?: boolean;
 	/** Exige o dormitório: se não couber com tantas casas, quem pede tira casas, não ele. Sem dizer, vale para vila de quatro casas ou mais. */
 	dormitorio?: boolean;
+	/** Se nada couber perto do centro, a praça pode ir mais longe, até onde o relevo mostra. */
+	longe?: boolean;
 	/** Os lugares de trabalho, depois das casas: `{ campo: "bosque" }`, `{ modelo: "armazem" }`, `{ campo: "mina" }`, `{ campo: "cercado", bicho: "cow" }`. */
 	uteis?: readonly PedidoDeObra[];
 }
@@ -186,6 +193,16 @@ function desenharCasa(v: Pick<Vila, "madeira" | "estilo" | "calcamento">, pedido
 const noMundo = (v: Pick<Vila, "centro" | "eixo">, u: number, w: number): { x: number; z: number } =>
 	v.eixo === "x" ? { x: v.centro.x + u, z: v.centro.z + w } : { x: v.centro.x + w, z: v.centro.z + u };
 
+/** Uma das ruas: a que corre pelo eixo da vila, ou a travessa. */
+type Via = Pick<Vila, "centro" | "eixo" | "rua"> & { travessa?: true };
+const viasDe = (v: Vila): Via[] => [{ centro: v.centro, eixo: v.eixo, rua: v.rua }, ...(v.travessa ? [{ centro: v.centro, eixo: v.eixo === "x" ? "z" : "x", rua: v.travessa, travessa: true } as const] : [])];
+const viaDe = (v: Vila, l: Pick<Lote, "travessa">): Via => viasDe(v).find((o) => o.travessa === l.travessa)!;
+/** O chão que a rua toma de ponta a ponta, com o pé dos postes. */
+function faixaDe(o: Via): Caixa2 {
+	const canto = noMundo(o, o.rua.de, -MEIA_RUA - 1), longo = o.rua.alturas.length, largo = 2 * MEIA_RUA + 3;
+	return { ...canto, ...(o.eixo === "x" ? { largura: longo, fundo: largo } : { largura: largo, fundo: longo }) };
+}
+
 const alturaDaRua = (v: Pick<Vila, "rua">, u: number): number | undefined => v.rua.alturas[u - v.rua.de];
 
 const cruzam = (a: Caixa2, b: Caixa2, folga = 0) =>
@@ -213,23 +230,24 @@ const MAIOR_RUA = 280;
 const ALEM_DA_PONTA = 40;
 export const RAIO_DA_PONTA = 48;
 
-const pontas = (v: Vila) => ([1, -1] as const).map((sentido) => ({ sentido, de: sentido > 0 ? v.rua.de + v.rua.alturas.length - 1 : -v.rua.de, base: v.rua.alturas.at(sentido > 0 ? -1 : 0)! }));
+const pontas = (v: Vila) => viasDe(v).flatMap((via) => ([1, -1] as const).map((sentido) => ({ via, sentido, de: sentido > 0 ? via.rua.de + via.rua.alturas.length - 1 : -via.rua.de, base: via.rua.alturas.at(sentido > 0 ? -1 : 0)! })));
 
 /** De onde olhar para a rua poder crescer: as pontas que só param porque ninguém viu o que vem depois. A mais perto da praça primeiro. */
 export function pontasDaRua(v: Vila, relevo: Relevo): Pos[] {
-	if (v.rua.alturas.length >= MAIOR_RUA) return [];
-	return pontas(v).filter((p) => esticar(relevo, v, p.sentido, p.de, p.base).beira).sort((a, b) => a.de - b.de)
-		.map((p) => ({ ...noMundo(v, p.sentido * (p.de + ALEM_DA_PONTA), 0), y: p.base }));
+	return pontas(v).filter((p) => p.via.rua.alturas.length < MAIOR_RUA && esticar(relevo, p.via, p.sentido, p.de, p.base).beira).sort((a, b) => a.de - b.de)
+		.map((p) => ({ ...noMundo(p.via, p.sentido * (p.de + ALEM_DA_PONTA), 0), y: p.base }));
 }
 
 /** Continua a rua pelo que o relevo agora mostra. O que já estava traçado não muda. Devolve quantos blocos ganhou. */
 export function alongarRua(v: Vila, relevo: Relevo): number {
-	const antes = v.rua.alturas.length;
+	let ganhou = 0;
 	for (const p of pontas(v)) {
-		const mais = esticar(relevo, v, p.sentido, p.de, p.base).usavel.slice(0, Math.max(0, MAIOR_RUA - v.rua.alturas.length));
-		v.rua = p.sentido > 0 ? { de: v.rua.de, alturas: [...v.rua.alturas, ...mais] } : { de: v.rua.de - mais.length, alturas: [...mais.reverse(), ...v.rua.alturas] };
+		const qual = p.via.travessa ? "travessa" : "rua", { de, alturas } = v[qual]!;
+		const mais = esticar(relevo, p.via, p.sentido, p.de, p.base).usavel.slice(0, Math.max(0, MAIOR_RUA - alturas.length));
+		ganhou += mais.length;
+		v[qual] = p.sentido > 0 ? { de, alturas: [...alturas, ...mais] } : { de: de - mais.length, alturas: [...mais.reverse(), ...alturas] };
 	}
-	return v.rua.alturas.length - antes;
+	return ganhou;
 }
 
 /** Altura da rua ao longo do eixo, até onde dá para passar. `undefined`: nem a praça cabe. */
@@ -266,7 +284,7 @@ function subsoloDe(eixo: Vila["eixo"], area: Caixa2, lado: 1 | -1): Caixa2[] {
 	];
 }
 
-interface Encaixe { subsolo?: Caixa2[]; custo: number; u: number; projeto: Projeto; origem: Pos; area: Caixa2; alicerce: Pos[] }
+interface Encaixe { travessa?: true; subsolo?: Caixa2[]; custo: number; u: number; projeto: Projeto; origem: Pos; area: Caixa2; alicerce: Pos[] }
 
 /** O que o lote precisa do terreno: medidas com a frente para o norte e as colunas em que há piso. */
 interface Planta2 { projeto: Projeto; largura: number; fundo: number; /** Quanto o projeto começa depois da beira da rua. */ recuo?: number; mina?: boolean }
@@ -325,50 +343,60 @@ function virado(p: Projeto, vezes: number): Projeto {
 	return q;
 }
 
-/** Acha o melhor lugar de um lote ao longo da rua, dos dois lados, sem encostar no que já existe. `terra`: quanto pesa ter de cavar e aterrar. */
-function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0, terra = 1): Encaixe | undefined {
+const TERRA_NA_CRUZ = 3;
+/** Um ponto de uma das ruas, em blocos a partir da praça. */
+interface NaRua { u: number; travessa?: true }
+/** Acha o melhor lugar de um lote ao longo das ruas, dos dois lados, sem encostar no que já existe. `terra`: quanto pesa ter de cavar e aterrar. */
+function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto: NaRua = { u: 0 }, terra = 1): Encaixe | undefined {
 	let melhor: Encaixe | undefined;
 	const praca = v.lotes.find((l) => l.tipo === "praca");
 	const calcadas = v.lotes.filter((l) => l.tipo === "rua" && l.estado !== "livre").flatMap((l) => Object.keys(l.pisos ?? {}).map((k) => k.split(",").map(Number) as [number, number]));
-	for (const lado of [1, -1] as const) {
-		const projeto = virado(planta.projeto, VEZES[v.eixo][lado]);
+	// Com duas ruas há mais lugares para escolher: fica o que pede menos terra.
+	if (v.travessa) terra = Math.max(terra, TERRA_NA_CRUZ);
+	for (const via of viasDe(v)) for (const lado of [1, -1] as const) {
+		const projeto = virado(planta.projeto, VEZES[via.eixo][lado]);
+		/** De uma rua para a outra se anda até a praça. */
+		const andar = (meio: number) => (perto.travessa === via.travessa ? Math.abs(meio - perto.u) : Math.abs(meio) + Math.abs(perto.u));
 		// A frente fica do lado da rua; o recuo só empurra o projeto quando ela está no canto de menor coordenada.
 		const recuo = lado > 0 ? planta.recuo ?? 0 : 0;
-		const [rx, rz] = v.eixo === "x" ? [0, recuo] : [recuo, 0];
-		// Quem está do outro lado da rua já está longe.
-		const outros = v.lotes.filter((l) => deFrente(l) && (v.eixo === "x" ? l.area.z > v.centro.z : l.area.x > v.centro.x) === lado > 0);
+		const [rx, rz] = via.eixo === "x" ? [0, recuo] : [recuo, 0];
+		// Quem está do outro lado da mesma rua já está longe; quem dá para a outra pode estar logo ali na esquina.
+		const outros = v.lotes.filter((l) => deFrente(l) && (l.travessa !== via.travessa || (via.eixo === "x" ? l.area.z > v.centro.z : l.area.x > v.centro.x) === lado > 0));
+		const cruzamentos = viasDe(v).filter((o) => o.travessa !== via.travessa).map(faixaDe);
 		const pisos = [...new Set(projeto.blocos.filter((b) => b.y <= 1).map((b) => b.x * 1024 + b.z))].map((n) => ({ x: Math.floor(n / 1024) + rx, z: n % 1024 + rz }));
-		const [X, Z] = v.eixo === "x" ? [planta.largura, planta.fundo] : [planta.fundo, planta.largura];
+		const [X, Z] = via.eixo === "x" ? [planta.largura, planta.fundo] : [planta.fundo, planta.largura];
+		const porta = via.eixo === "x" ? projeto.entrada.x : projeto.entrada.z;
 		const dentro = MEIA_RUA + 1;
 		// Do mais perto para o mais longe: quando só a distância já custa mais que o melhor, acabou.
 		const metade = (planta.largura - 1) / 2;
-		const lugares = Array.from({ length: Math.max(0, v.rua.alturas.length - planta.largura + 1) }, (_, i) => v.rua.de + i)
-			.sort((a, b) => Math.abs(a + metade - perto) - Math.abs(b + metade - perto) || a - b);
+		const lugares = Array.from({ length: Math.max(0, via.rua.alturas.length - planta.largura + 1) }, (_, i) => via.rua.de + i)
+			.sort((a, b) => andar(a + metade) - andar(b + metade) || a - b);
 		for (const u of lugares) {
-			const meio = u + metade;
-			if (Math.abs(meio - perto) * 0.9 >= (melhor?.custo ?? Infinity)) break;
-			const canto = noMundo(v, u, lado > 0 ? dentro : -dentro - planta.fundo + 1);
+			const longe = andar(u + metade) * 0.9;
+			if (longe >= (melhor?.custo ?? Infinity)) break;
+			const canto = noMundo(via, u, lado > 0 ? dentro : -dentro - planta.fundo + 1);
 			const area: Caixa2 = { x: canto.x, z: canto.z, largura: X, fundo: Z };
 			if (outros.some((o) => cruzam(area, o.area, ENTRE_CASAS)) || (praca && cruzam(area, praca.area, 1))) continue;
-			const subsolo = planta.mina ? subsoloDe(v.eixo, area, lado) : undefined;
+			const subsolo = planta.mina ? subsoloDe(via.eixo, area, lado) : undefined;
+			if (subsolo?.some((s) => cruzamentos.some((c) => cruzam(s, c)))) continue;
 			if (v.lotes.some((l) => l.subsolo?.some((s) => cruzam(area, s) || subsolo?.some((m) => cruzam(m, s))) || subsolo?.some((s) => cruzam(l.area, s)))) continue;
-			const rua = alturaDaRua(v, u + (v.eixo === "x" ? projeto.entrada.x : projeto.entrada.z));
+			const rua = alturaDaRua(via, u + porta);
 			if (rua === undefined) continue;
 			const arvores = arvoresEm(relevo, area);
 			if (arvores === undefined || calcadas.some(([x, z]) => x >= area.x && z >= area.z && x < area.x + X && z < area.z + Z)) continue;
 			const custo = arvores * 0.7;
 			const alturas = pisos.map((p) => colunaEm(relevo, area.x + p.x, area.z + p.z)!.y);
 			// O caminho tem três de largura: dos lados dele a rua também não pode ficar dois blocos acima ou abaixo.
-			const aoLado = [-1, 1].map((d) => alturaDaRua(v, u + (v.eixo === "x" ? projeto.entrada.x : projeto.entrada.z) + d) ?? rua);
+			const aoLado = [-1, 1].map((d) => alturaDaRua(via, u + porta + d) ?? rua);
 			let beira: number[] | undefined;
 			for (const y of [rua, rua + 1, rua - 1]) {
 				if (alturas.some((a) => a - y > MAIOR_CORTE || y - a > MAIOR_ATERRO) || aoLado.some((a) => Math.abs(a - y) > 1)) continue;
-				const doLote = custo + terra * alturas.reduce((s, a) => s + (a > y ? (a - y) * 1.2 : (y - a) * 1.5), 0) + Math.abs(y - rua) * 4 + Math.abs(meio - perto) * 0.9;
+				const doLote = custo + terra * alturas.reduce((s, a) => s + (a > y ? (a - y) * 1.2 : (y - a) * 1.5), 0) + Math.abs(y - rua) * 4 + longe;
 				if (melhor && doLote >= melhor.custo) continue;
 				beira ??= alturasEmVolta(relevo, area);
 				const total = doLote + terra * barranco(beira, y);
 				if (melhor && total >= melhor.custo) continue;
-				melhor = { custo: total, u, projeto, origem: { x: area.x + rx, y, z: area.z + rz }, area, alicerce: [], ...(subsolo ? { subsolo } : {}) };
+				melhor = { custo: total, u, projeto, origem: { x: area.x + rx, y, z: area.z + rz }, area, alicerce: [], ...(subsolo ? { subsolo } : {}), ...(via.travessa ? { travessa: true } : {}) };
 			}
 		}
 	}
@@ -378,6 +406,7 @@ function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0, terra = 1
 	}
 	return melhor;
 }
+const deQualRua = (e: Encaixe) => (e.travessa ? { travessa: true as const } : {});
 
 const plantaDaCasa = (projeto: Projeto): Planta2 => ({ projeto, largura: projeto.tamanho.x, fundo: projeto.tamanho.z });
 export type CampoDaVila = NonNullable<PedidoDeObra["campo"]>;
@@ -391,21 +420,22 @@ function assentarCampo(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra
 	// A casa da mina traz o próprio caminho até a rua, como as outras casas.
 	const projeto = campo === "mina" ? comCaminho(acabar(projetoDaMina([pedido.madeira ?? v.madeira], pedido.tamanho)), v.calcamento) : projetoDoCampo({ ...pedido, campo });
 	const e = encaixar(v, relevo, campo === "mina" ? { ...plantaDaCasa(projeto), mina: true } : { projeto, largura: projeto.tamanho.x, fundo: projeto.tamanho.z + RECUO, recuo: RECUO });
-	return e && { custo: e.custo, lote: { ...(e.subsolo ? { subsolo: e.subsolo } : {}), id, tipo: campo, nome: nomeDoCampo(pedido), estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
+	return e && { custo: e.custo, lote: { ...deQualRua(e), ...(e.subsolo ? { subsolo: e.subsolo } : {}), id, tipo: campo, nome: nomeDoCampo(pedido), estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
-function assentarCasa(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra, perto = 0, casa = desenharCasa(v, pedido, id)): { lote: Lote; custo: number } | undefined {
+function assentarCasa(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra, perto: NaRua = { u: 0 }, casa = desenharCasa(v, pedido, id)): { lote: Lote; custo: number } | undefined {
 	const e = encaixar(v, relevo, plantaDaCasa(casa), perto);
 	if (!e) return undefined;
-	return { custo: e.custo, lote: { id, tipo: "casa", nome: pedido.modelo === "armazem" ? "armazém" : `casa ${id}: ${casa.nome}`, estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
+	return { custo: e.custo, lote: { ...deQualRua(e), id, tipo: "casa", nome: pedido.modelo === "armazem" ? "armazém" : `casa ${id}: ${casa.nome}`, estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
 /** Com a noite chegando, andar mais um pouco sai mais barato que mexer em terra. */
 const PESO_DA_TERRA = 4;
 /** O abrigo da equipe, perto da praça e onde o chão já está quase pronto. */
-function assentarDormitorio(v: Vila, relevo: Relevo, id: number): { lote: Lote; custo: number } | undefined {
-	const e = encaixar(v, relevo, plantaDaCasa(comCaminho(projetoDoDormitorio(v.madeira), v.calcamento)), 0, PESO_DA_TERRA);
-	return e && { custo: e.custo, lote: { id, tipo: "casa", nome: "dormitório", dormitorio: true, estado: "livre", area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
+const desenharDormitorio = (v: Pick<Vila, "madeira" | "calcamento">) => comCaminho(projetoDoDormitorio(v.madeira), v.calcamento);
+function assentarDormitorio(v: Vila, relevo: Relevo, id: number, desenho = desenharDormitorio(v)): { lote: Lote; custo: number } | undefined {
+	const e = encaixar(v, relevo, plantaDaCasa(desenho), { u: 0 }, PESO_DA_TERRA);
+	return e && { custo: e.custo, lote: { ...deQualRua(e), id, tipo: "casa", nome: "dormitório", dormitorio: true, estado: "livre", area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
 /** Um dormitório para uma vila que não tem. Como o resto, só entra se couber na rua. */
@@ -450,13 +480,20 @@ function fazerPraca(v: Vila, relevo: Relevo, id: number): Lote {
 /** Refaz os trechos de rua que ninguém começou, até a última casa de cada lado. Os prontos e os em andamento ficam. */
 function refazerRuas(v: Vila, relevo: Relevo): void {
 	v.lotes = v.lotes.filter((l) => (l.tipo !== "rua" && l.tipo !== "buraco") || l.estado !== "livre");
-	const noEixo = (a: Caixa2): [number, number] => v.eixo === "x" ? [a.x - v.centro.x, a.x + a.largura - 1 - v.centro.x] : [a.z - v.centro.z, a.z + a.fundo - 1 - v.centro.z];
-	const vizinhos = v.lotes.filter(deFrente).map((l) => noEixo(l.area));
-	const ruas = v.lotes.filter((l) => l.tipo === "rua").map((l) => l.trecho!);
-	const noTrecho = (l: Lote) => (v.eixo === "x" ? l.origem!.x + l.projeto!.entrada.x - v.centro.x : l.origem!.z + l.projeto!.entrada.z - v.centro.z);
-	const ladoDe = (l: Lote) => Math.sign(v.eixo === "x" ? l.area.z - v.centro.z : l.area.x - v.centro.x);
+	for (const via of viasDe(v)) refazerRua(v, relevo, via);
+	aterrar(v, relevo);
+	taparBuracos(v, relevo);
+}
+
+function refazerRua(v: Vila, relevo: Relevo, via: Via): void {
+	const dela = v.lotes.filter((l) => l.travessa === via.travessa);
+	const noEixo = (a: Caixa2): [number, number] => via.eixo === "x" ? [a.x - v.centro.x, a.x + a.largura - 1 - v.centro.x] : [a.z - v.centro.z, a.z + a.fundo - 1 - v.centro.z];
+	const vizinhos = dela.filter(deFrente).map((l) => noEixo(l.area));
+	const ruas = dela.filter((l) => l.tipo === "rua").map((l) => l.trecho!);
+	const noTrecho = (l: Lote) => (via.eixo === "x" ? l.origem!.x + l.projeto!.entrada.x - v.centro.x : l.origem!.z + l.projeto!.entrada.z - v.centro.z);
+	const ladoDe = (l: Lote) => Math.sign(via.eixo === "x" ? l.area.z - v.centro.z : l.area.x - v.centro.x);
 	/** Onde o caminho de alguém desemboca na rua: ali, e encostado nele, não vai poste. Em ladeira o pé do poste faria um degrau. */
-	const portas = new Set(v.lotes.filter(deFrente).flatMap((l) => [-2, -1, 0, 1, 2].map((d) => `${ladoDe(l)},${noTrecho(l) + d}`)));
+	const portas = new Set(dela.filter(deFrente).flatMap((l) => [-2, -1, 0, 1, 2].map((d) => `${ladoDe(l)},${noTrecho(l) + d}`)));
 	for (const sentido of [1, -1] as const) {
 		const fim = Math.max(0, ...vizinhos.map(([a, b]) => (sentido > 0 ? b : -a)));
 		let de = Math.max(MEIA_PRACA, ...ruas.map(([a, b]) => (sentido > 0 ? b : -a))) + 1;
@@ -465,30 +502,29 @@ function refazerRuas(v: Vila, relevo: Relevo): void {
 			const ate = fim - de + 1 <= TRECHO * 1.4 ? fim : de + TRECHO - 1;
 			const pisos: Piso[] = [];
 			const enfeites: BlocoDoProjeto[] = [];
-			for (let i = de; i <= ate; i++) for (let w = -MEIA_RUA; w <= MEIA_RUA; w++) pisos.push({ ...noMundo(v, sentido * i, w), y: alturaDaRua(v, sentido * i)!, estado: v.calcamento });
+			for (let i = de; i <= ate; i++) for (let w = -MEIA_RUA; w <= MEIA_RUA; w++) pisos.push({ ...noMundo(via, sentido * i, w), y: alturaDaRua(via, sentido * i)!, estado: v.calcamento });
 			for (let i = de + 2, lado = 1; i <= ate; i += ENTRE_POSTES, lado = -lado) {
 				const onde = [0, 1, -1, 2, -2, 3].map((d) => sentido * (i + d)).find((u) => !portas.has(`${lado},${u}`) && Math.abs(u) >= de && Math.abs(u) <= ate);
 				if (onde === undefined) continue;
-				const p = noMundo(v, onde, lado * (MEIA_RUA + 1));
-				const y = alturaDaRua(v, onde)!;
+				const p = noMundo(via, onde, lado * (MEIA_RUA + 1));
+				const y = alturaDaRua(via, onde)!;
 				pisos.push({ ...p, y, estado: v.calcamento });
 				enfeites.push(...POSTE(v.madeira, p.x, y, p.z));
 			}
 			// A casa traz o próprio caminho; até a porteira, quem calça é a rua.
-			for (const l of v.lotes.filter(ehCampo)) {
+			for (const l of dela.filter(ehCampo)) {
 				const u = noTrecho(l);
 				if (u * sentido < de || u * sentido > ate) continue;
-				for (let w = MEIA_RUA + 1; w <= MEIA_RUA + RECUO; w++) for (let d = -MEIO_CAMINHO; d <= MEIO_CAMINHO; d++) pisos.push({ ...noMundo(v, u + d, ladoDe(l) * w), y: l.y, estado: v.calcamento });
+				for (let w = MEIA_RUA + 1; w <= MEIA_RUA + RECUO; w++) for (let d = -MEIO_CAMINHO; d <= MEIO_CAMINHO; d++) pisos.push({ ...noMundo(via, u + d, ladoDe(l) * w), y: l.y, estado: v.calcamento });
 			}
 			const id = v.proximo++;
 			const lote = lotePavimentado(v, relevo, id, "rua", `rua ${id}`, pisos, enfeites);
 			lote.trecho = sentido > 0 ? [de, ate] : [-ate, -de];
+			if (via.travessa) lote.travessa = true;
 			v.lotes.push(lote);
 			de = ate + 1;
 		}
 	}
-	aterrar(v, relevo);
-	taparBuracos(v, relevo);
 }
 
 // --- buracos da natureza ------------------------------------------------------------
@@ -591,34 +627,53 @@ function aterrar(v: Vila, relevo: Relevo): void {
 /** Escolhe lugar antes das casas, mas os números delas começam em 1. */
 const SEM_NUMERO = -1;
 
-function tentar(p: PedidoDeVila, relevo: Relevo, centro: { x: number; z: number }, eixo: "x" | "z", desenhos: Projeto[], comDormitorio: boolean): { vila: Vila; custo: number } | undefined {
+/** O que não depende do lugar: faz-se uma vez só. */
+interface Desenhos { base: Pick<Vila, "madeira" | "estilo" | "calcamento">; casas: Projeto[]; dormitorio?: Projeto; /** Quanto de frente para a rua tudo pede, com o espaço entre um lote e outro. */ frente: number }
+function desenharTudo(p: PedidoDeVila): Desenhos {
+	const base = { madeira: p.madeira ?? "oak", ...(p.estilo ? { estilo: p.estilo } : {}), calcamento: p.calcamento ?? "cobblestone" };
+	const casas = p.casas.map((pedido, i) => desenharCasa(base, pedido, i + 1));
+	const dormitorio = p.dormitorio ?? p.casas.length >= CASAS_PARA_DORMITORIO ? desenharDormitorio(base) : undefined;
+	const larguras = [...casas, ...(dormitorio ? [dormitorio] : []), ...(p.plantacao === false ? [] : [projetoDoCampo({ ...pedidoDoCampo("plantacao", base.madeira), campo: "plantacao" })])].map((d) => d.tamanho.x);
+	return { base, casas, ...(dormitorio ? { dormitorio } : {}), frente: larguras.reduce((s, l) => s + l + ENTRE_CASAS, 0) };
+}
+/** O mais que cabe de frente para estas ruas, em chão perfeito: dos dois lados de cada braço, da praça até a ponta. */
+const frenteDe = (v: Vila) => pontas(v).reduce((s, { de }) => s + (de > MEIA_PRACA + 1 ? 2 * (de - MEIA_PRACA - 1 + ENTRE_CASAS) : 0), 0);
+
+/** `teto`: o que já se achou custa isto, e daí para cima não interessa. */
+function tentar(p: PedidoDeVila, relevo: Relevo, centro: { x: number; z: number }, eixo: "x" | "z", desenhos: Desenhos, cruz: boolean, teto: number): { vila: Vila; custo: number } | undefined {
 	const chao = colunaEm(relevo, centro.x, centro.z);
 	if (!chao) return undefined;
 	const lugar = { centro: { ...centro, y: chao.y }, eixo };
 	const rua = tracarRua(relevo, lugar);
 	if (!rua) return undefined;
 	const vila: Vila = {
-		nome: p.nome ?? "vila", dimensao: p.dimensao, ...lugar, rua: rua.rua, madeira: p.madeira ?? "oak", ...(p.estilo ? { estilo: p.estilo } : {}),
-		calcamento: p.calcamento ?? "cobblestone", lotes: [], proximo: 1,
+		nome: p.nome ?? "vila", dimensao: p.dimensao, ...lugar, rua: rua.rua, ...desenhos.base, lotes: [], proximo: 1,
 	};
 	vila.centro.y = alturaDaRua(vila, 0)!;
 	let custo = rua.custo;
+	if (cruz) {
+		const outra = tracarRua(relevo, { ...lugar, eixo: eixo === "x" ? "z" : "x" })!;
+		vila.travessa = outra.rua;
+		custo += outra.custo;
+	}
+	if (frenteDe(vila) < desenhos.frente) return undefined;
 	// A praça só reserva o lugar por enquanto: as ruas ainda dependem de onde as casas vão ficar.
 	const canto = noMundo(vila, -MEIA_PRACA, -MEIA_PRACA);
 	const lado = 2 * MEIA_PRACA + 1;
 	vila.lotes.push({ id: 0, tipo: "praca", nome: "praça", estado: "livre", area: { x: canto.x, z: canto.z, largura: lado, fundo: lado }, y: vila.centro.y });
-	const dormitorio = comDormitorio ? assentarDormitorio(vila, relevo, SEM_NUMERO) : undefined;
-	if (comDormitorio && !dormitorio) return undefined;
+	const dormitorio = desenhos.dormitorio && assentarDormitorio(vila, relevo, SEM_NUMERO, desenhos.dormitorio);
+	if (desenhos.dormitorio && !dormitorio) return undefined;
 	if (dormitorio) {
 		vila.lotes.push(dormitorio.lote);
 		custo += dormitorio.custo;
 	}
 	for (const [i, pedido] of p.casas.entries()) {
-		const casa = assentarCasa(vila, relevo, vila.proximo, pedido, 0, desenhos[i] ??= desenharCasa(vila, pedido, vila.proximo));
+		const casa = assentarCasa(vila, relevo, vila.proximo, pedido, { u: 0 }, desenhos.casas[i]);
 		if (!casa) return undefined;
 		vila.proximo++;
 		vila.lotes.push(casa.lote);
 		custo += casa.custo;
+		if (custo >= teto) return undefined;
 	}
 	if (p.plantacao !== false) {
 		const horta = assentarCampo(vila, relevo, vila.proximo, pedidoDoCampo("plantacao", vila.madeira) as PedidoDeObra & { campo: CampoDaVila });
@@ -637,17 +692,21 @@ function tentar(p: PedidoDeVila, relevo: Relevo, centro: { x: number; z: number 
  */
 export function planejarVila(p: PedidoDeVila, relevo: Relevo): Vila {
 	if (p.casas.length === 0) throw new VilaInviavel("a vila precisa de pelo menos uma casa");
-	let melhor: { vila: Vila; custo: number } | undefined;
-	// O desenho não depende do lugar: faz-se uma vez só.
-	const desenhos: Projeto[] = [];
+	const desenhos = desenharTudo(p);
 	const c = { x: Math.floor(p.centro.x), z: Math.floor(p.centro.z) };
-	const comDormitorio = p.dormitorio ?? p.casas.length >= CASAS_PARA_DORMITORIO;
-	for (let dz = -FOLGA_DO_CENTRO; dz <= FOLGA_DO_CENTRO; dz += 6) for (let dx = -FOLGA_DO_CENTRO; dx <= FOLGA_DO_CENTRO; dx += 6) for (const eixo of ["x", "z"] as const) {
-		const t = tentar(p, relevo, { x: c.x + dx, z: c.z + dz }, eixo, desenhos, comDormitorio);
-		if (!t) continue;
-		t.custo += Math.hypot(dx, dz) * 1.5;
-		if (!melhor || t.custo < melhor.custo) melhor = t;
-	}
+	const procurar = (cruz: boolean, ate: number, passo: number, desde = -1) => {
+		let melhor: { vila: Vila; custo: number } | undefined;
+		for (let dz = -ate; dz <= ate; dz += passo) for (let dx = -ate; dx <= ate; dx += passo) for (const eixo of cruz ? ["x"] as const : ["x", "z"] as const) {
+			if (Math.max(Math.abs(dx), Math.abs(dz)) <= desde) continue;
+			const longe = Math.hypot(dx, dz) * 1.5, t = tentar(p, relevo, { x: c.x + dx, z: c.z + dz }, eixo, desenhos, cruz, (melhor?.custo ?? Infinity) - longe);
+			if (!t) continue;
+			t.custo += longe;
+			if (!melhor || t.custo < melhor.custo) melhor = t;
+		}
+		return melhor;
+	};
+	// Onde a água ou o barranco corta a rua reta, uma travessa na praça dobra os lugares de frente para a rua.
+	const melhor = procurar(false, FOLGA_DO_CENTRO, 6) ?? procurar(true, FOLGA_DO_CENTRO, 6) ?? (p.longe ? procurar(true, FOLGA_LONGE, 12, FOLGA_DO_CENTRO) : undefined);
 	if (!melhor) throw new VilaInviavel(`não achei terreno seco e plano para ${p.casas.length} casas, uma praça e uma rua perto de (${c.x} ${c.z})`);
 	const { vila } = melhor;
 	// Sem lugar para eles, a vila sai do mesmo jeito; dá para pedir depois.
@@ -700,8 +759,8 @@ export function trocar(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra
 	const antes = v.lotes;
 	v.lotes = antes.filter((x) => x !== l);
 	const { area } = l;
-	const meio = v.eixo === "x" ? area.x + (area.largura - 1) / 2 - v.centro.x : area.z + (area.fundo - 1) / 2 - v.centro.z;
-	const nova = assentarCasa(v, relevo, id, pedido, meio);
+	const u = viaDe(v, l).eixo === "x" ? area.x + (area.largura - 1) / 2 - v.centro.x : area.z + (area.fundo - 1) / 2 - v.centro.z;
+	const nova = assentarCasa(v, relevo, id, pedido, { u, ...(l.travessa ? { travessa: true } : {}) });
 	if (!nova) {
 		v.lotes = antes;
 		throw new VilaInviavel(`a casa nova não cabe no lugar da ${l.nome}`);
@@ -750,11 +809,15 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
 	const armazens = v.lotes.filter((l) => l.pedido?.modelo === "armazem" && l.estado === "pronto" && l.projeto && l.origem);
 	const guardados = armazens.flatMap((l) => bausDoProjeto(l.projeto!).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
-	return [...guardados, ...[-1, 1].flatMap((lado) => [-3, -1, 1, 3].flatMap((u) => {
-		const p = noMundo(v, u, lado * (MEIA_PRACA + 3));
+	// Com travessa, a rua sai dos quatro lados da praça: os baús ficam dos lados de cada saída.
+	const beira: [number, number][] = v.travessa ? [-1, 1].flatMap((a) => [-1, 1].flatMap((b): [number, number][] => [[a * (MEIA_PRACA + 1), b * 3], [a * 3, b * (MEIA_PRACA + 1)]]))
+		: [-1, 1].flatMap((lado) => [-3, -1, 1, 3].map((u): [number, number] => [u, lado * (MEIA_PRACA + 3)]));
+	return [...guardados, ...beira.flatMap(([u, w]) => {
+		const p = noMundo(v, u, w);
 		const c = colunaEm(relevo, p.x, p.z);
-		return !c || c.ruim || c.arvore > 0 || v.lotes.some((l) => cruzam({ ...p, largura: 1, fundo: 1 }, l.area)) ? [] : [{ ...p, y: c.y + 1 }];
-	}))];
+		// Encostado na praça a terra é acertada com ela: mais alto ou mais baixo que um bloco, o baú ficaria enterrado ou no ar.
+		return !c || c.ruim || c.arvore > 0 || (v.travessa && Math.abs(c.y - v.centro.y) > 1) || v.lotes.some((l) => cruzam({ ...p, largura: 1, fundo: 1 }, l.area)) ? [] : [{ ...p, y: c.y + 1 }];
+	})];
 }
 
 const vagasEm = (l: Lote): Pos[] => vagasDeCama(l.projeto!).map((p) => ({ x: l.origem!.x + p.x, y: l.origem!.y + p.y, z: l.origem!.z + p.z }));
@@ -824,7 +887,8 @@ export function chaoDoLote(v: Vila, relevo: Relevo, l: Lote): NonNullable<Obra["
 	const outros = v.lotes.filter((o) => o.id !== l.id && cruzam(l.area, o.area, MARGEM_DA_OBRA));
 	// A terra posta em volta fica: não é andaime.
 	const fica = new Map(encostasDe(v, relevo, l).map((e) => [`${e.x},${e.z}`, e.para]));
-	const ladoDaRua = (p: { x: number; z: number }) => Math.sign(v.eixo === "x" ? p.z - v.centro.z : p.x - v.centro.x);
+	const { eixo } = viaDe(v, l);
+	const ladoDaRua = (p: { x: number; z: number }) => Math.sign(eixo === "x" ? p.z - v.centro.z : p.x - v.centro.x);
 	const meuLado = ladoDaRua({ x: x + (largura - 1) / 2, z: z + (fundo - 1) / 2 });
 	/** Ali nada é andaime meu: a rua só cuida do que calça, e a casa não mexe do outro lado da rua. */
 	const alheia = (p: { x: number; z: number }) => (l.pisos ? l.pisos[`${p.x},${p.z}`] === undefined && !fica.has(`${p.x},${p.z}`) : ladoDaRua(p) !== meuLado);

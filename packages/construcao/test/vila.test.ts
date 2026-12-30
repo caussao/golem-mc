@@ -510,3 +510,78 @@ test("equipe maior que o dormitório: as primeiras camas não mudam, e as que fa
 	assert.deepEqual(oito.slice(0, 4), quatro);
 	assert.equal(new Set(oito.map((p) => `${p.x},${p.y},${p.z}`)).size, 8);
 });
+
+const dez = Array.from({ length: 10 }, (_, i): PedidoDeObra => seis[i % 6]!);
+const uteis: PedidoDeObra[] = [{ campo: "cercado", bicho: "chicken" }, { campo: "bosque" }, { modelo: "armazem" }, { campo: "mina" }];
+const cruzam = (a: Lote["area"], b: Lote["area"], folga = 0) => a.x - folga < b.x + b.largura && b.x - folga < a.x + a.largura && a.z - folga < b.z + b.fundo && b.z - folga < a.z + a.fundo;
+
+/** Com duas ruas: tudo o que valia para uma, e as esquinas livres. */
+function conferirCruz(v: Vila, r: Relevo): void {
+	conferirPlano(v, r);
+	const calcadas = new Map(v.lotes.filter((l) => l.tipo === "rua" || l.tipo === "praca").flatMap((l) => Object.entries(l.pisos!)));
+	const daPraca = new Set([`${v.centro.x},${v.centro.z}`]);
+	for (const k of daPraca) {
+		const [x, z] = k.split(",").map(Number) as [number, number];
+		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (calcadas.has(`${x + dx},${z + dz}`)) daPraca.add(`${x + dx},${z + dz}`);
+	}
+	assert.equal(daPraca.size, calcadas.size, "da praça se anda por todas as ruas");
+	const deFora = v.lotes.filter((l) => l.tipo !== "rua" && l.tipo !== "praca" && l.tipo !== "buraco");
+	for (const l of deFora) {
+		const { entrada } = l.projeto!, porta = { x: l.origem!.x + entrada.x, z: l.origem!.z + entrada.z };
+		assert.ok([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => daPraca.has(`${porta.x + x!},${porta.z + z!}`)), `${l.nome} de frente para a rua`);
+		for (let x = 0; x < l.area.largura; x++) for (let z = 0; z < l.area.fundo; z++) assert.equal(colunaEm(r, l.area.x + x, l.area.z + z)?.ruim, false, `${l.nome} na água`);
+		for (const o of deFora) if (l.travessa !== o.travessa) assert.ok(!cruzam(l.area, o.area, 8), `${l.nome} e ${o.nome} se apertam na esquina`);
+		for (const s of l.subsolo ?? []) for (const o of v.lotes) if (o !== l) assert.ok(!cruzam(s, o.area), `a mina passa embaixo de ${o.nome}`);
+	}
+	for (const b of lugaresDoEstoque(v, r)) assert.ok(!calcadas.has(`${b.x},${b.z}`), "baú no meio da rua");
+}
+
+test("onde a água corta a rua reta, uma travessa na praça faz caber a vila inteira; em chão livre a rua continua uma só", () => {
+	const ilha = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z)) > 52;
+	const r = relevo(72, morro, ilha);
+	const v = planejarVila({ ...pedido(dez), uteis }, r);
+	assert.equal(casas(v).filter((l) => l.pedido?.modelo !== "armazem").length, 10);
+	const frentes = v.lotes.filter((l) => l.tipo === "casa");
+	assert.ok(frentes.some((l) => l.travessa) && frentes.some((l) => !l.travessa), "casas nas duas ruas");
+	assert.ok(v.lotes.some((l) => l.tipo === "rua" && l.travessa));
+	conferirCruz(v, r);
+	assert.ok(lugaresDoEstoque(v, r).length >= 6, "os baús cabem entre as saídas da praça");
+	assert.deepEqual(planejarVila({ ...pedido(dez), uteis }, r), v, "o mesmo pedido dá sempre o mesmo plano");
+
+	const livre = planejarVila(pedido(), relevo(72, morro));
+	assert.equal(livre.travessa, undefined);
+	assert.ok(livre.lotes.every((l) => !l.travessa));
+});
+
+test("vila com travessa: mudar, tirar e acrescentar respeitam as duas ruas", () => {
+	const r = relevo(72, morro, (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 48), v = planejarVila(pedido(dez), r);
+	const nela = casas(v).find((l) => l.travessa)!, meio = (l: Lote) => ({ x: l.area.x + l.area.largura / 2, z: l.area.z + l.area.fundo / 2 });
+	const antes = meio(nela), nova = trocar(v, r, nela.id, { estilo: "cabana", madeira: "birch" });
+	assert.equal(nova.travessa, true, "fica na mesma rua");
+	assert.ok(Math.hypot(meio(nova).x - antes.x, meio(nova).z - antes.z) < 12, "e no mesmo lugar, ou quase");
+	conferirCruz(v, r);
+	tirar(v, r, casas(v).at(-1)!.id);
+	acrescentar(v, r, { estilo: "cabana" });
+	mudarEstilo(v, r, { madeira: "birch" });
+	conferirCruz(v, r);
+});
+
+test("a travessa também cresce pelas pontas, sem mexer no que já estava traçado", () => {
+	const r = relevo(50, morro), v = planejarVila(pedido(dez), r);
+	assert.ok(v.travessa);
+	const pontas = pontasDaRua(v, r);
+	assert.equal(pontas.length, 4, "uma por braço");
+	const antes = structuredClone(v.travessa), maior = juntarRelevos(r, relevo(90, morro));
+	assert.ok(alongarRua(v, maior) > 100);
+	for (const [i, y] of antes.alturas.entries()) assert.equal(v.travessa.alturas[antes.de + i - v.travessa.de], y);
+	for (let i = 0; i < 4; i++) acrescentar(v, maior, { estilo: "cabana" });
+	conferirCruz(v, maior);
+});
+
+test("com licença para ir mais longe, a praça sai da lagoa em que o centro caiu; sem ela, não", () => {
+	const lagoa = (x: number, z: number) => Math.hypot(x, z) < 22, r = relevo(72, () => 64, lagoa);
+	assert.throws(() => planejarVila(pedido(dez), r), VilaInviavel);
+	const v = planejarVila({ ...pedido(dez), longe: true }, r);
+	assert.equal(casas(v).length, 10);
+	conferirCruz(v, r);
+});
