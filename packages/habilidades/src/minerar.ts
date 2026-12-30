@@ -16,6 +16,7 @@ import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, cabeNaMochila, comidaP
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
 import { AO_LADO, E_NOITE, indefesoNoEscuro, SoDeDia } from "./noite.ts";
 import { emCercado } from "./passeios.ts";
+import { contarCamas, faltamCamas } from "./camas.ts";
 import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
 import { acertouRastro, bichoLembrado, conferirBichos, seguirRastro, semRastro } from "./rastro.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
@@ -179,6 +180,9 @@ export const emVolta = (p: Pos): Pos[] => [-1, 0, 1].flatMap((x) => [-1, 0, 1].f
 
 /** Teto do que se pega além do pedido: há veios raros com milhares de blocos. */
 const MAXIMO_ALEM = 64;
+/** Carvão e cobre há em todo morro: um veio de quarenta segurava por um minuto quem veio buscar dezesseis. */
+const COMUM = /(?:coal|copper)_ore$/;
+const ALEM_DO_COMUM = 8;
 
 /** Anota todos os blocos ligados a `inicio`, antes de mexer: o navegador pode cavar um deles e partir o veio em dois. */
 export async function conhecerVeio(ctx: Pick<Contexto, "corpo">, inicio: Pos, blocos: readonly string[], veio: Map<string, Pos>): Promise<void> {
@@ -456,8 +460,16 @@ async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: 
 /** O que ele anota ao passar. A areia e a terra, só procurando: um deserto encheria a memória. */
 const ANOTADO = /_(?:log|stem|ore)$|^(?:clay|sugar_cane|pumpkin|melon|bamboo|sweet_berry_bush)$/;
 
+/** O que um segundo de caminhada até o baú vale em troncos cortados. */
+const ANDANDO_POR_TRONCO = 12;
+/** Quanto disto há nos baús da equipe a que compensa ir, faltando `falta`. */
+function nosBausPerto(ctx: Contexto, e: Estado, item: string, falta: number): number {
+	return meusBaus(ctx, e.dimensao).filter((b) => distancia(b, e) < falta * ANDANDO_POR_TRONCO).reduce((s, b) => s + (itensDoBau(b).get(item) ?? 0), 0);
+}
+
 async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
+	const haviaNosBaus = nosBausPerto(ctx, await ctx.corpo.estado(), item, Infinity);
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
 	const conhecidos = new Set<string>();
@@ -498,10 +510,12 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		const itens = await tenho(ctx);
 		const falta = alvoTotal - (itens.get(item) ?? 0);
 		const completo = falta <= 0;
+		/** Quanto deste minério ele ainda leva nesta viagem. */
+		const sobra = () => falta + (COMUM.test(blocos[0] ?? "") ? ALEM_DO_COMUM : MAXIMO_ALEM);
 		await abrirEspaco(ctx, 4, [item]);
 		// Árvore começada vai até o último tronco: os do alto sempre pareceriam mais caros que o pé da vizinha.
 		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular, true, perto, achados, falta)
-			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;
+			: alem++ < MAXIMO_ALEM && sobra() > 0 ? await restoDoVeio(ctx, veio, blocos) : undefined;
 		// A muda cai das folhas aos poucos: a árvore seguinte, se é ali do lado, dá tempo a ela. Voltar a cada pé, um por um,
 		// custava 5 s por muda: ficam para o fim, ou para quando ele for embora dali.
 		// Tronco que sobrou fora de alcance não segura a muda.
@@ -542,6 +556,14 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			veio.delete(chave(bloco));
 			pular.add(chave(bloco));
 			continue;
+		}
+		if (arvore && ctx.equipe && !completo && !perto && !conhecidos.has(chave(bloco))) {
+			// Um colega guardou a mesma madeira enquanto ele cortava: antes de outra árvore, o planejador olha os baús de novo.
+			const ha = nosBausPerto(ctx, await ctx.corpo.estado(), item, falta);
+			if (ha >= falta && ha > haviaNosBaus) {
+				ctx.registrar(`já há ${ha} ${item} nos baús: não corto mais`);
+				return replantarTocos(ctx);
+			}
 		}
 		if ((arvore || bloco.id.endsWith("_ore")) && !conhecidos.has(chave(bloco))) {
 			const novos = new Map<string, Pos>();
@@ -598,7 +620,9 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			// O veio sai inteiro de qualquer jeito: quebra tudo o que alcança e apanha uma vez só.
 			const alcanca = [bloco, ...veio.values()].map((b) => ({ x: b.x, y: b.y, z: b.z, id: bloco.id, exposto: true }));
 			const doVeio = (await ctx.corpo.blocos(alcanca)).flatMap((b, i) => (blocos.includes(b.id) ? [{ ...alcanca[i]!, id: b.id }] : []));
-			if (await tirarLeva(ctx, item, LEVA, doVeio, perto) > 0) {
+			if (await tirarLeva(ctx, item, Math.min(LEVA, Math.max(1, sobra())), doVeio, perto) > 0) {
+				// Num veio grande a leva pode acabar antes de chegar nele.
+				veio.set(chave(bloco), bloco);
 				if (noModoJusto(ctx)) for (const b of doVeio) await conhecerVeio(ctx, b, blocos, veio);
 				falhas = 0;
 				ctx.procura.vezes = 0;
@@ -865,7 +889,7 @@ const FERRO_PERTO = 100;
 /** Quando cada ovelha foi tosquiada: a lã volta quando ela come grama. */
 const tosquiadas = new Map<string, number>();
 const LA_VOLTA_MS = 8 * 60_000;
-const semLa = (uuid: string) => (tosquiadas.get(uuid) ?? 0) > Date.now();
+export const semLa = (uuid: string) => (tosquiadas.get(uuid) ?? 0) > Date.now();
 
 /** Matar dá uma lã por ovelha e acaba com o rebanho; a tesoura dá de uma a três. Usa a que tem, ou faz com dois ferros dele ou do estoque. */
 async function arranjarTesoura(ctx: Contexto): Promise<boolean> {
@@ -889,9 +913,10 @@ async function arranjarTesoura(ctx: Contexto): Promise<boolean> {
 }
 
 /** Chega perto e tosquia. `false`: filhote, já sem lã ou fora de alcance. */
-async function tosquiar(ctx: Contexto, ovelha: Entidade): Promise<boolean> {
+export async function tosquiar(ctx: Contexto, ovelha: Entidade): Promise<boolean> {
 	const lans = async () => (await ctx.corpo.entidades(6, ["item"])).filter((x) => x.item?.id.endsWith("_wool")).length;
 	const minhas = async () => [...await tenho(ctx)].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : 0), 0);
+	tosquiadas.set(ovelha.uuid, Date.now() + LA_VOLTA_MS);
 	for (let i = 0; i < 8; i++) {
 		const agora = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.uuid === ovelha.uuid);
 		if (!agora) return false;
@@ -928,7 +953,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 	const largados: Pos[] = [];
 	/** O lugar de que se lembrou por último: se lá só há bicho de alguém, também não serve. */
 	let lembrado: Pos & { chave: string } | undefined;
-	const tesoura = item.endsWith("_wool") && (quantidade >= LA_PARA_TESOURA || (tinha.get("shears") ?? 0) > 0) && await arranjarTesoura(ctx);
+	const tesoura = item.endsWith("_wool") && (quantidade >= LA_PARA_TESOURA || (tinha.get("shears") ?? 0) > 0 || faltamCamas(ctx) >= 2) && await arranjarTesoura(ctx);
 	let fim = Date.now() + TURNO_DA_CACA_MS;
 	/** Só cresce: no rebanho que achou no fim da busca, ele pega o que veio buscar. */
 	let alcance = 0;
@@ -937,12 +962,13 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		const largado = largados.pop();
 		if (largado && noPlano(await ctx.corpo.estado(), largado) < 40) await saquear(ctx, item, largado);
 		if (Date.now() > fim) return;
+		const e = await ctx.corpo.estado();
 		const falta = alvoTotal - ((await tenho(ctx)).get(item) ?? 0);
 		// A ovelha era de outra cor. Se dessa já dá, quem pediu decide se serve, em vez de matar o rebanho atrás da branca.
 		if (falta > 0 && item.endsWith("_wool") && [...await tenho(ctx)].some(([i, n]) => i !== item && i.endsWith("_wool") && n >= quantidade && n > (tinha.get(i) ?? 0))) return;
-		// Em equipe há mais camas por fazer: com o rebanho ali na frente, leva a lã da próxima também.
-		if (falta <= (ctx.equipe && item.endsWith("_wool") ? -3 : 0)) return;
-		const e = await ctx.corpo.estado();
+		// Em equipe há mais camas por fazer: com o rebanho ali na frente, leva a lã das próximas também.
+		if (item.endsWith("_wool")) contarCamas(ctx, await tenho(ctx));
+		if (falta <= (!ctx.equipe || !item.endsWith("_wool") ? 0 : faltamCamas(ctx, e.dimensao) > 0 ? -Infinity : -3)) return;
 		alcance = Math.max(alcance, alcanceDeCasa(ctx, mobs[0]!, e.dimensao));
 		const vale = (p: Pos) => (aoRedor ? noPlano(p, aoRedor.onde) <= aoRedor.raio : pertoDeCasa(ctx, e, p, alcance));
 		if (falta <= 0 && !(await ctx.corpo.entidades(20)).some((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 8)) return;
@@ -965,7 +991,6 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		}
 		if (presa && tesoura && ((await tenho(ctx)).get("shears") ?? 0) > 0) {
 			const deu = await tosquiar(ctx, presa).catch((x) => { if (!(x instanceof Falha)) throw x; return false; });
-			tosquiadas.set(presa.uuid, Date.now() + LA_VOLTA_MS);
 			if (deu) {
 				ctx.registrar(`tosquiei uma ovelha em ${texto(presa)}`);
 				ctx.procura.vezes = 0;

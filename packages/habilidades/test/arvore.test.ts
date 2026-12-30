@@ -94,6 +94,44 @@ test("duas árvores vizinhas: não volta para replantar entre uma e outra, e com
 	ctx.memoria.fechar();
 });
 
+test("um colega guardou a mesma madeira: termina a árvore e larga o corte; a que já estava no baú não conta", async () => {
+	for (const [antes, depois, cortados] of [[0, 30, 5], [30, 30, 15], [0, 4, 15]] as const) {
+		const { m, ctx } = mata([[4, 5], [9, 5], [14, 5]]);
+		Object.assign(ctx, { equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), pulsar() {}, terras: [], colegas: () => [] } });
+		const bau = { x: -20, y: 64, z: 0 };
+		const guardar = (n: number) => ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, dados: { itens: { oak_log: n } } });
+		ctx.memoria.guardar("meus", [chave(bau)]);
+		guardar(antes);
+		const { quebrar } = ctx.corpo;
+		ctx.corpo.quebrar = async (p: Pos) => { guardar(depois); await quebrar(p); };
+		await coletar(ctx, "oak_log", 15, ["oak_log"]);
+		assert.equal(m.itens.get("oak_log"), cortados, `${antes} e depois ${depois} no baú`);
+		ctx.memoria.fechar();
+	}
+});
+
+test("com pressa, em equipe, não volta dezoito blocos por uma muda no meio do serviço: segue para a próxima árvore", async (t) => {
+	const { m, ctx, troncos } = mata([[4, 5], [22, 5], [60, 5]]);
+	Object.assign(ctx, { equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), pulsar() {}, terras: [], colegas: () => [] } });
+	const { quebrar } = ctx.corpo;
+	let voltou: boolean | undefined;
+	ctx.corpo.quebrar = async (p: Pos) => {
+		// As mudas só aparecem na segunda árvore: a primeira fica devendo a dela.
+		if (chave(p) === chave(troncos[5]!)) {
+			m.dar([["oak_sapling", 2]]);
+			// Meio minuto depois ele já pode olhar de novo o mesmo pé.
+			const agora = Date.now;
+			t.mock.method(Date, "now", () => agora() + 30_000);
+		}
+		if (p.x === 60) voltou ??= m.estado(troncos[0]!) === "oak_sapling";
+		await quebrar(p);
+	};
+	await coletar(ctx, "oak_log", 15, ["oak_log"]);
+	assert.equal(voltou, false);
+	assert.equal(m.estado(troncos[5]!), "oak_sapling");
+	ctx.memoria.fechar();
+});
+
 test("pedido grande de madeira começa pelo machado: de pedra se há pedra, de madeira se não; no pequeno, nenhum", async () => {
 	const com = (itens: Record<string, number>, falta: number) => {
 		const m = new MundoFalso({ x: 0, y: 64, z: 0 });

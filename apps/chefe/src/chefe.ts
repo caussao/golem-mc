@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { type Cerebro, type DecisaoDoChefe, type GolemNoQuadro, type OrdemAoChefe, type QuadroDaEquipe, SemIA } from "@golem/cerebro";
 import {
 	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
-	juntarRelevos, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
+	juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type Caixa, E_NOITE } from "@golem/habilidades";
@@ -15,7 +15,7 @@ import type { Contato } from "./contato.ts";
 import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type OrdemDoChefe, type PedidoDaVila } from "./frases.ts";
 import { COMIDA, FERRAMENTAS, TORA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
-import { emToras, oQueJuntar } from "./materiais.ts";
+import { bruto, emToras, oQueJuntar } from "./materiais.ts";
 import { CAMA, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
 import { contarFeito, emMinutos, falhasRepetidas, type Feito, MAX_FEITOS, metasDaEquipe, type Problema, type Resposta, semArmadura, soDeDia } from "./ronda.ts";
 
@@ -67,8 +67,10 @@ interface Entrega {
 	adiantada?: true;
 	quando: number;
 	passos: number;
-	/** Quando `passos` mudou pela última vez. */
+	/** Quando algo andou pela última vez: um passo, ou mais material na mochila. */
 	mudou: number;
+	/** O máximo que a mochila já teve do que este serviço pede. */
+	levou?: number;
 }
 type ObraEmCurso = NonNullable<EntregaDoGolem["obra"]>;
 
@@ -140,6 +142,10 @@ const TERRENOS = 8;
 /** De quem está mais longe que isto da vila, o chefe não espera a caminhada: chama com /tp. */
 const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;
+/** Com a madeira da obra na mão, a partir daqui também não volta a pé. */
+const VOLTA_DE_TP = 100;
+/** Comida, crua ou pronta. */
+const DE_COMER = /beef|porkchop|mutton|chicken|rabbit|cod$|salmon|bread|wheat$|potato|carrot|apple/;
 /** Menos terra do que isto em volta de uma casa pronta não vale a viagem. */
 const POUCA_TERRA = 8;
 /** O chefe não vê o relógio do jogo: pergunta de novo de tempos em tempos se já dá para caçar. */
@@ -436,6 +442,7 @@ export class Chefe implements Central {
 		await this.#seguirRonda();
 		await this.#dormirJuntos();
 		await this.#aoClarear();
+		await this.#voltarComMaterial();
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id);
 			if (!r) continue;
@@ -651,6 +658,29 @@ export class Chefe implements Central {
 			anotacoes: this.#estado.notas ?? [], conversa: ultimosDitos(this.#memoria, 40).filter((d) => !DE_SEMPRE.test(d)).slice(-6),
 		};
 	}
+	/** Quanto do que este serviço pede há nestes itens: para uma obra, tudo o que ela gasta, com a madeira contada em troncos. */
+	#paraEle(e: Entrega, itens: Readonly<Record<string, number>>): number {
+		const conta = (serve: (i: string) => boolean) => Object.entries(itens).reduce((s, [i, n]) => s + (serve(i) ? n : 0), 0);
+		if (e.tipo === "juntar") return conta(e.item === COMIDA ? (i) => DE_COMER.test(i) : e.item === CAMA ? (i) => /_(?:bed|wool)$/.test(i) : (i) => i === e.item || (e.item === LINGOTE && i === "raw_iron"));
+		const l = e.tipo === "erguer" && this.#vila ? loteDe(this.#vila, e.lote!) : undefined;
+		if (!l?.projeto) return 0;
+		const madeira = l.pedido?.madeira ?? this.#vila!.madeira, gasta = materiais(l.projeto.blocos);
+		return emToras(Object.entries(itens), madeira) + conta((i) => gasta.has(i) && bruto(i, madeira)?.[0] !== `${madeira}_log`);
+	}
+	/** Os troncos e as pedras que esta obra ainda gasta. */
+	#materialQueFalta(l: Lote): { toras: number; pedras: number } {
+		const o = this.#estado.obras[l.id], resta = o?.total ? 1 - o.certos / o.total : 1, madeira = l.pedido?.madeira ?? this.#vila!.madeira;
+		const gasta = [...materiais(l.projeto?.blocos ?? [])];
+		return { toras: Math.ceil(emToras(gasta, madeira) * resta), pedras: Math.ceil(gasta.reduce((s, [i, n]) => { const b = bruto(i, madeira); return s + (b?.[0] === "cobblestone" ? n * b[1] : 0); }, 0) * resta) };
+	}
+	/** Quem ergue colhe antes de assentar: a obra em 0% com troncos na mochila está andando. */
+	#juntando(e: Entrega, r: RetratoDaEquipe): string {
+		const l = e.tipo === "erguer" && this.#vila ? loteDe(this.#vila, e.lote!) : undefined;
+		if (!l || !r.leva) return "";
+		const { toras, pedras } = this.#materialQueFalta(l), tem = Math.floor(emToras(Object.entries(r.leva), l.pedido?.madeira ?? this.#vila!.madeira)), pedra = r.leva.cobblestone ?? 0;
+		const falta = [...(tem < toras ? [`${tem} de ${toras} troncos`] : []), ...(pedra < pedras ? [`${pedra} de ${pedras} pedras`] : [])];
+		return falta.length > 0 ? `; juntando material: ${falta.join(", ")}` : "; já com o material na mochila";
+	}
 	#noQuadro(c: Contato): GolemNoQuadro {
 		const r = this.#respondeu(c.id), agora = this.#agora(), nome = this.#nome(c.id);
 		if (!r) return { nome, fazendo: "desligado" };
@@ -661,7 +691,7 @@ export class Chefe implements Central {
 		const juntou = antes && Object.entries(r.leva ?? {}).flatMap(([i, n]) => (n > (antes[i] ?? 0) ? [`${n - (antes[i] ?? 0)} ${i}`] : [])).join(", ");
 		const naoPode = [...evitar, ...[...this.#castigos].flatMap(([k, ate]) => (k.startsWith(`${c.id} `) && ate > agora ? [`${k.slice(c.id.length + 1).trim()}, por mais ${emMinutos(ate - agora)} min`] : []))];
 		return {
-			nome, fazendo: r.pausado ? "parado por um dono" : antes && this.#exposto(r) ? `trabalhando fechado debaixo da terra até clarear${juntou ? `; já juntou ali ${juntou}` : ""}${e ? `. Quando clarear, volta a: ${e.texto}` : ""}` : e ? `${e.texto}${r.atividade && r.atividade !== e.texto ? ` (${r.atividade})` : ""}` : r.livre ? "nada" : `pedido de um dono: ${r.atividade}`,
+			nome, fazendo: r.pausado ? "parado por um dono" : antes && this.#exposto(r) ? `trabalhando fechado debaixo da terra até clarear${juntou ? `; já juntou ali ${juntou}` : ""}${e ? `. Quando clarear, volta a: ${e.texto}` : ""}` : e ? `${e.texto}${r.atividade && r.atividade !== e.texto ? ` (${r.atividade})` : ""}${this.#juntando(e, r)}` : r.livre ? "nada" : `pedido de um dono: ${r.atividade}`,
 			...(e ? { servico: this.#oque(e).trim(), ha: emMinutos(agora - e.quando), sem_avanco: emMinutos(agora - e.mudou) } : {}),
 			...(r.onde ? { onde: `${r.onde.dimensao !== this.#vila?.dimensao ? `em outra dimensão: ${r.onde.dimensao}` : longe < PERTO_DO_CENTRO ? "na vila" : `a ${longe} blocos da vila`}${fundo > FUNDO ? `, ${Math.round(fundo)} blocos abaixo do chão` : ""}${!antes && this.#parado(c.id) >= PRESO ? `, sem sair do lugar há ${emMinutos(this.#parado(c.id))} min` : ""}` } : {}),
 			...(r.corpo ?? {}), ...(r.tem?.pilhas === undefined ? {} : { mochila: r.tem.pilhas }),
@@ -777,9 +807,9 @@ export class Chefe implements Central {
 				if (r.pausado || (!dele && !r.livre)) return this.#recusar(oque, "ele está com um pedido de um dono");
 				if (s.maos.get(c.id) !== dele?.chave) return this.#registrar(`${oque}: ele já mudou de serviço, fica como está`);
 				if (dele && d.tipo === "mandar" && this.#oque(dele).trim() === d.servico) return;
-				// O que está quase no fim, e quem foi pegar a própria armadura, ninguém interrompe.
+				// O que está quase no fim, o dormitório, e quem foi pegar a própria armadura, ninguém interrompe.
 				const o = dele?.lote === undefined ? undefined : estado.obras[dele.lote];
-				const acabando = dele && (dele.tipo === "equipar" || dele.tipo === "dormir" || (dele.tipo === "erguer" && o?.total && o.certos / o.total >= QUASE_PRONTA)) && agora - dele.mudou < PRESO;
+				const acabando = dele && (dele.tipo === "equipar" || dele.tipo === "dormir" || (dele.tipo === "erguer" && ((o?.total && o.certos / o.total >= QUASE_PRONTA) || dele.lote === this.#semAbrigo()?.id))) && agora - dele.mudou < PRESO;
 				if (d.tipo === "mandar") {
 					const depois = dele !== undefined && (d.depois === true || acabando === true || this.#anda(dele));
 					const pode = this.#fazer(c, r, d.servico, d.quantidade);
@@ -796,7 +826,8 @@ export class Chefe implements Central {
 					this.#trocas.set(c.id, agora);
 					// Andava bem: a obra o espera, porque o material dela está na mochila dele. Parado, é melhor que vá outro.
 					if (dele.tipo === "erguer" && agora - dele.mudou < PRESO && d.tipo === "mandar") (estado.guardadas ??= {})[c.id] = { lote: dele.lote!, ate: agora + GUARDADA };
-					else this.#castigos.set(`${c.id} ${this.#oque(dele)}`, agora + SEM_VOLTAR);
+					// O dormitório sem ninguém é a noite ao relento: na falta de outro, ele mesmo recomeça.
+					else if (dele.lote === undefined || dele.lote !== this.#semAbrigo()?.id) this.#castigos.set(`${c.id} ${this.#oque(dele)}`, agora + SEM_VOLTAR);
 					this.#devolver(dele, d.motivo || "a IA achou melhor trocar", false);
 					await c.soltar(dele.chave).catch(() => undefined);
 				}
@@ -1176,6 +1207,13 @@ export class Chefe implements Central {
 				e.mudou = this.#agora();
 				this.#salvar();
 			}
+			// Cortar vinte e cinco troncos é um passo só, de cinco minutos: o que entra na mochila também é avanço.
+			const tem = this.#paraEle(e, r.leva ?? {});
+			if (tem > (e.levou ?? 0) + 0.5) {
+				if (e.levou !== undefined) e.mudou = this.#agora();
+				e.levou = tem;
+				this.#salvar();
+			}
 			// Fechado no chão ele cava sem que a tarefa ande: isso não é estar parado, e de noite, sem armadura, ninguém o troca. Na cama, espera escurecer.
 			if (e.tipo === "dormir" ? r.hora?.noite === false : r.fechado || this.#exposto(r)) e.mudou = this.#agora();
 			const parado = r.hora?.noite === false && this.#parado(c.id) > this.#prazos.travou / 2;
@@ -1321,6 +1359,9 @@ export class Chefe implements Central {
 			for (const p of this.#estado.pedidos ?? []) if (p.item === e.item) p.quantidade -= e.quantidade!;
 			if (this.#estado.pedidos) this.#estado.pedidos = this.#estado.pedidos.filter((p) => p.quantidade > 0);
 			this.#registrar(`${r.nome} trouxe ${e.quantidade} ${e.item} para o estoque`);
+			// Quem trouxe a madeira do dormitório o ergue, mesmo que antes o tenham tirado dele.
+			const abrigo = this.#semAbrigo();
+			if (abrigo && /_log$|^cobblestone$/.test(e.item!)) this.#castigos.delete(`${e.golem} erguer ${abrigo.id}`);
 		}
 		this.#salvar();
 	}
@@ -1543,6 +1584,24 @@ export class Chefe implements Central {
 		this.#trazidos.set(c.id, this.#agora() + CHAMAR_DE_NOVO);
 		this.#registrar(`${r.nome} está longe da vila: vai até ${this.#nome(la.id)}`);
 		return c.pedir(this.donos[0]!, `dá tp no ${this.#nome(la.id)}`).then(() => true, () => false);
+	}
+
+	/** Quem foi longe buscar a madeira da obra e já a tem, na mochila ou nos baús, volta com /tp até um colega que esteja nela. */
+	async #voltarComMaterial(): Promise<void> {
+		const vila = this.#vila;
+		if (!vila || this.donos.length === 0) return;
+		for (const e of this.#estado.entregas.filter((x) => x.tipo === "erguer")) {
+			const c = this.#contatos.find((x) => x.id === e.golem), r = c && this.#respondeu(c.id), l = loteDe(vila, e.lote!);
+			if (!c || !r?.onde || !l || r.pausado || r.fechado || this.#exposto(r) || (this.#trazidos.get(c.id) ?? 0) > this.#agora()) continue;
+			const longe = (o: RetratoDaEquipe["onde"]) => (!o || o.dimensao !== vila.dimensao ? Infinity : Math.hypot(o.x - l.area.x - l.area.largura / 2, o.z - l.area.z - l.area.fundo / 2));
+			const { toras } = this.#materialQueFalta(l), madeira = l.pedido?.madeira ?? vila.madeira;
+			if (toras === 0 || longe(r.onde) <= VOLTA_DE_TP || longe(r.onde) === Infinity || emToras([...Object.entries(r.leva ?? {}), ...Object.entries(this.#estoque())], madeira) < toras) continue;
+			const la = this.#contatos.find((o) => { const x = this.#respondeu(o.id); return o !== c && x?.onde && longe(x.onde) < PERTO_DO_CENTRO && Math.abs(x.onde.y - vila.centro.y) < FUNDO; });
+			if (!la) continue;
+			this.#trazidos.set(c.id, this.#agora() + CHAMAR_DE_NOVO);
+			this.#registrar(`${r.nome} já tem a madeira para ${l.nome} e está longe: vai até ${this.#nome(la.id)}`);
+			await c.pedir(this.donos[0]!, `dá tp no ${this.#nome(la.id)}`).catch(() => undefined);
+		}
 	}
 
 	/** Clareou: o que cada um cavou de noite vai para os baús antes de qualquer outra coisa. Quem ergue tem o material na mochila, e volta direto à obra. */
@@ -1802,7 +1861,8 @@ export class Chefe implements Central {
 	#materialPara(c: Contato, r: RetratoDaEquipe, obras: Lote[]): Escolha | undefined {
 		const vila = this.#vila!;
 		const resta = (l: Lote) => { const o = this.#estado.obras[l.id]; return o?.total ? 1 - o.certos / o.total : 1; };
-		const ha = { ...r.estoque };
+		// De todos: cada um só sabe na hora do baú que ele mesmo abriu, e dois traziam a mesma pedra.
+		const ha = this.#estoque();
 		// Dois na mesma coisa disputam as mesmas árvores.
 		for (const e of this.#estado.entregas) if (e.tipo === "juntar") ha[e.item!] = Infinity;
 		let juntar = r.sabe.includes("juntar") ? oQueJuntar(vila, obras, ha, resta) : undefined;

@@ -6,10 +6,12 @@ import { itensDoBau, meusBaus } from "./guardar.ts";
 import { COMIDAS } from "@golem/planejador";
 import { hostil } from "./bravos.ts";
 import { tenho } from "./inventario.ts";
-import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar, valeApanhar } from "./minerar.ts";
+import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar, semLa, tosquiar, valeApanhar } from "./minerar.ts";
 import { irPara } from "./mover.ts";
-import { emCercado, estaComNome } from "./passeios.ts";
-import { intocavel } from "./protegidas.ts";
+import { conseguirSo, emCercado, estaComNome } from "./passeios.ts";
+import { estacoes, intocavel } from "./protegidas.ts";
+import { eNoite } from "./sobreviver.ts";
+import { camaQueDa, contarCamas, faltamCamas } from "./camas.ts";
 import { noMeuCercado } from "./cercas.ts";
 
 interface Regra {
@@ -39,13 +41,15 @@ const regraDo = (id: string) => HORTA[id]?.regra ?? MINERIOS[id.replace(/^deepsl
 const BICHOS: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
 /** Bicho mais longe que isto já é caçada. */
 const PERTO_DO_BICHO = 9;
+/** Enquanto a equipe não tem cama para todos, toda ovelha a esta distância interessa. */
+const PERTO_DA_LA = 40;
 const OLHA_A_CADA_MS = 2_500;
 /** Depois de um desvio que não deu em nada, ele segue o caminho um pouco antes de olhar de novo. */
 const DESCANSO_MS = 6_000;
 /** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
 const ESQUECE_MS = 10 * 60_000;
 
-type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco };
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco } | { cama: string };
 /** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
 const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
 const PERTO_DO_CAIDO = 9;
@@ -107,6 +111,21 @@ export class Oportunidades {
 			this.#achado = { toco };
 			return true;
 		}
+		contarCamas(this.#ctx, new Map(pilhas.map((p) => [p.item, pilhas.reduce((s, q) => s + (q.item === p.item ? q.quantidade : 0), 0)])));
+		const cama = camaQueDa(this.#ctx, await tenho(this.#ctx));
+		if (cama && this.#novo(cama) && await this.#temMadeira(e)) {
+			this.#achado = { cama };
+			return true;
+		}
+		// À noite ele não sai atrás de ovelha; de dia, enquanto falta cama a alguém, vale um desvio bem maior.
+		if (eNoite(this.#ctx) !== true && faltamCamas(this.#ctx, e.dimensao) > 0) {
+			for (const x of await corpo.entidades(PERTO_DA_LA, ["passive"])) {
+				if (x.tipo !== "sheep" || Math.abs(x.y - e.y) > 10 || !this.#novo(x.uuid) || semLa(x.uuid)) continue;
+				if (intocavel(this.#ctx, e.dimensao, x) || noMeuCercado(this.#ctx, e.dimensao, x) || await emCercado(this.#ctx, x)) continue;
+				this.#achado = { bicho: x };
+				return true;
+			}
+		}
 		const bichos = vivos.filter((x) => x.tipo in BICHOS && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
 		if (bichos.length === 0) return false;
 		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
@@ -128,9 +147,10 @@ export class Oportunidades {
 		if (!a || this.#ocupado) return;
 		this.#ocupado = true;
 		let descanso = 0;
-		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "toco" in a ? chave(a.toco.pes[0]!) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "cama" in a ? a.cama : "toco" in a ? chave(a.toco.pes[0]!) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
 		try {
 			if ("caido" in a) await this.#apanhar(a.caido);
+			else if ("cama" in a) await this.#fazerCama(a.cama);
 			else if ("toco" in a) await replantar(this.#ctx, a.toco, false);
 			else if ("bloco" in a) await this.#veio(a.bloco);
 			else await this.#bicho(a.bicho);
@@ -196,9 +216,31 @@ export class Oportunidades {
 		for (const i of itens) await apanhar(ctx, i, 7);
 	}
 
+	/** Três tábuas, e mais uma bancada se não há nenhuma: sem isso à mão, a cama espera. */
+	async #temMadeira(e: Pos & { dimensao: string }): Promise<boolean> {
+		const tem = await tenho(this.#ctx);
+		const tabuas = [...tem].reduce((s, [i, n]) => s + (i.endsWith("_planks") ? n : /_(?:log|stem)$/.test(i) ? 4 * n : 0), 0);
+		const bancada = tem.has("crafting_table") || estacoes(this.#ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
+		return tabuas >= (bancada ? 3 : 8);
+	}
+
+	/** Lã na mochila não deita ninguém: faz a cama já, e quem buscava por ele procura uma a menos. */
+	async #fazerCama(cama: string): Promise<void> {
+		const ctx = this.#ctx;
+		await conseguirSo(ctx, cama, ((await tenho(ctx)).get(cama) ?? 0) + 1, "uma cama", 6);
+		contarCamas(ctx, await tenho(ctx));
+		this.#ignorar.delete(cama);
+	}
+
 	async #bicho(b: Entidade): Promise<void> {
+		// Dois Golems não correm atrás do mesmo.
+		if (this.#ctx.equipe && !this.#ctx.equipe.pegar(`bicho:${b.uuid}`)) return;
 		// Bicho com nome é de alguém.
 		if (await estaComNome(this.#ctx, b)) return;
+		if (b.tipo === "sheep" && (await tenho(this.#ctx)).has("shears")) {
+			if (await tosquiar(this.#ctx, b)) await this.#ctx.respirar(500);
+			return apanhar(this.#ctx, (i) => i.endsWith("_wool"), 7);
+		}
 		if (!(await abater(this.#ctx, b))) return;
 		await this.#ctx.respirar(400);
 		await apanhar(this.#ctx, undefined, 6);

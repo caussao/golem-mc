@@ -219,10 +219,10 @@ async function sair(ctx: Contexto, g: Galeria): Promise<void> {
  * Preso, sem `/kill`: abre uma escada para cima, com a ferramenta que tiver ou com a mão. Devolve se subiu.
  * Cada degrau tira três blocos: o teto de onde está e os dois do lugar para onde vai.
  */
-export async function subirCavando(ctx: Contexto, degraus = 12): Promise<boolean> {
+export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Promise<boolean> {
 	const { corpo } = ctx;
 	const inicio = pes(await corpo.estado());
-	let rumo = 0;
+	let rumo = ate ? [0, 1, 2, 3].reduce((m, r) => noPlano(mais(inicio, RUMOS[r]![0], 0, RUMOS[r]![1]), ate) < noPlano(mais(inicio, RUMOS[m]![0], 0, RUMOS[m]![1]), ate) ? r : m) : 0;
 	for (let i = 0; i < degraus; i++) {
 		const p = pes(await corpo.estado());
 		// Já vê o céu por cima e tem para onde andar: o navegador faz o resto.

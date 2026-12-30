@@ -5,7 +5,7 @@ import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
 import { descerDaCopa } from "./copa.ts";
 import { sairDaAgua } from "./folego.ts";
-import { descerCavando } from "./galeria.ts";
+import { descerCavando, subirCavando } from "./galeria.ts";
 import { atalhoPeloColega, LONGE_A_PE } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
@@ -209,6 +209,9 @@ const MESMO_LUGAR = 7;
 interface Beco { dimensao: string; destino: Pos; onde: Pos; quando: number }
 const becos = new WeakMap<object, Beco[]>();
 const BECO_MS = 10 * 60_000;
+/** Debaixo da terra, sem se aproximar por este tempo de um lugar mais alto, ele abre uma escada. */
+const SUBIR_MS = 12_000;
+const SOTERRADO = 5;
 const MAX_BECOS = 5;
 /** Quase ao lado e fora de alcance, como o fundo de um barranco: dar a volta nele uma vez basta para saber. */
 const MAX_BECOS_PERTO = 2;
@@ -296,6 +299,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let vistos: Pos[] = [];
 	let voltas = 0;
 	let conferiu = false;
+	let subidas = 0;
 	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
 	let direto = false;
 	for (;;) {
@@ -319,6 +323,16 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
+		// No fundo de um túnel o navegador roda sem achar a saída: para cima, a escada é certa.
+		if (subidas < 3 && (falhas >= 2 || Date.now() - avancou > SUBIR_MS) && o.cavar !== false && !e.naAgua && destino.y > e.y + 3 && (alturaEm(e.dimensao, e) ?? e.y) > e.y + SOTERRADO) {
+			subidas++;
+			ctx.registrar(`subo cavando de ${texto(e)} até ${texto(destino)}`);
+			if (await subirCavando(ctx, Math.ceil(destino.y - e.y) + 1, destino)) {
+				falhas = 0;
+				avancou = Date.now();
+				continue;
+			}
+		}
 		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
 			// Em cima da própria obra não se abre escada: a descida começa do lado de fora.
 			if (await sairDeCima(ctx, e, destino)) continue;

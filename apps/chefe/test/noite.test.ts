@@ -225,3 +225,80 @@ test("sem o dormitório de pé, ninguém é chamado cedo para a cama", async () 
 	for (let i = 0; i < 5; i++) await m.passar(chefe);
 	assert.ok(!m.golems.some((g) => g.atual?.tipo === "dormir"), m.golems.map(nome).join());
 });
+
+test("quem corta longe a madeira do dormitório está andando: a IA não o tira de lá, e com ela toda ele volta de /tp", async () => {
+	const quadros: QuadroDaEquipe[] = [];
+	const cerebro: Pick<Cerebro, "conduzir" | "mandar"> = {
+		mandar: async () => { throw new SemIA("desligada"); },
+		conduzir: async (q): Promise<Ronda> => {
+			quadros.push(q);
+			const dele = q.golems.find((g) => g.servico?.startsWith("erguer") && g.fazendo.startsWith("dormitório"));
+			return { leitura: "o dormitório está em 0%", decisoes: dele ? [{ tipo: "mandar", golem: dele.nome, servico: "juntar cobblestone", quantidade: 16, motivo: "estava parado há 5 minutos longe da vila" }] : [] };
+		},
+	};
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], undefined, { cerebro: cerebro as unknown as Cerebro }, false);
+	noite(m.golems, false);
+	const quem = m.golems.find((g) => nome(g) === "dormitório")!, chave = quem.atual!.chave, colega = m.golems.find((g) => g !== quem)!;
+	for (const g of m.golems) g.onde = g === colega ? { ...g.onde } : { ...g.onde, x: -160, z: 100 };
+	// Do ensaio: 0, 5, 12, 20 e 23 troncos em cinco minutos, um passo só, a obra em 0%, e a noite chegando.
+	const cortou = [0, 5, 12, 20, 23], vira = m.memoria.guardado<any>("vila").madeira;
+	for (const [i, n] of cortou.entries()) {
+		quem.mais = { ...quem.mais, leva: { [`${vira}_log`]: n, white_wool: 3 } };
+		noite(m.golems, false, (7 - i) * 60_000);
+		if (i === 3) for (const g of m.golems) g.mais = { ...g.mais, mortes: [{ quando: m.relogio.agora, como: "caiu" }] };
+		for (let v = 0; v < 25; v++) { await m.passar(m.chefe, 3000); await new Promise((r) => setImmediate(r)); }
+		assert.equal(quem.atual?.chave, chave, `com ${n} troncos: ${m.golems.map(nome).join()}`);
+		if (n < 20) assert.deepEqual(quem.frases, [], "ainda falta madeira: ninguém o chama");
+	}
+	assert.ok(quadros.length > 0, "a IA olhou");
+	for (const q of quadros) {
+		const g = q.golems.find((x) => x.nome === quem.id)!;
+		assert.match(g.fazendo, /juntando material: \d+ de \d+ troncos|já com o material/);
+		assert.ok(g.sem_avanco! <= 1, JSON.stringify(g));
+	}
+	assert.ok(quem.frases.includes(`dá tp no ${colega.id}`), quem.frases.join());
+});
+
+test("antes da primeira noite a IA não tira do dormitório quem ainda caminha até a árvore; parado de verdade, ele recomeça, e o dormitório não fica sem ninguém", async () => {
+	let manda = false, veio = 0;
+	const cerebro: Pick<Cerebro, "conduzir" | "mandar"> = {
+		mandar: async () => { throw new SemIA("desligada"); },
+		conduzir: async (q): Promise<Ronda> => {
+			const dele = manda && q.golems.find((g) => g.fazendo.startsWith("dormitório"));
+			if (dele) veio++;
+			return { leitura: "o dormitório está em 0%", decisoes: dele ? [{ tipo: "parar", golem: dele.nome, motivo: "estava parado há 5 minutos longe da vila" }] : [] };
+		},
+	};
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], undefined, { cerebro: cerebro as unknown as Cerebro }, false);
+	const quem = m.golems.find((g) => nome(g) === "dormitório")!, chave = quem.atual!.chave;
+	const outros = () => { for (const g of m.golems) if (g !== quem && g.atual) g.andar(0); };
+	const passar = async (minutos: number) => { for (let v = 0; v < minutos * 20; v++) { outros(); quem.onde = { ...quem.onde, x: quem.onde.x - 5 }; await m.passar(m.chefe, 3000); await new Promise((r) => setImmediate(r)); } };
+	const morre = () => { for (const g of m.golems) g.mais = { ...g.mais, mortes: [{ quando: m.relogio.agora, como: "caiu" }] }; };
+	noite(m.golems, false);
+	quem.andar(0);
+	await passar(3);
+	manda = true;
+	morre();
+	await passar(0.5);
+	assert.ok(veio > 0, "a IA mandou tirar");
+	assert.equal(quem.atual?.chave, chave, "três minutos de caminhada não é estar parado");
+	await passar(3);
+	morre();
+	await passar(0.5);
+	manda = false;
+	assert.ok(veio > 1, "a IA mandou parar de novo");
+	assert.notEqual(quem.atual?.chave, chave, "sem avanço nenhum, ele larga");
+	assert.equal(nome(quem), "dormitório", m.golems.map(nome).join());
+});
+
+test("quem traz a madeira do dormitório e fica livre o ergue, e não a plantação, mesmo que antes tenha falhado nele", async () => {
+	const m = await comPreparo(["G1", "G2"], undefined, {}, false);
+	noite(m.golems, false, 4 * 60_000);
+	const quem = m.golems.find((g) => nome(g) === "dormitório")!;
+	quem.acabar("sem caminho");
+	await m.passar(m.chefe);
+	assert.match(oque(quem), /_log 23$/, m.golems.map(nome).join());
+	m.acabar(quem);
+	await m.passar(m.chefe);
+	assert.equal(nome(quem), "dormitório", m.golems.map(nome).join());
+});

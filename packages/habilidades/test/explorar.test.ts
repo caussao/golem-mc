@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Memoria } from "@golem/memoria";
 import type { Contexto } from "../src/contexto.ts";
-import { explorar, matasDe } from "../src/explorar.ts";
+import { acabarBusca, explorar, matasDe } from "../src/explorar.ts";
 
 test("atrás de madeira, procura primeiro na mata certa que ainda não visitou", async () => {
 	assert.deepEqual(matasDe(["cherry_log"]), ["cherry_grove"]);
@@ -56,6 +56,23 @@ test("procurando ovelha, dá voltas cada vez maiores em torno de casa e desiste 
 	assert.deepEqual(longe.map((d) => Math.round(d / 100)), [...longe.map((d) => Math.round(d / 100))].sort(), "primeiro a volta de perto");
 	const lados = new Set(passou.filter((p) => Math.hypot(p.x - 10, p.z - 10) > 50).slice(0, 6).map((p) => `${Math.sign(Math.round(p.x - 10))},${Math.sign(Math.round(p.z - 10))}`));
 	assert.ok(lados.size >= 5, "todos os lados da vila");
+	memoria.fechar();
+});
+
+test("achou uma ovelha e quer outra: não volta aonde já olhou; minutos depois, volta", async (t) => {
+	const memoria = new Memoria(":memory:");
+	const { ctx, passou } = andarilho(memoria);
+	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
+	for (let i = 0; i < 4; i++) await explorar(ctx, [], "sheep", false);
+	const antes = passou.slice(1);
+	const repetiu = () => { const p = passou.at(-1)!; return antes.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 40); };
+	acabarBusca(ctx, "sheep");
+	await explorar(ctx, [], "sheep", false);
+	assert.equal(repetiu(), false);
+	const real = Date.now;
+	t.mock.method(Date, "now", () => real() + 6 * 60_000);
+	await explorar(ctx, [], "sheep", false);
+	assert.equal(repetiu(), true);
 	memoria.fechar();
 });
 

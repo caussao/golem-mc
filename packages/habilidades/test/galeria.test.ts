@@ -6,6 +6,7 @@ import { Jogo } from "@golem/planejador";
 import { type Contexto, Falha, SemSaida } from "../src/contexto.ts";
 import { daParaGarimpar, garimpar, subirCavando } from "../src/galeria.ts";
 import { coletar } from "../src/minerar.ts";
+import { irPara, lembrarSuperficie } from "../src/mover.ts";
 import { protegerDoPerfil } from "../src/protegidas.ts";
 
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
@@ -272,6 +273,26 @@ test("continua a mesma galeria na visita seguinte", async () => {
 	assert.equal(await garimpar(ctx, FERRO, new Set(), 700), false);
 	assert.ok(m.diario.filter((l) => l.startsWith("desço") || l.startsWith("continuo")).length === 2);
 	assert.ok(Math.hypot(m.cavou[antes]!.onde.x - parou.x, m.cavou[antes]!.onde.z - parou.z) < 10);
+	m.memoria.fechar();
+});
+
+test("no fundo do túnel o navegador não acha a saída: sobe em escada na direção do lugar, e de lá segue andando", async () => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 50, z: 0.5 };
+	m.por("air", 0, 50, 0);
+	m.por("air", 0, 51, 0);
+	m.itens = [];
+	const ctx = m.contexto();
+	const destino = { x: 30.5, y: 64, z: 0.5 };
+	lembrarSuperficie("overworld", 0, 0, 64);
+	const { ir } = ctx.corpo;
+	let deBaixo = 0;
+	ctx.corpo.ir = async (p, o) => m.eu.y < 63 ? (deBaixo++, false) : ir.call(ctx.corpo, p, o);
+	await irPara(ctx, destino);
+	assert.ok(m.diario.some((l) => l.startsWith("subo cavando de")), m.diario.join("; "));
+	assert.ok(Math.hypot(m.eu.x - destino.x, m.eu.z - destino.z) < 3);
+	assert.ok(m.cavou.every((c) => c.onde.x >= 0 && c.onde.x <= 16), "a escada vai para o lado do destino");
+	assert.ok(deBaixo <= 40, `${deBaixo} tentativas de baixo`);
 	m.memoria.fechar();
 });
 

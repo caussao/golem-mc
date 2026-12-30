@@ -5,6 +5,8 @@ import { type Caixa, esquecerProtegidas, proteger, todasAsProtegidas } from "./p
 
 /** O que liga um Golem aos outros. Sem equipe, nada disto existe e ele age sozinho. */
 export interface ElosDaEquipe {
+	/** Como ele se chama no quadro. */
+	readonly nome?: string;
 	/** Reserva para mim, ou renova a minha. `false`: está com outro. */
 	pegar(chave: string): boolean;
 	soltar(chave: string): void;

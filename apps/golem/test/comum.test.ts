@@ -146,6 +146,25 @@ test("camas: consegue duas de três, falta lã para a última: entrega as duas",
 	assert.match(c.ctx.diario.join("\n"), /entrego 2 de 3 white_bed/);
 });
 
+test("camas: o colega que achou lã no caminho já tem a sua, e ele junta uma a menos", async () => {
+	let sem = 3;
+	const c = cena(juntar("white_bed", 4), (m, p) => {
+		if (p.tipo !== "ter") return;
+		m.itens.set(p.item, p.quantidade);
+		// Enquanto ele fazia a primeira, um colega juntou três lãs.
+		if (p.item.endsWith("_bed")) sem = 2;
+	});
+	const conta = (camas: number, las = {}) => [{ chave: "camas-da-equipe", dados: { conta: JSON.stringify({ camas, las }) } }];
+	const { memoria } = c.ctx;
+	const naCelula = memoria.naCelula.bind(memoria);
+	memoria.naCelula = ((d: string, tipo: "recurso", nome: string) => (nome === "Bia" ? sem === 3 ? [] : conta(0, { white_wool: 3 }) : naCelula(d, tipo, nome))) as typeof memoria.naCelula;
+	Object.assign(c.ctx, { equipe: { nome: "Ana", pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), terras: [], colegas: () => ["Bia", "Caio", "Duda"].map((nome) => ({ nome })) } });
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	assert.equal(c.pedidos.filter((p) => p.includes("_bed")).length, 3, c.pedidos.join(", "));
+	assert.match(c.ctx.diario.join("\n"), /1 colega\(s\) já têm cama ou lã/);
+});
+
 test("carne crua e a fornalha que ele lembrava já não está lá: faz a sua e assa", async () => {
 	const pedidos: string[] = [];
 	const c = cena(juntar("comida", 4), (m, p) => {

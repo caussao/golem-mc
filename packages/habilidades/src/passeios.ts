@@ -6,6 +6,7 @@ import { guardarPorTipo } from "./estoque.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
 import { buscarFornada, irAoSeco, colocar, marcarMeu, planosPerto, recolher, reservadoNaBase, RUMOS } from "./fabricar.ts";
+import { faltamCamas } from "./camas.ts";
 import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { aproveitarEspera } from "./espera.ts";
@@ -314,13 +315,18 @@ export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false
 				if (((await tenho(c)).get(CARNES[tipo]!) ?? 0) === antes) evitarLugar(c, tipo, onde);
 			} } : { pedido: { tipo: "ter" as const, item: `cooked_${CARNES[tipo]!}`, quantidade: n(`cooked_${CARNES[tipo]!}`) + noFogo(`cooked_${CARNES[tipo]!}`) + n(CARNES[tipo]!) + quanto } }) });
 	const vivos = (await corpo.entidades(Math.min(56, ate), ["passive"])).filter((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && (paraMim || vale(x)) && !(fogo && !serve(ctx, { chave: x.tipo, x: x.x, z: x.z })) && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
+	// Enquanto falta cama à equipe, a ovelha um pouco mais longe vale mais: dá a carne e a lã.
+	const querLa = !paraMim && !fogo && faltamCamas(ctx, e.dimensao) > 0;
+	if (querLa) vivos.sort((a, b) => a.distancia - (a.tipo === "sheep" ? LA_VALE : 0) - b.distancia + (b.tipo === "sheep" ? LA_VALE : 0));
 	for (const x of vivos.slice(0, 4)) {
 		if (await emCercado(ctx, x)) continue;
 		caca(x.tipo, x.distancia + 15, x);
 		break;
 	}
 	// Com o fogo aceso, só o que está à vista: bicho lembrado pode já não estar lá.
-	const lembrado = fogo ? undefined : bichoLembrado(ctx, CARNES.cow!, Object.keys(CARNES), e, (l) => vale(l) && !noMeuCercado(ctx, e.dimensao, l));
+	const lembrar = (quais: readonly string[]) => bichoLembrado(ctx, CARNES.cow!, quais, e, (l) => vale(l) && !noMeuCercado(ctx, e.dimensao, l));
+	const [qualquer, ovelha] = fogo ? [] : [lembrar(Object.keys(CARNES)), querLa ? lembrar(["sheep"]) : undefined];
+	const lembrado = ovelha && noPlano(ovelha, e) - LA_VALE < noPlano(qualquer!, e) ? ovelha : qualquer;
 	if (lembrado) caca(lembrado.chave, noPlano(lembrado, e) + 40, lembrado);
 	const chunks = Math.max(1, Math.min(6, Math.ceil(ate / 16)));
 	const maduras = (await plantasMaduras(ctx, chunks)).filter(vale);
@@ -362,6 +368,8 @@ export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false
 	return { como: "o último recurso", custo: Infinity, acao: async (c) => { if (!paraMim || !(await macaDasFolhas(c))) await semComida(c); } };
 }
 const PROCURA_DE_COMIDA = "comida";
+/** Quantos blocos a mais ele anda por uma ovelha, enquanto falta cama. */
+const LA_VALE = 40;
 /** Se não deu certo uma vez, não tenta outra no mesmo lugar. */
 const semeouAgora = new WeakSet<object>();
 
@@ -467,7 +475,7 @@ export async function guardarTudo(ctx: Contexto, fica: (item: string) => number 
 const conseguirBau = (ctx: Contexto) => conseguirSo(ctx, "chest", 1, "um baú");
 
 /** Consegue um item sem depender de quem distribui o trabalho. `nome`: como ele aparece no motivo, se não der. */
-async function conseguirSo(ctx: Contexto, item: string, quantidade: number, nome: string, passos = 20): Promise<void> {
+export async function conseguirSo(ctx: Contexto, item: string, quantidade: number, nome: string, passos = 20): Promise<void> {
 	const planejador = new Planejador(ctx.jogo);
 	for (let i = 0; i < passos; i++) {
 		const inventario = await tenho(ctx);

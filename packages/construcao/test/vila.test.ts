@@ -4,6 +4,7 @@ import {
 	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, chaoDoLote, colunaEm, comEstacao, completar, descreverVila, dormitorioPronto, ESTILOS, gerar, girar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, vagasDeCama, validar, type Vila, VilaInviavel, voltaDoLote,
 } from "../src/index.ts";
+import { Cena, escurosEm } from "../src/luz.ts";
 
 function relevo(raio: number, y: (x: number, z: number) => number, ruim: (x: number, z: number) => boolean = () => false): Relevo {
 	const lado = raio * 2 + 1;
@@ -112,7 +113,7 @@ test("dormitório virado para qualquer lado: dois baús que abrem, alcançáveis
 		}
 		for (const b of baus) {
 			const emCima = p.blocos.find((o) => o.x === b.x && o.y === 2 && o.z === b.z)?.estado;
-			assert.ok(/^wall_torch/.test(emCima ?? "") && !camada.has(`${b.x},${b.z}`), "em cima só a tocha, que não impede de abrir");
+			assert.ok(/^(wall_torch|$)/.test(emCima ?? "") && !camada.has(`${b.x},${b.z}`), "em cima só a tocha, que não impede de abrir");
 			assert.ok([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => visto.has(`${b.x + dx!},${b.z + dz!}`)), `baú em ${b.x},${b.z} sem acesso no giro ${giro}`);
 		}
 	}
@@ -126,6 +127,15 @@ test("o dormitório cabe na primeira tarde: só madeira até fechar, e pouca", (
 	const toras = n("oak_log") + (n("oak_planks") + Math.ceil(n("oak_slab") / 6) * 3 + 6 + n("chest") * 8) / 4;
 	assert.ok(toras <= 30, `${toras} toras`);
 	assert.ok(n("torch") <= 4, "um carvão só");
+});
+
+test("em volta do dormitório quase não há onde monstro nascer: perto da cama ele não deixaria ninguém deitar", () => {
+	const p = projetoDoDormitorio("oak"), camas = vagasDeCama(p), M = 12;
+	const tam = { x: p.tamanho.x + 2 * M, y: 12, z: p.tamanho.z + 2 * M }, c = new Cena({ x: -M, y: -2, z: -M }, tam);
+	for (let x = 0; x < tam.x; x++) for (let z = 0; z < tam.z; z++) for (let y = -2; y < 10; y++) c.por({ x: x - M, y, z: z - M }, y <= 0 ? "grass_block" : "air");
+	for (const b of p.blocos) c.por(b, b.estado);
+	const escuros = escurosEm(c, { area: { x: -M, z: -M, largura: tam.x, fundo: tam.z } }).filter((e) => camas.some((k) => Math.abs(e.x - k.x) <= 8 && Math.min(Math.abs(e.z - k.z), Math.abs(e.z - k.z + 1)) <= 8));
+	assert.ok(escuros.length < 25, `${escuros.length} pontos escuros a oito blocos das camas`);
 });
 
 test("entre um lote perto e torto e um plano logo adiante, o dormitório fica no plano", () => {

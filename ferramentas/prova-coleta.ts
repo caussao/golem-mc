@@ -257,7 +257,7 @@ try {
 				const plantados = new Set<number>();
 				let olhando = true;
 				// Um por vez: a contagem usa um placar só.
-				const olho = (async () => { while (olhando) for (const [i, p] of pesDele.entries()) if (olhando && !plantados.has(i) && await quantosSao([p], saplings) === 1) plantados.add(i); })();
+				const olho = (async () => { while (olhando) { for (const [i, p] of pesDele.entries()) if (olhando && !plantados.has(i) && await quantosSao([p], saplings) === 1) plantados.add(i); await esperar(500); } })();
 				const r = await mandar({ tipo: "cuidar", texto: "cuidar do bosque", obra, vila }, 900);
 				olhando = false;
 				await olho;
@@ -267,7 +267,7 @@ try {
 				conferir(`bosque, volta ${volta}`, r.pronto && cresceram > 0 && velhas === 0 && await quantosSao(pesDele, saplings) + cresceuDeNovo === pesDele.length, `${r.como}; ${cresceram} árvores, em pé ${velhas}, ${cresceuDeNovo} já cresceram de novo, mudas ${await quantosSao(pesDele, saplings)} de ${pesDele.length}`);
 				const caidos = (await noChao({ x: l.min.x + 6, y: Y, z: l.min.z + 6 }, 18)).filter((x) => x.idade > 200);
 				// As folhas ainda caem por um minuto depois que ele sai: uma muda no chão não é esquecimento.
-				conferir(`chão do bosque ${volta}`, caidos.every((x) => !x.id.endsWith("_log")) && caidos.filter((x) => x.id.endsWith("_sapling")).length <= 1, contarChao(caidos));
+				conferir(`chão do bosque ${volta}`, caidos.every((x) => !x.id.endsWith("_log")) && caidos.filter((x) => x.id.endsWith("_sapling")).length <= 1, `${contarChao(caidos)}; ${caidos.filter((x) => x.id.endsWith("_sapling")).map((x) => `${Math.round(x.idade / 20)} s em ${Math.floor(x.onde.x - l.min.x)} ${Math.floor(x.onde.y - Y)} ${Math.floor(x.onde.z - l.min.z)}`).join("; ")}`);
 				const cerca = obra.projeto.blocos.filter((b) => /_fence\b(?!_gate)/.test(b.estado)).map((b) => ({ x: obra.origem.x + b.x, y: obra.origem.y + b.y, z: obra.origem.z + b.z }));
 				conferir(`cerca inteira ${volta}`, await quantosSao(cerca, "oak_fence") === cerca.length, `${await quantosSao(cerca, "oak_fence")} de ${cerca.length}`);
 				const conteudo = new Map<string, number>();

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Jogo, type Receita } from "@golem/planejador";
 import { pedrasParaAfiar, refazerPicareta } from "../src/ferramenta.ts";
+import { coletar } from "../src/minerar.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const receita = (resultado: string, quantidade: number, largura: number, grade: (string | null)[]): Receita =>
@@ -11,14 +12,17 @@ const jogo = new Jogo([
 	receita("oak_planks", 4, 1, ["oak_log"]), receita("stick", 4, 1, [TABUA, TABUA]), receita("crafting_table", 1, 2, [TABUA, TABUA, TABUA, TABUA]),
 	receita("wooden_pickaxe", 1, 3, [TABUA, TABUA, TABUA, null, CABO, null, null, CABO, null]),
 	receita("stone_pickaxe", 1, 3, [PEDRA, PEDRA, PEDRA, null, CABO, null, null, CABO, null]),
+	receita("wooden_axe", 1, 2, [TABUA, TABUA, TABUA, CABO, null, CABO]), receita("stone_axe", 1, 2, [PEDRA, PEDRA, PEDRA, CABO, null, CABO]),
 ], new Map([["stone", "pickaxe"]]), new Map());
 
+const mundoDe = new WeakMap<object, MundoFalso>();
 /** O que ele fabrica com isto na mochila; cada receita sai na hora, sem janela. */
 async function oficina(itens: Record<string, number>, fazer: (ctx: ReturnType<MundoFalso["contexto"]>) => Promise<boolean>) {
 	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	w.mundo.set("2,64,0", "crafting_table");
 	w.dar(Object.entries(itens));
 	const ctx = Object.assign(w.contexto(), { jogo });
+	mundoDe.set(ctx, w);
 	const grade = new Map<number, { item: string; n: number }>();
 	let mao: { item: string; n: number } | undefined;
 	let aberta = false;
@@ -93,4 +97,33 @@ test("num serviço grande com a de madeira, bastam três pedras para trocar de p
 	assert.equal(await faltam({ ...com, iron_pickaxe: 1 }), undefined, "já tem melhor");
 	assert.equal(await faltam({ cobblestone: 1, wooden_pickaxe: 1 }), undefined, "sem madeira para o cabo");
 	assert.equal(await faltam(com, "dirt"), undefined);
+});
+
+test("muita madeira por cortar e nenhum machado: faz um com os primeiros troncos, e só então derruba o resto", async () => {
+	const cortar = async (itens: Record<string, number>, quantos: number) => {
+		/** Quantos troncos tirou só com a mão. */
+		let naMao = 0;
+		const o = await oficina(itens, async (ctx) => {
+			const troncos = [5, 9].flatMap((x) => [64, 65, 66, 67, 68].map((y) => ({ x, y, z: 3 })));
+			const dePe = new Set(troncos.map((p) => `${p.x},${p.y},${p.z}`));
+			const { blocos, quebrar, varrer } = ctx.corpo;
+			const k = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`;
+			Object.assign(ctx.corpo, {
+				blocos: async (ps: typeof troncos, f?: boolean) => (await blocos(ps, f)).map((b) => (dePe.has(k(b)) ? { ...b, id: "oak_log", estado: "oak_log[axis=y]", ar: false, altura: 1 } : b)),
+				varrer: async (raio: number, procurar: string[] = []) => (procurar.includes("oak_log") ? { ...await varrer(raio), achados: troncos.filter((p) => dePe.has(k(p))).map((p) => ({ ...p, id: "oak_log", exposto: true })) } : procurar.includes("crafting_table") ? varrer(raio) : { ...await varrer(raio), achados: [] }),
+				quebrar: async (p: typeof troncos[number]) => {
+					if (!dePe.delete(k(p))) return quebrar(p);
+					if (!(await ctx.corpo.inventario()).some((i) => i.item.endsWith("_axe"))) naMao++;
+					ganhar(1);
+				},
+			});
+			const ganhar = (n: number) => mundoDe.get(ctx)!.dar([["oak_log", n]]);
+			await coletar(ctx, "oak_log", quantos, ["oak_log"]);
+			return true;
+		});
+		return { naMao, pedra: o.tem("stone_axe"), madeira: o.tem("wooden_axe") };
+	};
+	assert.deepEqual(await cortar({ cobblestone: 3 }, 8), { naMao: 2, pedra: 1, madeira: 0 });
+	assert.deepEqual(await cortar({}, 7), { naMao: 3, pedra: 0, madeira: 1 });
+	assert.deepEqual(await cortar({ cobblestone: 3 }, 4), { naMao: 5, pedra: 0, madeira: 0 }, "por uma árvore só não vale");
 });

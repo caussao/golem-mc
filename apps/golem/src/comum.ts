@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, entregaEsperaODia, esperarAbrigado, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -60,11 +60,26 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 	const tem = contar(itens, serve);
 	if (!t.entregando) {
 		t.meta ??= quantidade + Math.min(tem, item === COMIDA ? MEU.comida : MEU.cama);
+		if (item !== COMIDA) {
+			contarCamas(ctx, itens);
+			// O colega que achou lã no caminho já tem a sua: é uma a menos a buscar.
+			const sem = colegasSemCama(ctx);
+			const ganhas = Math.min((t.semCama ?? sem) - sem, quantidade);
+			if (ganhas > 0) {
+				ctx.registrar(`${ganhas} colega(s) já têm cama ou lã para ela: faltam ${quantidade - ganhas} de ${quantidade}`);
+				t.tarefa = { ...t.tarefa, quantidade: quantidade - ganhas } as typeof t.tarefa;
+				t.meta -= ganhas;
+				quantidade -= ganhas;
+			}
+			t.semCama = sem;
+		}
 		meios.salvar();
 		if (tem < t.meta) {
 			const buscar = async (): Promise<Avanco> => {
 				if (item !== COMIDA) {
 					const qual = (await daCorQueHouver(ctx, item)).item;
+					// A lã que alguém já deixou nos baús vem antes de qualquer ovelha.
+					if (await buscarLaGuardada(ctx, itens, qual.replace("_bed", "_wool"))) return "andou";
 					return meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + 1 });
 				}
 				const plano = await planoDeComida(ctx, { quanto: Math.min(t.meta! - tem, FORNADA) });
@@ -106,6 +121,16 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		meios.salvar();
 	}
 	return "pronto";
+}
+
+async function buscarLaGuardada(ctx: Contexto, itens: ReadonlyMap<string, number>, la: string): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const falta = 3 - (itens.get(la) ?? 0);
+	const bau = falta > 0 && meusBaus(ctx, e.dimensao).filter((b) => distancia(b, e) < PERTO_DA_VILA && (itensDoBau(b).get(la) ?? 0) >= falta).sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+	if (!bau) return false;
+	await irPara(ctx, bau, { alcance: 3, prazo: 120 });
+	await tirarDoBau(ctx, bau, la, falta);
+	return true;
 }
 
 /** Até onde vale ir buscar a própria cama, em vez de fazer outra. */

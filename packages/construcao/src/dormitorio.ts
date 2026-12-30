@@ -20,12 +20,13 @@ export function projetoDoDormitorio(madeira: string): Projeto {
 	const blocos: BlocoDoProjeto[] = [];
 	const vazios: Pos[] = [];
 	const nome = (x: number, y: number, z: number) => `${x},${y},${z}`;
-	// Baús separados, para não virarem um só, e a tocha em cima deles: ali ela não toma o lugar de ninguém.
-	const moveis: BlocoDoProjeto[] = [[1, "east"], [DENTRO.x, "west"]].flatMap(([x, facing]) => [
-		{ x: x as number, y: 1, z: 4, estado: `chest[facing=${facing}]` }, { x: x as number, y: 2, z: 4, estado: `wall_torch[facing=${facing}]` },
-	]);
+	// Baús separados, para não virarem um só, e a tocha em cima de um deles: ali ela não toma o lugar de ninguém.
+	const moveis: BlocoDoProjeto[] = [
+		{ x: 1, y: 1, z: 4, estado: "chest[facing=east]" }, { x: 1, y: 2, z: 4, estado: "wall_torch[facing=east]" },
+		{ x: DENTRO.x, y: 1, z: 4, estado: "chest[facing=west]" },
+	];
 	const ocupados = new Set(moveis.map((b) => nome(b.x, b.y, b.z)));
-	// A primeira fileira é a de fora, onde ficam as tochas da porta.
+	// A primeira fileira e a última são de fora, só para as tochas.
 	for (let z = 0; z < Z; z++) for (let x = 0; x < X; x++) {
 		const naFrente = z === 0 && (x === 0 || x === X - 1), parede = x === 0 || z === 0 || x === X - 1 || z === Z - 1;
 		// `dirt` aceita a grama que já está lá.
@@ -37,9 +38,11 @@ export function projetoDoDormitorio(madeira: string): Projeto {
 		}
 	}
 	blocos.push(...moveis);
-	for (const x of [PORTA - 1, PORTA + 1]) blocos.push({ x, y: 2, z: 0, estado: "wall_torch[facing=north]" });
+	// Uma na porta e duas nos cantos do fundo: o jogo não deixa deitar com monstro a oito blocos da cama, e no claro eles não nascem.
+	blocos.push({ x: PORTA + 1, y: 2, z: 0, estado: "wall_torch[facing=north]" });
+	for (const x of [0, X - 1]) blocos.push({ x, y: 2, z: Z + 1, estado: "wall_torch[facing=south]" });
 	for (const y of [1, 2]) vazios.push({ x: PORTA, y, z: 0 });
-	return { nome: NOME, estilo: "rustico", tamanho: { x: X, y: teto + 1, z: Z + 1 }, blocos, vazios, entrada: { x: PORTA, y: 1, z: 0, rumo: "south" } };
+	return { nome: NOME, estilo: "rustico", tamanho: { x: X, y: teto + 1, z: Z + 2 }, blocos, vazios, entrada: { x: PORTA, y: 1, z: 0, rumo: "south" } };
 }
 
 /**

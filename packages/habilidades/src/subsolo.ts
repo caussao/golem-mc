@@ -6,7 +6,7 @@ import { colocar } from "./fabricar.ts";
 import { faltaAr } from "./folego.ts";
 import { BLOCOS_COMUNS } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
-import { alturaEm, centralizar, DE_ALGUEM } from "./mover.ts";
+import { alturaEm, centralizar, DE_ALGUEM, esquecerBecos } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { armadurado } from "./vestir.ts";
 import { abrigar, acertarRelogio, comer, eNoite, estaFechado, viraTampa } from "./sobreviver.ts";
@@ -309,6 +309,7 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, pode }: C
 		v.proximo = andou ? Date.now() + ((v.visitas.get(chave(p)) ?? 0) > 2 ? 5_000 : 300) : !fez || (tem.get("cobblestone") ?? 0) >= PEDRA_QUE_BASTA || pilhas.length >= MOCHILA_CHEIA ? Date.now() + DEVAGAR_MS : 0;
 		await ctx.respirar(60);
 	}
+	esquecerBecos(ctx);
 	if (calado) return true;
 	const agora = contar(await corpo.inventario());
 	const ganhou = [...agora].map(([i, n]) => [i, n - (antes.get(i) ?? 0)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);

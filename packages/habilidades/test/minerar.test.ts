@@ -542,3 +542,26 @@ test("o veio sai todo de uma vez do mesmo lugar, e ele só então se abaixa para
 	assert.deepEqual(feitos.slice(0, 4), ["quebra", "quebra", "quebra", "quebra"]);
 	assert.equal(m.itens.get("coal"), 4);
 });
+
+test("de um veio enorme de carvão ele leva o pedido e um pouco mais; o de ferro sai inteiro", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const tirar = async (minerio: string, item: string) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const veio: Pos[] = [];
+		for (let x = 2; x <= 4; x++) for (let y = 64; y <= 66; y++) for (let z = -1; z <= 2; z++) veio.push({ x, y, z });
+		for (const p of veio) m.mundo.set(chave(p), minerio);
+		const ctx = m.contexto();
+		const { blocos, quebrar } = ctx.corpo;
+		Object.assign(ctx.corpo, {
+			blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 3, soltaItem: true })),
+			quebrar: async (p: Pos) => { await quebrar(p); m.dar([[item, 1]]); },
+			varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: veio.filter((p) => m.estado(p) === minerio).map((p) => ({ ...p, id: minerio, exposto: true })) }),
+		});
+		Object.assign(ctx.memoria, { buscar: () => [] });
+		await coletar(ctx, item, 6, [minerio]);
+		return m.itens.get(item) ?? 0;
+	};
+	const carvao = await tirar("coal_ore", "coal");
+	assert.ok(carvao >= 6 && carvao <= 14, `${carvao} carvões`);
+	assert.equal(await tirar("iron_ore", "raw_iron"), 36);
+});
