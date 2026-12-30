@@ -217,7 +217,9 @@ async function relatar(fim = false) {
 
 try {
 	const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }];
-	m.comando("clear @a", "gamemode spectator Ana", "gamerule keep_inventory true", "scoreboard objectives add ensaio dummy", "scoreboard objectives add idade dummy");
+	m.comando("clear @a", "gamemode spectator Ana", "gamerule keep_inventory true",
+		// Como no mundo de quem joga: a noite só passa com todos na cama.
+		"gamerule players_sleeping_percentage 100", "scoreboard objectives add ensaio dummy", "scoreboard objectives add idade dummy");
 	const r = await m.perguntar("execute positioned 0 64 0 run locate biome minecraft:plains", /nearest .* at \[(-?\d+), (?:~|-?\d+), (-?\d+)\]/);
 	const [x, z] = [Number(r[1]), Number(r[2])];
 	m.comando(`forceload add ${x} ${z}`);
