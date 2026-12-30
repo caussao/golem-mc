@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
+import { Perdas } from "../src/bravos.ts";
 import { type Contexto, serve } from "../src/contexto.ts";
 import { abrigar, comer, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
 import { esperandoFechado, fechadoNoChao } from "../src/subsolo.ts";
@@ -773,6 +774,31 @@ test("quase morto, sem comida e com um saqueador por perto: vai de /tp para o la
 	const comPao = cacado([bicho("pillager", 30, 0.5, 24)], { itens: { bread: 4, dirt: 20 }, colegas: [{ nome: "Golem3", x: -200 }] });
 	await comPao.agir().catch(() => {});
 	assert.deepEqual(comPao.ditos, [], "com pão ele se cura fechado");
+});
+
+test("bando de esqueletos: vai de /tp na hora, com a vida cheia; contra um só, não", async () => {
+	const colegas = [{ nome: "Golem2", x: 20 }, { nome: "Golem3", x: -80 }];
+	const bando = cacado([4, 5, 6, 7].map((x) => bicho("skeleton", x)), { vida: 20, fome: 20, colegas });
+	await bando.agir();
+	assert.deepEqual(bando.ditos, ["/tp Golem3"], bando.diario.join("; "));
+	assert.match(bando.diario.join("; "), /20 de vida e quem atira/);
+	const um = cacado([bicho("skeleton", 4)], { vida: 20, fome: 20, colegas });
+	um.daqui(4_000, () => { um.bichos.length = 0; });
+	await um.agir().catch(() => {});
+	assert.deepEqual(um.ditos, [], um.diario.join("; "));
+});
+
+test("a flecha levada enquanto ele se fechava é do esqueleto, e não do colega ao lado", async () => {
+	const c = cena([bicho("skeleton", 9)]);
+	const ps = new Perdas();
+	await ps.ver(c.ctx, await c.corpo.estado(), await c.corpo.entidades(16, ["hostile"]));
+	await c.respirar(6_000);
+	c.e.vida = 5;
+	c.bichos.length = 0;
+	c.bichos.push({ ...bicho("player", 1), especie: "player" });
+	await ps.ver(c.ctx, await c.corpo.estado(), []);
+	ps.dizer(c.ctx);
+	assert.match(c.diario.join("; "), /perdi 15 de vida .*: skeleton/);
 });
 
 test("sem colega: fecha-se e cava trinta blocos para longe, mesmo quase sem vida; e o saqueador que sumiu ainda conta", async () => {

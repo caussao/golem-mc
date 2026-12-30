@@ -14,6 +14,7 @@ const A_DISTANCIA = new Set(["skeleton", "stray", "bogged", "parched", "pillager
 export const MACHUCA = /^(?:fire|soul_fire|lava|magma_block|campfire|soul_campfire|cactus|sweet_berry_bush|wither_rose|pointed_dripstone)$/;
 /** Leituras mais afastadas que isto não dizem o que houve no meio. */
 const VALE_MS = 2_000;
+const LEMBRA_MS = 15_000;
 
 const bravos = new WeakMap<Corpo, Map<string, number>>();
 
@@ -109,7 +110,7 @@ export class Perdas {
 
 	/** O creeper que explodiu e o enderman que se foi já não estão lá na hora de procurar a causa. */
 	#lembrar(hostis: readonly Entidade[], agora: number): void {
-		this.#vivos = [...this.#vivos.filter((v) => agora - v.quando < VALE_MS && !hostis.some((h) => h.uuid === v.x.uuid)), ...hostis.map((x) => ({ x, quando: agora }))];
+		this.#vivos = [...this.#vivos.filter((v) => agora - v.quando < LEMBRA_MS && !hostis.some((h) => h.uuid === v.x.uuid)), ...hostis.map((x) => ({ x, quando: agora }))];
 	}
 
 	/** `hostis`: os que já foram lidos agora. */
@@ -161,7 +162,8 @@ export class Perdas {
 		const p = pes(e);
 		const dentro = volta.filter((b) => MACHUCA.test(b.id)).sort((a, b) => distancia(a, p) - distancia(b, p))[0];
 		const longe = (x: Entidade) => Math.min(distancia(x, e), distancia(x, antes.e));
-		const perto = this.#vivos.filter((v) => agora - v.quando < VALE_MS && hostil(ctx.corpo as Corpo, v.x, agora)).map((v) => v.x).sort((a, b) => longe(a) - longe(b));
+		// Correndo ou se fechando, ele passa segundos sem ler a vida: vale quem foi visto desde a última leitura.
+		const perto = this.#vivos.filter((v) => agora - v.quando < VALE_MS + (agora - antes.quando) && hostil(ctx.corpo as Corpo, v.x, agora)).map((v) => v.x).sort((a, b) => longe(a) - longe(b));
 		const daMao = perto.find((x) => longe(x) <= ALCANCE);
 		// Lava tira quatro por vez, e o resto um: mais que isso, ou com alguém batendo, não foi o bloco.
 		if (dentro && (aosPoucos || !daMao)) {

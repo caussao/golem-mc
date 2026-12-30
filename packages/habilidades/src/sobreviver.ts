@@ -56,6 +56,7 @@ const LONGE_DO_BANDO = 56;
 /** Batem só de perto e não escalam. O creeper fica de fora: explode embaixo da coluna. */
 const SO_NO_CHAO = new Set(["zombie", "husk", "zombie_villager", "drowned", "slime", "zombified_piglin", "piglin_brute", "vindicator"]);
 const ARQUEIROS = new Set(["skeleton", "stray", "bogged", "parched"]);
+const BANDO_QUE_ATIRA = 3;
 const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
 
 /** A bruxa e o arqueiro só atacam de mais perto que isto. */
@@ -729,6 +730,8 @@ export class Reflexos {
 			this.#limite = 0;
 			return this.#lutar();
 		}
+		// De um bando que atira não se corre nem se levanta parede a tempo: sete esqueletos tiraram 15 de vida em 6 s.
+		if (!fechado && inimigos.filter((x) => DE_LONGE.has(x.tipo)).length >= BANDO_QUE_ATIRA && await refugioNoColega(this.#ctx, e, 40)) return true;
 		if (!fechado) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
 			let antes: Pos | undefined;

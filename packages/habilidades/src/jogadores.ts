@@ -135,7 +135,7 @@ export async function refugioNoColega(ctx: Contexto, de: Pos, longe = 60): Promi
 	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && noPlano(c, de) >= longe && !emApuro(ctx, c, e.dimensao))
 		.sort((a, b) => (casa ? noPlano(a, casa) - noPlano(b, casa) : noPlano(b, de) - noPlano(a, de)));
 	if (!colega) return false;
-	ctx.registrar(`só ${e.vida.toFixed(0)} de vida e quem atira anda por aqui: vou de /tp até ${colega.nome}`);
+	ctx.registrar(`${e.vida <= 10 ? "só " : ""}${e.vida.toFixed(0)} de vida e quem atira anda por aqui: vou de /tp até ${colega.nome}`);
 	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
 	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
 	return chegou;
