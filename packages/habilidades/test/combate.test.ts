@@ -11,16 +11,14 @@ const FERRO = ["iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"];
 interface Bicho extends Pos { uuid: string; tipo: string; vida: number; pavio: number; aceso: boolean; empurrado: number; bateu: number }
 
 /** Um campo plano em que o tempo anda de verdade, com vários monstros: o zumbi persegue e bate, o esqueleto atira, o creeper acende e explode. */
-function campo({ itens = [], vestido = [], monstros, colega, parede = () => false, folha, terra = false }: { itens?: string[]; vestido?: string[]; monstros: [tipo: string, x: number, z: number][]; colega?: Pos; parede?: (x: number, z: number) => boolean; folha?: (x: number, y: number, z: number) => boolean; terra?: boolean }) {
+function campo({ itens = [], vestido = [], monstros, colega, parede = () => false }: { itens?: string[]; vestido?: string[]; monstros: [tipo: string, x: number, z: number][]; colega?: Pos; parede?: (x: number, z: number) => boolean }) {
 	const e = { x: 0.5, y: 64, z: 0.5, vida: 20 };
 	const bichos = monstros.map(([tipo, x, z], i): Bicho => ({ uuid: `${tipo}${i}`, tipo, x: x + 0.5, y: 64, z: z + 0.5, vida: tipo === "spider" ? 16 : 20, pavio: 0, aceso: false, empurrado: 0, bateu: -Infinity }));
-	const diario: string[] = [], golpes: string[] = [], matou = new Map<string, number>(), cavou: number[] = [], explosoes: number[] = [];
+	const diario: string[] = [], golpes: string[] = [], matou = new Map<string, number>(), explosoes: number[] = [];
 	let alvo: Pos | undefined, tras = false, frente = false, olha: Pos = { x: 0, y: 64, z: 0 }, ultimoGolpe = -Infinity;
 	const postos = new Set<string>();
-	const solido = (x: number, y: number, z: number) => y < 64 || (folha?.(Math.floor(x), Math.floor(y), Math.floor(z)) ?? false) || (y < 68 && parede(Math.floor(x), Math.floor(z))) || postos.has(`${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`);
-	/** Com a cabeça dentro de um bloco o jogo deita quem está ali, e os olhos dele ficam rente ao chão. */
-	const olho = (p: Pos) => (solido(p.x, 65, p.z) ? 64.4 : 65.5);
-	const seVeem = (a: Pos, b: Pos) => Array.from({ length: 30 }, (_, i) => i / 30).every((f) => !solido(a.x + (b.x - a.x) * f, olho(a) + (olho(b) - olho(a)) * f, a.z + (b.z - a.z) * f));
+	const solido = (x: number, y: number, z: number) => y < 64 || (y < 68 && parede(Math.floor(x), Math.floor(z))) || postos.has(`${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`);
+	const seVeem = (a: Pos, b: Pos) => Array.from({ length: 30 }, (_, i) => i / 30).every((f) => !solido(a.x + (b.x - a.x) * f, 65.5, a.z + (b.z - a.z) * f));
 	const longe = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 	const anda = (quem: Pos, para: Pos, passo: number) => {
 		const l = Math.hypot(para.x - quem.x, para.z - quem.z);
@@ -82,14 +80,14 @@ function campo({ itens = [], vestido = [], monstros, colega, parede = () => fals
 			b.empurrado = 5;
 			return true;
 		},
-		quebrar: async () => { mock.timers.tick(100); cavou.push(Math.min(...bichos.filter((b) => b.vida > 0).map((b) => longe(b, e)))); },
+		quebrar: async () => { mock.timers.tick(100); },
 		colocar: async (p: Pos) => { mock.timers.tick(100); postos.add(`${p.x},${p.y},${p.z}`); return { aceito: true, motivo: "" }; },
 		varrer: async () => ({ pontos: [], achados: [], pedacos: [] }),
 		entidades: async (raio: number, especies: readonly Especie[] = []) => [
 			...bichos.filter((b) => b.vida > 0).map((b): Entidade => ({ uuid: b.uuid, tipo: b.tipo, especie: "hostile", x: b.x, y: b.y, z: b.z, vida: b.vida, distancia: longe(b, e) })),
 			...(colega ? [{ uuid: "colega", tipo: "player", especie: "player", ...colega, vida: 20, distancia: longe(colega, e) } satisfies Entidade] : []),
 		].filter((x) => x.distancia <= raio && (especies.length === 0 || especies.includes(x.especie))).sort((a, b) => a.distancia - b.distancia),
-		blocos: async (ps: readonly Pos[]) => ps.map((p) => { const cheio = solido(p.x, p.y, p.z); return { ...p, carregado: true, id: cheio ? "cobblestone" : "air", estado: "", ar: !cheio, altura: cheio ? 1 : 0, dureza: p.y < 64 && !terra ? -1 : 0.5, soltaItem: true } satisfies Bloco; }),
+		blocos: async (ps: readonly Pos[]) => ps.map((p) => { const cheio = solido(p.x, p.y, p.z); return { ...p, carregado: true, id: cheio ? "cobblestone" : "air", estado: "", ar: !cheio, altura: cheio ? 1 : 0, dureza: p.y < 64 ? -1 : 0.5, soltaItem: true } satisfies Bloco; }),
 	};
 	const guardados = new Map<string, unknown>();
 	const memoria = { guardado: (n: string) => guardados.get(n), guardar: (n: string, v: unknown) => { guardados.set(n, v); }, todos: () => [], lembrar: () => {} };
@@ -98,7 +96,7 @@ function campo({ itens = [], vestido = [], monstros, colega, parede = () => fals
 	const ctx = { corpo, memoria, equipe, evitar: new Map<string, number>(), registrar: (t: string) => diario.push(t), respirar } as unknown as Contexto;
 	const r = new Reflexos(ctx);
 	return {
-		e, bichos, ctx, diario, golpes, matou, cavou, postos, explosoes, alheias, guardados, reflexos: r,
+		e, bichos, ctx, diario, golpes, matou, explosoes, alheias, guardados, reflexos: r,
 		/** Trabalha parado; se um reflexo o tirou do lugar, volta andando, como o serviço faria. */
 		trabalhar: async (segundos: number) => {
 			const aqui = { ...e };
@@ -219,25 +217,4 @@ test("de onde quer que o creeper venha, a briga ao lado da casa acontece longe d
 		if (menor < 5) perto.push(`de (${x} ${z}): a ${menor.toFixed(1)}; ${fim}`);
 	}
 	assert.deepEqual(perto, []);
-});
-
-test("com a cabeça dentro das folhas o creeper o vê por baixo: não se dá por escondido, briga antes de ele explodir", async () => {
-	const c = campo({ itens: ["iron_sword"], vestido: FERRO, monstros: [["creeper", 7, 0]], folha: (x, y, z) => y === 65 && Math.abs(x) <= 1 && Math.abs(z) <= 1 });
-	const fim = await c.trabalhar(20);
-	assert.ok(c.explosoes.every((d) => d > 6) && c.e.vida === 20 && vivos(c, "creeper") === 0, fim);
-});
-
-const ANEL: [string, number, number][] = [["zombie", 10, 0], ["creeper", 6, 10], ["zombie", -5, 9], ["skeleton", -12, 0], ["spider", -7, -11], ["zombie", 5, -9]];
-test("cercado de longe e sem armadura: enterra-se já, com o anel ainda a oito blocos, em vez de correr para cima de alguém", async () => {
-	const c = campo({ itens: ["stone_sword", "stone_pickaxe", "cobblestone"], monstros: ANEL, terra: true });
-	await c.trabalhar(4);
-	assert.ok((c.cavou[0] ?? 0) > 8, `começou a cavar com o mais perto a ${c.cavou[0]}; ${c.diario.join("; ")}`);
-	// Um bloco ao lado segura a tampa: dois de fundo bastam.
-	assert.ok(c.postos.size > 0, "escora");
-});
-
-test("com armadura e espada de ferro, dois zumbis e um esqueleto ao longe não são cerco: não larga o serviço", async () => {
-	const c = campo({ itens: ["iron_sword", "stone_pickaxe", "cobblestone"], vestido: FERRO, monstros: [["zombie", 11, 0], ["zombie", -11, 0], ["skeleton", 0, 13]], terra: true });
-	await c.trabalhar(1);
-	assert.deepEqual([c.cavou.length, c.diario.length], [0, 0]);
 });

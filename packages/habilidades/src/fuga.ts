@@ -1,4 +1,4 @@
-import type { Entidade, Estado, Pos } from "@golem/corpo";
+import type { Estado, Pos } from "@golem/corpo";
 import { chave, type Contexto, mais, pes } from "./contexto.ts";
 import { MACHUCA } from "./bravos.ts";
 
@@ -25,8 +25,3 @@ export async function passosLivres(ctx: Pick<Contexto, "corpo">, e: Estado, rumo
 		return ate;
 	});
 }
-
-/** Blocos por segundo de quem vem atrás dele, medidos no jogo; os outros andam como o zumbi. */
-const PASSO: Record<string, number> = { spider: 3.5, cave_spider: 3.5, creeper: 2.7, phantom: 8, enderman: 6, vindicator: 4 };
-/** Em quantos segundos este monstro o machuca, se vier direto. O arqueiro já o alcança, mas uma flecha não impede nada: conta como quem vem a pé. */
-export const chegaEm = (x: Entidade): number => (x.tipo === "creeper" ? (x.distancia - 3) / PASSO.creeper! + 1.5 : (x.distancia - 1.5) / (PASSO[x.tipo] ?? 2.6));

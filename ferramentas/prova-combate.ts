@@ -33,7 +33,7 @@ if (!values["so-antes"]) versoes.set("agora", deAgora);
 const FERRO = ["iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"], ONDE = ["head", "chest", "legs", "feet"];
 /** `graus` a partir do rumo da viagem, e a que distância. */
 interface Monstro { tipo: string; graus: number; longe: number }
-interface Cena { itens: string[]; vestido: boolean; monstros: Monstro[]; segundos: number; noite?: boolean; casa?: boolean; folha?: boolean; so?: "parado" | "viagem" }
+interface Cena { itens: string[]; vestido: boolean; monstros: Monstro[]; segundos: number; noite?: boolean; casa?: boolean; so?: "parado" | "viagem" }
 const COMUM = ["cobblestone 32", "cooked_beef 8"];
 const CENAS: Record<string, Cena> = {
 	creeper: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 11 }], segundos: 40 },
@@ -44,8 +44,6 @@ const CENAS: Record<string, Cena> = {
 	semarma: { itens: [], vestido: false, monstros: [{ tipo: "creeper", graus: 0, longe: 10 }], segundos: 40 },
 	cercado: { itens: ["stone_sword", "stone_pickaxe", ...COMUM], vestido: false, monstros: [{ tipo: "zombie", graus: 0, longe: 10 }, { tipo: "creeper", graus: 60, longe: 12 }, { tipo: "zombie", graus: 120, longe: 10 }, { tipo: "skeleton", graus: 180, longe: 12 }, { tipo: "zombie", graus: 240, longe: 10 }, { tipo: "spider", graus: 300, longe: 11 }], segundos: 75, noite: true, so: "parado" },
 	dupla: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 10 }], segundos: 40, so: "parado" },
-	// A cabeça dentro das folhas de uma árvore baixa: parece escondido, e o creeper o vê por baixo.
-	folha: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 8 }], segundos: 30, folha: true, so: "parado" },
 	// Onde o Golem2 da vila 210 morreu: um barranco com caverna, dois creepers e um zumbi, de passagem.
 	real: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [], segundos: 45, so: "viagem" },
 };
@@ -125,8 +123,6 @@ try {
 			m.comando(`execute positioned ${p.x} ${p.y} ${p.z} run kill @e[type=!player,distance=..70]`, `clear ${n}`, `effect clear ${n}`, `tp ${n} ${p.x} ${p.y} ${p.z}`, `effect give ${n} instant_health 1 10`, `effect give ${n} saturation 1 20`,
 				...cena.itens.map((x) => `give ${n} ${x}`), ...(cena.vestido ? FERRO.map((x, k) => `item replace entity ${n} armor.${ONDE[k]} with ${x}`) : []));
 		}
-		const copa = (bloco: string) => { const [x, y, z] = [Math.floor(inicio.x), Math.floor(inicio.y) + 1, Math.floor(inicio.z)]; m.comando(`fill ${x - 1} ${y} ${z - 1} ${x + 1} ${y} ${z + 1} ${bloco}`); };
-		if (cena.folha) copa("oak_leaves[persistent=true]");
 		await esperar(2_200);
 		const ctxs = quem.map((n) => {
 			const ctx = new codigo.ContextoVivo({ corpo: corpos.get(n)!, memoria: new Memoria(":memory:"), jogo, equipe: elos.get(n)!, registrar: (t) => m.anotar(`  [${n}] ${t}`) });
@@ -212,7 +208,6 @@ try {
 			dizer(`${c.morreu ? "✖ morreu" : "✔ vivo"} ${n}, ${nome} ${versao}: perdeu ${c.perdeu.toFixed(1)}, ${(livre > 0 ? acabou : s()).toFixed(0)} s, ${mortos} creepers mortos, ${explosoes} explosões${explosoes ? ` (sumiram a ${sumidos.map((p) => p.longe.toFixed(1)).join(" e ")})` : ""}${colada ? " (colada na casa)" : ""}, sobraram ${vivos}, menor distância ${c.perto.toFixed(1)}`);
 		}
 		if (caixa) m.comando(`fill ${caixa.min.x} ${caixa.min.y} ${caixa.min.z} ${caixa.max.x} ${caixa.max.y} ${caixa.max.z} air`);
-		if (cena.folha) copa("air");
 		m.comando(`kill @e[tag=${etiqueta}]`);
 		// O bloco que ele pôs ou tirou não pode mudar a vez seguinte: some o que é dele.
 		for (const p of estar) m.comando(...[0, 1, 2, 3, 4].map((k) => `fill ${Math.floor(p.x) - 12} ${Math.floor(p.y) - 3 + k * 2} ${Math.floor(p.z) - 12} ${Math.floor(p.x) + 12} ${Math.floor(p.y) - 2 + k * 2} ${Math.floor(p.z) + 12} air replace cobblestone`));

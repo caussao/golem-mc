@@ -329,7 +329,9 @@ test("enquanto o campo novo sobe e até ele dar trigo, alguém ainda busca comid
 		for (let i = 0; i < minutos * 2; i++) { comida(4); await m.passar(m.outro, 30_000); n += buscam(m.golems, "comida"); for (const g of m.golems) if (g.atual) g.acabar(); }
 		return n;
 	};
-	assert.ok(await cacaram(30) > 0, "o trigo ainda é verde");
+	// A caçada que já ia em curso não conta.
+	await cacaram(1);
+	assert.ok(await cacaram(29) > 0, "o trigo ainda é verde");
 	await cacaram(8);
 	assert.equal(await cacaram(20), 0, "o campo já dá para todos");
 });

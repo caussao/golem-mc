@@ -3,7 +3,7 @@ import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { abertoPerto, APAGA_A, ficaParaTras, forcaDoGolpe, passaA, PASSA_LONGE, Pavio, PAVIO_MS, rumosDeDesvio } from "./creeper.ts";
 import { colocar } from "./fabricar.ts";
-import { chegaEm, passosLivres } from "./fuga.ts";
+import { passosLivres } from "./fuga.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, comidaPronta, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
@@ -91,8 +91,6 @@ const DESPISTES_MS = 90_000;
 /** Em linha reta, isto o tira do alcance antes de o pavio acabar. */
 const PASSOS_DE_FUGA = 4;
 const ENCURRALADO = 4.5;
-const CERCO = 3;
-const TEMPO_DE_ENTERRAR = 2.8;
 /** Quem corre atrás dele a esta distância já o morde; os outros têm de estar mais longe do que `ADIANTADO`. */
 const NO_ENCALCO = 4.5;
 const ADIANTADO = 5;
@@ -118,7 +116,6 @@ export class Reflexos {
 	readonly #naoVem = new Map<string, number>();
 	/** O último creeper por quem ele mudou de lugar antes da briga: uma vez basta. */
 	#levado = "";
-	#semCercoAte = 0;
 	/** Quando fugiu de um creeper por estar sem arma. */
 	#despistes: number[] = [];
 	/** Onde estava no reflexo anterior: daí sai para que lado ele viaja. */
@@ -210,7 +207,6 @@ export class Reflexos {
 		if (await this.#fugirDoBando(e)) return true;
 		if (await this.#ficarEmCasa(e)) return true;
 		let inimigos = await this.#inimigos(e);
-		if (await this.#cerco(e, inimigos)) return this.#recuar(e, inimigos);
 		// Três batendo tiram a vida que falta antes de o abrigo fechar: com muitos, sai mais cedo.
 		if (this.#limite >= VIDA_CRITICA) this.#limite = inimigos.filter((x) => x.distancia <= 8).length >= 3 ? VIDA_COM_MUITOS : VIDA_CRITICA;
 		const chegando = inimigos.find((x) => x.tipo === "creeper" && x.distancia <= 7);
@@ -308,18 +304,6 @@ export class Reflexos {
 		this.#ctx.registrar(`cavei ${Math.round(chegou)} blocos para longe`);
 		if (chegou >= TUNEL_DE_FUGA) this.#atirador = undefined;
 		else if (!cavou || chegou < 4) this.#semSaidaAte = Date.now() + 15_000;
-		return true;
-	}
-
-	/** Três ou mais vindo, e a briga não fecha: enquanto o anel está longe ainda dá para sumir no chão; fechado, não há por onde sair. */
-	async #cerco(e: Estado, inimigos: readonly Entidade[]): Promise<boolean> {
-		if (inimigos.length < CERCO || Date.now() < this.#semCercoAte || e.naAgua || await armadurado(this.#ctx) || await estaFechado(this.#ctx)) return false;
-		const vistos = await Promise.all(inimigos.map((x) => naMira(this.#ctx, x, e)));
-		if (vistos.filter(Boolean).length < CERCO) return false;
-		const arma = armaOuFerramenta(await this.#ctx.corpo.inventario());
-		// A conta só olha quem já está perto; aqui o que importa é quando todos chegarem.
-		if (contaFecha(e, inimigos.map((x) => ({ ...x, distancia: Math.min(x.distancia, 8) })), arma?.item, await this.#ctx.corpo.vestido())) return false;
-		this.#semCercoAte = Date.now() + 3_000;
 		return true;
 	}
 
@@ -1015,8 +999,7 @@ export class Reflexos {
 			if (!la || !(await seVeem(this.#ctx, la, e))) return true;
 			const material = BLOCOS_COMUNS.filter((b) => (itens.get(b) ?? 0) > 0).sort((a, b) => itens.get(b)! - itens.get(a)!)[0];
 			if (!material) return false;
-			const meus = temBloco((await corpo.blocos([pes(olhos(e))]))[0]) ? olhosDeitado(e) : olhos(e);
-			const linha = naLinha(meus, { ...la, y: la.y + OLHO_DO_CREEPER }).filter((c) => !encosta(e, c) && distancia(centro(c), meus) < 3.5).slice(0, 3);
+			const linha = naLinha(olhos(e), { ...la, y: la.y + OLHO_DO_CREEPER }).filter((c) => !encosta(e, c) && distancia(centro(c), olhos(e)) < 3.5).slice(0, 3);
 			const celulas = linha.flatMap((c) => [c, mais(c, 0, -1, 0)]).filter((c) => !encosta(e, c));
 			const apoios = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const;
 			const vistas = await corpo.blocos(celulas.flatMap((c) => apoios.map(([a, b, d]) => mais(c, a, b, d))));
@@ -1151,7 +1134,7 @@ export class Reflexos {
 		if (!fechado) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
 			let antes: Pos | undefined;
-			let presos = 0, batidos = 0, semChaoAte = 0;
+			let presos = 0, batidos = 0;
 			for (let i = 0; i < 7; i++) {
 				const agora = await this.#ctx.corpo.estado();
 				if (agora.vida <= 0) throw new Morreu("morri fugindo");
@@ -1163,17 +1146,6 @@ export class Reflexos {
 				if (i >= 1 && this.#naTerra?.() && todos.every((x) => x.distancia >= FOLGA_PARA_CAVAR)) {
 					this.#semCavarAte = 0;
 					if (await this.#entrarNoChao(agora, true)) return true;
-				}
-				// Dois segundos e meio bastam para sumir no chão: se ninguém chega antes, correr só o leva para outros.
-				if (todos.length > 1 && agora.noChao && Date.now() > semChaoAte && todos.every((x) => chegaEm(x) > TEMPO_DE_ENTERRAR)) {
-					try {
-						await abrigar(this.#ctx, true);
-						this.#semAbrigoAte = 0;
-						break;
-					} catch (x) {
-						if (!(x instanceof Falha)) throw x;
-						semChaoAte = Date.now() + 1_500;
-					}
 				}
 				const mira = await Promise.all(todos.map(async (x) => DE_LONGE.has(x.tipo) && naMira(this.#ctx, x, agora)));
 				// O arqueiro vem atrás e atira de quinze blocos: fechar-se à vista dele é ficar parado de alvo.
@@ -1433,14 +1405,9 @@ function naLinha(de: Pos, ate: Pos): Pos[] {
 /** O corpo dele toca esta célula: ali o jogo não deixa pôr bloco. */
 const encosta = (e: Pos, c: Pos) => Math.abs(c.x + 0.5 - e.x) < 0.8 && Math.abs(c.z + 0.5 - e.z) < 0.8 && c.y + 1 > e.y + 0.01 && c.y < e.y + 1.8;
 
-/** Com um bloco na altura da cabeça (folha, neve) o jogo o deita: os olhos descem, e o creeper o vê por baixo do que parecia escondê-lo. */
-const olhosDeitado = (e: Pos): Pos => ({ x: e.x, y: e.y + 0.4, z: e.z });
-
 /** É assim que o creeper decide se acende: dos olhos dele aos olhos do alvo. */
 async function seVeem(ctx: Contexto, x: Pos, e: Estado): Promise<boolean> {
-	const dele = { ...x, y: x.y + OLHO_DO_CREEPER }, linha = await ctx.corpo.blocos(naLinha(olhos(e), dele));
-	if (!linha.some(temBloco)) return true;
-	return temBloco(linha[0]) && !(await ctx.corpo.blocos(naLinha(olhosDeitado(e), dele))).some(temBloco);
+	return !(await ctx.corpo.blocos(naLinha(olhos(e), { ...x, y: x.y + OLHO_DO_CREEPER }))).some(temBloco);
 }
 
 /** Andando, sem cavar, ele chega a mais de 8 blocos do creeper sem passar por ele? */
@@ -1555,23 +1522,16 @@ export const viraTampa = (b: Bloco | undefined): boolean => b !== undefined && b
  * Cava três blocos para baixo e tampa. Em terreno firme as paredes já estão prontas, então é mais
  * rápido que erguer um abrigo e funciona em encosta, onde a parede não teria apoio.
  */
-async function enterrar(ctx: Contexto, p: Pos, temBlocos: boolean, tampar: (onde: Pos) => Promise<boolean>, depressa = false): Promise<boolean> {
+async function enterrar(ctx: Contexto, p: Pos, temBlocos: boolean, tampar: (onde: Pos) => Promise<boolean>): Promise<boolean> {
 	const { corpo } = ctx;
 	// Ao pé de um degrau ou de um tronco a tampa se apoia nele: dois blocos bastam, e é um segundo a menos à mostra.
-	const lados = await corpo.blocos([mais(p, 1, 0, 0), mais(p, -1, 0, 0), mais(p, 0, 0, 1), mais(p, 0, 0, -1)]), degrau = lados.some((b) => temBloco(b) && b.altura === 1);
-	// Sem degrau, um bloco posto ao lado faz as vezes dele, e custa a quarta parte do terceiro bloco de fundo.
-	const escora = depressa && !degrau && temBlocos, rasa = degrau || escora;
+	const rasa = (await corpo.blocos([mais(p, 1, 0, 0), mais(p, -1, 0, 0), mais(p, 0, 0, 1), mais(p, 0, 0, -1)])).some((b) => temBloco(b) && b.altura === 1);
 	const fundo = (rasa ? [-1, -2] : [-1, -2, -3]).map((y) => mais(p, 0, y, 0));
 	const poco = await corpo.blocos(fundo, true);
 	const emVolta = await corpo.blocos([mais(p, 0, -fundo.length - 1, 0), ...fundo.flatMap((f) => [mais(f, 1, 0, 0), mais(f, -1, 0, 0), mais(f, 0, 0, 1), mais(f, 0, 0, -1)])]);
 	if (!poco.every((b) => temBloco(b) && b.dureza >= 0 && b.dureza <= 2 && b.soltaItem !== false) || !emVolta.every(temBloco)) return false;
 	// De mãos vazias, a tampa é a própria terra que sai do buraco.
 	if (!temBlocos && !poco.some(viraTampa)) return false;
-	if (escora) {
-		let pos = false;
-		for (const l of lados.filter((b) => b.altura === 0)) if (await tampar(l)) { pos = true; break; }
-		if (!pos) return false;
-	}
 	for (const b of fundo) {
 		if (!(await quebrar(ctx, b))) return false;
 		// Só depois de pousar: no meio da queda a cabeça ainda ocupa o lugar da tampa.
@@ -1584,8 +1544,8 @@ async function enterrar(ctx: Contexto, p: Pos, temBlocos: boolean, tampar: (onde
 	return await tampar(rasa ? p : fundo[0]!) && estaFechado(ctx);
 }
 
-/** Abrigo de emergência: enterra-se ou, se o chão não deixar, fecha todos os lados com blocos comuns. `depressa`: eles já vêm, e só vale o chão. */
-export async function abrigar(ctx: Contexto, depressa = false): Promise<void> {
+/** Abrigo de emergência: enterra-se ou, se o chão não deixar, fecha todos os lados com blocos comuns. */
+export async function abrigar(ctx: Contexto): Promise<void> {
 	const { corpo } = ctx;
 	if (await estaFechado(ctx)) return;
 	const inicio = Date.now();
@@ -1642,11 +1602,10 @@ export async function abrigar(ctx: Contexto, depressa = false): Promise<void> {
 	// Com um deles encostado, o buraco aberto vira a cova dos dois.
 	const colados = (await corpo.entidades(6, ["hostile"])).filter((x) => hostil(corpo, x) && Math.abs(x.y - p.y) < 2);
 	if (colados.length >= 2) throw new Falha("cercado demais para fechar um abrigo aqui");
-	if (await enterrar(ctx, p, material.length > 0, por, depressa)) {
+	if (await enterrar(ctx, p, material.length > 0, por)) {
 		ctx.registrar(`abrigo cavado em ${texto(p)}, em ${((Date.now() - inicio) / 1000).toFixed(1)} s`);
 		return;
 	}
-	if (depressa) throw new Falha("este chão não dá para me enterrar depressa");
 	p = pes(await corpo.estado());
 	const abertas = (await corpo.blocos(paredes(p))).filter((b) => !temBloco(b)).length;
 	if (material.reduce((s, b) => s + itens.get(b)!, 0) < abertas + 1) throw new Falha("poucos blocos para um abrigo");
