@@ -34,6 +34,8 @@ export interface Medidas {
 	semArmadura: number; semCama: number; comFome: number;
 	falasPor10: number; piorDezMinutos: number; silencio: number;
 	mortes: number; quedas: number; reinicios: number;
+	/** Quantas mortes o risco corrido daria em média: sem o acaso de cada sorteio, duas versões se comparam com menos sementes. */
+	esperadas: number;
 	/** Vezes em que alguém largou o serviço para caçar o próprio almoço. */
 	cacadas: number;
 	/** Com a vila já pronta uma vez: porcentagem do tempo com um dia de comida nos baús, e quantas vezes o chefe mandou alguém buscar comida, por hora. */
@@ -106,6 +108,7 @@ class GolemSimulado implements Contato {
 	readonly #servicos = new Map<string, Servico>();
 	ligado = true;
 	mortes = 0;
+	esperadas = 0;
 	quedas = 0;
 	cacadas = 0;
 	cama: Pos | undefined;
@@ -193,7 +196,9 @@ class GolemSimulado implements Contato {
 			this.#comida = Math.max(0, this.#comida - 1);
 		}
 		if (this.#comida <= 1) for (const i of Object.keys(bau)) while (PRONTA.test(i) && bau[i]! > 0 && this.#comida < 6) { bau[i]!--; this.#comida++; }
-		if (this.#volta === 0 && porHora((m.noite() ? 1 : 0.2) * (this.semFerro.has("iron_chestplate") ? 1.2 : 0.3) * (this.faminto ? 2 : 1))) {
+		const risco = (m.noite() ? 1 : 0.2) * (this.semFerro.has("iron_chestplate") ? 1.2 : 0.3) * (this.faminto ? 2 : 1);
+		if (this.#volta === 0) this.esperadas += (risco * ms) / (60 * MIN);
+		if (this.#volta === 0 && porHora(risco)) {
 			this.mortes++;
 			this.#volta = m.agora + 40_000;
 			this.#onde = { ...(this.cama ?? { x: 700, y: 64, z: 700 }), dimensao: "overworld" };
@@ -338,7 +343,7 @@ export async function simular(cena: Cena): Promise<Medidas> {
 	const t0 = () => (m.agora - inicio) / MIN;
 	const r: Medidas = {
 		cena: `${cena.golems}x${cena.casas}`, colheitas: 0, maiorEsperaDoCampo: 0, paradoNaObra: 0, paradoDepois: 0, devolvidas: 0, vaiEVem: 0, viagensCurtas: 0, doisNoMesmo: 0, largada: 0,
-		semArmadura: 0, semCama: 0, comFome: 0, falasPor10: 0, piorDezMinutos: 0, silencio: 0, mortes: 0, quedas: 0, reinicios: 0, cacadas: 0, fartura: 0, mandouCacar: 0, tempo: {}, obras: "", notas: [],
+		semArmadura: 0, semCama: 0, comFome: 0, falasPor10: 0, piorDezMinutos: 0, silencio: 0, mortes: 0, esperadas: 0, quedas: 0, reinicios: 0, cacadas: 0, fartura: 0, mandouCacar: 0, tempo: {}, obras: "", notas: [],
 	};
 	const nota = (x: string) => { if (r.notas.length < 40) r.notas.push(`${t0().toFixed(0).padStart(4)} min  ${x}`); };
 	const falas: number[] = [];
@@ -350,7 +355,7 @@ export async function simular(cena: Cena): Promise<Medidas> {
 	const novo = () => {
 		const c = new Chefe({
 			contatos: golems, donos: [ana], memoria, agora: () => m.agora,
-			registrar: (x) => { linha(x); if (x.startsWith("de volta para a fila") && ![FALHOU, "espero clarear", "caiu"].some((y) => x.includes(y))) r.devolvidas++; },
+			registrar: (x) => { linha(x); if (x.startsWith("de volta para a fila") && ![FALHOU, "espero clarear", "caiu"].some((y) => x.includes(y))) r.devolvidas++; if (x.startsWith("a vila está pronta")) r.pronta ??= t0(); },
 		});
 		c.avisos((a) => { falas.push(m.agora); linha(`  » ${a.texto}`); });
 		return c;
@@ -383,7 +388,6 @@ export async function simular(cena: Cena): Promise<Medidas> {
 		m.casa = { ...vila.centro, y: 64 };
 		const lotes = vila.lotes.filter((l) => l.projeto);
 		const porFazer = fase === "erguendo" && lotes.some((l) => l.estado !== "pronto");
-		if (fase === "pronta") r.pronta ??= t0();
 		if (r.pronta !== undefined) {
 			prontos++;
 			if (Object.entries(m.bau).reduce((n, [i, q]) => n + (PRONTA.test(i) ? q : 0), 0) >= 3 * cena.golems) r.fartura++;
@@ -451,6 +455,7 @@ export async function simular(cena: Cena): Promise<Medidas> {
 	for (const f of contam) r.piorDezMinutos = Math.max(r.piorDezMinutos, contam.filter((x) => x >= f && x < f + 10 * MIN).length);
 	for (let i = 1; i < contam.length; i++) r.silencio = Math.max(r.silencio, (contam[i]! - contam[i - 1]!) / MIN);
 	r.mortes = golems.reduce((s, g) => s + g.mortes, 0);
+	r.esperadas = golems.reduce((s, g) => s + g.esperadas, 0);
 	r.cacadas = golems.reduce((s, g) => s + g.cacadas, 0);
 	r.quedas = golems.reduce((s, g) => s + g.quedas, 0);
 	memoria.fechar();
@@ -461,7 +466,7 @@ const inteiro = (n: number | undefined) => (n === undefined ? "-" : n.toFixed(0)
 const COLUNAS: readonly [string, (r: Medidas) => string][] = [
 	["cena", (r) => r.cena], ["obras", (r) => r.obras], ["erguem%", (r) => inteiro((100 * (r.tempo.erguer ?? 0)) / Object.values(r.tempo).reduce((s, n) => s + n, 0))], ["pronta", (r) => inteiro(r.pronta)], ["armazém", (r) => inteiro(r.armazem)], ["1ª luz", (r) => inteiro(r.luz)], ["colheitas", (r) => inteiro(r.colheitas)], ["campo só", (r) => inteiro(r.maiorEsperaDoCampo)],
 	["parado/obra", (r) => inteiro(r.paradoNaObra)], ["parado/fim", (r) => inteiro(r.paradoDepois)], ["devolv.", (r) => inteiro(r.devolvidas)], ["vai-e-vem", (r) => inteiro(r.vaiEVem)], ["curtas", (r) => inteiro(r.viagensCurtas)], ["dois", (r) => inteiro(r.doisNoMesmo)], ["largada", (r) => inteiro(r.largada)],
-	["s/armad.%", (r) => inteiro(r.semArmadura)], ["s/cama%", (r) => inteiro(r.semCama)], ["fome%", (r) => inteiro(r.comFome)], ["caçadas", (r) => inteiro(r.cacadas)], ["fartura%", (r) => (r.pronta === undefined ? "-" : inteiro(r.fartura))], ["mandou/h", (r) => (r.pronta === undefined ? "-" : r.mandouCacar.toFixed(1))], ["falas/10m", (r) => r.falasPor10.toFixed(1)], ["pior10m", (r) => inteiro(r.piorDezMinutos)], ["silêncio", (r) => inteiro(r.silencio)], ["mortes", (r) => inteiro(r.mortes)],
+	["s/armad.%", (r) => inteiro(r.semArmadura)], ["s/cama%", (r) => inteiro(r.semCama)], ["fome%", (r) => inteiro(r.comFome)], ["caçadas", (r) => inteiro(r.cacadas)], ["fartura%", (r) => (r.pronta === undefined ? "-" : inteiro(r.fartura))], ["mandou/h", (r) => (r.pronta === undefined ? "-" : r.mandouCacar.toFixed(1))], ["falas/10m", (r) => r.falasPor10.toFixed(1)], ["pior10m", (r) => inteiro(r.piorDezMinutos)], ["silêncio", (r) => inteiro(r.silencio)], ["mortes", (r) => inteiro(r.mortes)], ["esper.", (r) => r.esperadas.toFixed(1)],
 ];
 
 async function principal(): Promise<void> {

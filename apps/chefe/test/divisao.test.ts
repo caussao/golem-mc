@@ -9,6 +9,7 @@ const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots
 const dia = (gs: readonly GolemDeMentira[], falta = 9 * 60_000, noite = false) => { for (const g of gs) g.mais = { ...g.mais, hora: { noite, falta } }; };
 const buscam = (gs: readonly GolemDeMentira[], item: string) => gs.filter((g) => g.atual?.tipo === "juntar" && g.atual.item === item).length;
 const esvaziar = (bau: Record<string, number>) => { for (const k of Object.keys(bau)) if (/_log|cobblestone/.test(k)) delete bau[k]; };
+const deComer = /bread|cooked|beef|pork|chicken|mutton|apple/;
 /** O que não é obra nem material pesado acaba logo; a areia de todas as casas é uma viagem só. */
 const rapidos = (gs: readonly GolemDeMentira[]) => { for (const g of gs) if (g.atual && g.atual.tipo !== "erguer" && !(g.atual.tipo === "juntar" && g.atual.item !== "sand")) g.acabar(); };
 /** Todos trabalham sem nunca acabar. */
@@ -21,19 +22,33 @@ const ia = (decidir: (q: QuadroDaEquipe) => DecisaoDoChefe[]) => {
 	return { quadros, cerebro };
 };
 
-test("a plantação madura não espera alguém ficar livre: quem junta material larga, colhe e a obra segue com quem ergue", async () => {
-	const m = await comTudo(QUATRO, (l) => l.tipo === "plantacao");
-	for (const g of m.golems) g.cuida = true;
-	esvaziar(m.bau);
-	dia(m.golems);
-	await m.passar(m.outro);
-	const erguem = m.golems.filter((g) => g.atual?.tipo === "erguer");
-	assert.ok(erguem.length > 0 && m.golems.some((g) => g.atual?.tipo === "juntar"), m.golems.map(oque).join());
-	for (const g of m.golems) if (g.atual?.tipo === "cuidar") g.acabar();
-	let quem: GolemDeMentira | undefined;
-	await trabalhar(m, 12, () => { quem ??= m.golems.find((g) => g.atual?.tipo === "cuidar"); });
-	assert.ok(quem, `em doze minutos ninguém colheu: ${m.golems.map(oque).join()}`);
-	assert.ok(!erguem.includes(quem), "com pão nos baús, ninguém larga a obra pela colheita");
+test("a colheita vem no prazo que a comida pede, sem ninguém livre: logo com os baús vazios, sem pressa com um dia guardado, e nunca depois de o campo todo amadurecer", async () => {
+	/** Em quantos minutos alguém larga o que faz e colhe, e se quem largou erguia. */
+	const colhem = async (pao: number) => {
+		const m = await comTudo(QUATRO, (l) => l.tipo === "plantacao");
+		for (const g of m.golems) g.cuida = true;
+		esvaziar(m.bau);
+		dia(m.golems);
+		const comeu = () => { for (const i of Object.keys(m.bau)) if (deComer.test(i)) delete m.bau[i]; m.bau.bread = pao; };
+		// O prazo conta da última colheita.
+		for (let i = 0; i < 40 && !m.golems.some((g) => g.atual?.tipo === "cuidar"); i++) await trabalhar(m, 1, comeu);
+		m.golems.find((g) => g.atual?.tipo === "cuidar")!.acabar();
+		await m.passar(m.outro);
+		const erguem = new Set<GolemDeMentira>();
+		for (let minuto = 1; minuto <= 40; minuto++) {
+			for (const g of m.golems) if (g.atual?.tipo === "erguer") erguem.add(g);
+			await trabalhar(m, 1, comeu);
+			const quem = m.golems.find((g) => g.atual?.tipo === "cuidar");
+			if (quem) return { minuto, erguia: erguem.has(quem) };
+		}
+		return { minuto: Infinity, erguia: false };
+	};
+	const vazio = await colhem(0), pouco = await colhem(5), farto = await colhem(64);
+	const diz = JSON.stringify({ vazio, pouco, farto });
+	assert.ok(vazio.minuto <= 12, diz);
+	assert.ok(vazio.minuto < pouco.minuto && pouco.minuto < farto.minuto, diz);
+	assert.ok(farto.minuto >= 20 && farto.minuto <= 30, diz);
+	assert.ok(!pouco.erguia && !farto.erguia, `com pão nos baús ninguém larga a obra: ${diz}`);
 });
 
 test("quem busca o ferro do peitoral não larga a mina pela colheita enquanto há pão; sem pão, larga", async () => {
@@ -288,7 +303,6 @@ test("a IA não puxa de volta quem ainda conduz bicho longe ou corta o bosque; q
 	}
 });
 
-const deComer = /bread|cooked|beef|pork|chicken|mutton|apple/;
 /** Vila de pé, com tantos pães nos baús, e o chefe já escolheu o que cada um faz. Ninguém acaba nada. */
 const vilaPronta = async (nomes: string[], pao: number, fome = 20) => {
 	const m = await comTudo(nomes, () => true);
@@ -346,5 +360,19 @@ test("baú vazio ou alguém com fome: um Golem só livre busca comida antes de e
 		m.relogio.agora += 11 * 60_000;
 		for (let i = 0; i < 40 && !/^(comida|erguer)/.test(oque(m.golems[0]!)); i++) { if (m.golems[0]!.atual) m.golems[0]!.acabar(); comida(pao); await m.passar(m.outro); }
 		assert.match(oque(m.golems[0]!), new RegExp(`^${primeiro}`), `${pao} pães, fome ${fome}`);
+	}
+});
+
+test("a ronda de luz para pelo trigo maduro, e não pelo cercado", async () => {
+	for (const tipo of ["plantacao", "cercado"]) {
+		const m = await comTudo(["G1"], (l) => l.tipo === tipo), g = m.golems[0]!;
+		g.cuida = true;
+		m.bau.wheat = 64;
+		dia(m.golems);
+		for (let i = 0; i < 30 && g.atual?.tipo !== "iluminar"; i++) { if (g.atual) g.acabar(); await m.passar(m.outro); }
+		assert.equal(g.atual?.tipo, "iluminar", oque(g));
+		let largou = false;
+		await trabalhar(m, 25, () => { largou ||= g.atual?.tipo === "cuidar"; });
+		assert.equal(largou, tipo === "plantacao", tipo);
 	}
 });

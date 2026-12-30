@@ -130,12 +130,12 @@ export function fechar(p: ChildProcess): void {
 }
 
 export async function esperarNoMundo(ponte: Ponte, nome: string, clientes?: ChildProcess): Promise<void> {
-	for (const limite = Date.now() + 240_000; Date.now() < limite; await esperar(1_000)) {
+	for (const limite = Date.now() + 600_000; Date.now() < limite; await esperar(1_000)) {
 		if (clientes?.exitCode != null) throw new Error("os clientes fecharam antes de entrar no servidor");
 		const s = await ponte.chamar<{ player: string }>("session.info").catch(() => undefined);
 		if (s?.player === nome) return;
 	}
-	throw new Error(`${nome} não entrou no servidor em 4 minutos; veja logs/latest.log na pasta do cliente em run/teste`);
+	throw new Error(`${nome} não entrou no servidor em 10 minutos; veja logs/latest.log na pasta do cliente em run/teste`);
 }
 
 /** Salva e desliga; se não responder em 30 s, encerra. */

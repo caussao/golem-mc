@@ -33,7 +33,7 @@ if (!values["so-antes"]) versoes.set("agora", deAgora);
 const FERRO = ["iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"], ONDE = ["head", "chest", "legs", "feet"];
 /** `graus` a partir do rumo da viagem, e a que distância. */
 interface Monstro { tipo: string; graus: number; longe: number }
-interface Cena { itens: string[]; vestido: boolean; monstros: Monstro[]; segundos: number; noite?: boolean; casa?: boolean; so?: "parado" | "viagem" }
+interface Cena { itens: string[]; vestido: boolean; monstros: Monstro[]; segundos: number; noite?: boolean; casa?: boolean; folha?: boolean; ondas?: { cada: number; quem: Monstro[][] }; so?: "parado" | "viagem" }
 const COMUM = ["cobblestone 32", "cooked_beef 8"];
 const CENAS: Record<string, Cena> = {
 	creeper: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 11 }], segundos: 40 },
@@ -44,11 +44,18 @@ const CENAS: Record<string, Cena> = {
 	semarma: { itens: [], vestido: false, monstros: [{ tipo: "creeper", graus: 0, longe: 10 }], segundos: 40 },
 	cercado: { itens: ["stone_sword", "stone_pickaxe", ...COMUM], vestido: false, monstros: [{ tipo: "zombie", graus: 0, longe: 10 }, { tipo: "creeper", graus: 60, longe: 12 }, { tipo: "zombie", graus: 120, longe: 10 }, { tipo: "skeleton", graus: 180, longe: 12 }, { tipo: "zombie", graus: 240, longe: 10 }, { tipo: "spider", graus: 300, longe: 11 }], segundos: 75, noite: true, so: "parado" },
 	dupla: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 10 }], segundos: 40, so: "parado" },
+	// A cabeça dentro das folhas de uma árvore baixa: parece escondido, e o creeper o vê por baixo.
+	folha: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [{ tipo: "creeper", graus: 0, longe: 8 }], segundos: 30, folha: true, so: "parado" },
 	// Onde o Golem2 da vila 210 morreu: um barranco com caverna, dois creepers e um zumbi, de passagem.
 	real: { itens: ["iron_sword", ...COMUM], vestido: true, monstros: [], segundos: 45, so: "viagem" },
 };
 // O mesmo cerco, já fechado: seis blocos de cada um.
 CENAS.anel = { ...CENAS.cercado!, monstros: CENAS.cercado!.monstros.map((x) => ({ ...x, longe: 6 })) };
+// Uma noite de jogo num lugar comum, com um ou dois de cada vez: aqui ele não tem por que se fechar.
+CENAS.comum = { itens: ["stone_sword", "stone_pickaxe", ...COMUM], vestido: false, monstros: [], segundos: 600, ondas: { cada: 50, quem: [
+	[{ tipo: "zombie", graus: 0, longe: 12 }], [{ tipo: "zombie", graus: 0, longe: 11 }, { tipo: "skeleton", graus: 90, longe: 13 }], [{ tipo: "spider", graus: 180, longe: 12 }],
+	[{ tipo: "zombie", graus: 45, longe: 10 }, { tipo: "zombie", graus: 200, longe: 12 }], [{ tipo: "skeleton", graus: 270, longe: 13 }], [{ tipo: "creeper", graus: 120, longe: 12 }, { tipo: "zombie", graus: 300, longe: 12 }],
+] } };
 const REAL = { de: [18, -100], ate: [-13, -151], monstros: [["creeper", 2, -117], ["creeper", 8, -113], ["zombie", 1, -121]] } as const;
 const CASA = { largura: 7, alto: 4, longe: 3 };
 
@@ -59,7 +66,7 @@ const LUGARES = join(TESTE, `combate-${values.vaga}.json`);
 const PARAR = join(TESTE, "diarios", `parar-${values.vaga}`);
 const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), golems: NOMES, semente: values.semente, diario: `${values.nome}-${values.vaga}`, jogadores: [], donos: [], continuar: values.continuar });
 const dizer = (t: string) => { m.anotar(t); console.log(t); };
-interface Vez { cena: string; versao: string; quem: string; morreu: boolean; perdeu: number; tempo: number; explosoes: number; colada: number; mortos: number; sobraram: number; perto: number }
+interface Vez { cena: string; versao: string; quem: string; morreu: boolean; perdeu: number; tempo: number; explosoes: number; colada: number; mortos: number; sobraram: number; perto: number; fechou: number; dentro: number }
 const vezes: Vez[] = [];
 const graus = (g: number) => g * Math.PI / 180;
 
@@ -104,6 +111,12 @@ try {
 		return bons;
 	};
 
+	/** O terreno de cada lugar, guardado no Fim: buraco, túnel e muro de uma vez não ficam para a seguinte. */
+	const terreno = (p: Pos, guardar = false): string[] => {
+		const [x, y, z] = [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)], [de, ate] = guardar ? ["overworld", "the_end"] : ["the_end", "overworld"];
+		return [-24, 0].flatMap((a) => [-24, 0].map((b) => `clone from ${de} ${x + a} ${y - 14} ${z + b} ${x + a + 23} ${y + 11} ${z + b + 23} to ${ate} ${x + a} ${y - 14} ${z + b}`));
+	};
+
 	/** Uma vez de uma cena, com um Golem ou com os dois. */
 	const rodar = async (nome: string, vez: number, versao: string, quem: readonly string[], onde: Pos): Promise<void> => {
 		const cena = CENAS[nome]!, codigo = versoes.get(versao)!, etiqueta = `m_${quem[0]}`, rumo = graus(vez * 45 + 20);
@@ -123,7 +136,17 @@ try {
 			m.comando(`execute positioned ${p.x} ${p.y} ${p.z} run kill @e[type=!player,distance=..70]`, `clear ${n}`, `effect clear ${n}`, `tp ${n} ${p.x} ${p.y} ${p.z}`, `effect give ${n} instant_health 1 10`, `effect give ${n} saturation 1 20`,
 				...cena.itens.map((x) => `give ${n} ${x}`), ...(cena.vestido ? FERRO.map((x, k) => `item replace entity ${n} armor.${ONDE[k]} with ${x}`) : []));
 		}
+		const copa = (bloco: string) => { const [x, y, z] = [Math.floor(inicio.x), Math.floor(inicio.y) + 1, Math.floor(inicio.z)]; m.comando(`fill ${x - 1} ${y} ${z - 1} ${x + 1} ${y} ${z + 1} ${bloco}`); };
+		if (cena.folha) copa("oak_leaves[persistent=true]");
 		await esperar(2_200);
+		// Ao renascer, o jogo às vezes o devolve ao ponto de partida depois do /tp: a cena correria sem ele.
+		for (const [i, n] of quem.entries()) for (let k = 0; k < 10; k++) {
+			const e = await corpos.get(n)!.estado().catch(() => undefined);
+			if (e && e.vida > 0 && codigo.noPlano(e, estar[i]!) < 3) break;
+			await corpos.get(n)!.renascer().catch(() => undefined);
+			m.comando(`tp ${n} ${estar[i]!.x} ${estar[i]!.y} ${estar[i]!.z}`);
+			await esperar(1_000);
+		}
 		const ctxs = quem.map((n) => {
 			const ctx = new codigo.ContextoVivo({ corpo: corpos.get(n)!, memoria: new Memoria(":memory:"), jogo, equipe: elos.get(n)!, registrar: (t) => m.anotar(`  [${n}] ${t}`) });
 			if (caixa) codigo.proteger(ctx, { dimensao: "overworld", ...caixa });
@@ -159,7 +182,7 @@ try {
 		const abatidos = async () => { let s = 0; for (const n of quem) s += await m.placar(n, "minecraft.killed:minecraft.creeper"); return s; };
 		const caidos = () => Promise.all(quem.map((n) => m.placar(n, "deathCount"))), morriam = await caidos();
 		const antes = await abatidos(), t = Date.now(), s = () => (Date.now() - t) / 1000;
-		const conta = new Map(quem.map((n) => [n, { vida: 20, perdeu: 0, morreu: false, perto: Infinity }])), creepers = new Map<string, { onde: Pos; quando: number; longe: number }>(), sumidos: (Pos & { longe: number })[] = [];
+		const conta = new Map(quem.map((n) => [n, { vida: 20, perdeu: 0, morreu: false, perto: Infinity, fechou: 0, dentro: 0, fechado: false, olhei: Date.now() }])), creepers = new Map<string, { onde: Pos; quando: number; longe: number }>(), sumidos: (Pos & { longe: number })[] = [];
 		let vivos = Infinity, livre = 0, longe = 0;
 		const olhar = async () => {
 			const vistos = new Map<string, Entidade>();
@@ -168,6 +191,12 @@ try {
 				if (e.vida < c.vida - 0.05) c.perdeu += c.vida - e.vida;
 				c.vida = e.vida;
 				if (e.vida <= 0) c.morreu = true;
+				// Num túnel há vãos em volta: o que diz que ele está enfiado na terra ou no muro é ter bloco por cima.
+				const pe = codigo.pes(e), fechado = (await corpo.blocos([2, 3, 4, 5, 6, 7].map((y) => ({ ...pe, y: pe.y + y })))).some((b) => b.altura > 0 && !/leaves|_log/.test(b.id)), hora = Date.now();
+				if (c.fechado) c.dentro += hora - c.olhei;
+				if (fechado && !c.fechado) c.fechou++;
+				c.fechado = fechado;
+				c.olhei = hora;
 				const vivosDele = deles.filter((x) => (x.vida ?? 1) > 0), colado = vivosDele.find((x) => x.tipo === "creeper" && x.distancia < 3.4);
 				// O que há entre os olhos dos dois: é disso que depende ele acender.
 				if (colado) {
@@ -184,12 +213,18 @@ try {
 			longe = vistos.size > 0 && [...vistos.values()].every((x) => x.distancia > 22) ? longe + 1 : 0;
 		};
 		const servicos = quem.map((_, i) => servico(i));
-		let acabou = 0;
+		let acabou = 0, onda = -1;
 		while (s() < cena.segundos) {
 			await olhar().catch((x: unknown) => m.anotar(`leitura falhou: ${(x as Error).message}`));
-			livre = vivos === 0 ? livre + 1 : 0;
+			if (cena.ondas && Math.floor(s() / cena.ondas.cada) > onda && s() < cena.segundos - 20) {
+				onda = Math.floor(s() / cena.ondas.cada);
+				m.comando(`kill @e[tag=${etiqueta}]`);
+				const aqui = await corpos.get(quem[0]!)!.estado().catch(() => ({ ...inicio, vida: 0 }));
+				for (const x of cena.ondas.quem[onda % cena.ondas.quem.length]!) await por(x.tipo, aqui.x + Math.cos(graus(x.graus)) * x.longe, aqui.z + Math.sin(graus(x.graus)) * x.longe);
+			}
+			livre = vivos === 0 && !cena.ondas ? livre + 1 : 0;
 			if (livre === 1) acabou = s();
-			if (livre > 8 || longe > 15 || quem.every((n) => conta.get(n)!.morreu)) break;
+			if (livre > 8 || (longe > 15 && !cena.ondas) || quem.every((n) => conta.get(n)!.morreu)) break;
 			await esperar(200);
 		}
 		fechou = true;
@@ -204,12 +239,14 @@ try {
 		for (const n of quem) {
 			const c = conta.get(n)!;
 			if (c.morreu) c.perdeu = Math.max(c.perdeu, 20);
-			vezes.push({ cena: nome, versao, quem: n, morreu: c.morreu, perdeu: c.perdeu, tempo: livre > 0 ? acabou : s(), explosoes: n === quem[0] ? explosoes : 0, colada: n === quem[0] ? colada : 0, mortos: n === quem[0] ? mortos : 0, sobraram: vivos, perto: c.perto });
-			dizer(`${c.morreu ? "✖ morreu" : "✔ vivo"} ${n}, ${nome} ${versao}: perdeu ${c.perdeu.toFixed(1)}, ${(livre > 0 ? acabou : s()).toFixed(0)} s, ${mortos} creepers mortos, ${explosoes} explosões${explosoes ? ` (sumiram a ${sumidos.map((p) => p.longe.toFixed(1)).join(" e ")})` : ""}${colada ? " (colada na casa)" : ""}, sobraram ${vivos}, menor distância ${c.perto.toFixed(1)}`);
+			vezes.push({ cena: nome, versao, quem: n, morreu: c.morreu, perdeu: c.perdeu, tempo: livre > 0 ? acabou : s(), explosoes: n === quem[0] ? explosoes : 0, colada: n === quem[0] ? colada : 0, mortos: n === quem[0] ? mortos : 0, sobraram: vivos, perto: c.perto, fechou: c.fechou, dentro: c.dentro / 1000 });
+			dizer(`${c.morreu ? "✖ morreu" : "✔ vivo"} ${n}, ${nome} ${versao}: perdeu ${c.perdeu.toFixed(1)}, ${(livre > 0 ? acabou : s()).toFixed(0)} s, ${mortos} creepers mortos, ${explosoes} explosões${explosoes ? ` (sumiram a ${sumidos.map((p) => p.longe.toFixed(1)).join(" e ")})` : ""}${colada ? " (colada na casa)" : ""}, sobraram ${vivos}, menor distância ${c.perto.toFixed(1)}; fechou-se ${c.fechou} vezes, ${(c.dentro / 1000).toFixed(0)} s dentro`);
 		}
 		if (caixa) m.comando(`fill ${caixa.min.x} ${caixa.min.y} ${caixa.min.z} ${caixa.max.x} ${caixa.max.y} ${caixa.max.z} air`);
+		if (cena.folha) copa("air");
 		m.comando(`kill @e[tag=${etiqueta}]`);
-		// O bloco que ele pôs ou tirou não pode mudar a vez seguinte: some o que é dele.
+		// O bloco que ele pôs ou tirou não pode mudar a vez seguinte: o terreno volta a ser o que era.
+		if (nome !== "real" && !caixa) m.comando(...terreno(onde));
 		for (const p of estar) m.comando(...[0, 1, 2, 3, 4].map((k) => `fill ${Math.floor(p.x) - 12} ${Math.floor(p.y) - 3 + k * 2} ${Math.floor(p.z) - 12} ${Math.floor(p.x) + 12} ${Math.floor(p.y) - 2 + k * 2} ${Math.floor(p.z) + 12} air replace cobblestone`));
 	};
 
@@ -221,6 +258,9 @@ try {
 		cantos.push(values.continuar && guardados[n] ? guardados[n] : await lugares([x, z]));
 		writeFileSync(LUGARES, JSON.stringify({ ...guardados, [n]: cantos[i] }));
 		guardados[n] = cantos[i]!;
+		for (const p of cantos[i]!) m.comando(`execute in the_end run forceload add ${Math.floor(p.x) - 24} ${Math.floor(p.z) - 24} ${Math.floor(p.x) + 23} ${Math.floor(p.z) + 23}`);
+		await esperar(8_000);
+		for (const p of cantos[i]!) for (const c of terreno(p, true)) dizer(`terreno guardado: ${(await m.perguntar(c, /(Successfully cloned.*|No blocks were cloned|.*not loaded.*|.*error.*)/i).catch(() => ["sem resposta"]))[0]}`);
 		dizer(`${n}: ${cantos[i]!.map((p) => deAgora.texto(p)).join(" ")}`);
 	}
 	const pedidas = values.cenas.split(",");
@@ -243,7 +283,7 @@ try {
 	dizer("");
 	for (const c of pedidas) for (const versao of versoes.keys()) {
 		const v = vezes.filter((x) => x.cena === c && x.versao === versao), soma = (f: (x: Vez) => number) => v.reduce((s, x) => s + f(x), 0);
-		if (v.length > 0) dizer(`${c.padEnd(10)} ${versao.padEnd(6)} ${String(v.length).padStart(2)} vezes: ${soma((x) => +x.morreu)} mortes, perdeu em média ${(soma((x) => x.perdeu) / v.length).toFixed(1)}, pior ${Math.max(...v.map((x) => x.perdeu)).toFixed(0)}; ${soma((x) => x.explosoes)} explosões${CENAS[c]!.casa ? ` (${soma((x) => x.colada)} coladas na casa)` : ""}, ${soma((x) => x.mortos)} creepers mortos; ${(soma((x) => x.tempo) / v.length).toFixed(0)} s em média, pior ${Math.max(...v.map((x) => x.tempo)).toFixed(0)} s`);
+		if (v.length > 0) dizer(`${c.padEnd(10)} ${versao.padEnd(6)} ${String(v.length).padStart(2)} vezes: ${soma((x) => +x.morreu)} mortes, perdeu em média ${(soma((x) => x.perdeu) / v.length).toFixed(1)}, pior ${Math.max(...v.map((x) => x.perdeu)).toFixed(0)}; ${soma((x) => x.explosoes)} explosões${CENAS[c]!.casa ? ` (${soma((x) => x.colada)} coladas na casa)` : ""}, ${soma((x) => x.mortos)} creepers mortos; ${(soma((x) => x.tempo) / v.length).toFixed(0)} s em média, pior ${Math.max(...v.map((x) => x.tempo)).toFixed(0)} s; fechou-se ${soma((x) => x.fechou)} vezes, ${(soma((x) => x.dentro) / v.length).toFixed(0)} s dentro em média`);
 	}
 } catch (x) {
 	dizer(`✖ ${(x as Error).stack}`);

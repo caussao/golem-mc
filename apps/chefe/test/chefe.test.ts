@@ -979,7 +979,7 @@ test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo
 	const xs = luzes.reduce((s, a) => s + a.largura * a.fundo, 0), lados = { x: Math.max(...luzes.map((a) => a.x + a.largura)) - Math.min(...luzes.map((a) => a.x)), z: Math.max(...luzes.map((a) => a.z + a.fundo)) - Math.min(...luzes.map((a) => a.z)) };
 	assert.equal(xs, lados.x * lados.z, "os pedaços cobrem a vila toda, sem repetir");
 	const minutos = colheitas.map((c, i) => Math.round((c - (colheitas[i - 1] ?? 1_000_000)) / 60_000));
-	assert.deepEqual(minutos, [7, 7, 7, 7, 7, 7], "em 47 minutos: várias vezes por dia do jogo, a contar de quando foi plantado");
+	assert.deepEqual(minutos, [18, 18], "em 47 minutos, com pão guardado para mais de um dia: sem pressa, a contar de quando foi plantado");
 	assert.ok(m.ditos.some((d) => /fica com: iluminar a vila.*monstro/.test(d)) && m.ditos.some((d) => /colheu e plantou/.test(d)), m.ditos.slice(0, 12).join(" | "));
 	const resumos = m.ditos.filter((d) => d.startsWith("resumo:"));
 	assert.equal(new Set(resumos).size, resumos.length, "não repete o que não mudou");

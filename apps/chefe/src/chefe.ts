@@ -202,10 +202,12 @@ const NOITE = 9 * 60_000;
 const BUSCAR_DE_NOVO = 10 * 60_000;
 /** O ferro da armadura de todos vem em várias viagens. O que cada um já veste se vê na hora, então basta esperar o baú aparecer. */
 const MAIS_FERRO = 90_000;
-/** De quanto em quanto tempo cada campo pede gente. Cada pé de trigo amadurece na sua hora: muitas visitas curtas dão mais pão que uma longa, e o bosque dá tronco mais depressa que a mata. */
-const CUIDAR_DE_NOVO: Readonly<Record<string, number>> = { plantacao: 7 * 60_000, cercado: 10 * 60_000, bosque: 15 * 60_000, mina: 20 * 60_000 };
-/** Com pouca comida nos baús, a horta de casa vem antes de caçar longe. */
-const COLHER_COM_FOME = 4 * 60_000;
+/** De quanto em quanto tempo cada campo pede gente. O trigo leva uma meia hora: ir mais vezes não dá mais pão, só mais caminhada. O filhote leva vinte minutos para crescer, e o bosque dá tronco mais depressa que a mata. */
+const CUIDAR_DE_NOVO: Readonly<Record<string, number>> = { plantacao: 12 * 60_000, cercado: 20 * 60_000, bosque: 15 * 60_000, mina: 20 * 60_000 };
+/** O prazo da horta é o que a comida pede. Baús vazios: vem antes de caçar longe. */
+const COLHER_COM_FOME = 7 * 60_000;
+/** Com um dia guardado ninguém se apressa. Passado da hora são 27 minutos: ainda antes de o campo inteiro amadurecer e parar. */
+const COLHER_COM_FARTURA = 18 * 60_000;
 /** Passado tanto do prazo e sem ninguém livre, alguém larga o que faz por um minuto e colhe. */
 const PASSOU_DA_HORA = 1.5;
 /** Tanto tempo sem ninguém buscar ferro, e a peça que falta não vem: faz a que cabe. */
@@ -1145,7 +1147,7 @@ export class Chefe implements Central {
 		const { entregas, fase } = this.#estado, agora = this.#agora();
 		if ((fase !== "erguendo" && fase !== "pronta") || this.#semAbrigo() || this.#mutirao || this.#eNoite() === true || this.#faltaParaNoite() < ANTES_DA_NOITE) return;
 		if (this.#contatos.some((c) => this.#respondeu(c.id)?.livre && !entregas.some((e) => e.golem === c.id))) return;
-		const pouca = this.#poucaComida(), semPeitoral = this.#equipados().some((r) => r.tem?.semFerro.includes("iron_chestplate"));
+		const semPeitoral = this.#equipados().some((r) => r.tem?.semFerro.includes("iron_chestplate"));
 		const [campo] = this.#lotes().filter((l) => (l.tipo === "plantacao" || l.tipo === "cercado") && l.estado === "pronto" && !entregas.some((e) => e.lote === l.id) && !this.#semIsca(l) && this.#semCuidado(l) > this.#prazoDoCampo(l) * PASSOU_DA_HORA)
 			.sort((a, b) => Number(b.tipo === "plantacao") - Number(a.tipo === "plantacao") || this.#semCuidado(b) - this.#semCuidado(a));
 		if (!campo) return;
@@ -1154,9 +1156,10 @@ export class Chefe implements Central {
 			const r = this.#respondeu(c.id), e = entregas.find((y) => y.golem === c.id);
 			if (!r?.onde || !e || r.pausado || r.posto || r.fechado || !r.sabe.includes("cuidar") || !this.#prepara(r) || this.#exposto(r, campo) || this.#castigado(c.id, `cuidar ${campo.id}`) || agora - (this.#ferido.get(c.id) ?? -Infinity) < EM_BRIGA) return [];
 			const custo = LARGA_PELA_COLHEITA.indexOf(e.tipo), o = e.lote === undefined ? undefined : this.#estado.obras[e.lote];
-			// Lã, comida, o que um dono ou a IA pediu e a obra quase pronta não esperam; por qualquer obra, só com pouca comida; pelo ferro do peitoral, só sem nenhuma.
-			if (custo < 0 || e.porque !== undefined || e.item === CAMA || e.item === COMIDA || (e.item === LINGOTE && semPeitoral && comidaNoEstoque(this.#estoque()) > 0) || this.#estado.pedidos?.some((p) => p.item === e.item && !p.dela)) return [];
-			if (e.tipo === "erguer" && (!pouca || (o?.total && o.certos / o.total >= QUASE_PRONTA))) return [];
+			// Lã, comida, o que um dono ou a IA pediu e a obra quase pronta não esperam; por qualquer obra, só com os baús vazios; pelo ferro do peitoral, só sem nenhuma.
+			// A luz só espera pelo pão: cercado não enche barriga, e a vila escura enche de monstro.
+			if (custo < 0 || (e.tipo === "iluminar" && campo.tipo !== "plantacao") || e.porque !== undefined || e.item === CAMA || e.item === COMIDA || (e.item === LINGOTE && semPeitoral && comidaNoEstoque(this.#estoque()) > 0) || this.#estado.pedidos?.some((p) => p.item === e.item && !p.dela)) return [];
+			if (e.tipo === "erguer" && (comidaNoEstoque(this.#estoque()) > 0 || (o?.total && o.certos / o.total >= QUASE_PRONTA))) return [];
 			const longe = Math.hypot(x + largura / 2 - r.onde.x, z + fundo / 2 - r.onde.z);
 			return longe > VAI_COLHER ? [] : [{ c, r, e, custo, longe }];
 		}).sort((a, b) => a.custo - b.custo || a.longe - b.longe);
@@ -1462,7 +1465,10 @@ export class Chefe implements Central {
 			&& !this.#estado.entregas.some((e) => e.lote === x.id) && !this.#castigado(c.id, `cuidar ${x.id}`) && !this.#semIsca(x)).sort((a, b) => Number(a.tipo === "bosque") - Number(b.tipo === "bosque"))[0];
 		return l && this.#cuidar(l);
 	}
-	#prazoDoCampo(l: Lote): number { return l.tipo === "plantacao" && this.#poucaComida() ? COLHER_COM_FOME : CUIDAR_DE_NOVO[l.tipo]!; }
+	#prazoDoCampo(l: Lote): number {
+		if (l.tipo !== "plantacao") return CUIDAR_DE_NOVO[l.tipo]!;
+		return comidaNoEstoque(this.#estoque()) === 0 ? COLHER_COM_FOME : this.#poucaComida() ? CUIDAR_DE_NOVO.plantacao! : COLHER_COM_FARTURA;
+	}
 	/** Há quanto tempo ninguém cuida deste campo. */
 	#semCuidado(l: Lote): number { return this.#agora() - (this.#estado.cuidados?.[l.id] ?? 0); }
 	#semIsca(l: Lote): string | undefined { return semComidaParaOsBichos(l, this.#estoque(), this.#estado.cuidados?.[l.id] !== undefined); }
