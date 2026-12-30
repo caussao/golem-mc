@@ -19,7 +19,7 @@ async function escolha(achados: (Pos & { id: string; exposto: boolean })[], tem:
 		blocos: async (ps: readonly (Pos & { id?: string })[]) => ps.map((p) => ({ ...p, id: p.id ?? "air", soltaItem: true }) as unknown as Bloco),
 		entidades: async () => [],
 	} as unknown as Corpo;
-	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo, memoria, registrar: (t: string) => void ditos.push(t), ...(emEquipe ? { equipe: {} as ElosDaEquipe } : {}) };
+	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo, memoria, registrar: (t: string) => void ditos.push(t), ...(emEquipe ? { equipe: { soltarTodas: () => {}, alheias: () => new Set() } as unknown as ElosDaEquipe } : {}) };
 	const adiar = new Map<string, number>();
 	try {
 		await aproveitarEspera(ctx, { ...fogo, faltaMs }, adiar);
