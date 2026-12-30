@@ -10,7 +10,7 @@ import { type Fonte, type Jogo, Planejador, type Passo, type Pedido, type Politi
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { recadoAoChefe } from "./cliente.ts";
 import { anotar, contarODia, novosMarcos } from "./diario.ts";
-import { ESTOQUE_DA_EQUIPE, type PortaDaEquipe, SABE, TarefasDaEquipe } from "./equipe.ts";
+import { ESTOQUE_DA_EQUIPE, type PortaDaEquipe, SABE, servicoDaNoite, TarefasDaEquipe } from "./equipe.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
@@ -222,7 +222,7 @@ export class Gerente implements Central {
 			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
 			noiteNaTerra: () => {
 				if (!this.#elos || this.#seguindo || this.#assumido || this.#pausado || this.#plantado) return false;
-				const t = this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa;
+				const t = servicoDaNoite(this.fila.itens, this.#fazendo);
 				// No mutirão a noite dos quatro depende de ele chegar: não se enterra no caminho, e muito ferido devolve a tarefa ao chefe.
 				if (t?.tipo === "dormir" && t.lugar) return t.lugar;
 				return t?.tipo === "dormir" || /^dormir(?: aqui)?$/.test(this.#atividade) ? "cama" : true;

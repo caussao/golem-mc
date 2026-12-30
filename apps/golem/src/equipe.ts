@@ -48,6 +48,13 @@ export type TarefaDeEquipe = {
 	| { tipo: "vistoriar"; obra: ObraDaEquipe }
 );
 /** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
+/**
+ * O que decide se ele se fecha no chão ao escurecer. Entre largar uma tarefa e começar a outra ele não faz nada: ali o guia
+ * do mutirão se fechou até clarear, com as camas no baú ao lado. A ordem já recebida vale desde que chega.
+ */
+export const servicoDaNoite = (itens: readonly Trabalho[], fazendo: number | undefined): Trabalho["tarefa"] | undefined =>
+	(itens.find((x) => x.tarefa.tipo === "dormir" && x.tarefa.lugar) ?? itens.find((x) => x.id === fazendo))?.tarefa;
+
 export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar", "mutirao"] as const;
 
 export interface EntregaDoGolem {

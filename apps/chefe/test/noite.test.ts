@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
 import { E_NOITE } from "@golem/habilidades";
-import { lerTarefa } from "../../golem/src/equipe.ts";
+import { lerTarefa, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
@@ -468,6 +468,29 @@ test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto ar
 	for (let i = 0; i < 3; i++) await m.passar(1);
 	assert.equal(m.deitam().length, 0);
 	if (obra) assert.equal(nome(obra), nomeDela, "cada um retoma a sua obra");
+});
+
+test("mutirão da cama: a cama que um colega acabou de pegar não conta mais no baú", async () => {
+	const m = await camasNoBau([[60, 0], [-20, 0], [0, 50], [0, -40]]);
+	m.bau.white_bed = 2;
+	for (const g of m.golems) if (g.atual) g.acabar();
+	await m.passar(2);
+	const pegam = m.golems.filter((g) => g.atual?.tipo === "equipar" && g.atual.camas.length > 0);
+	assert.equal(pegam.length, 2, m.golems.map(oque).join());
+	noite(m.golems, true);
+	for (const g of m.golems) g.mais = { ...g.mais, fechado: true };
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), [], "as duas já têm dono");
+	// Pegaram e armaram, e o estoque ainda as mostra.
+	for (const g of pegam) { const [cama] = (g.atual as Extract<TarefaDeEquipe, { tipo: "equipar" }>).camas; g.tem = { ...g.tem!, cama: cama! }; g.acabar(); }
+	await m.passar(3);
+	assert.deepEqual(m.deitam(), [], "o estoque ainda não soube");
+	m.bau.white_bed = 0;
+	await m.passar(5);
+	assert.deepEqual(m.deitam(), [], "faltam duas de verdade");
+	m.bau.white_bed = 2;
+	await m.passar(1);
+	assert.equal(m.deitam().length, 1, "chegaram mais duas");
 });
 
 test("mutirão da cama antes de escurecer: armadas as camas, o guia arruma os baús e os outros trabalham até dar para deitar; ao acordar ninguém é mandado deitar de novo", async () => {

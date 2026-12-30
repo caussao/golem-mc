@@ -144,6 +144,8 @@ const VILA_GRANDE = 14;
 const RAIO_MAXIMO = 96;
 const MENOR_VILA = 3;
 /** Quantos terrenos olhar antes de desistir da vila. */
+/** Cada terreno leva 40 s do primeiro dia, e a rua cresce depois. */
+const TERRENOS_SE_CABE_METADE = 4;
 const TERRENOS = 8;
 /** De quem está mais longe que isto da vila, o chefe não espera a caminhada: chama com /tp. */
 const LONGE = 200;
@@ -250,6 +252,10 @@ const MUTIRAO_A_PE = 40;
 const PERTO_DO_DORMITORIO = 8;
 /** O que o guia anda, no escuro, ao todo. */
 const MUTIRAO_LONGE = 100;
+/** O que saiu do baú ainda aparece no estoque por uns segundos. */
+const BAU_ATRASA = 10_000;
+/** Quem demora mais do que isto para pegar a sua no baú não segura a noite dos outros. */
+const PEGA_A_CAMA = 60_000;
 const MUTIRAO_GUIA = 2.5 * 60_000;
 /** Com três, tirar um da obra ou da madeira atrasaria o único teto da noite. */
 const EQUIPE_COM_DOIS_NA_LA = 4;
@@ -421,6 +427,8 @@ export class Chefe implements Central {
 	#primeira: { chave: string; id: number | undefined } | undefined;
 	/** Todos para a cama de noite: `guia` leva as camas e arma todas; com ele lá dentro, os outros vão até ele. */
 	#mutirao: Mutirao | undefined;
+	/** Quando alguém estava pegando a sua cama no baú pela última vez. */
+	#pegavaCama = -Infinity;
 	/** Quantas vezes já se tentou nesta noite. */
 	#tentativas = 0;
 	/** Quem já foi à frente nesta noite e não conseguiu: na outra vez vai outro, se houver. */
@@ -1001,6 +1009,9 @@ export class Chefe implements Central {
 			if (r.pausado || !(r.livre || this.#estado.entregas.some((e) => e.golem === c.id))) return `${r.nome} está com um dono`;
 			if (!r.sabe.includes("mutirao") || !r.onde || r.onde.dimensao !== vila.dimensao) return `${r.nome} não pode vir`;
 		}
+		// Quem está indo pegar a sua ainda a deixa contada no baú: o guia foi atrás de duas que já tinham saído.
+		if (this.#estado.entregas.some((e) => e.tipo === "equipar" && e.cama && this.#agora() - e.quando < PEGA_A_CAMA)) this.#pegavaCama = this.#agora();
+		if (this.#agora() - this.#pegavaCama < BAU_ATRASA) return "";
 		const camas = new Map<string, Pos>();
 		for (const { c, r } of equipe) if (r.tem?.cama && this.#onde.junto(r.tem.cama)) camas.set(c.id, r.tem.cama);
 		const sem = equipe.filter(({ c }) => !camas.has(c.id));
@@ -1740,7 +1751,7 @@ export class Chefe implements Central {
 		const ate = s.pedido.perto ? PASSO_DA_BUSCA : Infinity;
 		const olhados = s.olhados ??= [];
 		olhados.push(aqui);
-		if (olhados.length >= TERRENOS) return undefined;
+		if (olhados.length >= ((this.#menor?.valor ?? 0) >= 0.5 ? TERRENOS_SE_CABE_METADE : TERRENOS)) return undefined;
 		const [casa] = olhados;
 		const novo = (p: Pos) => Math.hypot(casa!.x - p.x, casa!.z - p.z) <= ate && olhados.every((o) => Math.hypot(o.x - p.x, o.z - p.z) >= 40);
 		const emVolta = [1, 2].flatMap((n) => ([[1, 0], [0, 1], [-1, 0], [0, -1]] as const).map(([x, z]) => ({ x: casa!.x + x * n * PASSO_DA_BUSCA, y: casa!.y, z: casa!.z + z * n * PASSO_DA_BUSCA })));

@@ -366,7 +366,7 @@ test("cabe tudo, mas numa encosta: olha outro lugar por perto, e fica no menos i
 	assert.deepEqual(await escolher([0]), { olhou: 1, ficou: 0 }, "no plano fica onde está");
 	assert.deepEqual(await escolher([5, 0]), { olhou: 2, ficou: 1 });
 	const morro = await escolher([5, 5, 3, 5]);
-	assert.equal(morro.ficou, 2, "tudo é morro: o que sobe menos");
+	assert.deepEqual(morro, { olhou: 4, ficou: 2 }, "tudo é morro: o que sobe menos, sem gastar o dia procurando");
 });
 
 test("sem lugar para a vila inteira, sai a maior que coube", async () => {

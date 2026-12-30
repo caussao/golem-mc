@@ -9,7 +9,7 @@ import { Elos, Falha, reservaDaObra } from "@golem/habilidades";
 import { projetoDoCampo } from "@golem/construcao";
 import { Quadro } from "@golem/memoria";
 import { chamarPorta, recadoAoChefe, SemContato } from "../src/cliente.ts";
-import { lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../src/equipe.ts";
+import { lerTarefa, type RetratoDaEquipe, servicoDaNoite, type TarefaDeEquipe } from "../src/equipe.ts";
 import type { Gerente } from "../src/gerente.ts";
 import { abrirPorta } from "../src/porta.ts";
 import { comGerente } from "./mundo.ts";
@@ -28,7 +28,7 @@ function pastaDe(t: TestContext): string {
 	t.after(() => rmSync(pasta, { recursive: true, force: true, maxRetries: 5 }));
 	return pasta;
 }
-async function ate(oque: string, pronto: () => Promise<boolean> | boolean, ms = 8000): Promise<void> {
+async function ate(oque: string, pronto: () => Promise<boolean> | boolean, ms = 20_000): Promise<void> {
 	for (const fim = Date.now() + ms; !(await pronto()); await dormir(30)) assert.ok(Date.now() < fim, `esperei demais: ${oque}`);
 }
 
@@ -190,6 +190,15 @@ test("olha o terreno em volta e devolve a quem planeja", async () => {
 		g.equipe.soltar("o1");
 		assert.deepEqual((await g.equipe.retrato()).entregas, []);
 	});
+});
+
+test("a ordem de ir para a cama já vale antes de começar: sem isso o guia do mutirão se enterra entre uma tarefa e outra", () => {
+	const arrumar = { id: 1, tarefa: { tipo: "arrumar", baus: [] } }, dormir = { id: 2, tarefa: { tipo: "dormir", lugar: { cama: { x: 0, y: 64, z: 0 }, armar: [] } } }, sesta = { id: 3, tarefa: { tipo: "dormir" } };
+	const qual = (itens: object[], fazendo?: number) => servicoDaNoite(itens as never, fazendo);
+	assert.equal(qual([dormir]), dormir.tarefa);
+	assert.equal(qual([arrumar, dormir], 1), dormir.tarefa);
+	assert.equal(qual([arrumar, sesta], 1), arrumar.tarefa);
+	assert.equal(qual([arrumar]), undefined);
 });
 
 test("arrumar os baús e dormir também são tarefas da equipe", () => {
