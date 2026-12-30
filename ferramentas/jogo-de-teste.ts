@@ -106,6 +106,13 @@ export function abrirClientes(nomes: readonly string[]): ChildProcess {
 	});
 }
 
+/** Uma equipe de qualquer tamanho no servidor da vaga. Usa o que o Gradle preparou para o programa. */
+function abrirEquipe(jogos: readonly (readonly [nome: string, pasta: string])[], vaga: number): ChildProcess {
+	const prontos = jogos.flatMap(([nome, pasta]) => semGradle(["Casa"], { nome, pasta, endereco: `127.0.0.1:${25600 + vaga}` }) ?? []);
+	if (prontos.length < jogos.length) throw new Error("abra o programa uma vez antes, para o Gradle preparar o jogo, e defina JAVA_HOME");
+	return spawn(process.execPath, [join(RAIZ, "ferramentas/clientes.cjs"), JSON.stringify(prontos)], { cwd: RAIZ, stdio: ["ignore", "ignore", "inherit"] });
+}
+
 /** Diz ao painel de câmeras o que cada jogo está mostrando e onde está o diário. */
 export async function anotarVaga(vaga: number, titulo: string, diario: string): Promise<void> {
 	await writeFile(join(TESTE, "diarios", `vaga-${vaga}.json`), JSON.stringify({ titulo, diario }));
@@ -287,6 +294,8 @@ export class JogadorDeRede {
 /** A vaga em que cabem três Golems no mesmo mundo: os jogos `Mundo10` a `Mundo12` entram no servidor da 10. */
 export const VAGA_DA_EQUIPE = 10;
 export const EQUIPE = ["Golem1", "Golem2", "Golem3"] as const;
+/** Daqui para cima, cada vaga aceita uma equipe de qualquer tamanho. Deixe cinco números entre uma e outra. */
+export const VAGAS_DE_ENSAIO = 200;
 
 export interface OpcoesDoMundo {
 	vaga: number;
@@ -360,7 +369,7 @@ export class MundoDeTeste {
 			for (const [i, p] of [...m.pastas.values()].entries()) pontes.push(await prepararCliente(p, 25620 + o.vaga + i, 8));
 			m.#ponte = pontes[0]!;
 			m.corpo = new CorpoMcpFabric(m.#ponte);
-			m.#cliente = abrirClientes(golems.map((_, i) => `Mundo${o.vaga + i}`));
+			m.#cliente = o.vaga < VAGAS_DE_ENSAIO ? abrirClientes(golems.map((_, i) => `Mundo${o.vaga + i}`)) : abrirEquipe([...m.pastas], o.vaga);
 			for (const nome of o.jogadores) m.jogadores.set(nome, await JogadorDeRede.entrar(nome, 25600 + o.vaga));
 			m.comando(...o.jogadores.map((n) => `gamemode creative ${n}`), "gamerule players_sleeping_percentage 1");
 			for (const [i, nome] of golems.entries()) await esperarNoMundo(pontes[i]!, nome, m.#cliente);
