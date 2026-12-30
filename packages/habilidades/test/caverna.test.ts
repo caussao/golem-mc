@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Entidade, Pos } from "@golem/corpo";
 import { Jogo, type Receita } from "@golem/planejador";
-import { CavernaCheia, cavernaRecusada, comVigia, garantirEspada, naCaverna, penaDaCaverna } from "../src/caverna.ts";
+import { CavernaCheia, cavernaRecusada, chegarPorCima, comVigia, garantirEspada, naCaverna, passaPeloBando, penaDaCaverna } from "../src/caverna.ts";
 import { chave, Falha } from "../src/contexto.ts";
 import { coletar } from "../src/minerar.ts";
 import { aguardarTrajeto } from "../src/mover.ts";
@@ -151,4 +151,31 @@ test("a pena some com o peitoral de ferro e diminui com a espada", async () => {
 	assert.ok(nua > armado && armado > 0);
 	Object.assign(ctx.corpo, { vestido: async () => ["iron_chestplate"] });
 	assert.equal(await penaDaCaverna(ctx), 0);
+});
+
+test("até o veio enterrado ele vai por cima e desce por escada própria, sem entrar pela boca da caverna", async () => {
+	const m = morro({ x: 0.5, y: 64, z: 0.5 });
+	// A boca aberta: por dentro, o caminho seria o mais curto.
+	for (let x = 3; x <= 8; x++) for (let y = 64; y <= 66; y++) for (let z = -2; z <= 2; z++) m.mundo.set(chave({ x, y, z }), "air");
+	const ctx = m.contexto();
+	const idas: Pos[] = [];
+	const { ir } = ctx.corpo;
+	Object.assign(ctx.corpo, { ir: async (p: Pos, o: object) => { idas.push(p); return ir(p, { ...o, cavar: true }); } });
+	await chegarPorCima(ctx, ENTERRADO).catch((x) => { if (!(x instanceof Falha)) throw x; });
+	assert.equal(idas[0]?.y, 75, `${JSON.stringify(idas[0])}\n${ctx.diario.join("\n")}`);
+	idas.length = 0;
+	m.eu = { x: 10.5, y: 64, z: 0.5 };
+	await chegarPorCima(ctx, ENTERRADO);
+	assert.equal(idas.length, 0, "de dentro da terra, segue reto");
+});
+
+test("com o bando já do lado de fora, ele procura ferro para o outro lado", async () => {
+	const ctx = morro({ x: 0.5, y: 64, z: 0.5 }).contexto();
+	Object.assign(ctx.corpo, { entidades: async () => BANDO });
+	const passa = await passaPeloBando(ctx, { x: 0.5, y: 64, z: 0.5 });
+	assert.equal(passa(EXPOSTO), true);
+	assert.equal(passa({ x: -20, y: 60, z: 0 }), false);
+	assert.equal(passa({ x: 0, y: 64, z: 25 }), false);
+	Object.assign(ctx.corpo, { entidades: async () => BANDO.slice(0, 1) });
+	assert.equal((await passaPeloBando(ctx, { x: 0.5, y: 64, z: 0.5 }))(EXPOSTO), false, "um só ele enfrenta");
 });

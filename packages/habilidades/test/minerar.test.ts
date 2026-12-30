@@ -83,6 +83,26 @@ test("bicho longe com o caminho direto fechado: chega mais perto antes de desist
 	assert.ok(destinos[0] === 1.8 && destinos.length > 1, destinos.join());
 });
 
+test("pedra: a da gruta debaixo da própria obra não ganha da que está mais longe, ao lado", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const deBaixo = [-1, 0, 1].map((x) => ({ x, y: 58, z: 2 }));
+	const deLado = [-1, 0, 1].map((z) => ({ x: 24, y: 64, z }));
+	for (const p of [...deBaixo, ...deLado]) m.mundo.set(chave(p), "stone");
+	const ctx = m.contexto();
+	const tirados: Pos[] = [];
+	const { blocos, quebrar } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 1.5, soltaItem: true })),
+		quebrar: async (p: Pos) => { if (m.estado(p) === "stone") { tirados.push(p); m.dar([["cobblestone", 1]]); } await quebrar(p); },
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [...deBaixo, ...deLado].filter((p) => m.estado(p) === "stone").map((p) => ({ ...p, id: "stone", exposto: true })) }),
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	proteger(ctx, { dimensao: "overworld", min: { x: -4, y: 63, z: -4 }, max: { x: 4, y: 68, z: 4 } });
+	await coletar(ctx, "cobblestone", 3, ["stone"]);
+	assert.deepEqual(tirados.map((p) => p.x), [24, 24, 24], ctx.diario.join("; "));
+});
+
 test("pedra: tira de uma vez o que alcança, sem o chão debaixo dele e sem abrir a lava", async () => {
 	const { MundoFalso } = await import("./mundo-falso.ts");
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
@@ -543,7 +563,7 @@ test("o veio sai todo de uma vez do mesmo lugar, e ele só então se abaixa para
 	Object.assign(ctx.corpo, {
 		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 3, soltaItem: true })),
 		quebrar: async (p: Pos) => { feitos.push("quebra"); await quebrar(p); m.dar([["coal", 1]]); },
-		entidades: async () => { feitos.push("olha o chão"); return []; },
+		entidades: async (_raio: number, especies?: string[]) => { if (especies?.includes("item")) feitos.push("olha o chão"); return []; },
 		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: veio.filter((p) => m.estado(p) === "coal_ore").map((p) => ({ ...p, id: "coal_ore", exposto: true })) }),
 	});
 	Object.assign(ctx.memoria, { buscar: () => [] });

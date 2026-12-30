@@ -4,7 +4,7 @@ import { anotarToco, comPressa, lugaresDaMuda, mudaDe, replantar, replantarTocos
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
-import { CavernaCheia, cavernaRecusada, comVigia, cruzamCaverna, garantirEspada, naCaverna, penaDaCaverna, recusarCaverna } from "./caverna.ts";
+import { CavernaCheia, cavernaRecusada, chegarPorCima, comVigia, cruzamCaverna, garantirEspada, naCaverna, passaPeloBando, penaDaCaverna, recusarCaverna } from "./caverna.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { acabarBusca, explorar, longeQueVale, matasDe } from "./explorar.ts";
@@ -609,7 +609,11 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				// O que passa do pedido só vale a pena se for rápido.
 				if (DE_PICARETA.test(bloco.id) && await usosDePicareta(ctx) < distancia(bloco, e) * 2) await refazerPicareta(ctx, bloco.id);
 				const chegar = () => chegarPerto(ctx, bloco, e, completo ? 30 : 150, [...veio.values()]);
-				await (bloco.id.endsWith("_ore") && await penaDaCaverna(ctx) > 0 ? comVigia(ctx, bloco, chegar) : chegar());
+				if (bloco.id.endsWith("_ore") && await penaDaCaverna(ctx) > 0) await comVigia(ctx, bloco, async () => {
+					if (!(bloco as Alvo).exposto) await chegarPorCima(ctx, bloco);
+					await chegar();
+				});
+				else await chegar();
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
@@ -846,8 +850,10 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 	const pena = blocos[0]?.endsWith("_ore") ? await penaDaCaverna(ctx) : 0;
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
-	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
-		: (cruza(obras, e, b) ? 30 : 0) + (obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, 8)) ? 30 : 0));
+	const embaixo = (b: Pos, folga: number) => obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, folga));
+	// O que dá para uma gruta debaixo da obra também: de cima não há por onde descer.
+	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto ? (embaixo(b, 2) ? 30 : 0)
+		: (cruza(obras, e, b) ? 30 : 0) + (embaixo(b, 8) ? 30 : 0));
 	for (const raio of arredores ? [arredores.raio > 20 ? 2 : 1] : [1, 3, 7]) {
 		const v = await ctx.corpo.varrer(raio, blocos, raio === 7 ? 500 : 200);
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
@@ -873,8 +879,9 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		if ((falta > 1 || pena > 0) && melhores[0]?.b.id.endsWith("_ore")) {
 			const fechados = await fechadosAte(ctx, e, melhores.map((x) => x.b));
 			const abertos = pena > 0 ? await naCaverna(ctx, melhores.filter((x) => x.b.exposto).map((x) => x.b)) : new Set<string>();
+			const peloBando = pena > 0 ? await passaPeloBando(ctx, e) : () => false;
 			const daCaverna = melhores.filter((x) => abertos.has(chave(x.b)));
-			const temCaverna = (b: Alvo) => pena > 0 && (fechados.get(chave(b))!.caverna || daCaverna.some((o) => distancia(o.b, b) < RAIO_DO_VEIO));
+			const temCaverna = (b: Alvo) => pena > 0 && (peloBando(b) || fechados.get(chave(b))!.caverna || daCaverna.some((o) => distancia(o.b, b) < RAIO_DO_VEIO));
 			const segundos = ({ b }: { b: Alvo }) => (temCaverna(b) ? pena : 0) + (tempoAte(e, b, fechados.get(chave(b))!.fechados, (p) => alturaEm(v.dimensao, p)) + foraDeMao(b) / 4 + (naAgua.has(chave(b)) ? 15 : 0))
 				/ Math.min(falta, servem.filter((o) => distancia(o, b) < RAIO_DO_VEIO).length);
 			melhor = melhores.map((x) => ({ x, s: segundos(x) })).sort((a, b) => a.s - b.s)[0]!.x;

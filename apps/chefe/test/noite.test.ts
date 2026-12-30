@@ -600,3 +600,21 @@ test("a primeira casa é a que dá menos trabalho, com a terra contada, e não a
 	await m.passar(chefe);
 	assert.ok(m.golems.map(obra).includes(leve.id), m.golems.map(nome).join());
 });
+
+test("quem volta de manhã com uma cama só das quatro: dois minutos depois alguém já busca as que faltam", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], (l) => l.tipo === "casa");
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [] };
+	m.bau.white_bed = 0;
+	noite(m.golems, false);
+	await m.passar(m.outro);
+	const das = m.golems.find((g) => oque(g) === "white_bed 4")!;
+	assert.ok(das, m.golems.map(oque).join());
+	m.bau.white_bed = 1;
+	for (const g of m.golems) if (oque(g) === "white_bed 4") g.acabar();
+	const buscam = () => m.golems.filter((g) => oque(g).startsWith("white_bed")).map(oque).join();
+	await m.passar(m.outro, 1000);
+	assert.equal(buscam(), "", "o baú ainda pode não mostrar tudo o que chegou");
+	// Dois minutos, com cada um acabando o que faz.
+	for (let i = 0; i < 12; i++) { for (const g of m.golems) if (g.atual && !oque(g).startsWith("white_bed")) g.acabar(); await m.passar(m.outro, 10_000); }
+	assert.match(buscam(), /^white_bed [23]/, m.golems.map(oque).join());
+});

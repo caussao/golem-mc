@@ -1,9 +1,11 @@
 import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { hostil } from "./bravos.ts";
-import { chave, type Contexto, distancia, Falha, mais, pes, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { fazerComOQueTem } from "./ferramenta.ts";
+import { descerCavando } from "./galeria.ts";
 import { BLOCOS_COMUNS, tenho } from "./inventario.ts";
+import { alturaEm, centralizar, irPara } from "./mover.ts";
 
 /** Do outro lado há mais monstros do que ele aguenta sem armadura: este veio fica para depois. */
 export class CavernaCheia extends Falha {}
@@ -96,7 +98,8 @@ async function vaoPorPerto(ctx: Contexto, p: Pos): Promise<"caverna" | "parede" 
 	for (let borda = [p]; borda.length > 0;) {
 		borda = borda.flatMap((b) => LADOS.map(([x, y, z]) => mais(b, x, y, z))).filter((v) => livres.has(chave(v)) && !meus.has(chave(v)) && meus.add(chave(v)));
 	}
-	const outros = [...livres].filter((c) => !meus.has(c));
+	// Com dois blocos de pedra no meio, o próximo que ele quebrar ainda não abre nada.
+	const outros = [...livres].filter((c) => { const [x, y, z] = c.split(",").map(Number) as [number, number, number]; return !meus.has(c) && Math.abs(x - p.x) <= 2 && Math.abs(z - p.z) <= 2 && y >= p.y - 1 && y <= p.y + 2; });
 	if (meus.size <= TUNEL && outros.length < VAO) return undefined;
 	// Na boca do túnel o vão é a rua: só conta o que tem rocha por cima.
 	const escuras = async (cs: Iterable<string>) => (await cobertos(ctx, [...cs].map((c) => { const [x, y, z] = c.split(",").map(Number) as [number, number, number]; return { x, y, z }; }))).filter(Boolean).length;
@@ -138,8 +141,62 @@ export async function espreitar(ctx: Contexto): Promise<void> {
 	throw new CavernaCheia(`caverna com ${deles.length} monstros em ${texto(p)}: deixo este veio e vou a outro`);
 }
 
+/** Passar a esta distância de um bando o traz junto. */
+const LONGE_DO_BANDO = 8;
+const VE_BANDO = 40;
+/** Diz se o caminho reto daqui até um ponto passa perto de dois ou mais monstros. */
+export async function passaPeloBando(ctx: Contexto, e: Pos): Promise<(p: Pos) => boolean> {
+	const deles = (await ctx.corpo.entidades(VE_BANDO, ["hostile"])).filter((x) => hostil(ctx.corpo, x));
+	return (p) => {
+		const [dx, dy, dz] = [p.x - e.x, p.y - e.y, p.z - e.z];
+		const tamanho = Math.max(0.01, dx * dx + dy * dy + dz * dz);
+		return deles.filter((x) => {
+			const t = Math.min(1, Math.max(0, ((x.x - e.x) * dx + (x.y - e.y) * dy + (x.z - e.z) * dz) / tamanho));
+			// Quem já está em cima dele fica para trás em qualquer outro rumo.
+			return t > 0 && distancia(x, { x: e.x + dx * t, y: e.y + dy * t, z: e.z + dz * t }) < LONGE_DO_BANDO;
+		}).length >= BANDO;
+	};
+}
+
+/** Mais raso que isto, o caminho direto já é curto. */
+const FUNDO_BASTANTE = 4;
+/** Mais fundo que isto, a escada inteira custa mais que outro veio. */
+const MAIS_FUNDO = 32;
+/** A esta distância, sair para a superfície e descer de novo custa mais que ir reto. */
+const JA_ALI = 10;
+/**
+ * Até um veio enterrado, sem passar por caverna: o navegador entraria pela boca aberta dela, que é o caminho mais curto.
+ * Vai pela superfície até ali perto e desce por uma escada própria. O que falta, quem chamou completa.
+ */
+export async function chegarPorCima(ctx: Contexto, alvo: Pos): Promise<void> {
+	const e = await ctx.corpo.estado();
+	if (distancia(e, alvo) < JA_ALI || (await cobertos(ctx, [mais(pes(e), 0, 1, 0)]))[0]) return;
+	const chaoEm = async (x: number, z: number) => {
+		const y = Math.floor(Math.max(alturaEm(e.dimensao, { x, z }) ?? e.y, e.y));
+		return (await ctx.corpo.blocos(Array.from({ length: 48 }, (_, i) => ({ x, y: y + 20 - i, z })))).find(fechado)?.y;
+	};
+	const [ax, az] = [Math.floor(alvo.x), Math.floor(alvo.z)];
+	const teto = await chaoEm(ax, az);
+	if (teto === undefined || teto - alvo.y < FUNDO_BASTANTE || teto - alvo.y > MAIS_FUNDO) return;
+	// A escada anda um bloco para cada um que desce, reta, por um dos quatro lados: vai pelo que passa mais longe de um vão.
+	const recuo = teto + 1 - alvo.y;
+	const lados = await Promise.all([[1, 0], [-1, 0], [0, 1], [0, -1]].map(async ([dx, dz]) => {
+		const degraus = Array.from({ length: recuo - 1 }, (_, h) => ({ x: ax + dx! * (h + 1), y: Math.floor(alvo.y) + h + 1, z: az + dz! * (h + 1) }));
+		const volta = degraus.slice(0, -2).flatMap((p) => [-2, 0, 2].flatMap((l) => [-2, 0, 2].map((h) => mais(p, dz! * l, h, dx! * l))));
+		return { x: ax + dx! * recuo, z: az + dz! * recuo, vaos: (await ler(ctx, volta)).filter((b) => b.altura === 0).length };
+	}));
+	const longe = (l: { x: number; z: number }) => noPlano({ ...l, y: 0 }, e);
+	const { x, z } = lados.sort((a, b) => a.vaos - b.vaos || longe(a) - longe(b))[0]!;
+	const chao = await chaoEm(x, z);
+	if (chao === undefined || chao < alvo.y) return;
+	await irPara(ctx, { x: x + 0.5, y: chao + 1, z: z + 0.5 }, { alcance: 1.5, prazo: 60 + longe({ x, z }) });
+	for (let vez = 0; vez < 3 && pes(await ctx.corpo.estado()).y > alvo.y; vez++) if (!(await descerCavando(ctx, centro(alvo)))) return;
+}
+
 /** Fecha os quatro lados, começando pelo de quem está mais perto. */
 async function tapar(ctx: Contexto, p: Pos): Promise<void> {
+	// Na beira do bloco, o corpo dele ocupa a célula do lado, e o servidor recusa a tampa.
+	await centralizar(ctx, p);
 	const [bicho] = await ctx.corpo.entidades(PERTO_DELES, ["hostile"]);
 	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => mais(p, x!, 0, z!));
 	if (bicho) lados.sort((a, b) => distancia(a, bicho) - distancia(b, bicho));
