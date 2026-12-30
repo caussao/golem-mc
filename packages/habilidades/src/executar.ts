@@ -35,7 +35,7 @@ export async function executarPasso(ctx: Contexto, p: Passo): Promise<void> {
 	switch (p.tipo) {
 		case "bau": {
 			const [x, y, z] = p.bau.split(",").map(Number) as [number, number, number];
-			return tirarDoBau(ctx, { x, y, z }, p.item, p.quantidade);
+			return tirarDoBau(ctx, { x, y, z }, p.item, p.quantidade, true);
 		}
 		case "coletar": return p.item === "wheat_seeds" ? juntarSementes(ctx, p.quantidade) : p.item.endsWith("_sapling") ? juntarMudas(ctx, p.item, p.quantidade) : coletar(ctx, p.item, p.quantidade, p.blocos);
 		case "cacar": return cacar(ctx, p.item, p.quantidade, p.mobs);

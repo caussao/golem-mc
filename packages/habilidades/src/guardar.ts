@@ -175,8 +175,17 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 	return quantidade - falta;
 }
 
-export async function tirarDoBau(ctx: Contexto, onde: Pos, item: string, quantidade: number): Promise<void> {
-	const veio = await noBau(ctx, onde, () => passar(ctx, "tirar", item, quantidade));
+/** Graveto e tábua entram em quase tudo: por dois gravetos ele já voltou ao mesmo baú quatro vezes, a meio minuto cada. */
+const MIUDEZA = /^stick$|_planks$/;
+const PUNHADO = 8;
+/** `punhado`: já que veio até aqui, traz uns a mais do que sempre volta a faltar. */
+export async function tirarDoBau(ctx: Contexto, onde: Pos, item: string, quantidade: number, punhado = false): Promise<void> {
+	const veio = await noBau(ctx, onde, async () => {
+		const n = await passar(ctx, "tirar", item, quantidade);
+		// Só depois do que ele pediu, e sem trocar nada da mochila por isso.
+		if (punhado && MIUDEZA.test(item) && n >= quantidade && quantidade < PUNHADO && (await ctx.corpo.inventario()).length < 34) await passar(ctx, "tirar", item, PUNHADO - quantidade);
+		return n;
+	});
 	if (veio < quantidade && (await ctx.corpo.inventario()).length >= 36) throw new Falha(`a mochila está cheia: não coube ${quantidade - veio} ${item}`);
 	if (veio < quantidade) throw new Falha(`o baú só tinha ${veio} de ${quantidade} ${item}`);
 }

@@ -75,6 +75,27 @@ test("baú dele com pedra em cima: tira a pedra e segue", async () => {
 	memoria.fechar();
 });
 
+test("por dois gravetos, traz um punhado do baú; quem não pede punhado leva só os dois", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	w.mundo.set("2,64,0", "chest");
+	const { ctx, memoria } = comBau(w, 1);
+	for (const [item, punhado, leva] of [["stick", true, 8], ["cherry_planks", true, 8], ["stick", false, 2], ["cobblestone", true, 2]] as const) {
+		const j: ({ item: string; quantidade: number } | undefined)[] = Array.from({ length: 63 }, () => undefined);
+		[j[0], j[1], j[2]] = [{ item, quantidade: 2 }, { item, quantidade: 6 }, { item, quantidade: 30 }];
+		let mao: typeof j[0];
+		ctx.corpo.clicar = async (s, modo) => {
+			if (modo === "mover") { j[j.findIndex((x, i) => i >= 27 && !x)] = j[s]; j[s] = undefined; } else [mao, j[s]] = [j[s], mao];
+			return ctx.corpo.janela();
+		};
+		ctx.corpo.inventario = async () => j.slice(27).flatMap((p, i) => (p ? [{ espaco: i < 27 ? i + 9 : i - 27, ...p }] : []));
+		ctx.corpo.abrir = async () => {};
+		ctx.corpo.janela = async () => ({ aberta: true, tipo: "generic_9x3", tamanho: 27, itens: j.slice(0, 27).flatMap((p, i) => (p ? [{ espaco: i, ...p }] : [])) }) as unknown as Janela;
+		await tirarDoBau(ctx, { x: 2, y: 64, z: 0 }, item, 2, punhado);
+		assert.equal(j.slice(27).reduce((s, p) => s + (p?.quantidade ?? 0), 0), leva, `${item} ${punhado}`);
+	}
+	memoria.fechar();
+});
+
 test("mochila cheia: deixa no baú o que não faz falta e leva o que veio buscar", async () => {
 	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	w.mundo.set("2,64,0", "chest");

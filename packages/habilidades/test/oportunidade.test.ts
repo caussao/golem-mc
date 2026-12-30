@@ -80,3 +80,34 @@ test("passando por um pé cortado com a muda daquela árvore, replanta", async (
 	assert.equal(await vale({ toco: "dark_oak_log", tem: [["dark_oak_sapling", 1]] }), true);
 	assert.equal(await vale({ tem: [["oak_sapling", 1]] }), false);
 });
+
+test("carvão no caminho: tira uma parte do veio, segue a tarefa e não volta ao resto", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const veio: Pos[] = [];
+	for (let x = 2; x <= 5; x++) for (let y = 63; y <= 67; y++) veio.push({ x, y, z: 0 });
+	for (const p of veio) m.mundo.set(`${p.x},${p.y},${p.z}`, "coal_ore");
+	const memoria = new Memoria(":memory:");
+	const ctx = Object.assign(m.contexto(), { memoria });
+	const { blocos, quebrar } = ctx.corpo;
+	const agora = Date.now;
+	let passou = 0, tirados = 0;
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 3, soltaItem: true })),
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: veio.filter((p) => m.estado(p) === "coal_ore").map((p) => ({ ...p, id: "coal_ore", exposto: true })) }),
+		// Cada um leva dois segundos e meio, sem que o teste espere por eles.
+		quebrar: async (p: Pos) => { if (m.estado(p) === "coal_ore") { tirados++; passou += 2_500; m.dar([["coal", 1]]); } await quebrar(p); },
+	});
+	Date.now = () => agora() + passou;
+	try {
+		const o = new Oportunidades(ctx, { pode: () => true });
+		assert.equal(await o.ver(), true);
+		await o.pegar();
+		assert.ok(tirados >= 6 && tirados <= 10, `tirou ${tirados} de ${veio.length}`);
+		assert.match(ctx.diario.join("; "), /o desvio rendeu \d+ coal em \d+ s/);
+		passou += 10_000;
+		assert.equal(await o.ver(), false, "o resto do veio fica");
+	} finally {
+		Date.now = agora;
+		memoria.fechar();
+	}
+});

@@ -23,13 +23,15 @@ interface Regra {
 	/** Até que distância vale o desvio: à mostra e enterrado. */
 	aMostra: number;
 	enterrado: number;
+	/** Quanto o desvio pode durar. Um veio de carvão tem até vinte, e a tarefa dele espera. */
+	prazo?: number;
 }
 const MINERIOS: Readonly<Record<string, Regra>> = {
 	diamond: { itens: ["diamond"], chega: 64, aMostra: 14, enterrado: 6 },
 	emerald: { itens: ["emerald"], chega: 64, aMostra: 14, enterrado: 6 },
 	gold: { itens: ["raw_gold", "gold_ingot"], chega: 16, aMostra: 7, enterrado: 3 },
 	iron: { itens: ["raw_iron", "iron_ingot"], chega: 40, aMostra: 7, enterrado: 3 },
-	coal: { itens: ["coal"], chega: 32, aMostra: 6, enterrado: 2.5 },
+	coal: { itens: ["coal"], chega: 32, aMostra: 6, enterrado: 2.5, prazo: 20_000 },
 };
 /** As primeiras mudas saem das hortas dos aldeões; depois, a plantação dele as multiplica. */
 const HORTA: Readonly<Record<string, { regra: Regra; maduro: string }>> = {
@@ -220,8 +222,9 @@ export class Oportunidades {
 		const veio = new Map<string, Pos>([[chave(alvo), alvo]]);
 		// Da horta alheia sai um pé por vez, só até ter muda.
 		if (!(alvo.id in HORTA)) await conhecerVeio(ctx, alvo, blocos, veio);
-		const { itens } = regraDo(alvo.id);
-		for (const fim = Date.now() + 60_000; veio.size > 0 && Date.now() < fim; ) {
+		const { itens, prazo = 60_000 } = regraDo(alvo.id);
+		const comeco = Date.now(), conta = async () => { const t = await tenho(ctx); return itens.reduce((s, i) => s + (t.get(i) ?? 0), 0); }, antes = await conta();
+		for (const fim = comeco + prazo; veio.size > 0 && Date.now() < fim; ) {
 			const e = await ctx.corpo.estado();
 			const b = [...veio.values()].sort((p, q) => distancia(centro(p), olhos(e)) - distancia(centro(q), olhos(e)))[0]!;
 			veio.delete(chave(b));
@@ -231,6 +234,9 @@ export class Oportunidades {
 		}
 		await ctx.respirar(300);
 		for (const i of itens) await apanhar(ctx, i, 7);
+		// O que ficou do veio não o chama de volta a cada passo.
+		for (const c of veio.keys()) this.#ignorar.set(c, Date.now() + ESQUECE_MS);
+		ctx.registrar(`o desvio rendeu ${await conta() - antes} ${itens[0]} em ${Math.round((Date.now() - comeco) / 1000)} s`);
 	}
 
 	/** Três tábuas, e mais uma bancada se não há nenhuma: sem isso à mão, a cama espera. */
