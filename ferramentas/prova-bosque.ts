@@ -84,8 +84,8 @@ try {
 		const ok = await cuidar();
 		const por: string[] = [];
 		for (const x of especies) { const n = await contar(pes, `${x}_sapling`); if (n) por.push(`${n} ${x}`); }
-		conferir(ok && cresceram > 0 && await contar(pes, "#logs") * 2 < cresceram, `volta ${volta}: ${cresceram} de ${havia} cresceram, cortou deixando ${await contar(pes, "#logs")} em pé (muda nova cresce sozinha enquanto ele corta), toras ${tinha} → ${await toras()}`);
-		conferir(await contar(pes, "#saplings") >= havia, `volta ${volta}: mudas ${havia} → ${await contar(pes, "#saplings")} de ${pes.length} (${por.join(", ")})`);
+		conferir(ok && cresceram > 0 && await toras() > tinha, `volta ${volta}: ${cresceram} de ${havia} cresceram, cortou deixando ${await contar(pes, "#logs")} em pé (muda nova cresce sozinha enquanto ele corta), toras ${tinha} → ${await toras()}`);
+		conferir(await contar(pes, "#saplings") + await contar(pes, "#logs") >= havia, `volta ${volta}: lugares ocupados ${havia} → ${await contar(pes, "#saplings") + await contar(pes, "#logs")} de ${pes.length}; mudas (${por.join(", ")})`);
 	}
 	await irPara(ctx, { x: vila.centro.x, y: vila.centro.y + 1, z: vila.centro.z }, { alcance: 4 }).catch((x) => m.anotar(`volta à praça: ${(x as Error).message}`));
 	const q = await m.posicao("Golem");

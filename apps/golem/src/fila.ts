@@ -1,4 +1,5 @@
 import type { Tarefa } from "@golem/cerebro";
+import type { Expedicao } from "@golem/habilidades";
 import type { Memoria } from "@golem/memoria";
 
 export interface Dono { nome: string; uuid: string }
@@ -23,8 +24,10 @@ export interface Andamento {
 	/** Quantas camas faltavam à equipe toda quando ele começou. */
 	faltavam?: number;
 	tomouRumo?: true;
-	/** Quantas voltas já deu em terreno novo antes de juntar. */
-	passeios?: number;
+	/** A ida a um bioma longe, quando por perto já procuraram. */
+	viagem?: Expedicao;
+	/** Quantos dos itens da mesma viagem ele já tentou. */
+	extras?: number;
 	/** Quantos tinha ao começar a entregar. Se ainda está aqui ao voltar, o programa caiu no meio, e a diferença já saiu. */
 	levava?: number;
 	/** A construção que este pedido ergue ou conserta. */

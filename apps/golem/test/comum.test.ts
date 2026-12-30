@@ -124,14 +124,37 @@ test("não acha o resto: entrega o que já juntou se for metade ou mais; com men
 	assert.equal(pouca.m.itens.get("birch_log"), 9);
 });
 
-test("por perto já não acharam: olha terreno novo antes de juntar, e só duas vezes", async () => {
-	const c = cena({ ...juntar("birch_log", 8), longe: true } as Tarefa);
+test("por perto já não acharam: olha terreno novo antes de juntar; de minério, só duas vezes", async () => {
+	const c = cena({ ...juntar("raw_iron", 8), longe: true } as Tarefa);
 	c.m.dar([["chest", 1]]);
 	await c.ate();
 	const diario = c.ctx.diario.join("\n");
 	assert.equal(diario.match(/olho terreno novo/g)?.length, 2, diario);
 	assert.match(diario, /explorando na direção/);
-	assert.match(diario, /deixei 8 birch_log no estoque/);
+	assert.match(diario, /deixei 8 raw_iron no estoque/);
+});
+
+test("viagem: vai direto ao bioma de que a equipe se lembra, por longe que seja, e não ao que já olharam perto de casa", async () => {
+	const c = cena({ ...juntar("birch_log", 8), longe: true } as Tarefa), onde: number[] = [];
+	const { memoria } = c.ctx;
+	memoria.guardar("base", { x: 0, y: 64, z: 0, dimensao: "overworld" });
+	for (const [chave, x] of [["birch_forest", 90], ["desert", 400], ["birch_forest", 700]] as const) memoria.lembrar({ tipo: "bioma", chave, dimensao: "overworld", x, y: 64, z: 10 });
+	c.m.dar([["chest", 1]]);
+	const antes = c.pedidos.push.bind(c.pedidos);
+	c.pedidos.push = (...p) => { onde.push(Math.round(c.m.eu.x)); return antes(...p); };
+	await c.ate();
+	const diario = c.ctx.diario.join("\n");
+	assert.match(diario, /viagem atrás de birch_log: vou a birch_forest, em \(700 /);
+	assert.doesNotMatch(diario, /olho terreno novo/);
+	assert.ok(memoria.guardado<{ de: { x: number } }>("busca:birch_log")!.de.x > 600, "se faltar, as voltas são em torno dali, e não de casa");
+	assert.ok(Math.abs(onde[0]! - 700) <= 24, `começou a juntar em x=${onde[0]}\n${diario}`);
+});
+
+test("viagem: ninguém conhece o bioma, e ele não anda para sempre atrás dele", async () => {
+	const c = cena({ ...juntar("cherry_log", 8), longe: true } as Tarefa);
+	await assert.rejects(c.ate(), /não achei nenhum bioma com cherry_log/);
+	assert.equal(c.ctx.diario.join("\n").match(/olho terreno novo/g)?.length, 14);
+	assert.deepEqual(c.pedidos, []);
 });
 
 test("camas: consegue duas de três, falta lã para a última: entrega as duas", async () => {

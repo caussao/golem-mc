@@ -402,8 +402,8 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 
 /** Onde o app guarda o lugar dos baús comuns da vila. */
 const ESTOQUE = "estoque da equipe";
-/** Trigo que fica para os bichos do cercado. */
-const TRIGO_DOS_BICHOS = 6;
+/** Trigo que não vira pão: o que as ovelhas e as vacas da vila comem numa visita. */
+const TRIGO_DOS_BICHOS = 12;
 const BANCADA_PERTO = 64;
 /** Pães de uma vez: cabem numa pilha. */
 const PAES_POR_VEZ = 32;

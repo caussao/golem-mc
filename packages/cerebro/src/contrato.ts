@@ -24,11 +24,11 @@ export type Tarefa =
 	/** Deixa uma obra dele igual ao projeto outra vez. Também termina a que ficou parada. Sem nome, a mais próxima. */
 	| { tipo: "reparar"; nome?: string }
 	/** Colher e replantar o que está maduro, alimentar os bichos do cercado ou cavar na mina. `aumentar`: só na mina, corredores mais compridos. */
-	| { tipo: "cuidar"; de: TipoDeCampo; aumentar?: true }
+	| { tipo: "cuidar"; de: TipoDeCampo; aumentar?: true; /** Qual deles, se há mais de um: o mais perto daqui. */ onde?: { x: number; y: number; z: number } }
 	/** `junto`: a cama marcada para ele, as que ele arma antes, e o colega até quem ir de /tp. Só o chefe pede assim. */
 	| { tipo: "dormir"; lugar?: { cama: { x: number; y: number; z: number }; armar: { x: number; y: number; z: number }[]; junto?: string } }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. `longe`: por perto já não deu, então olha terreno novo antes. */
-	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true; rumo?: { x: number; y: number; z: number } }
+	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true; rumo?: { x: number; y: number; z: number }; /** Da mesma viagem, se houver por lá. */ tambem?: { item: string; quantidade: number }[] }
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
 	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[]; soEsvaziar?: true }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
@@ -145,6 +145,8 @@ export interface QuadroDaEquipe {
 	problemas: readonly string[];
 	golems: readonly GolemNoQuadro[];
 	estoque: Readonly<Record<string, number>>;
+	/** O que as obras ainda vão gastar e não há nos baús, e de onde vem. */
+	fontes?: readonly string[];
 	lotes: readonly string[];
 	/** O que dá para mandar fazer agora. */
 	servicos: readonly { id: string; oque: string }[];

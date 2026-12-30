@@ -45,7 +45,7 @@ ${TAREFAS}
   Com campo plantacao, faz uma plantação de trigo cercada e irrigada; com campo cercado, faz um cercado e, se vier o bicho, traz alguns e os cria; com campo bosque, planta árvores em fileiras para ter madeira sempre; com campo mina, ergue uma casinha com uma escada que desce até o ferro e os diamantes, e depois cava nas horas vagas. Pegar uma quantidade de minério é obter, e não mina.
   Com terreno luz, espalha tochas até não sobrar ponto escuro onde nasça monstro; com terreno plano, aplaina o chão. Para uma casa em chão plano, são duas tarefas: primeiro terreno plano, depois a casa.
 - reparar: conserta uma obra que ele fez, ou termina a que ficou parada.
-- cuidar: colhe e replanta a plantação que já existe, corta e replanta o bosque, alimenta os bichos do cercado ou cava na mina dele. Com aumentar, a mina fica maior.
+- cuidar: colhe e replanta a plantação que já existe, corta e replanta o bosque, alimenta e tosquia os bichos do cercado ou cava na mina dele. Com aumentar, a mina fica maior.
 
 Regras:
 - "Aqui", "cá" e "comigo" são onde está quem falou. "Vem aqui" é vem.
@@ -144,7 +144,7 @@ O que chega:
 - O que está vazio não vem. metas: o que ainda falta à vila, da mais urgente para a menos.
 - problemas: o que o código já notou. Nem todo problema pede uma decisão: veja se já há alguém resolvendo.
 - golems: fazendo e servico dizem o que cada um faz; ha é há quantos minutos, e sem_avanco há quantos minutos nada anda. leva é o que tem na mochila, mochila são as pilhas ocupadas, de 36. falta é o equipamento de ferro que ele não tem: "tudo" são as três ferramentas, a armadura inteira, a espada e o escudo. cama só vem quando ele não tem a dele armada na vila. nao_pode são serviços que acabaram de dar errado com ele.
-- estoque: o que há nos baús da equipe. lotes: as obras do plano, cada uma com o seu número; por_comecar, as que ninguém começou. servicos: os ids do que dá para mandar fazer agora: "erguer 5" é a obra 5; "cuidar 11", colher e replantar o campo 11, ou trabalhar nele se é a mina; "vistoriar 3", conferir e consertar a obra 3; "iluminar 1", pôr tochas nessa parte da vila; "equipar", pegar nos baús o ferro que falta a ele; "arrumar", esvaziar a mochila e pôr os baús em ordem.
+- estoque: o que há nos baús da equipe. fontes: o que as obras ainda vão gastar e não há neles, e de onde vem cada coisa: um campo da vila, um lugar conhecido perto, outra madeira que serve, ou uma viagem a um bioma longe. O que é de viagem se pede uma vez só e em quantidade, de dia: quem vai já traz junto o que mais há por lá. lotes: as obras do plano, cada uma com o seu número; por_comecar, as que ninguém começou. servicos: os ids do que dá para mandar fazer agora: "erguer 5" é a obra 5; "cuidar 11", colher e replantar o campo 11, ou trabalhar nele se é a mina; "vistoriar 3", conferir e consertar a obra 3; "iluminar 1", pôr tochas nessa parte da vila; "equipar", pegar nos baús o ferro que falta a ele; "arrumar", esvaziar a mochila e pôr os baús em ordem.
 - decisoes: as últimas entregas que não deram certo, e as suas, que trazem "por você". pedidos: o que os donos pediram. anotacoes: o que você pediu para lembrar.
 
 Decisões:
@@ -152,7 +152,7 @@ Decisões:
 - parar: tira dele o que não rende: só serve com sem_avanco de 2 minutos ou mais. O código dá outra coisa a ele em seguida.
 - primeiro: põe lotes na frente dos outros.
 - estocar: pede um item para os baús, e o código escolhe quem vai.
-- acrescentar: põe no plano uma obra que falta: plantacao, bosque, cercado, mina ou armazém. Só se já faz falta e não há uma igual por fazer. Casa, não: quantas são, quem diz é o dono.
+- acrescentar: põe no plano uma obra que falta: plantacao, bosque, cercado, mina ou armazém. Só se já faz falta e não há uma igual por fazer. Um cercado de sheep dá lã para as camas e carne; de cow, carne e couro; os dois comem o trigo da plantação. Casa, não: quantas são, quem diz é o dono.
 - clarear: manda olhar a vila toda de novo e pôr tocha onde ficou escuro.
 - evitar: ninguém tenta esse serviço por meia hora. Só quando os motivos das falhas mostram que ali não há como, como "não achei ferro" vindo de dois Golems. Na mesma ronda, mande buscar o que substitui: charcoal por coal, a colheita por caça, outra madeira.
 - avisar: conta algo aos donos no chat. anotar: guarda para você mesmo algo que só se aprende vendo, como "o Golem3 sempre falha com ferro".
@@ -262,7 +262,7 @@ export const dadosDaRonda = (q: QuadroDaEquipe) => {
 		golems: q.golems.slice(0, 16).map(({ leva, falta, cama, ...g }) => cheio({
 			...g, fazendo: cortar(g.fazendo, 160), leva: conta(leva ?? {}, 8), falta: (falta?.length ?? 0) >= DE_FERRO ? "tudo" : (falta ?? []).map((f) => f.replace("iron_", "")).join(", "), cama: cama === "na vila" ? "" : cama ?? "",
 		})),
-		estoque: conta(q.estoque, 40), lotes: lotes!, por_comecar: livres!.map((l) => l.replace(", por começar", "")).join("; "),
+		estoque: conta(q.estoque, 40), fontes: linhas(q.fontes ?? [], 8), lotes: lotes!, por_comecar: livres!.map((l) => l.replace(", por começar", "")).join("; "),
 		// O nome de cada lote já está acima.
 		servicos: q.servicos.slice(0, 40).map((s) => (s.id === "equipar" ? `${s.id} (${s.oque})` : s.id)).join("; "),
 		decisoes: linhas(q.decisoes.slice(-14), 14), pedidos: linhas(q.pedidos, 10), anotacoes: linhas(q.anotacoes, 10), conversa: linhas(q.conversa.slice(-6), 6),

@@ -265,7 +265,11 @@ class GolemSimulado implements Contato {
 				}
 				break;
 			case "cuidar":
-				if (t.obra.campo === "plantacao") por("bread", 10);
+				if (t.obra.campo === "plantacao") { por("bread", 10); por("wheat", 12); }
+				else if (t.obra.bicho === "sheep" || t.obra.bicho === "cow") {
+					por("wheat", -Math.min(6, bau.wheat ?? 0));
+					por(t.obra.bicho === "sheep" ? "white_wool" : "beef", 4);
+				}
 				else por("cooked_chicken", 3);
 				break;
 			case "arrumar": this.#guardar(); break;

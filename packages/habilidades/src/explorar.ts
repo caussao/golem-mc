@@ -1,4 +1,5 @@
 import type { Pos } from "@golem/corpo";
+import { biomasDe } from "@golem/planejador";
 import { type Contexto, Falha, noPlano, SemSaida, texto } from "./contexto.ts";
 import { alturaEm, irPara } from "./mover.ts";
 import { observar } from "./observar.ts";
@@ -6,18 +7,8 @@ import { comBando } from "./saqueadores.ts";
 
 const CASA = 48;
 
-/** Onde cada madeira costuma crescer. */
-const MATAS: Readonly<Record<string, readonly string[]>> = {
-	cherry: ["cherry_grove"], birch: ["birch_forest", "old_growth_birch_forest", "forest"], oak: ["forest", "flower_forest", "wooded_badlands"],
-	spruce: ["taiga", "snowy_taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga", "grove", "windswept_forest"],
-	jungle: ["jungle", "sparse_jungle", "bamboo_jungle"], acacia: ["savanna", "savanna_plateau", "windswept_savanna"],
-	dark_oak: ["dark_forest"], pale_oak: ["pale_garden"], mangrove: ["mangrove_swamp"],
-};
 /** A areia não é anotada bloco por bloco: um deserto encheria a memória. Pelo bioma ele sabe onde procurar. */
-const DO_CHAO: Readonly<Record<string, readonly string[]>> = {
-	sand: ["beach", "snowy_beach", "desert", "river"], gravel: ["river", "stony_shore", "windswept_gravelly_hills"], clay: ["river", "swamp", "mangrove_swamp"],
-};
-export const matasDe = (blocos: readonly string[]) => blocos.flatMap((b) => DO_CHAO[b] ?? MATAS[/^(\w+)_log$/.exec(b)?.[1] ?? ""] ?? []);
+export const matasDe = (blocos: readonly string[]) => [...new Set(blocos.flatMap(biomasDe))];
 
 /** As voltas em torno de casa: a que distância e quantos pontos cada uma tem. De cada ponto ele enxerga uns 100 blocos. */
 const VOLTAS = [[100, 6], [200, 10], [300, 14]] as const;
@@ -39,6 +30,10 @@ const ACHOU_VALE_MS = 5 * 60_000;
 export function acabarBusca(ctx: Pick<Contexto, "memoria">, item: string): void {
 	const b = ctx.memoria.guardado<Busca | null>(nomeDaBusca(item));
 	if (b) ctx.memoria.guardar(nomeDaBusca(item), { ...b, achou: true, desde: Date.now() - BUSCA_VALE_MS + ACHOU_VALE_MS });
+}
+/** Chegou de viagem: as voltas atrás disto são em torno daqui, e não de casa, onde já procuraram. */
+export function procurarDaqui(ctx: Pick<Contexto, "memoria">, item: string, e: Pos & { dimensao: string }): void {
+	ctx.memoria.guardar(nomeDaBusca(item), { de: { x: e.x, y: e.y, z: e.z }, dimensao: e.dimensao, desde: Date.now(), olhados: [] } satisfies Busca);
 }
 /** Até onde vale ir por uma lembrança: quanto mais ele já olhou em volta, mais longe. */
 export const longeQueVale = (ctx: Pick<Contexto, "memoria">, item: string, dimensao: string) => 200 + 100 * (buscaDe(ctx, item, dimensao)?.olhados.length ?? 0);

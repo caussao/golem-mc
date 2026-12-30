@@ -1195,7 +1195,7 @@ export class Gerente implements Central {
 		// Do vidro da obra que ficou no baú um colega fazia as janelas dele, e a areia era buscada outra vez.
 		const comVidro = [...daObra].some((i) => i.includes("glass"));
 		const leva = (i: string) => daObra.has(i) || (comVidro && /^(?:glass|(?:red_)?sand)$/.test(i)) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || item === i
-			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket/.test(i))
+			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "abastecer" && tarefa.tambem?.some((x) => x.item === i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket|^(?:shears|carrot|potato|beetroot)$/.test(i))
 			|| (daReceita.has(i) && 64);
 		const servico = { lugares: ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE) ?? [], leva, voltar: /^(?:obter|abastecer|cacar|explorar)$/.test(tarefa.tipo), aoIr: () => { this.#atividade = "guardando nos baús"; } };
 		avisarServico(ctx, servico);

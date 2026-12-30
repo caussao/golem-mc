@@ -976,7 +976,7 @@ const LA_VOLTA_MS = 8 * 60_000;
 export const semLa = (uuid: string) => (tosquiadas.get(uuid) ?? 0) > Date.now();
 
 /** Matar dá uma lã por ovelha e acaba com o rebanho; a tesoura dá de uma a três. Usa a que tem, ou faz com dois ferros dele ou do estoque. */
-async function arranjarTesoura(ctx: Contexto): Promise<boolean> {
+export async function arranjarTesoura(ctx: Contexto): Promise<boolean> {
 	const n = async (i: string) => (await tenho(ctx)).get(i) ?? 0;
 	if (await n("shears") > 0) return true;
 	const receita = ctx.jogo.receitasDe("shears")[0];
@@ -997,7 +997,7 @@ async function arranjarTesoura(ctx: Contexto): Promise<boolean> {
 }
 
 /** Chega perto e tosquia. `false`: filhote, já sem lã ou fora de alcance. */
-export async function tosquiar(ctx: Contexto, ovelha: Entidade): Promise<boolean> {
+export async function tosquiar(ctx: Contexto, ovelha: Entidade, andar: { cavar?: boolean; empilhar?: boolean } = {}): Promise<boolean> {
 	const lans = async () => (await ctx.corpo.entidades(6, ["item"])).filter((x) => x.item?.id.endsWith("_wool")).length;
 	const minhas = async () => [...await tenho(ctx)].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : 0), 0);
 	tosquiadas.set(ovelha.uuid, Date.now() + LA_VOLTA_MS);
@@ -1012,7 +1012,7 @@ export async function tosquiar(ctx: Contexto, ovelha: Entidade): Promise<boolean
 			return esperarAte(ctx, 900, async () => await lans() > antes || await minhas() > tinha);
 		}
 		if (agora.distancia > 12) await irPara(ctx, agora, { alcance: 6, prazo: 40 });
-		else if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8 }))) return false;
+		else if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8, ...andar }))) return false;
 		for (let k = 0; k < 8 && (await ctx.corpo.navegacao()).ativa; k++) await ctx.respirar(120);
 	}
 	return false;

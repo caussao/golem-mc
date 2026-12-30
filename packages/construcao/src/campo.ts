@@ -1,4 +1,5 @@
 import type { BlocoDoProjeto, PedidoDeObra, Projeto, TipoDeCampo } from "./contrato.ts";
+import { enfeitesDoCurral } from "./curral.ts";
 
 /** Lado de dentro da cerca, em blocos. Um balde de água no meio molha até 4 blocos para cada lado. */
 const PLANTACAO = { pequena: [5, 5], media: [9, 9], grande: [9, 18] } as const;
@@ -26,7 +27,8 @@ export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira
 	const X = largura + 2;
 	const Z = fundo + 2;
 	const porta = X >> 1;
-	const blocos: BlocoDoProjeto[] = [];
+	const blocos: BlocoDoProjeto[] = campo === "cercado" ? enfeitesDoCurral(X, Z, porta, madeira) : [];
+	const lugar = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`, enfeitados = new Set(blocos.map(lugar));
 	/** No vão entre quatro árvores e, na cerca, na mesma linha: ali a muda cresce até de noite, e nada nasce no escuro da copa. */
 	const naLinha = (n: number, lado: number) => campo === "bosque" && n > 1 && n < lado - 2 && (n - 1) % ENTRE_ARVORES === 0;
 	const vazios: Projeto["vazios"] = [{ x: porta, y: 1, z: -1 }, { x: porta, y: 2, z: -1 }];
@@ -35,16 +37,16 @@ export function projetoDoCampo({ campo = "plantacao", tamanho = "media", madeira
 		blocos.push({ x, y: 0, z, estado: "dirt" });
 		const canto = (x === 0 || x === X - 1) && (z === 0 || z === Z - 1);
 		const borda = x === 0 || z === 0 || x === X - 1 || z === Z - 1;
-		if (borda) blocos.push({ x, y: 1, z, estado: z === 0 && x === porta ? `${madeira}_fence_gate[facing=south]` : `${madeira}_fence` });
+		if (borda && !enfeitados.has(lugar({ x, y: 1, z }))) blocos.push({ x, y: 1, z, estado: z === 0 && x === porta ? `${madeira}_fence_gate[facing=south]` : `${madeira}_fence` });
 		const clareira = !borda && naLinha(x, X) && naLinha(z, Z);
 		if (clareira) blocos.push({ x, y: 1, z, estado: `${madeira}_fence` });
 		// Em cima da porteira a tocha não se segura.
-		const luz = canto || clareira || (borda && !(z === 0 && x === porta) && (naLinha(x, X) || naLinha(z, Z)));
+		const luz = (canto && campo !== "cercado") || clareira || (borda && !(z === 0 && x === porta) && (naLinha(x, X) || naLinha(z, Z)));
 		if (luz) blocos.push({ x, y: 2, z, estado: "torch" });
-		for (let y = luz ? 3 : borda ? 2 : 1; y <= LIVRE; y++) vazios.push({ x, y, z });
+		for (let y = luz ? 3 : canto ? 3 : borda ? 2 : 1; y <= LIVRE; y++) if (!enfeitados.has(lugar({ x, y, z }))) vazios.push({ x, y, z });
 	}
 	return {
-		nome: NOMES[campo], estilo: "campo aberto", tamanho: { x: X, y: LIVRE + 1, z: Z },
+		nome: NOMES[campo], estilo: campo === "cercado" ? "rustico" : "campo aberto", tamanho: { x: X, y: LIVRE + 1, z: Z },
 		blocos, vazios, entrada: { x: porta, y: 1, z: -1, rumo: "south" },
 	};
 }

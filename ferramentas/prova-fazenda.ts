@@ -12,7 +12,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { bausDoProjeto, type Obra } from "@golem/construcao";
+import { bausDoProjeto, deslocarBau, type Obra } from "@golem/construcao";
 import { type Campo, lavouraDe, pesDoBosque, pontosDeComida, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
@@ -97,8 +97,8 @@ try {
 
 	if (values.dado) {
 		for (const i of ["iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 32", "oak_log 64", "cobblestone 32", "coal 8", "iron_ingot 6", "dirt 64", "carrot 4", "potato 4"]) m.comando(`give Golem ${i}`);
-		// O bastante para qualquer madeira da região: aqui se prova a construção.
-		if (partes.includes("armazem")) for (const i of ["oak_planks 256", "birch_planks 448", "oak_log 128", "birch_log 128", "cobblestone 192", "glass 32", "torch 32"]) m.comando(`give Golem ${i}`);
+		// A mata desta semente é de abeto e bétula: aqui se prova a construção, não a coleta.
+		if (partes.includes("armazem")) for (const i of ["spruce_planks 512", "spruce_log 64", "birch_log 128", "cobblestone 128", "stone 64", "andesite 64", "glass_pane 16", "torch 32", "chest 28"]) m.comando(`give Golem ${i}`);
 		if (partes.includes("plantacao")) {
 			const r = await pedir(`faz uma plantação ${values.tamanho} aqui`, 900);
 			linha(/pronto/.test(r), r);
@@ -161,17 +161,27 @@ try {
 			const o = (memoria.guardado<{ ids: number[] }>("obras")?.ids ?? []).map((id) => ({ ...memoria.guardado<Obra>(`obra:${id}`)!, ...(memoria.guardado<Partial<Obra>>(`obra:${id}:desenho`) ?? {}) })).find((x) => x.pedido.modelo === "armazem");
 			if (o?.origem && o.projeto) {
 				const { origem } = o;
-				const baus = bausDoProjeto(o.projeto).map((b) => ({ x: origem.x + b.x, y: origem.y + b.y, z: origem.z + b.z }));
-				linha(await quantosSao(baus, "chest") + await quantosSao(baus, "barrel") === baus.length, `baús e barris de pé: ${baus.length}`);
-				m.comando("give Golem redstone 200", "give Golem lapis_lazuli 100", "give Golem flint 70");
+				const baus = bausDoProjeto(o.projeto).map((b) => deslocarBau(b, origem)), metades = baus.flatMap((b) => [b, ...(b.outra ? [b.outra] : [])]);
+				const [esquerdas, direitas] = [await quantosSao(metades, "chest[type=left]"), await quantosSao(metades, "chest[type=right]")];
+				linha(baus.length === 14 && esquerdas === 14 && direitas === 14, `baús duplos: ${baus.length} no projeto; no mundo, ${esquerdas} metades esquerdas e ${direitas} direitas`);
+				const lembra = memoria.todos("bau", "overworld").filter((l) => !l.esgotado && metades.some((p) => p.x === l.x && p.y === l.y && p.z === l.z));
+				linha(lembra.length === 14, `na memória dele, ${lembra.length} baús do armazém`);
+				// De mochila cheia, o que se dá cai no chão.
+				m.comando("clear Golem", "give Golem redstone 200", "give Golem lapis_lazuli 100", "give Golem flint 70");
 				await esperar(1_000);
 				const g = await pedir("guarda as coisas no baú", 240);
 				let dentro = 0;
 				m.comando("scoreboard players set conta prova 0");
-				for (const b of baus) m.comando(`execute if items block ${b.x} ${b.y} ${b.z} container.* redstone run scoreboard players add conta prova 1`);
+				// Cada metade do duplo só conta o que está do seu lado.
+				for (const b of metades) m.comando(`execute if items block ${b.x} ${b.y} ${b.z} container.* redstone run scoreboard players add conta prova 1`);
 				await esperar(1_000);
 				dentro = Number((await m.perguntar("scoreboard players get conta prova", /conta has (\d+) \[/))[1]);
 				linha(/pronto/.test(g) && dentro > 0 && await m.quantos("Golem", "redstone") === 0, `guardou no armazém: ${dentro} baús com redstone`);
+				const { entrada, tamanho } = o.projeto, meio = { x: origem.x + tamanho.x / 2, y: origem.y + 1.9, z: origem.z + tamanho.z / 2 }, porta = { x: origem.x + entrada.x + 0.5, z: origem.z + entrada.z + 0.5 };
+				const longe = Math.hypot(meio.x - porta.x, meio.z - porta.z), rumo = { x: (meio.x - porta.x) / longe, z: (meio.z - porta.z) / longe };
+				m.comando("gamemode spectator Golem", `tp Golem ${porta.x + rumo.x * 2.4} ${origem.y + 1.6} ${porta.z + rumo.z * 2.4} facing ${meio.x + rumo.x * 4} ${meio.y} ${meio.z + rumo.z * 4}`);
+				await esperar(12_000);
+				await writeFile(join(TESTE, "fazenda", "armazem-por-dentro.png"), await m.foto());
 			}
 		}
 	} else {

@@ -27,8 +27,8 @@ export const emToras = (itens: Iterable<readonly [string, number]>, madeira: str
 	return s + (b?.[0] === `${madeira}_log` ? n * b[1] : 0);
 }, 0);
 
-/** O que mais vai faltar nas obras, descontado o que já há ou está vindo. `resta`: que parte de cada uma ainda não subiu. */
-export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1): { item: string; quantidade: number } | undefined {
+/** Toras e pedras que estas obras ainda gastam. */
+export function brutosDasObras(v: Pick<Vila, "madeira">, esperam: readonly Lote[], resta: (l: Lote) => number = () => 1): Map<string, number> {
 	const falta = new Map<string, number>();
 	for (const l of esperam) {
 		for (const [item, n] of materiais(l.projeto?.blocos ?? [])) {
@@ -36,6 +36,12 @@ export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Recor
 			if (b) falta.set(b[0], (falta.get(b[0]) ?? 0) + n * b[1] * resta(l));
 		}
 	}
+	return falta;
+}
+
+/** O que mais vai faltar nas obras, descontado o que já há ou está vindo. `resta`: que parte de cada uma ainda não subiu. */
+export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1): { item: string; quantidade: number } | undefined {
+	const falta = brutosDasObras(v, esperam, resta);
 	const [maior] = [...falta].map(([item, n]) => ({ item, quantidade: Math.min(VIAGEM, Math.ceil(n - (ha[item] ?? 0))) })).filter((x) => x.quantidade >= MINIMO)
 		.sort((a, b) => (falta.get(b.item)! - (ha[b.item] ?? 0)) - (falta.get(a.item)! - (ha[a.item] ?? 0)) || (a.item < b.item ? -1 : 1));
 	return maior;

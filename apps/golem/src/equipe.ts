@@ -1,6 +1,7 @@
 import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
-import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger, tenho } from "@golem/habilidades";
+import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho } from "@golem/habilidades";
+import type { OndeHa } from "@golem/planejador";
 import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
 import type { Obras } from "./obras.ts";
@@ -32,7 +33,7 @@ export type TarefaDeEquipe = {
 	| { tipo: "iluminar"; luz: LuzDaEquipe }
 	/** `longe`: outros já procuraram por perto e não acharam. */
 	/** `rumo`: por onde começar a procurar, para dois atrás da mesma coisa não olharem o mesmo lado. */
-	| { tipo: "juntar"; item: string; quantidade: number; baus: LugarDeBau[]; longe?: true; rumo?: Pos; }
+	| { tipo: "juntar"; item: string; quantidade: number; baus: LugarDeBau[]; longe?: true; rumo?: Pos; /** O que mais trazer da mesma viagem, se houver por lá. */ tambem?: { item: string; quantidade: number }[] }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
 	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
@@ -100,6 +101,8 @@ export interface RetratoDaEquipe {
 	busca?: string;
 	/** Fechado no chão, parado ou trabalhando por túnel. */
 	fechado?: boolean;
+	/** Do que só há em certos lugares, o mais perto da vila que a equipe conhece. */
+	fontes?: OndeHa[];
 }
 
 /** O lado da equipe na porta local. */
@@ -118,6 +121,7 @@ const LONGE_DEMAIS = 220;
 const MORTE_RECENTE = 30 * 60_000;
 /** O diário e o mapa anotam a mesma morte com pouca diferença. */
 const MESMA_MORTE = 5000;
+const FONTES_VALEM = 60_000;
 
 type Registro = Omit<EntregaDoGolem, "relevo" | "madeira" | "planos" | "obra" | "vistoria"> & { trabalho: number; obra?: number };
 const NOME = "equipe";
@@ -170,11 +174,12 @@ export class TarefasDaEquipe {
 			trabalho.obra = obra.id;
 		} else if (t.tipo === "cuidar") {
 			this.#obras.receberCampo(this.#dono, t.obra);
-			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo });
+			// Com um cercado de vacas e outro de ovelhas, o mais perto dele podia ser o errado.
+			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo, onde: t.obra.origem });
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
 		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus, ...(t.soEsvaziar ? { soEsvaziar: true } : {}) });
 		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir", ...(t.lugar ? { lugar: t.lugar } : {}) });
-		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}), ...(t.rumo ? { rumo: t.rumo } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
+		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}), ...(t.rumo ? { rumo: t.rumo } : {}), ...(t.tambem?.length ? { tambem: t.tambem } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
 		this.#fila.salvar();
 		this.#registros.push({ chave: t.chave, estado: "fazendo", passos: 0, trabalho: trabalho.id, ...(trabalho.obra === undefined ? {} : { obra: trabalho.obra }) });
@@ -237,7 +242,7 @@ export class TarefasDaEquipe {
 	}
 
 	/** Como ele está, para o chefe perceber quem precisa de ajuda. */
-	async sinais(e: Estado): Promise<Pick<RetratoDaEquipe, "corpo" | "leva" | "mortes" | "hora" | "fechado">> {
+	async sinais(e: Estado): Promise<Pick<RetratoDaEquipe, "corpo" | "leva" | "mortes" | "hora" | "fechado" | "fontes">> {
 		const agora = Date.now();
 		await acertarRelogio(this.#ctx);
 		const noite = eNoite(this.#ctx, agora);
@@ -249,8 +254,18 @@ export class TarefasDaEquipe {
 			corpo: { vida: Math.round(e.vida), fome: e.fome }, ...(itens ? { leva: Object.fromEntries(itens) } : {}),
 			mortes: mortes.map((a) => ({ quando: a.quando, como: a.texto, ...ondeFoi(a.quando) })),
 			...(noite === undefined ? {} : { hora: { noite, falta: faltaParaNoite(this.#ctx, agora) ?? 0, clareia: faltaClarear(this.#ctx, agora) ?? 0 } }),
-			fechado: await fechadoNoChao(this.#ctx, e).catch(() => false),
+			fechado: await fechadoNoChao(this.#ctx, e).catch(() => false), fontes: this.#fontes(e, agora),
 		};
+	}
+
+	#sabidas: { ate: number; fontes: OndeHa[] } | undefined;
+	/** O chefe pergunta a cada dois segundos, e isto muda devagar. */
+	#fontes(e: Estado, agora: number): OndeHa[] {
+		if ((this.#sabidas?.ate ?? 0) <= agora) {
+			const [bau] = this.#ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE) ?? [];
+			this.#sabidas = { ate: agora + FONTES_VALEM, fontes: ondeHa(this.#ctx, { ...(bau ?? e), dimensao: "overworld" }) };
+		}
+		return this.#sabidas!.fontes;
 	}
 
 	estoque(dimensao: string): Record<string, number> {
@@ -374,7 +389,7 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 			const obra = lerObra(o.obra);
 			return { ...base, tipo: "cuidar", obra: { ...obra, campo: obra.campo ?? recusar("só se cuida de um campo") } };
 		}
-		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }) };
+		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }), ...(o.tambem === undefined ? {} : { tambem: lista(o.tambem, "também", 6).map((x) => { const f = objeto(x, "também"); return { item: id(f.item, "item"), quantidade: inteiro(f.quantidade, "quantidade", 1, 256) }; }) }) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
 		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
 		case "dormir": {

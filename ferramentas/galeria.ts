@@ -6,6 +6,7 @@
  *   npm run galeria -- --so celeiro,chale    só alguns
  *   npm run galeria -- --madeiras birch     com as árvores de outro lugar; com --simples, também sem os enfeites raros
  *   npm run galeria -- --malucas            as construções malucas no lugar das casas; aceita --so dragao,navio
+ *   npm run galeria -- --fazendas           plantação madura, bosque crescido, bichos no cercado e a casa da mina
  *   npm run galeria -- --abrir               deixa o mundo aberto em localhost:25602, em criativo, até fechar
  */
 process.env.GOLEM_TELA ??= "1280x720";
@@ -13,10 +14,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { acabar, type BlocoDoProjeto, completar, gerar, girar, MALUCAS, maluca, MODELOS, plantaDoEstilo, type Projeto, TODO_LUXO, validar } from "@golem/construcao";
+import { acabar, bausDoProjeto, type BlocoDoProjeto, completar, gerar, girar, MALUCAS, maluca, MODELOS, plantaDoEstilo, type Projeto, projetoDaMata, projetoDaMina, projetoDoCampo, projetoDoDormitorio, TODO_LUXO, vagasDeCama, validar } from "@golem/construcao";
 
 const { MundoDeTeste, TESTE } = await import("./jogo-de-teste.ts");
-const { values } = parseArgs({ options: { so: { type: "string" }, malucas: { type: "boolean", default: false }, vaga: { type: "string", default: "2" }, madeiras: { type: "string", default: "oak,spruce,dark_oak" }, simples: { type: "boolean", default: false }, abrir: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { so: { type: "string" }, malucas: { type: "boolean", default: false }, fazendas: { type: "boolean", default: false }, vaga: { type: "string", default: "2" }, madeiras: { type: "string", default: "oak,spruce,dark_oak" }, simples: { type: "boolean", default: false }, abrir: { type: "boolean", default: false } } });
 const VAGA = Number(values.vaga);
 const pasta = join(TESTE, "galeria");
 await mkdir(pasta, { recursive: true });
@@ -26,20 +27,29 @@ const CHAO = -61;
 const ENTRE = values.malucas ? 22 : 9;
 /** Da rua até cada fileira. As malucas são altas: de perto, uma tapa a outra. */
 const RECUO = values.malucas ? 40 : 5;
+/** Cada uma com o que cresce ou mora nela. */
+const FAZENDAS: Readonly<Record<string, (madeira: string) => Projeto>> = {
+	plantacao: (madeira) => projetoDoCampo({ campo: "plantacao", tamanho: "media", madeira }),
+	bosque: (madeira) => projetoDaMata(8, 7, madeira, () => 0)!.projeto,
+	cercado: (madeira) => projetoDoCampo({ campo: "cercado", tamanho: "media", madeira }),
+	mina: (madeira) => acabar(projetoDaMina([madeira]), TODO_LUXO),
+};
 interface Exposta { nome: string; projeto: Projeto; x: number; z: number; frente: 1 | -1 }
 
-const nomes = values.so?.split(",") ?? [...(values.malucas ? MALUCAS : MODELOS)];
+const nomes = values.so?.split(",") ?? [...(values.malucas ? MALUCAS : values.fazendas ? Object.keys(FAZENDAS) : [...MODELOS, "dormitorio"])];
 const expostas: Exposta[] = [];
 const fim = [0, 0];
 for (const [i, nome] of nomes.entries()) {
 	const modelo = MODELOS.find((x) => x === nome), doida = MALUCAS.find((x) => x === nome);
-	if (!modelo && !doida) throw new Error(`não conheço "${nome}": há ${[...MODELOS, ...MALUCAS].join(", ")}`);
+	const abrigo = nome === "dormitorio";
+	const fazenda = FAZENDAS[nome];
+	if (!modelo && !doida && !abrigo && !fazenda) throw new Error(`não conheço "${nome}": há ${[...MODELOS, "dormitorio", ...Object.keys(FAZENDAS), ...MALUCAS].join(", ")}`);
 	const deCima = i % 2 === 0;
-	const desenho = doida ? maluca(doida) : gerar(plantaDoEstilo(completar({ modelo: modelo! }), values.madeiras.split(",")));
-	if (!doida) for (const p of validar(desenho)) console.log(`${nome}: ${p}`);
+	const desenho = fazenda ? fazenda(values.madeiras.split(",")[0]!) : doida ? maluca(doida) : abrigo ? projetoDoDormitorio(values.madeiras.split(",")[0]!) : gerar(plantaDoEstilo(completar({ modelo: modelo! }), values.madeiras.split(",")));
+	if (!doida && !fazenda) for (const p of validar(desenho)) console.log(`${nome}: ${p}`);
 	// As da fileira do norte ficam de frente para a rua, que passa ao sul delas.
 	const virado = deCima ? girar(desenho, 2) : desenho;
-	const projeto = doida ? virado : acabar(virado, values.simples ? {} : TODO_LUXO);
+	const projeto = doida || abrigo || fazenda ? virado : acabar(virado, values.simples ? {} : TODO_LUXO);
 	const x = fim[i % 2]!;
 	fim[i % 2] = x + projeto.tamanho.x + ENTRE;
 	expostas.push({ nome, projeto, x, z: deCima ? -RECUO - projeto.tamanho.z : RECUO + 1, frente: deCima ? 1 : -1 });
@@ -61,6 +71,7 @@ try {
 		const errados = await conferir(e);
 		console.log(`${errados === 0 ? "✔" : "✖"} ${e.nome}: ${e.projeto.blocos.length} blocos, ${errados} diferentes do desenho`);
 	}
+	for (const e of expostas) povoar(e);
 	// As linhas do chat somem sozinhas em dez segundos.
 	await esperar(10_000);
 	for (const e of expostas) await fotografar(e);
@@ -111,6 +122,24 @@ function erguer({ projeto, x, z }: Exposta): void {
 	for (const b of [...blocos.filter((q) => !solto(q)), ...blocos.filter(solto)]) m.comando(`setblock ${x + b.x} ${CHAO + b.y} ${z + b.z} ${b.estado}${inteiro(b) ? " strict" : ""}`);
 }
 
+/** O que os Golems plantariam e criariam ali, já crescido. */
+function povoar({ nome, projeto, x, z }: Exposta): void {
+	const dentro = { x: x + 1, z: z + 1, largura: projeto.tamanho.x - 2, fundo: projeto.tamanho.z - 2 };
+	if (nome === "dormitorio") {
+		const cores = ["white", "light_blue", "yellow", "lime", "red"];
+		for (const [i, p] of vagasDeCama(projeto).entries()) for (const [parte, z2] of [["foot", p.z], ["head", p.z - 1]] as const) m.comando(`setblock ${x + p.x} ${CHAO + p.y} ${z + z2} ${cores[i % cores.length]}_bed[facing=north,part=${parte}] strict`);
+	} else if (nome === "bosque") {
+		const especies = ["oak", "birch", "spruce", "acacia", "cherry", "oak", "jungle_tree_no_vine", "birch"];
+		for (const [i, p] of projeto.blocos.filter((b) => b.estado === "dirt").entries()) m.comando(`setblock ${x + p.x} ${CHAO} ${z + p.z} grass_block`, `place feature minecraft:${especies[(i * 3 + Math.floor(i / 7)) % especies.length]} ${x + p.x} ${CHAO + 1} ${z + p.z}`);
+	} else if (nome === "plantacao") {
+		const meio = [dentro.largura >> 1, dentro.fundo >> 1];
+		const cultivos = ["wheat[age=7]", "carrots[age=7]", "wheat[age=7]", "potatoes[age=7]", "wheat[age=7]", "beetroots[age=3]"];
+		m.comando(`fill ${dentro.x} ${CHAO} ${dentro.z} ${dentro.x + dentro.largura - 1} ${CHAO} ${dentro.z + dentro.fundo - 1} farmland[moisture=7]`);
+		for (let i = 0; i < dentro.largura; i++) for (let k = 0; k < dentro.fundo; k++) if (i !== meio[0] || k !== meio[1]) m.comando(`setblock ${dentro.x + i} ${CHAO + 1} ${dentro.z + k} ${cultivos[i % cultivos.length]}`);
+		m.comando(`setblock ${dentro.x + meio[0]!} ${CHAO} ${dentro.z + meio[1]!} water`);
+	} else if (nome === "cercado") for (let i = 0; i < 6; i++) m.comando(`summon ${i % 2 === 0 ? "cow" : "sheep"} ${dentro.x + 1.5 + sorte(i, 7) * (dentro.largura - 3)} ${CHAO + 1} ${dentro.z + 1.5 + sorte(7, i) * (dentro.fundo - 3)}`);
+}
+
 async function conferir({ projeto, x, z }: Exposta): Promise<number> {
 	m.comando("scoreboard objectives add prova dummy", "scoreboard players set certos prova 0");
 	for (const b of projeto.blocos) m.comando(`execute if block ${x + b.x} ${CHAO + b.y} ${z + b.z} ${b.estado} run scoreboard players add certos prova 1`, `execute unless block ${x + b.x} ${CHAO + b.y} ${z + b.z} ${b.estado} run say diferente: ${b.estado} em ${b.x} ${b.y} ${b.z}`);
@@ -126,6 +155,17 @@ async function fotografar({ nome, projeto, x, z, frente }: Exposta): Promise<voi
 	await foto(`${nome}-frente`, { x: meio.x - longe * (values.malucas ? 0.5 : 0.75), y: CHAO + tamanho.y * 0.62, z: meio.z + frente * (longe + 1.5) }, meio);
 	await foto(`${nome}-fundos`, { x: meio.x + longe * 0.8, y: CHAO + tamanho.y * 0.95, z: meio.z - frente * (longe + 1) }, meio);
 	if (values.malucas) return;
+	if (nome in FAZENDAS && nome !== "mina") {
+		const alto = nome === "bosque" ? 14 : 0;
+		return foto(`${nome}-cima`, { x: meio.x - 0.5, y: CHAO + alto + Math.max(tamanho.x, tamanho.z) * 0.95, z: meio.z + frente * tamanho.z * 0.45 }, { x: meio.x, y: CHAO, z: meio.z });
+	}
+	const [bau] = nome === "dormitorio" ? bausDoProjeto(projeto) : [];
+	if (bau) {
+		// Na sala baixa e cheia de camas, só do canto oposto se vê o baú inteiro.
+		const livres = projeto.vazios.filter((p) => p.y === 2 && projeto.blocos.some((b) => b.x === p.x && b.z === p.z && b.y > 2)), longeDele = (p: { x: number; z: number }) => Math.hypot(p.x - bau.x, p.z - bau.z);
+		const canto = livres.reduce((a, b) => (longeDele(b) > longeDele(a) ? b : a));
+		return foto(`${nome}-dentro`, { x: x + canto.x + 0.5, y: CHAO + 2.8, z: z + canto.z + 0.5 }, { x: x + bau.x + 0.5, y: CHAO + 1.2, z: z + bau.z + 0.5 });
+	}
 	const dentro = { x: x + entrada.x + 0.5, y: CHAO + 2.3, z: z + entrada.z + 0.5 - frente * 2.2 };
 	await foto(`${nome}-dentro`, dentro, { x: meio.x, y: CHAO + 1.8, z: meio.z - frente * tamanho.z * 0.4 });
 }

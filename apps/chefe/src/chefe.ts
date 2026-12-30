@@ -15,7 +15,9 @@ import type { Contato } from "./contato.ts";
 import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type OrdemDoChefe, type PedidoDaVila } from "./frases.ts";
 import { COMIDA, FERRAMENTAS, TORA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
-import { bruto, emToras, oQueJuntar } from "./materiais.ts";
+import { contarCercado, CRIACOES, jaTem, semComidaParaOsBichos, servicoDoCercado } from "./criacao.ts";
+import { bruto, brutosDasObras, emToras, oQueJuntar } from "./materiais.ts";
+import { farmsProntas, juntarLugares, materiasQueFaltam, outraMadeira, planoDeFontes, soLonge, trazerJunto, viagemDeMateria } from "./origens.ts";
 import { CAMA, camasNoEstoque, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
 import { contarFeito, emMinutos, falhasRepetidas, type Feito, MAX_FEITOS, metasDaEquipe, type Problema, type Resposta, semArmadura, soDeDia } from "./ronda.ts";
 
@@ -332,7 +334,7 @@ const UTEIS: readonly PedidoDeObra[] = [{ campo: "bosque" }, { modelo: "armazem"
 const CERCADO: PedidoDeObra = { campo: "cercado", bicho: "chicken" };
 const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] => {
 	const vem = uteis !== false && casas >= CASAS_PARA_UTEIS;
-	return [...(cercado ? [CERCADO] : []), ...(vem ? UTEIS : []), ...(mina ?? vem ? [{ campo: "mina" } as const] : [])];
+	return [...(cercado ? [CERCADO] : []), ...(vem ? [...UTEIS, ...CRIACOES] : []), ...(mina ?? vem ? [{ campo: "mina" } as const] : [])];
 };
 /** Até onde da vila um poste de luz ainda é dela. */
 const ONDE_HA_POSTE = 32;
@@ -735,7 +737,7 @@ export class Chefe implements Central {
 			metas: metasDaEquipe({ equipe, onde: this.#onde, estoque, lotes: this.#lotes(), escura: this.#estado.escura === true }),
 			problemas: this.#problemas().map((p) => p.texto),
 			golems: this.#contatos.map((c) => this.#noQuadro(c)),
-			estoque,
+			estoque, fontes: this.#fontes(),
 			// As casas prontas não pedem mais nada.
 			lotes: this.#lotes().filter((l) => l.estado !== "pronto" || DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)).map((l) => {
 				const com = entregas.find((e) => e.lote === l.id), o = obras[l.id], cuidado = this.#estado.cuidados?.[l.id];
@@ -801,7 +803,7 @@ export class Chefe implements Central {
 		const vai = this.#contatos.flatMap((c) => { const r = this.#respondeu(c.id); return r && !r.pausado ? [{ c, r }] : []; });
 		const lista = [
 			...this.#lotes().filter((l) => l.estado !== "pronto" && livre(l)).sort((a, b) => Number(b.estado === "fazendo") - Number(a.estado === "fazendo") || Number(eArmazem(b)) - Number(eArmazem(a)) || Number(deFrente(b)) - Number(deFrente(a))).slice(0, 14).map((l) => ({ id: `erguer ${l.id}`, oque: `${l.nome}${l.estado === "fazendo" ? ", já começado" : ""}` })),
-			...this.#lotes().filter((l) => (DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)) && l.estado === "pronto" && this.#semCuidado(l) > CUIDAR_ANTES && livre(l)).map((l) => ({ id: `cuidar ${l.id}`, oque: { plantacao: "colher e plantar de novo", bosque: "cortar o que cresceu e replantar", cercado: "alimentar e criar os bichos", mina: "um turno de mineração" }[l.tipo as CampoDaVila] })),
+			...this.#lotes().filter((l) => (DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)) && l.estado === "pronto" && this.#semCuidado(l) > CUIDAR_ANTES && livre(l)).map((l) => ({ id: `cuidar ${l.id}`, oque: { plantacao: "colher e plantar de novo", bosque: "cortar o que cresceu e replantar", cercado: servicoDoCercado(l.pedido?.bicho), mina: "um turno de mineração" }[l.tipo as CampoDaVila] })),
 			...(vai.some(({ r }) => r.sabe.includes("vistoriar")) ? this.#lotes().filter((l) => l.estado === "pronto" && (this.#pedeVistoria(l) || (this.#estado.vistorias?.[l.id]?.erros ?? 0) > 0) && this.#podeConferir(l) && livre(l)).slice(0, 6).map((l) => ({ id: `vistoriar ${l.id}`, oque: `conferir ${l.nome} bloco a bloco e consertar` })) : []),
 			...(this.#estado.escura ? (luz?.faltam ?? []).filter((p) => !entregas.some((e) => e.tipo === "iluminar" && e.parte === p)).map((p) => ({ id: `iluminar ${p}`, oque: "pôr tochas onde está escuro" })) : []),
 			...[...new Set([...this.#tudoQueFalta(), ...RESERVA].map((f) => f.item))].filter((i) => !entregas.some((e) => e.item === i) && !((this.#estado.evitar?.[`juntar ${i}`]?.ate ?? 0) > this.#agora())).map((i) => ({ id: `juntar ${i}`, oque: "trazer para os baús" })),
@@ -833,7 +835,7 @@ export class Chefe implements Central {
 			case "cuidar":
 				if (!lote || lote.estado !== "pronto" || !(DE_CUIDAR.has(lote.tipo) || DE_SOBRA.has(lote.tipo))) return "esse campo ainda não está pronto";
 				if (this.#exposto(r, lote)) return "é noite, o campo é escuro, e ele está sem a armadura completa";
-				return this.#semCuidado(lote) > CUIDAR_ANTES ? this.#cuidar(lote) : "acabaram de cuidar dele";
+				return this.#semIsca(lote) ?? (this.#semCuidado(lote) > CUIDAR_ANTES ? this.#cuidar(lote) : "acabaram de cuidar dele");
 			case "vistoriar":
 				if (!lote || lote.estado !== "pronto") return "essa obra ainda não está de pé";
 				if (this.#exposto(r, lote)) return "é noite, ali é escuro, e ele está sem a armadura completa";
@@ -940,7 +942,7 @@ export class Chefe implements Central {
 				const pedido: PedidoDeObra = d.pedido.campo === "cercado" ? { ...CERCADO, ...d.pedido } : d.pedido.campo ? { campo: d.pedido.campo } : { estilo: "rustico", modelo: "armazem" };
 				const oque = `acrescentar ${pedido.campo ?? "armazém"}`;
 				if (!d.pedido.campo && d.pedido.modelo !== "armazem") return this.#recusar("acrescentar uma casa", "quantas casas são é o dono que diz");
-				const iguais = this.#lotes().filter((l) => (pedido.campo ? l.tipo === pedido.campo : eArmazem(l)));
+				const iguais = this.#lotes().filter((l) => (pedido.campo ? jaTem(l, pedido) : eArmazem(l)));
 				if (iguais.some((l) => l.estado !== "pronto") || iguais.length >= IGUAIS) return this.#recusar(oque, "já há o bastante no plano");
 				if (agora - this.#obraDela < OBRA_DELA || estado.crescer) return this.#recusar(oque, "o plano mudou há pouco");
 				try {
@@ -1242,11 +1244,12 @@ export class Chefe implements Central {
 		if (!r.sabe.includes("cuidar")) return undefined;
 		// Com trigo e bosque esperando, primeiro o que se come.
 		const l = this.#lotes().filter((x) => quais.has(x.tipo) && x.estado === "pronto" && this.#semCuidado(x) > CUIDAR_DE_NOVO && !this.#exposto(r, x)
-			&& !this.#estado.entregas.some((e) => e.lote === x.id) && !this.#castigado(c.id, `cuidar ${x.id}`)).sort((a, b) => Number(a.tipo === "bosque") - Number(b.tipo === "bosque"))[0];
+			&& !this.#estado.entregas.some((e) => e.lote === x.id) && !this.#castigado(c.id, `cuidar ${x.id}`) && !this.#semIsca(x)).sort((a, b) => Number(a.tipo === "bosque") - Number(b.tipo === "bosque"))[0];
 		return l && this.#cuidar(l);
 	}
 	/** Há quanto tempo ninguém cuida deste campo. */
 	#semCuidado(l: Lote): number { return this.#agora() - (this.#estado.cuidados?.[l.id] ?? 0); }
+	#semIsca(l: Lote): string | undefined { return semComidaParaOsBichos(l, this.#estoque(), this.#estado.cuidados?.[l.id] !== undefined); }
 	#cuidar(l: Lote): Escolha {
 		const { obra } = this.#obra(l);
 		return { lote: l.id, tarefa: { tipo: "cuidar", texto: `cuidar: ${l.nome}`, obra: { ...obra, campo: obra.campo! }, vila: this.#cercas() } };
@@ -1352,7 +1355,7 @@ export class Chefe implements Central {
 			if (!(x instanceof VilaInviavel)) throw x;
 		}
 		for (const u of uteisDe(pedido)) {
-			if (this.#lotes().some((l) => (u.campo ? l.tipo === u.campo : l.pedido?.modelo === u.modelo))) continue;
+			if (this.#lotes().some((l) => jaTem(l, u))) continue;
 			try {
 				novas.push(acrescentar(this.#vila, this.#relevo, u));
 			} catch (x) {
@@ -1362,7 +1365,7 @@ export class Chefe implements Central {
 		}
 		if (novas.length > 0) this.#falar(this.#mudou(`faltava na vila, e pus no plano: ${novas.map((l) => l.nome).join(", ")}.`));
 		if (semLugar.length > 0 && this.#crescer(semLugar.map((u) => ({ pedido: u, vezes: 1 }))))
-			this.#falar(`falta lugar na rua para ${semLugar.map((u) => (u.modelo ? "o armazém" : u.campo === "mina" ? "a mina" : `o ${u.campo}`)).join(" e ")}: mando olhar o terreno na ponta dela.`);
+			this.#falar(`falta lugar na rua para ${semLugar.map((u) => (u.modelo ? "o armazém" : u.campo === "mina" ? "a mina" : `o ${u.campo}${u.bicho ? ` de ${nomeEmPortugues(u.bicho, 2)}` : ""}`)).join(" e ")}: mando olhar o terreno na ponta dela.`);
 		this.#salvar();
 	}
 
@@ -1609,8 +1612,34 @@ export class Chefe implements Central {
 	}
 	readonly #oque = (e: Pick<Entrega, "tipo" | "lote" | "item" | "parte">) => `${e.tipo} ${e.lote ?? e.item ?? e.parte ?? ""}`;
 	readonly #castigado = (golem: string, oque: string) => Math.max(this.#castigos.get(`${golem} ${oque}`) ?? 0, this.#estado.evitar?.[oque]?.ate ?? 0) > this.#agora();
-	/** Por perto dois seguidos já não acharam. */
-	#longe(item: string): { longe?: true } { return (this.#falhas.get(`juntar ${item}`) ?? 0) >= OUTRO_LUGAR ? { longe: true } : {}; }
+	/** Por perto dois seguidos já não acharam; ou um só, e tudo o que a equipe conhece fica longe. */
+	#longe(item: string): { longe?: true } {
+		const n = this.#falhas.get(`juntar ${item}`) ?? 0;
+		return n >= OUTRO_LUGAR || (n > 0 && soLonge(item, this.#ondeHa())) ? { longe: true } : {};
+	}
+	#ondeHa() { return juntarLugares(this.#contatos.map((c) => this.#respondeu(c.id)?.fontes)); }
+	readonly #resta = (l: Lote): number => { const o = this.#estado.obras[l.id]; return o?.total ? 1 - o.certos / o.total : 1; };
+	/** Areia, lã e barro que a vila ainda vai gastar, sem o que já há ou está vindo. */
+	#materias(): Record<string, number> {
+		const ha = this.#estoque();
+		for (const e of this.#estado.entregas) if (e.tipo === "juntar") ha[e.item!] = (ha[e.item!] ?? 0) + e.quantidade!;
+		return materiasQueFaltam(this.#lotes().filter((l) => l.estado !== "pronto"), ha, this.#resta);
+	}
+	#oQueSabe() { return { baus: this.#estoque(), farms: farmsProntas(this.#lotes()), lugares: this.#ondeHa() }; }
+	/** De onde vem cada coisa que as obras ainda gastam. */
+	#fontes(): string[] {
+		const ha = this.#estoque(), brutos = brutosDasObras(this.#vila!, this.#lotes().filter((l) => l.estado !== "pronto"), this.#resta);
+		return planoDeFontes({ ...Object.fromEntries([...brutos].map(([i, n]) => [i, n - (ha[i] ?? 0)])), ...this.#materias() }, this.#oQueSabe());
+	}
+	/** A madeira da vila acabou por perto, e outra há: o que ainda não começou passa a ser dela, em vez de alguém cruzar o mundo por tronco. */
+	#trocarMadeira(item: string): boolean {
+		const vila = this.#vila!, outra = item === `${vila.madeira}_log` && this.#relevo && this.#longe(item).longe ? outraMadeira(item, this.#oQueSabe()) : undefined;
+		if (!outra || this.#longe(`${outra}_log`).longe) return false;
+		const mudadas = mudarEstilo(vila, this.#relevo!, { madeira: outra });
+		if (mudadas.length > 0) this.#avisar("madeira", `${nomeEmPortugues(item, 2)} não há mais por perto. ${mudadas.length === 1 ? "A obra que ainda não começou vai ser" : `As ${mudadas.length} obras que ainda não começaram vão ser`} de ${nomeEmPortugues(`${outra}_log`, 2)}, que há aqui.`, true);
+		this.#salvar();
+		return mudadas.length > 0;
+	}
 
 	#anotarFim(e: Entrega, fim: NonNullable<Feito["fim"]>, motivo?: string): void {
 		const f = this.#estado.feitos?.findLast((x) => x.quando === e.quando && x.golem === e.golem);
@@ -1630,7 +1659,8 @@ export class Chefe implements Central {
 			if (l) {
 				l.estado = "pronto";
 				// Acabou de ser semeado: a primeira colheita ainda demora.
-				if (DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)) (this.#estado.cuidados ??= {})[l.id] = this.#agora();
+				// O cercado nasce vazio: alguém traz os bichos assim que houver trigo.
+				if ((DE_CUIDAR.has(l.tipo) && l.tipo !== "cercado") || DE_SOBRA.has(l.tipo)) (this.#estado.cuidados ??= {})[l.id] = this.#agora();
 				if (l.dormitorio) this.#estado.abrigados = this.#agora();
 				if (e.volta) l.volta = true;
 				delete l.soLimpar;
@@ -1655,7 +1685,7 @@ export class Chefe implements Central {
 		} else if (e.tipo === "cuidar") {
 			(this.#estado.cuidados ??= {})[e.lote!] = this.#agora();
 			const campo = this.#vila && loteDe(this.#vila, e.lote!);
-			this.#falar(`${r.nome} ${campo?.tipo === "mina" ? "fez um turno na mina" : campo?.tipo === "cercado" ? "cuidou dos bichos" : campo?.tipo === "bosque" ? "cortou o que cresceu e replantou" : "colheu e plantou de novo"}: ${campo?.nome}.`);
+			this.#falar(`${r.nome} ${campo?.tipo === "mina" ? "fez um turno na mina" : campo?.tipo === "cercado" ? contarCercado(campo.pedido?.bicho) : campo?.tipo === "bosque" ? "cortou o que cresceu e replantou" : "colheu e plantou de novo"}: ${campo?.nome}.`);
 		} else if (e.tipo === "vistoriar") {
 			const l = this.#vila && loteDe(this.#vila, e.lote!), antes = this.#estado.vistorias?.[e.lote!]?.erros ?? 0;
 			if (l) {
@@ -2089,7 +2119,7 @@ export class Chefe implements Central {
 	#atrasDeLa(c: Contato): { golem: string; quantidade?: number }[] {
 		return [...this.#estado.entregas, ...this.#estado.adiantado ?? []].filter((e) => e.item === CAMA && e.golem !== c.id);
 	}
-	/** Achar doze lãs a tempo é sorte demais para um só: enquanto faltarem duas camas, um segundo procura do outro lado. */
+	/** Achar doze lãs a tempo é sorte demais para um só: enquanto faltarem duas camas, um segundo procura do outro lado e, já com plano, um terceiro. */
 	#segundaLa(c: Contato): Falta | undefined {
 		const eles = this.#atrasDeLa(c);
 		if (eles.length === 0 || eles.length >= (this.#vila ? CACADORES_DE_LA : 2) || this.#equipados().length < EQUIPE_COM_DOIS_NA_LA || !this.#abrigoAndando(c) || this.#eNoite() === true || this.#faltaParaNoite() < DA_PARA_BUSCAR_LA || (this.#chegou.get(CAMA) ?? -Infinity) + MAIS_FERRO > this.#agora() || this.#castigado(c.id, `juntar ${CAMA}`) || this.#noEscuro(c, CAMA)) return undefined;
@@ -2102,7 +2132,7 @@ export class Chefe implements Central {
 		const abrigo = this.#semAbrigo();
 		return !abrigo || this.#estado.entregas.some((e) => e.lote === abrigo.id && e.golem !== c.id);
 	}
-	/** Para que lado mandar o segundo: o contrário de onde o primeiro está. No começo os dois estão juntos, e quem procura sozinho começa pelo leste. */
+	/** Para que lado mandar mais um: o contrário de onde os outros estão. No começo estão todos juntos, e quem procura sozinho começa pelo leste. */
 	#rumoDaLa(c: Contato): { rumo?: Pos } {
 		const eu = this.#respondeu(c.id)?.onde, de = this.#vila?.centro ?? eu, las = this.#atrasDeLa(c).flatMap((e) => this.#respondeu(e.golem)?.onde ?? []);
 		if (!de || las.length === 0) return {};
@@ -2114,7 +2144,7 @@ export class Chefe implements Central {
 	}
 	#juntar(falta: Falta, baus: LugarDeBau[], c?: Contato): Escolha {
 		const { item } = falta, quantidade = Math.ceil(falta.quantidade);
-		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), ...(c && item === CAMA ? this.#rumoDaLa(c) : {}), vila: this.#cercas() } };
+		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), ...trazerJunto(item, this.#longe(item).longe === true, this.#materias()), ...(c && item === CAMA ? this.#rumoDaLa(c) : {}), vila: this.#cercas() } };
 	}
 
 	/** Quando mandou, pela última vez, tirar os baús do mato. */
@@ -2314,20 +2344,24 @@ export class Chefe implements Central {
 	/** O que estas obras ainda vão gastar e não há nos baús nem a caminho. */
 	#materialPara(c: Contato, r: RetratoDaEquipe, obras: Lote[]): Escolha | undefined {
 		const vila = this.#vila!;
-		const resta = (l: Lote) => { const o = this.#estado.obras[l.id]; return o?.total ? 1 - o.certos / o.total : 1; };
+		const resta = this.#resta;
 		// De todos: cada um só sabe na hora do baú que ele mesmo abriu, e dois traziam a mesma pedra.
 		const ha = this.#estoque();
 		// Dois na mesma coisa disputam as mesmas árvores.
 		for (const e of this.#estado.entregas) if (e.tipo === "juntar") ha[e.item!] = Infinity;
 		let juntar = r.sabe.includes("juntar") ? oQueJuntar(vila, obras, ha, resta) : undefined;
+		if (juntar && this.#trocarMadeira(juntar.item)) juntar = oQueJuntar(vila, obras, ha, resta);
 		// Isto ele não pode buscar agora: vê o que mais falta.
 		while (juntar && (this.#castigado(c.id, `juntar ${juntar.item}`) || this.#noEscuro(c, juntar.item))) {
 			ha[juntar.item] = Infinity;
 			juntar = oQueJuntar(vila, obras, ha, resta);
 		}
+		// Com um já na madeira ou na pedra, outro vai uma vez só pela areia de todas as casas: sem isso, cada um que ergue faz a sua viagem ao rio.
+		const materia = obras.length > 1 && r.sabe.includes("juntar") && (!juntar || this.#estado.entregas.some((e) => e.tipo === "juntar" && this.#deMaterial(e))) ? viagemDeMateria(this.#materias()) : undefined;
+		if (materia && ha[materia.item] !== Infinity && (this.#chegou.get(materia.item) ?? -Infinity) + BUSCAR_DE_NOVO < this.#agora() && !this.#castigado(c.id, `juntar ${materia.item}`) && !this.#noEscuro(c, materia.item)) juntar = materia;
 		const baus = juntar ? this.#baus() : [];
 		if (!juntar || baus.length === 0) return undefined;
-		return { ...juntar, tarefa: { tipo: "juntar", texto: `juntar ${juntar.quantidade} ${nomeEmPortugues(juntar.item, juntar.quantidade)} para a vila`, ...juntar, baus, ...this.#longe(juntar.item), vila: this.#cercas() } };
+		return { ...juntar, tarefa: { tipo: "juntar", texto: `juntar ${juntar.quantidade} ${nomeEmPortugues(juntar.item, juntar.quantidade)} para a vila`, ...juntar, baus, ...this.#longe(juntar.item), ...trazerJunto(juntar.item, this.#longe(juntar.item).longe === true, this.#materias()), vila: this.#cercas() } };
 	}
 
 	#obra(l: Lote): Extract<SemChave, { tipo: "erguer" }> {

@@ -136,12 +136,12 @@ test("na equipe, o trigo vira pão e a colheita não fica na mochila; sem servi�
 	const pedidos: string[] = [];
 	const meios = { salvar: () => {}, avancar: async (ps: readonly { tipo: string; item: string; quantidade: number }[]) => {
 		for (const p of ps) pedidos.push(`${p.tipo} ${p.quantidade} ${p.item}`);
-		m.dar([["wheat", -18], ["bread", 6]]);
+		m.dar([["wheat", -12], ["bread", 4]]);
 		return "andou" as const;
 	} };
 	const antes = m.postos;
 	assert.equal(await cuidarDaLavoura(ctx, campo, meios), "andou");
-	assert.deepEqual(pedidos, ["fazer 6 bread"], "sobram seis trigos para os bichos");
+	assert.deepEqual(pedidos, ["fazer 4 bread"], "sobram doze trigos para as ovelhas e as vacas");
 	assert.equal(await cuidarDaLavoura(ctx, campo, meios), "pronto");
 	assert.equal(pedidos.length, 1);
 	assert.equal(m.postos, antes, "nada a colher: não entrou");
