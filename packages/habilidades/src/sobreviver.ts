@@ -1,0 +1,324 @@
+import type { Entidade, Estado, Pos } from "@golem/corpo";
+import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
+import { colocar } from "./fabricar.ts";
+import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
+import { quebrar, temBloco } from "./minerar.ts";
+import { centralizar, irPara } from "./mover.ts";
+
+const VIDA_CRITICA = 8;
+/** Fechar o abrigo leva de 3 a 4 segundos, e um zumbi anda uns 3 blocos por segundo. */
+const FOLGA_PARA_ABRIGO = 14;
+/** Só atacam se provocados. */
+const NEUTROS = new Set(["enderman", "zombified_piglin"]);
+const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
+
+/** O que acontece sem pensar, no meio de qualquer tarefa: respirar, lutar, recuar e comer. */
+export class Reflexos {
+	readonly #ctx: Contexto;
+	/** Alvos que ele não alcança, como um zumbi atrás da parede. */
+	readonly #ignorar = new Map<string, number>();
+	#semComerAte = 0;
+	#semAbrigoAte = 0;
+	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
+	#limite = VIDA_CRITICA;
+
+	constructor(ctx: Contexto) {
+		this.#ctx = ctx;
+	}
+
+	readonly agir = async (): Promise<boolean> => {
+		const { corpo } = this.#ctx;
+		const e = await corpo.estado();
+		if (e.vida <= 0) throw new Morreu("morri");
+		if (e.vida > VIDA_CRITICA) this.#limite = VIDA_CRITICA;
+		if (e.naAgua && e.ar < 120) return this.#subir();
+		const inimigos = await this.#inimigos(e);
+		const perto = inimigos.filter((x) => x.distancia <= 4.5);
+		if (perto.length > 0 || inimigos.some((x) => DE_LONGE.has(x.tipo) && x.distancia <= 9)) {
+			await corpo.parar();
+			await corpo.fechar();
+			if (e.vida <= this.#limite) return this.#recuar(e, inimigos);
+			const creeper = perto.find((x) => x.tipo === "creeper");
+			if (creeper) return this.#afastar(e, [creeper]);
+			return this.#lutar();
+		}
+		const comFome = e.fome <= 14 || (e.vida < e.vidaMaxima - 3 && e.fome < 19);
+		if (comFome && Date.now() > this.#semComerAte && !inimigos.some((x) => x.distancia < 8)) {
+			if (await comer(this.#ctx)) return true;
+			this.#semComerAte = Date.now() + 15_000;
+		}
+		return false;
+	};
+
+	async #inimigos(e: Estado): Promise<Entidade[]> {
+		const agora = Date.now();
+		for (const [id, ate] of this.#ignorar) if (ate < agora) this.#ignorar.delete(id);
+		return (await this.#ctx.corpo.entidades(14, ["hostile"]))
+			.filter((x) => !NEUTROS.has(x.tipo) && !this.#ignorar.has(x.uuid) && Math.abs(x.y - e.y) < 5);
+	}
+
+	async #subir(): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		await corpo.parar();
+		await corpo.teclas({ pular: true });
+		await esperarAte(this.#ctx, 6000, async () => (await corpo.estado()).ar >= 280);
+		await corpo.teclas({});
+		return true;
+	}
+
+	async #lutar(): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		const arma = melhorArma(await corpo.inventario());
+		if (arma && arma.espaco < 9) await corpo.selecionar(arma.espaco);
+		const espera = arma?.item.endsWith("_axe") ? 1100 : 640;
+		let alvo: string | undefined;
+		let vidaDoAlvo = Infinity;
+		let semAcertar = Date.now();
+		let ultimoGolpe = 0;
+		try {
+			for (const fim = Date.now() + 20_000; Date.now() < fim; ) {
+				const e = await corpo.estado();
+				if (e.vida <= 0) throw new Morreu("morri lutando");
+				const inimigos = await this.#inimigos(e);
+				if (e.vida <= this.#limite) {
+					await corpo.teclas({});
+					return inimigos.length > 0 ? this.#recuar(e, inimigos) : true;
+				}
+				const x = inimigos.find((i) => i.distancia <= (DE_LONGE.has(i.tipo) ? 12 : 6));
+				if (!x) return true;
+				if (x.tipo === "creeper" && x.distancia < 4) return this.#afastar(e, [x]);
+				if (x.uuid !== alvo) {
+					alvo = x.uuid;
+					vidaDoAlvo = x.vida ?? Infinity;
+					semAcertar = Date.now();
+				}
+				// O jogo aceita o golpe mesmo com uma parede no meio: só vale se a vida do alvo cair.
+				if (x.vida !== undefined && x.vida < vidaDoAlvo) {
+					vidaDoAlvo = x.vida;
+					semAcertar = Date.now();
+				}
+				if (Date.now() - semAcertar > 4000) {
+					this.#ignorar.set(x.uuid, Date.now() + 15_000);
+					continue;
+				}
+				await corpo.olhar({ x: x.x, y: x.y + 1, z: x.z });
+				if (x.distancia <= 3) {
+					await corpo.teclas({});
+					if (Date.now() - ultimoGolpe >= espera && await corpo.atacar(x.uuid)) ultimoGolpe = Date.now();
+				} else {
+					await corpo.teclas({ frente: true, correr: true, pular: Date.now() - semAcertar > 800 });
+				}
+				await this.#ctx.respirar(60);
+			}
+			return true;
+		} finally {
+			await corpo.teclas({});
+		}
+	}
+
+	/** Com pouca vida: abre distância, fecha-se em blocos, come e se recupera. */
+	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
+		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
+		if (!(await estaFechado(this.#ctx))) {
+			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
+			for (let i = 0; i < 4; i++) {
+				const agora = await this.#ctx.corpo.estado();
+				if (agora.vida <= 0) throw new Morreu("morri fugindo");
+				const perto = (await this.#ctx.corpo.entidades(FOLGA_PARA_ABRIGO, ["hostile"])).filter((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - agora.y) < 5);
+				if (perto.length === 0) break;
+				await this.#afastar(agora, perto);
+			}
+		}
+		if (Date.now() > this.#semAbrigoAte) {
+			try {
+				await abrigar(this.#ctx);
+				if (!(await recuperar(this.#ctx))) {
+					this.#limite = this.#limite > 4 ? 4 : 0;
+					this.#ctx.registrar("sem comida para me curar: melhor enfrentar do que esperar");
+				}
+				return true;
+			} catch (x) {
+				if (!(x instanceof Falha)) throw x;
+				this.#semAbrigoAte = Date.now() + 20_000;
+			}
+		}
+		return this.#afastar(e, inimigos);
+	}
+
+	async #afastar(e: Estado, de: readonly Pos[]): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		const cx = de.reduce((s, p) => s + p.x, 0) / Math.max(1, de.length);
+		const cz = de.reduce((s, p) => s + p.z, 0) / Math.max(1, de.length);
+		const a = Math.atan2(e.z - cz, e.x - cx);
+		for (const desvio of [0, 0.8, -0.8, 1.6, -1.6]) {
+			const p = { x: e.x + Math.cos(a + desvio) * 20, y: e.y, z: e.z + Math.sin(a + desvio) * 20 };
+			if (!(await corpo.ir(p, { alcance: 4, cavar: false, empilhar: false, segundos: 6 }))) continue;
+			await esperarAte(this.#ctx, 5000, async () => !(await corpo.navegacao()).ativa);
+			await corpo.parar();
+			return true;
+		}
+		await corpo.olhar({ x: e.x + Math.cos(a) * 8, y: e.y + 1.6, z: e.z + Math.sin(a) * 8 });
+		await corpo.teclas({ frente: true, correr: true, pular: true });
+		try {
+			await this.#ctx.respirar(1500);
+		} finally {
+			await corpo.teclas({});
+		}
+		return true;
+	}
+}
+
+export async function comer(ctx: Contexto): Promise<boolean> {
+	const comida = melhorComida(await ctx.corpo.inventario());
+	const { fome: antes, vida } = await ctx.corpo.estado();
+	// Carne crua espera a fornalha, a não ser que a fome já esteja machucando.
+	if (!comida || (eCrua(comida.item) && antes > 6 && vida > VIDA_CRITICA)) return false;
+	await ctx.corpo.parar();
+	await ctx.corpo.fechar();
+	await segurar(ctx, comida.item);
+	await ctx.corpo.segurarUso(true);
+	try {
+		return await esperarAte(ctx, 3000, async () => (await ctx.corpo.estado()).fome > antes);
+	} finally {
+		await ctx.corpo.segurarUso(false);
+	}
+}
+
+/** As células em volta de quem está de pé em `p`: quatro lados em duas alturas, teto e chão. */
+export function paredes(p: Pos): Pos[] {
+	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+	return [mais(p, 0, -1, 0), ...lados.map(([x, z]) => mais(p, x, 0, z)), ...lados.map(([x, z]) => mais(p, x, 1, z)), mais(p, 0, 2, 0)];
+}
+
+export async function estaFechado(ctx: Contexto): Promise<boolean> {
+	return (await ctx.corpo.blocos(paredes(pes(await ctx.corpo.estado())))).every(temBloco);
+}
+
+/**
+ * Cava três blocos para baixo e tampa. Em terreno firme as paredes já estão prontas, então é mais
+ * rápido que erguer um abrigo e funciona em encosta, onde a parede não teria apoio.
+ */
+async function enterrar(ctx: Contexto, p: Pos, tampar: (onde: Pos) => Promise<boolean>): Promise<boolean> {
+	const { corpo } = ctx;
+	const fundo = [-1, -2, -3].map((y) => mais(p, 0, y, 0));
+	const poco = await corpo.blocos(fundo, true);
+	const emVolta = await corpo.blocos([mais(p, 0, -4, 0), ...fundo.flatMap((f) => [mais(f, 1, 0, 0), mais(f, -1, 0, 0), mais(f, 0, 0, 1), mais(f, 0, 0, -1)])]);
+	if (!poco.every((b) => temBloco(b) && b.dureza >= 0 && b.dureza <= 2 && b.soltaItem !== false) || !emVolta.every(temBloco)) return false;
+	for (const b of fundo) {
+		if (!(await quebrar(ctx, b))) return false;
+		// Só depois de pousar: no meio da queda a cabeça ainda ocupa o lugar da tampa.
+		await esperarAte(ctx, 800, async () => {
+			const e = await corpo.estado();
+			return e.noChao && pes(e).y <= b.y;
+		});
+	}
+	return await tampar(fundo[0]!) && estaFechado(ctx);
+}
+
+/** Abrigo de emergência: enterra-se ou, se o chão não deixar, fecha todos os lados com blocos comuns. */
+export async function abrigar(ctx: Contexto): Promise<void> {
+	const { corpo } = ctx;
+	if (await estaFechado(ctx)) return;
+	let p = pes(await corpo.estado());
+	const itens = contar(await corpo.inventario());
+	const material = BLOCOS_COMUNS.filter((b) => (itens.get(b) ?? 0) > 0).sort((a, b) => itens.get(b)! - itens.get(a)!);
+	const por = async (onde: Pos): Promise<boolean> => {
+		if (temBloco((await corpo.blocos([onde]))[0])) return true;
+		for (const b of material) {
+			if ((contar(await corpo.inventario()).get(b) ?? 0) === 0) continue;
+			if (await colocar(ctx, onde, b)) return true;
+			// Com um monstro no lugar da parede o jogo recusa o bloco: um golpe o empurra para fora.
+			const intruso = (await corpo.entidades(4, ["hostile"])).find((x) => noPlano(x, centro(onde)) < 1.2 && Math.abs(x.y - onde.y) < 2);
+			if (!intruso) return false;
+			await corpo.olhar({ x: intruso.x, y: intruso.y + 1, z: intruso.z });
+			await corpo.atacar(intruso.uuid);
+			await ctx.respirar(150);
+			return colocar(ctx, onde, b);
+		}
+		return false;
+	};
+	// No meio da célula o corpo não atrapalha a colocação.
+	await corpo.parar();
+	await centralizar(ctx, p);
+	if (material.length > 0 && await enterrar(ctx, p, por)) {
+		ctx.registrar(`abrigo cavado em ${texto(p)}`);
+		return;
+	}
+	p = pes(await corpo.estado());
+	const abertas = (await corpo.blocos(paredes(p))).filter((b) => !temBloco(b)).length;
+	if (material.reduce((s, b) => s + itens.get(b)!, 0) < abertas + 1) throw new Falha("poucos blocos para um abrigo");
+	const teto = mais(p, 0, 2, 0);
+	// O lado de onde vem o perigo fecha primeiro.
+	const perigo = (await corpo.entidades(16, ["hostile"]))[0];
+	const ordem = perigo ? paredes(p).sort((a, b) => (a.y === teto.y ? 1 : 0) - (b.y === teto.y ? 1 : 0) || noPlano(centro(a), perigo) - noPlano(centro(b), perigo)) : paredes(p);
+	for (let volta = 0; volta < 3; volta++) {
+		for (const celula of ordem) {
+			if (celula.y === teto.y && !(await por(celula))) await por(mais(p, 1, 2, 0));
+			if (!(await por(celula)) && celula.y === p.y) await por(mais(celula, 0, -1, 0));
+		}
+		if (await estaFechado(ctx)) {
+			ctx.registrar(`abrigo fechado em ${texto(p)}`);
+			return;
+		}
+	}
+	throw new Falha("não consegui fechar o abrigo");
+}
+
+/**
+ * Dentro do abrigo: come e espera a vida voltar e os monstros irem embora.
+ * Devolve `false` se não há como se curar, porque a vida só volta com a fome quase cheia.
+ */
+export async function recuperar(ctx: Contexto, maximoMs = 120_000): Promise<boolean> {
+	const inicio = Date.now();
+	while (Date.now() - inicio < maximoMs) {
+		const e = await ctx.corpo.estado();
+		if (e.vida <= 0) throw new Morreu("morri no abrigo");
+		if (!(await estaFechado(ctx))) return true;
+		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => !NEUTROS.has(x.tipo) && Math.abs(x.y - e.y) < 4);
+		if (e.vida >= e.vidaMaxima - 3 && !cercado) return true;
+		const semCura = e.fome < 18 && !(await comer(ctx));
+		if (semCura && (!cercado || Date.now() - inicio > 15_000)) return false;
+		await ctx.respirar(1000);
+	}
+	return true;
+}
+
+const DIA_MS = 20 * 60_000;
+const ANOITECE_MS = 10.5 * 60_000;
+
+/**
+ * O cliente não informa a hora. Depois de dormir uma vez ele sabe quando amanheceu e conta daí;
+ * antes disso, `undefined`.
+ */
+export function eNoite(ctx: Contexto, agora = Date.now()): boolean | undefined {
+	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
+	return amanheceu === undefined ? undefined : (agora - amanheceu) % DIA_MS > ANOITECE_MS;
+}
+
+/** Tenta dormir em uma cama próxima. O jogo só deixa à noite e sem monstros por perto. */
+export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
+	const { corpo } = ctx;
+	const e = await corpo.estado();
+	const cama = (await corpo.varrer(2)).pontos
+		.filter((p) => p.id.endsWith("_bed"))
+		.sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+	ctx.memoria.guardar("tentouDormir", Date.now());
+	if (!cama || distancia(cama, e) > 24) return false;
+	if (distancia(olhos(e), centro(cama)) > 3) await irPara(ctx, centro(cama), { alcance: 2 });
+	await corpo.olhar(centro(cama));
+	await corpo.usarEm(cama);
+	// Deita a 0,6875 do bloco e assenta em 0,5625. Ao acordar, vai para o chão ao lado.
+	const deitado = async () => {
+		const p = await corpo.estado();
+		return p.y - cama.y > 0.5 && p.y - cama.y < 0.75 && noPlano(p, centro(cama)) < 1.6;
+	};
+	if (!(await esperarAte(ctx, 1500, deitado))) {
+		const p = await corpo.estado();
+		ctx.registrar(`não deitou: estou em ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}, cama em ${texto(cama)}, no chão: ${p.noChao}`);
+		return false;
+	}
+	ctx.registrar("dormindo");
+	const acordou = await esperarAte(ctx, 30_000, async () => !(await deitado()));
+	if (acordou) ctx.memoria.guardar("amanheceu", Date.now());
+	return acordou;
+}

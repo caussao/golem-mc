@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "dev.golemmc.cliente.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["InputConstantsMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

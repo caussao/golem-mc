@@ -1,0 +1,121 @@
+import type { Corpo, Estado, Pilha, Pos } from "@golem/corpo";
+import type { Memoria } from "@golem/memoria";
+import type { Jogo } from "@golem/planejador";
+import { setTimeout as dormir } from "node:timers/promises";
+
+/** A habilidade não conseguiu. O motivo é legível, para o registro e, mais tarde, para a IA. */
+export class Falha extends Error {
+	override name = "Falha";
+}
+/** Um dono mandou parar, ou entrou algo mais urgente. Não é erro: a tarefa volta depois. */
+export class Interrompida extends Error {
+	override name = "Interrompida";
+}
+export class Morreu extends Error {
+	override name = "Morreu";
+}
+
+export interface Contexto {
+	readonly corpo: Corpo;
+	readonly memoria: Memoria;
+	readonly jogo: Jogo;
+	readonly registrar: (texto: string) => void;
+	/**
+	 * Toda espera passa por aqui. É onde os reflexos agem e onde uma ordem de parar é percebida.
+	 * Devolve `true` se um reflexo mexeu no corpo: quem estava andando ou quebrando precisa recomeçar.
+	 */
+	respirar(ms?: number): Promise<boolean>;
+	/** Lugares lembrados que não servem, como a madeira de um navio afundado, e até quando ignorá-los. */
+	readonly evitar: Map<string, number>;
+	/** Quantas vezes seguidas saiu para explorar atrás do mesmo item. */
+	procura: { item: string; vezes: number };
+}
+
+const EVITAR_MS = 20 * 60_000;
+const chaveEvitar = (id: string, p: { x: number; z: number }) => `${id}:${Math.floor(p.x / 16)},${Math.floor(p.z / 16)}`;
+export const evitarLugar = (ctx: Contexto, id: string, p: { x: number; z: number }) => { ctx.evitar.set(chaveEvitar(id, p), Date.now() + EVITAR_MS); };
+/**
+ * Ele não mergulha, então o que está embaixo de mar, rio ou lago não conta como fonte.
+ * A varredura só omite a altura quando a superfície é líquida (no Nether, por causa do teto, omite sempre).
+ */
+export const debaixoDagua = (dimensao: string, p: { y?: number; bioma?: string }) =>
+	dimensao !== "the_nether" && (p.y === undefined || (p.bioma?.includes("ocean") ?? false));
+export const serve = (ctx: Contexto, l: { chave: string; x: number; z: number; dados?: Record<string, unknown> }) =>
+	l.dados?.agua !== true && (ctx.evitar.get(chaveEvitar(l.chave, l)) ?? 0) < Date.now();
+
+export type Reflexo = () => Promise<boolean>;
+
+export class ContextoVivo implements Contexto {
+	readonly corpo: Corpo;
+	readonly memoria: Memoria;
+	readonly jogo: Jogo;
+	readonly registrar: (texto: string) => void;
+	readonly evitar = new Map<string, number>();
+	procura = { item: "", vezes: 0 };
+	#reflexo: Reflexo = async () => false;
+	#parar: string | undefined;
+	#dentroDoReflexo = false;
+	#ultimoReflexo = 0;
+
+	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void }) {
+		this.corpo = p.corpo;
+		this.memoria = p.memoria;
+		this.jogo = p.jogo;
+		this.registrar = p.registrar;
+	}
+
+	usarReflexo(r: Reflexo): void {
+		this.#reflexo = r;
+	}
+
+	/** Pede para a habilidade atual soltar o corpo na próxima respiração. */
+	interromper(motivo: string): void {
+		this.#parar = motivo;
+	}
+
+	liberar(): void {
+		this.#parar = undefined;
+	}
+
+	async respirar(ms = 100): Promise<boolean> {
+		await dormir(ms);
+		this.#conferirParada();
+		// Os reflexos também esperam; sem isto, um chamaria o outro sem fim.
+		if (this.#dentroDoReflexo || Date.now() - this.#ultimoReflexo < 200) return false;
+		this.#dentroDoReflexo = true;
+		try {
+			return await this.#reflexo();
+		} finally {
+			this.#dentroDoReflexo = false;
+			this.#ultimoReflexo = Date.now();
+			this.#conferirParada();
+		}
+	}
+
+	#conferirParada(): void {
+		if (this.#parar !== undefined) throw new Interrompida(this.#parar);
+	}
+}
+
+export const distancia = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+export const noPlano = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z);
+export const centro = (b: Pos): Pos => ({ x: Math.floor(b.x) + 0.5, y: Math.floor(b.y) + 0.5, z: Math.floor(b.z) + 0.5 });
+export const olhos = (e: Estado): Pos => ({ x: e.x, y: e.y + 1.62, z: e.z });
+export const pes = (p: Pos): Pos => ({ x: Math.floor(p.x), y: Math.floor(p.y + 0.01), z: Math.floor(p.z) });
+export const mais = (p: Pos, x: number, y: number, z: number): Pos => ({ x: p.x + x, y: p.y + y, z: p.z + z });
+export const chave = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
+export const texto = (p: Pos) => `(${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)})`;
+
+export function contar(pilhas: readonly Pilha[]): Map<string, number> {
+	const m = new Map<string, number>();
+	for (const p of pilhas) m.set(p.item, (m.get(p.item) ?? 0) + p.quantidade);
+	return m;
+}
+
+export async function esperarAte(ctx: Contexto, ms: number, pronto: () => Promise<boolean>): Promise<boolean> {
+	for (const fim = Date.now() + ms; ; ) {
+		if (await pronto()) return true;
+		if (Date.now() >= fim) return false;
+		await ctx.respirar(60);
+	}
+}

@@ -1,0 +1,338 @@
+/**
+ * Situações forçadas em um mundo plano: fome, creeper, cerco com pouca vida, `para`, fornalha em
+ * segundo plano com dois donos, morte no meio do trabalho, sono e prisão de obsidiana.
+ *
+ *   npm run prova:situacoes
+ *   npm run prova:situacoes -- --so cama,fome
+ *
+ * O console do servidor cria as situações. As ordens entram como falas de donos já reconhecidas;
+ * a leitura do chat de verdade é conferida na prova da fase 0.
+ */
+import type { ChildProcess } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as esperar } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { CorpoMcpFabric, type Fala } from "@golem/corpo";
+import { colocar, distancia, dormirNaCama, estaFechado, guardarNoBau, itensDoBau, mais, meusBaus, pes, porBau, tenho, tirarDoBau } from "@golem/habilidades";
+import { Memoria } from "@golem/memoria";
+import { Jogo } from "@golem/planejador";
+import { Gerente } from "../apps/golem/src/gerente.ts";
+import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
+import { ligar, SERVIDOR_REAL } from "./servidor.ts";
+
+const { values } = parseArgs({ options: { so: { type: "string" }, vaga: { type: "string", default: "9" } } });
+/** Com vagas diferentes, dá para dividir os casos em dois jogos ao mesmo tempo. */
+const VAGA = Number(values.vaga);
+const DIARIO = `situacoes-${VAGA}.log`;
+const ANA = { nome: "Ana", uuid: "00000000-0000-3000-8000-00000000000a" };
+const BETO = { nome: "Beto", uuid: "00000000-0000-3000-8000-00000000000b" };
+
+await mkdir(join(TESTE, "diarios"), { recursive: true });
+const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
+const diario = createWriteStream(join(TESTE, "diarios", DIARIO));
+const linhas: string[] = [];
+const inicio = Date.now();
+const registrar = (t: string) => {
+	linhas.push(t);
+	diario.write(`${((Date.now() - inicio) / 1000).toFixed(1).padStart(6)}  ${t}\n`);
+};
+let servidor: ChildProcess | undefined;
+let clientes: ChildProcess | undefined;
+let falhas = 0;
+let relogio = -1;
+try {
+	servidor = await ligar(await prepararMundo(VAGA, "1", { "level-type": "minecraft\\:flat" }), (l) => {
+		if (/Unknown|Incorrect|day is at|HERE|error/i.test(l)) registrar(`servidor: ${l}`);
+		const hora = /day is at (\d+)/i.exec(l);
+		if (hora) relogio = Number(hora[1]) % 24_000;
+	});
+	const console_ = (...cs: string[]) => { for (const c of cs) servidor!.stdin!.write(`${c}\n`); };
+	const ponte = await prepararCliente(join(TESTE, `mundo${VAGA}`), 25620 + VAGA, 8);
+	clientes = abrirClientes([`Mundo${VAGA}`]);
+	await esperarNoMundo(ponte, "Golem", clientes);
+	console_("gamerule spawn_mobs false", "time set midnight", "kill @e[type=!player]");
+	await esperar(3_000);
+
+	const corpo = new CorpoMcpFabric(ponte);
+	const falas: Fala[] = [];
+	const ditos: string[] = [];
+	corpo.ouvir = async () => falas.splice(0);
+	const falar = corpo.falar.bind(corpo);
+	corpo.falar = async (t) => { ditos.push(t); registrar(`disse: ${t}`); await falar(t); };
+	const dizer = (de: string, texto: string) => falas.push({ de, texto, sistema: false });
+	const memoria = new Memoria(":memory:");
+	const gerente = new Gerente({ corpo, memoria, jogo, donos: [ANA, BETO], modo: "ajudante", registrar });
+	const rodando = gerente.rodar();
+	// Um retrato a cada 5 s só no diário: mostra o que ele fazia quando nada foi dito.
+	const retrato = setInterval(() => void Promise.all([corpo.estado(), corpo.entidades(16, ["hostile"]), corpo.navegacao()]).then(([e, m, n]) =>
+		diario.write(`        · vida ${e.vida.toFixed(0)}, fome ${e.fome}, em ${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)}, andando ${n.ativa}; ${m.map((x) => `${x.tipo} a ${x.distancia.toFixed(1)} (y ${x.y.toFixed(1)}, vida ${x.vida})`).join(", ")}\n`)).catch(() => {}), 5_000);
+	const ate = async (s: number, pronto: () => Promise<boolean> | boolean) => {
+		for (const fim = Date.now() + s * 1000; Date.now() < fim; await esperar(150)) if (await pronto()) return true;
+		return false;
+	};
+	const conferir = (nome: string, ok: boolean, detalhe = "") => {
+		if (!ok) falhas++;
+		registrar(`== ${nome}: ${ok ? "passou" : "FALHOU"} ${detalhe}`);
+		console.log(`${ok ? "✔" : "✖"} ${nome}${detalhe ? ` (${detalhe})` : ""}`);
+	};
+	const limpar = async () => {
+		console_("kill @e[type=!player]", "clear Golem", "effect clear Golem", "effect give Golem minecraft:instant_health 1 10", "effect give Golem minecraft:saturation 1 20");
+		await esperar(1_500);
+	};
+
+	await anotarVaga(VAGA, "situações", DIARIO);
+	let casos = 0;
+	const comecar = async (...itens: string[]) => {
+		dizer("Ana", "para");
+		dizer("Ana", "cancela");
+		dizer("Beto", "cancela");
+		await esperar(900);
+		console_("time set midnight");
+		// Cada caso em um terreno intacto: o abrigo ou o buraco de um mudaria o resultado do seguinte.
+		console_(`tp Golem ${++casos * 80} -60 0`);
+		await limpar();
+		for (const i of itens) console_(`give Golem minecraft:${i}`);
+		dizer("Ana", "continua");
+		await esperar(1_200);
+		mortes = gerente.mortes;
+		falado = ditos.length;
+	};
+	let mortes = 0;
+	let falado = 0;
+	const morreu = () => gerente.mortes - mortes;
+	const vida = async () => `vida ${(await corpo.estado()).vida.toFixed(0)}`;
+	const novos = () => ditos.slice(falado);
+	const comFome = async () => {
+		console_("effect give Golem minecraft:hunger 30 255");
+		const teve = await ate(15, async () => (await corpo.estado()).fome <= 13);
+		console_("effect clear Golem");
+		return teve;
+	};
+
+	const situacoes: Record<string, () => Promise<void>> = {
+		parado: async () => {
+			await comecar();
+			const antes = await corpo.estado();
+			await esperar(15_000);
+			conferir("ajudante sem pedidos fica parado", distancia(antes, await corpo.estado()) < 0.5);
+		},
+		fome: async () => {
+			await comecar("bread 5");
+			const teve = await comFome();
+			conferir("come quando tem fome", teve && await ate(20, async () => (await corpo.estado()).fome >= 17), `fome ${(await corpo.estado()).fome}`);
+		},
+		carne: async () => {
+			await comecar("beef 3");
+			await comFome();
+			await esperar(4_000);
+			const guardou = (await tenho(gerente.ctx)).get("beef") === 3;
+			console_("give Golem minecraft:cooked_beef 2");
+			// Come assim que voltar a tentar; a última tentativa sem comida boa vale por 15 s.
+			const comeu = await ate(25, async () => (await tenho(gerente.ctx)).get("cooked_beef") === 1);
+			conferir("prefere a carne assada e guarda a crua", guardou && comeu && (await tenho(gerente.ctx)).get("beef") === 3);
+		},
+		creeper: async () => {
+			await comecar();
+			console_("execute at Golem run summon minecraft:creeper ~4 ~ ~");
+			await esperar(9_000);
+			conferir("sobrevive a um creeper", morreu() === 0, await vida());
+		},
+		zumbis: async () => {
+			await comecar("iron_sword 1");
+			console_("execute at Golem run summon minecraft:zombie ~5 ~ ~", "execute at Golem run summon minecraft:zombie ~-5 ~ ~");
+			await esperar(1_000);
+			const venceu = await ate(30, async () => (await corpo.entidades(30, ["hostile"])).length === 0);
+			conferir("vence dois zumbis", venceu && morreu() === 0, await vida());
+		},
+		cerco: async () => {
+			await comecar("cobblestone 32", "bread 5");
+			console_("damage Golem 14");
+			await esperar(300);
+			console_(...[5, -5].map((x) => `execute at Golem run summon minecraft:zombie ~${x} ~ ~3`), "execute at Golem run summon minecraft:zombie ~ ~ ~-5");
+			const fechou = await ate(30, () => estaFechado(gerente.ctx));
+			const curou = await ate(60, async () => (await corpo.estado()).vida >= 14);
+			conferir("com pouca vida, foge, se fecha e se recupera", fechou && curou && morreu() === 0, `fechou ${fechou ? "sim" : "não"}, ${await vida()}, mortes ${morreu()}`);
+		},
+		semcura: async () => {
+			// Ferido, sem comida e cercado: a vida não volta, então esperar no abrigo não adianta.
+			await comecar("cobblestone 32", "iron_sword 1");
+			await comFome();
+			console_("damage Golem 12");
+			await esperar(500);
+			console_("execute at Golem run summon minecraft:spider ~4 ~ ~", "execute at Golem run summon minecraft:skeleton ~-9 ~ ~");
+			await esperar(1_500);
+			dizer("Ana", "pega 6 dirt");
+			const terminou = await ate(120, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("ferido e sem comida, não fica escondido para sempre", terminou && morreu() <= 1, `${await vida()}, mortes ${morreu()}`);
+		},
+		fornalha: async () => {
+			await comecar("stone_pickaxe 1", "furnace 1", "raw_iron 6", "coal 1");
+			linhas.length = 0;
+			dizer("Ana", "pega 6 iron ingot");
+			await ate(15, () => linhas.some((l) => l.startsWith("deixei 6")));
+			dizer("Beto", "pega 6 dirt");
+			const prontos = () => novos().filter((d) => d.includes("pronto")).map((d) => d.split(",")[0]);
+			await ate(120, () => prontos().length === 2);
+			conferir("adianta outro pedido enquanto a fornalha funde", prontos().join() === "Beto,Ana", prontos().join(" → "));
+		},
+		para: async () => {
+			await comecar();
+			dizer("Ana", "pega 40 dirt");
+			await esperar(6_000);
+			const pediu = Date.now();
+			dizer("Beto", "para");
+			await ate(5, () => gerente.pausado && gerente.atividade === "parado");
+			const demora = Date.now() - pediu;
+			const antes = await corpo.estado();
+			await esperar(3_000);
+			conferir("para na hora e avisa o outro dono", distancia(antes, await corpo.estado()) < 0.5 && demora < 1_000 && ditos.at(-1)!.includes("Ana, seu pedido"), `${demora} ms`);
+		},
+		morte: async () => {
+			await comecar();
+			dizer("Ana", "pega 12 dirt");
+			await esperar(5_000);
+			console_("kill Golem");
+			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("morre no meio do trabalho e termina", terminou && morreu() === 1, `mortes ${morreu()}`);
+		},
+		cama: async () => {
+			await comecar("white_bed 1");
+			dizer("Ana", "para");
+			await ate(5, () => gerente.atividade === "parado");
+			const q = pes(await corpo.estado());
+			console_(`fill ${q.x - 1} ${q.y - 1} ${q.z - 1} ${q.x + 4} ${q.y - 1} ${q.z + 1} minecraft:stone`, `fill ${q.x - 1} ${q.y} ${q.z - 1} ${q.x + 4} ${q.y + 2} ${q.z + 1} minecraft:air`, "time set 14000");
+			await esperar(1_500);
+			const pos = await colocar(gerente.ctx, { ...q, x: q.x + 2 }, "white_bed", "white_bed[facing=east]");
+			const dormiu = pos && await dormirNaCama(gerente.ctx).catch((e) => { registrar(`cama: ${(e as Error).stack}`); return false; });
+			await esperar(1_000);
+			console_("time query day");
+			await ate(3, () => relogio >= 0);
+			conferir("põe a cama e dorme até amanhecer", dormiu && relogio >= 0 && relogio < 2_000, pos ? `hora ${relogio}` : "não pôs");
+			console_("tp Golem ~60 ~ ~");
+			await esperar(1_500);
+			console_("kill Golem");
+			await ate(20, async () => morreu() > 0 && (await corpo.estado()).vida > 0);
+			await esperar(1_000);
+			const longe = distancia(q, await corpo.estado());
+			conferir("renasce ao lado da cama", longe < 6, `a ${longe.toFixed(1)} blocos`);
+		},
+		bau: async () => {
+			await comecar("chest 1", "iron_ingot 20", "stone_pickaxe 1");
+			dizer("Ana", "para");
+			await ate(5, () => gerente.atividade === "parado");
+			const { ctx } = gerente;
+			const onde = mais(pes(await corpo.estado()), 2, 0, 0);
+			console_(`setblock ${onde.x} ${onde.y - 1} ${onde.z} minecraft:stone`, `setblock ${onde.x} ${onde.y} ${onde.z} minecraft:air`);
+			await esperar(800);
+			await porBau(ctx, onde);
+			await guardarNoBau(ctx, onde, new Map([["iron_ingot", 5]]), (i) => i !== "iron_ingot");
+			const guardou = (await tenho(ctx)).get("iron_ingot") === 5;
+			const lembra = meusBaus(ctx, "overworld").some((b) => itensDoBau(b).get("iron_ingot") === 15);
+			await tirarDoBau(ctx, onde, "iron_ingot", 7);
+			conferir("guarda e tira a quantidade certa do baú", guardou && lembra && (await tenho(ctx)).get("iron_ingot") === 12, `guardou ${guardou}, lembra ${lembra}, ficou com ${(await tenho(ctx)).get("iron_ingot")}`);
+		},
+		tunel: async () => {
+			// Corredor de 1 bloco com a fornalha acesa ao lado: a bancada não pode tomar o lugar dela.
+			await comecar("furnace 1", "raw_iron 2", "coal 1", "oak_planks 16", "stick 4", "stone_pickaxe 1", "cobblestone 8");
+			dizer("Ana", "para");
+			await ate(5, () => gerente.atividade === "parado");
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 3} ${o.y - 1} ${o.z - 3} ${o.x + 3} ${o.y + 3} ${o.z + 3} minecraft:stone`, `fill ${o.x} ${o.y} ${o.z} ${o.x + 1} ${o.y + 1} ${o.z} minecraft:air`, `tp Golem ${o.x}.5 ${o.y} ${o.z}.5`);
+			await esperar(1_500);
+			dizer("Ana", "pega 2 iron ingot");
+			dizer("Ana", "pega 1 stone axe");
+			dizer("Ana", "continua");
+			await ate(100, () => novos().filter((d) => d.startsWith("Ana, pronto")).length === 2);
+			const tem = await tenho(gerente.ctx);
+			conferir("no túnel, não quebra a fornalha em uso", tem.get("iron_ingot") === 2 && tem.get("stone_axe") === 1 && !linhas.some((l) => l.includes("fornalha não está mais lá")), `ferro ${tem.get("iron_ingot") ?? 0}`);
+		},
+		reserva: async () => {
+			// A picareta quebra no meio do trabalho e a outra está na mochila.
+			await comecar("stone_pickaxe[damage=128] 1", "sand 576", "stone_pickaxe 1");
+			dizer("Ana", "para");
+			await ate(5, () => gerente.atividade === "parado");
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x + 2} ${o.y} ${o.z - 2} ${o.x + 6} ${o.y + 2} ${o.z + 2} minecraft:stone`);
+			await esperar(800);
+			dizer("Ana", "pega 12 cobblestone");
+			dizer("Ana", "continua");
+			const comecou = Date.now();
+			await ate(60, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const picaretas = (await corpo.inventario()).filter((p) => p.item === "stone_pickaxe");
+			conferir("troca a picareta quebrada pela da mochila", ((await tenho(gerente.ctx)).get("cobblestone") ?? 0) >= 12 && picaretas.length === 1, `${Math.round((Date.now() - comecou) / 1000)} s, picaretas ${picaretas.map((p) => `desgaste ${p.desgaste}`).join()}`);
+		},
+		terra: async () => {
+			await comecar("stone_pickaxe 1");
+			// Tira do caminho a pedra que outros casos deixaram: ela gastaria a picareta com razão.
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 14} ${o.y} ${o.z - 14} ${o.x + 14} ${o.y + 6} ${o.z + 14} minecraft:air`, `fill ${o.x - 14} ${o.y - 2} ${o.z - 14} ${o.x + 14} ${o.y - 1} ${o.z + 14} minecraft:dirt`);
+			await esperar(800);
+			dizer("Ana", "pega 10 dirt");
+			const terminou = await ate(60, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const picareta = (await corpo.inventario()).find((p) => p.item === "stone_pickaxe");
+			conferir("cava terra sem gastar a picareta", terminou && picareta?.desgaste === 0, `desgaste ${picareta?.desgaste}`);
+		},
+		veio: async () => {
+			await comecar("stone_pickaxe 1");
+			const o = pes(await corpo.estado());
+			// Cinco grudados, um deles só pela quina, e um sozinho mais longe, que não é do veio.
+			const grudados = [[4, 0, 0], [5, 0, 0], [6, 0, 0], [6, 1, 0], [7, 2, 1]] as const;
+			console_(`fill ${o.x - 10} ${o.y} ${o.z - 10} ${o.x + 10} ${o.y + 6} ${o.z + 10} minecraft:air`,
+				...grudados.map(([x, y, z]) => `setblock ${o.x + x} ${o.y + y} ${o.z + z} minecraft:iron_ore`), `setblock ${o.x - 8} ${o.y} ${o.z} minecraft:iron_ore`);
+			await esperar(800);
+			dizer("Ana", "pega 2 raw_iron");
+			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			const pegou = (await tenho(gerente.ctx)).get("raw_iron") ?? 0;
+			const ficou = (await corpo.blocos(grudados.map(([x, y, z]) => mais(o, x, y, z)))).filter((b) => b.id === "iron_ore").length;
+			const caidos = (await corpo.entidades(20, ["item"])).filter((i) => i.item?.id === "raw_iron");
+			conferir("pede 2 ferros e leva o veio inteiro, sem ir atrás de outro", terminou && pegou === 5, `${pegou} de 5; ${ficou} na parede; caídos: ${caidos.map((c) => `${(c.x - o.x).toFixed(1)},${(c.y - o.y).toFixed(1)},${(c.z - o.z).toFixed(1)}`).join(" ") || "nenhum"}`);
+		},
+		neve: async () => {
+			// Para o navegador, neve alta é um bloco inteiro: ele planeja um pulo de 1 onde faltam quase 2.
+			await comecar();
+			const o = pes(await corpo.estado());
+			for (let i = 0; i < 4; i++) {
+				const x = o.x + 4 + i * 2;
+				const y = o.y + i * 2;
+				console_(`fill ${x} ${o.y} ${o.z - 9} ${x + 12} ${y + 1} ${o.z + 9} minecraft:dirt`,
+					`fill ${x} ${y} ${o.z - 9} ${x} ${y + 1} ${o.z + 9} minecraft:air`, `fill ${x} ${y} ${o.z - 9} ${x} ${y} ${o.z + 9} minecraft:snow[layers=4]`);
+			}
+			console_(`setblock ${o.x + 15} ${o.y + 8} ${o.z} minecraft:oak_log`);
+			await esperar(1_000);
+			const antes = Date.now();
+			dizer("Ana", "pega 1 oak log");
+			const terminou = await ate(90, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("sobe um morro de neve sem ficar pulando no lugar", terminou, `${((Date.now() - antes) / 1000).toFixed(0)} s`);
+		},
+		prisao: async () => {
+			await comecar();
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 2} ${o.y - 1} ${o.z - 2} ${o.x + 2} ${o.y + 3} ${o.z + 2} minecraft:bedrock hollow`, `setblock ${o.x + 12} ${o.y} ${o.z} minecraft:oak_log`,
+				`spawnpoint Golem ${o.x + 8} ${o.y} ${o.z}`);
+			await esperar(1_000);
+			dizer("Ana", "pega 1 oak log");
+			const saiu = await ate(280, () => novos().some((d) => d.startsWith("Ana, pronto")));
+			conferir("preso em rocha indestrutível, usa /kill só no fim", saiu && morreu() === 1 && novos().includes("/kill"), `mortes ${morreu()}`);
+		},
+	};
+	// Repetir um nome em --so repete o caso: serve para achar falhas que só aparecem às vezes.
+	for (const nome of values.so?.split(",") ?? Object.keys(situacoes)) {
+		if (!situacoes[nome]) throw new Error(`situação desconhecida: ${nome}`);
+		await situacoes[nome]();
+	}
+
+	clearInterval(retrato);
+	gerente.encerrar();
+	await rodando;
+	memoria.fechar();
+} catch (e) {
+	falhas++;
+	console.error("FALHOU:", (e as Error).message);
+} finally {
+	diario.end();
+	if (clientes) fechar(clientes);
+	await desligar(servidor);
+}
+process.exitCode = falhas === 0 ? 0 : 1;

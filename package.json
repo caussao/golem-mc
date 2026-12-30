@@ -1,0 +1,24 @@
+{
+	"name": "golem-mc",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"engines": { "node": ">=24" },
+	"workspaces": ["packages/*", "apps/*"],
+	"scripts": {
+		"tipos": "tsc",
+		"test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
+		"start": "node apps/golem/src/main.ts",
+		"servidor": "node ferramentas/servidor.ts",
+		"sonda": "node apps/golem/src/sonda.ts",
+		"painel": "powershell -NoProfile -ExecutionPolicy Bypass -STA -File ferramentas/painel.ps1",
+		"prova:fase0": "node ferramentas/prova-fase0.ts",
+		"prova:fase1": "node ferramentas/prova-fase1.ts",
+		"prova:memoria": "node ferramentas/prova-memoria.ts",
+		"prova:situacoes": "node ferramentas/prova-situacoes.ts"
+	},
+	"devDependencies": {
+		"@types/node": "26.6.12",
+		"typescript": "7.1.2"
+	}
+}

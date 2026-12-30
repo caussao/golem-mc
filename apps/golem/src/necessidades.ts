@@ -1,0 +1,100 @@
+import type { Estado } from "@golem/corpo";
+import {
+	cacar, camaNaMao, type Contexto, distancia, dormirNaCama, eNoite, entrarNaToca, explorar, fazerToca, fornadas, guardarNoBau, meusBaus, noPlano, porCama, pontosDeComida, tenho,
+} from "@golem/habilidades";
+import type { Pedido } from "@golem/planejador";
+
+/** Uma vontade do Golem no modo autônomo. A maior nota vira a próxima ação, sem consultar IA. */
+export interface Necessidade {
+	nome: string;
+	nota: number;
+	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> };
+}
+
+const CARNES: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
+const COZIDA: Readonly<Record<string, string>> = { beef: "cooked_beef", porkchop: "cooked_porkchop", mutton: "cooked_mutton", chicken: "cooked_chicken" };
+const NIVEL = ["wooden", "stone", "copper", "iron", "diamond", "netherite"];
+
+/** O que carrega sempre; o resto vai para o baú quando o inventário enche. */
+const FICAR = new Map(Object.entries({ cobblestone: 64, dirt: 32, coal: 16, torch: 32, stick: 8, oak_log: 8 }));
+const ferramenta = (i: string) => /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bucket|crafting_table|furnace)$/.test(i) || /^cooked_|^bread$/.test(i);
+
+export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidade[]> {
+	const itens = await tenho(ctx);
+	// A fornalha que está trabalhando volta com ele; não precisa de outra.
+	if (fornadas(ctx).some((f) => f.pus)) itens.set("furnace", (itens.get("furnace") ?? 0) + 1);
+	const n = (item: string) => itens.get(item) ?? 0;
+	const soma = (final: string) => [...itens].reduce((s, [i, q]) => s + (i.endsWith(final) ? q : 0), 0);
+	const nivel = (peca: string) => Math.max(-1, ...[...itens.keys()].filter((i) => i.endsWith(`_${peca}`) && !(peca === "axe" && i.endsWith("_pickaxe"))).map((i) => NIVEL.indexOf(i.split("_")[0]!)));
+	const ter = (item: string, quantidade = 1) => ({ pedido: { tipo: "ter", item, quantidade } as const });
+	const lista: Necessidade[] = [];
+	const base = ctx.memoria.guardado<{ x: number; y: number; z: number; dimensao: string } | null>("base");
+
+	const comida = pontosDeComida(itens);
+	const pedra = nivel("pickaxe") >= 1;
+	if (comida < 12) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
+	const [crua] = Object.keys(COZIDA).filter((c) => n(c) > 0).sort((a, b) => n(b) - n(a));
+	const temPronta = Object.values(COZIDA).some((c) => n(c) > 0) || n("bread") > 0;
+	if (crua && pedra && (n(crua) >= 3 || (e.fome <= 16 && !temPronta))) lista.push({ nome: "assar carne", nota: e.fome <= 14 && !temPronta ? 76 : 48, fazer: ter(COZIDA[crua]!, n(COZIDA[crua]!) + n(crua)) });
+
+	if (nivel("pickaxe") < 1) lista.push({ nome: "picareta de pedra", nota: 80, fazer: ter("stone_pickaxe") });
+	else if (nivel("sword") < 1) lista.push({ nome: "espada de pedra", nota: 79, fazer: ter("stone_sword") });
+	else if (nivel("axe") < 1) lista.push({ nome: "machado de pedra", nota: 78, fazer: ter("stone_axe") });
+	else if (nivel("shovel") < 1) lista.push({ nome: "pá de pedra", nota: 77, fazer: ter("stone_shovel") });
+	for (const [peca, nota] of [["pickaxe", 60], ["sword", 59], ["axe", 58]] as const) {
+		if (nivel(peca) >= 1 && nivel(peca) < 3) lista.push({ nome: `${peca} de ferro`, nota, fazer: ter(`iron_${peca}`) });
+	}
+
+	if (pedra) {
+		if (n("torch") < 4) lista.push({ nome: "tochas", nota: 52, fazer: ter("torch", 8) });
+		if (!base) {
+			const falta = (["crafting_table", "furnace", "chest"] as const).find((m) => n(m) === 0);
+			if (falta) lista.push({ nome: "móveis da base", nota: 51, fazer: ter(falta) });
+			else if (n("cobblestone") + n("dirt") < 24) lista.push({ nome: "pedra para a base", nota: 50.5, fazer: ter("cobblestone", 32) });
+			else lista.push({ nome: "base", nota: 50, fazer: { acao: async (c) => { await fazerToca(c); } } });
+		}
+		if (soma("_log") < 8) lista.push({ nome: "madeira", nota: 32, fazer: ter(madeiraPreferida(itens), n(madeiraPreferida(itens)) + 8 - soma("_log")) });
+		if (n("cobblestone") < 32) lista.push({ nome: "pedra", nota: 31, fazer: ter("cobblestone", 48) });
+		if (n("coal") < 8) lista.push({ nome: "carvão", nota: 30, fazer: ter("coal", 12) });
+		if (n("iron_ingot") < 8) lista.push({ nome: "ferro", nota: 28, fazer: ter("iron_ingot", 8) });
+	}
+
+	if (base && base.dimensao === e.dimensao) {
+		const cama = ctx.memoria.guardado("cama");
+		if (cama) {
+			// Sem saber a hora, só tenta quando já está perto. Uma tentativa a cada 3 minutos.
+			const noite = eNoite(ctx);
+			const descansou = Date.now() - (ctx.memoria.guardado<number>("tentouDormir") ?? 0) > 180_000;
+			if (descansou && (noite ?? noPlano(base, e) < 40) && noPlano(base, e) < 200) {
+				lista.push({ nome: "dormir", nota: 70, fazer: { acao: async (c) => { await entrarNaToca(c, base); await dormirNaCama(c); } } });
+			}
+		} else if (camaNaMao(itens)) {
+			lista.push({ nome: "pôr a cama", nota: 53, fazer: { acao: async (c) => { await entrarNaToca(c, base); await porCama(c, base); } } });
+		} else if (ctx.memoria.buscar({ tipo: "mob", chaves: ["sheep"], perto: e, limite: 1 }).length > 0) {
+			lista.push({ nome: "cama", nota: 46, fazer: ter("white_bed") });
+		}
+	}
+
+	const espacos = (await ctx.corpo.inventario()).length;
+	const [bau] = meusBaus(ctx, e.dimensao).sort((a, b) => distancia(a, e) - distancia(b, e));
+	if (bau && espacos >= 26) {
+		const perto = noPlano(bau, e) < 200;
+		if (perto) lista.push({ nome: "guardar", nota: 55, fazer: { acao: (c) => guardarNoBau(c, bau, FICAR, ferramenta) } });
+	}
+	lista.push({ nome: "curiosidade", nota: 10, fazer: { acao: explorar } });
+	return lista.sort((a, b) => b.nota - a.nota);
+}
+
+function madeiraPreferida(itens: ReadonlyMap<string, number>): string {
+	return [...itens.keys()].find((i) => i.endsWith("_log") && !i.startsWith("stripped")) ?? "oak_log";
+}
+
+/** Caça o bicho comestível mais perto; sem nenhum à vista nem na memória, sai para procurar. */
+async function buscarComida(ctx: Contexto): Promise<void> {
+	const e = await ctx.corpo.estado();
+	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20);
+	const [lembrado] = ctx.memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1 });
+	const bicho = visto?.tipo ?? (lembrado && lembrado.confianca > 0.2 ? lembrado.chave : undefined);
+	if (bicho) await cacar(ctx, CARNES[bicho]!, 2, [bicho]);
+	else await explorar(ctx);
+}

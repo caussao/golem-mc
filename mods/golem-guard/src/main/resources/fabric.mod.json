@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "golem-guard",
+	"version": "${version}",
+	"name": "Golem Guard",
+	"description": "Limita os comandos do Golem no servidor: só /kill nele mesmo e /tp até jogadores.",
+	"contact": {
+		"sources": "https://github.com/caussao/golem-mc"
+	},
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["dev.golemmc.guard.GolemGuard"]
+	},
+	"mixins": ["golem-guard.mixins.json"],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

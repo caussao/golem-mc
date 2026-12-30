@@ -1,0 +1,246 @@
+import type { Janela, Pilha, Pos } from "@golem/corpo";
+import type { Passo, Receita } from "@golem/planejador";
+import {
+	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, texto,
+} from "./contexto.ts";
+import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
+import { arrumarBarra, segurar, tenho } from "./inventario.ts";
+import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
+import { DE_ALGUEM, irPara } from "./mover.ts";
+
+type Estacao = "crafting_table" | "furnace";
+const JANELA: Readonly<Record<Estacao, string>> = { crafting_table: "crafting", furnace: "furnace" };
+
+/** Coloca um bloco e confirma lendo o mundo. */
+export async function colocar(ctx: Contexto, onde: Pos, item: string, estado = item): Promise<boolean> {
+	await segurar(ctx, item);
+	const r = await ctx.corpo.colocar(onde, estado);
+	if (!r.aceito) {
+		ctx.registrar(`não deu para pôr ${item} em ${texto(onde)}: ${r.motivo}`);
+		return false;
+	}
+	return esperarAte(ctx, 800, async () => (await ctx.corpo.blocos([onde]))[0]?.id === item);
+}
+
+/** Acha um lugar ao lado para um bloco; em túnel apertado, abre um. */
+async function colocarPerto(ctx: Contexto, item: string): Promise<Pos> {
+	const p = pes(await ctx.corpo.estado());
+	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] as const;
+	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
+	const blocos = await ctx.corpo.blocos(celulas);
+	for (const cavar of [false, true]) {
+		for (let i = 0; i < lados.length; i++) {
+			const onde = blocos[i * 2]!;
+			if (!temBloco(blocos[i * 2 + 1])) continue;
+			const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
+			if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
+			if (await colocar(ctx, onde, item)) return onde;
+		}
+	}
+	throw new Falha(`sem lugar para pôr ${item} perto de ${texto(p)}`);
+}
+
+export function marcarMeu(ctx: Contexto, p: Pos, meu: boolean): void {
+	const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
+	if (meu) meus.add(chave(p));
+	else meus.delete(chave(p));
+	ctx.memoria.guardar("meus", [...meus].slice(-500));
+}
+
+/** Abre a janela de uma estação: usa uma próxima ou põe a que está no inventário. */
+async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; pus: boolean }> {
+	const ocupadas = fornadas(ctx);
+	for (let tentativa = 0; tentativa < 3; tentativa++) {
+		const e = await ctx.corpo.estado();
+		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)))[0];
+		let onde: Pos | undefined = perto;
+		let pus = false;
+		if (onde && distancia(olhos(e), centro(onde)) > ALCANCE - 0.3) {
+			try {
+				await irPara(ctx, centro(onde), { alcance: 2.4, prazo: 40 });
+			} catch (x) {
+				if (!(x instanceof Falha)) throw x;
+				onde = undefined;
+			}
+		}
+		if (!onde) {
+			onde = await colocarPerto(ctx, qual);
+			pus = true;
+			marcarMeu(ctx, onde, true);
+		}
+		await ctx.corpo.fechar();
+		await ctx.corpo.olhar(centro(onde));
+		await ctx.corpo.abrir(onde);
+		if (await esperarAte(ctx, 2000, async () => (await ctx.corpo.janela()).tipo === JANELA[qual])) return { onde, pus };
+	}
+	throw new Falha(`não consegui abrir ${qual}`);
+}
+
+/** Leva embora a estação que ele mesmo pôs no caminho, para usar no próximo lugar. */
+async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
+	if (await quebrar(ctx, onde)) {
+		marcarMeu(ctx, onde, false);
+		await apanhar(ctx, item, 5);
+	}
+}
+
+/** Onde cada espaço do inventário aparece na janela aberta. */
+export function espacoNaJanela(j: Pick<Janela, "aberta" | "tipo" | "tamanho">, espaco: number): number {
+	if (!j.aberta) return espaco < 9 ? 36 + espaco : espaco;
+	return j.tamanho + (espaco < 9 ? 27 + espaco : espaco - 9);
+}
+
+const mesmoItem = (pilhas: readonly Pilha[], item: string) =>
+	pilhas.filter((p) => p.item === item).sort((a, b) => b.quantidade - a.quantidade);
+
+export async function fabricar(ctx: Contexto, p: Extract<Passo, { tipo: "fabricar" }>): Promise<void> {
+	const { receita } = p;
+	const antes = (await tenho(ctx)).get(receita.resultado) ?? 0;
+	const estacao = p.mesa ? await abrirEstacao(ctx, "crafting_table") : undefined;
+	if (!estacao) await ctx.corpo.fechar();
+	try {
+		for (let restam = p.vezes; restam > 0; ) {
+			const vezes = Math.min(restam, 64, Math.max(1, Math.floor(64 / receita.quantidade)));
+			await montarGrade(ctx, receita, p.escolha, vezes);
+			restam -= vezes;
+		}
+	} finally {
+		await ctx.corpo.fechar();
+	}
+	const feito = await esperarAte(ctx, 1500, async () => ((await tenho(ctx)).get(receita.resultado) ?? 0) >= antes + p.vezes * receita.quantidade);
+	// Bancada é barata e leve: vai junto, a menos que já estivesse ali.
+	if (estacao?.pus) await recolher(ctx, estacao.onde, "crafting_table");
+	if (!feito) throw new Falha(`a bancada não entregou ${receita.resultado}`);
+	ctx.registrar(`fiz ${p.vezes * receita.quantidade} ${receita.resultado}`);
+	await arrumarBarra(ctx);
+}
+
+/** Distribui os itens na grade como um jogador faria, o que dispensa ter a receita desbloqueada. */
+async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string | null)[], vezes: number): Promise<void> {
+	const c = ctx.corpo;
+	const j = await c.janela();
+	const colunas = j.aberta ? 3 : 2;
+	const lugar = (i: number) => 1 + Math.floor(i / r.largura) * colunas + (i % r.largura);
+	const porItem = new Map<string, number[]>();
+	escolha.forEach((item, i) => { if (item) porItem.set(item, [...(porItem.get(item) ?? []), lugar(i)]); });
+
+	for (const [item, lugares] of porItem) {
+		const falta = new Map(lugares.map((l) => [l, vezes]));
+		while (falta.size > 0) {
+			const pilha = mesmoItem(await c.inventario(), item)[0];
+			if (!pilha) throw new Falha(`faltou ${item} para ${r.id}`);
+			const origem = espacoNaJanela(j, pilha.espaco);
+			await c.clicar(origem, "pegar");
+			let naMao = pilha.quantidade;
+			if (falta.size === 1 && naMao <= [...falta.values()][0]!) {
+				const [l, n] = [...falta][0]!;
+				await c.clicar(l, "pegar");
+				if (n - naMao <= 0) falta.delete(l);
+				else falta.set(l, n - naMao);
+				naMao = 0;
+			}
+			while (naMao > 0 && falta.size > 0) {
+				for (const [l, n] of [...falta]) {
+					if (naMao === 0) break;
+					await c.clicar(l, "pegar", 1);
+					naMao--;
+					if (n === 1) falta.delete(l);
+					else falta.set(l, n - 1);
+				}
+			}
+			if (naMao > 0) await c.clicar(origem, "pegar");
+			await ctx.respirar(10);
+		}
+	}
+	const pronto = await esperarAte(ctx, 1500, async () => (await c.janela()).itens.some((s) => s.espaco === 0 && s.item === r.resultado));
+	if (pronto) await c.clicar(0, "mover");
+	await ctx.respirar(100);
+	// Sobra na grade volta para o inventário; em caso de erro, nada se perde.
+	for (const s of (await c.janela()).itens) if (s.espaco >= 1 && s.espaco <= colunas * colunas) await c.clicar(s.espaco, "mover");
+	if (!pronto) throw new Falha(`a receita ${r.id} não foi aceita`);
+}
+
+/** Carrega a fornalha, anota quando fica pronta e deixa o corpo livre. */
+export async function fundir(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }>): Promise<void> {
+	const c = ctx.corpo;
+	const { onde, pus } = await abrirEstacao(ctx, "furnace");
+	const por = async (espaco: number, item: string, quantidade: number) => {
+		const j = await c.janela();
+		for (let falta = quantidade; falta > 0; ) {
+			const pilha = mesmoItem(await c.inventario(), item)[0];
+			if (!pilha) return;
+			const origem = espacoNaJanela(j, pilha.espaco);
+			await c.clicar(origem, "pegar");
+			const n = Math.min(falta, pilha.quantidade);
+			if (n === pilha.quantidade) await c.clicar(espaco, "pegar");
+			else {
+				for (let i = 0; i < n; i++) await c.clicar(espaco, "pegar", 1);
+				await c.clicar(origem, "pegar");
+			}
+			falta -= n;
+		}
+	};
+	await por(0, p.entrada, p.vezes);
+	await por(1, p.combustivel, p.quantidadeCombustivel);
+	await ctx.respirar(150);
+	const j = await c.janela();
+	const no = (espaco: number) => j.itens.find((s) => s.espaco === espaco)?.quantidade ?? 0;
+	const quantidade = no(0) + no(2);
+	await c.fechar();
+	if (quantidade === 0) {
+		if (pus) await recolher(ctx, onde, "furnace");
+		throw new Falha(`a fornalha não aceitou ${p.entrada}`);
+	}
+	const { dimensao } = await c.estado();
+	const f: Fornada = { onde: { x: onde.x, y: onde.y, z: onde.z }, dimensao, item: p.receita.resultado, quantidade, faltaMs: quantidade * MS_POR_ITEM + 500, pus, falhas: 0 };
+	salvarFornadas(ctx, [...fornadas(ctx), f]);
+	ctx.registrar(`deixei ${quantidade} ${p.entrada} no fogo em ${texto(onde)}; pronto em ${Math.round(f.faltaMs / 1000)} s`);
+}
+
+/** Volta à fornalha, espera o que faltar e traz tudo. */
+export async function buscarFornada(ctx: Contexto, f: Fornada): Promise<void> {
+	const c = ctx.corpo;
+	const largar = () => salvarFornadas(ctx, fornadas(ctx).filter((x) => !mesmaFornalha(x.onde, f.onde)));
+	const abrir = async () => {
+		const e = await c.estado();
+		if (distancia(olhos(e), centro(f.onde)) > ALCANCE - 0.3) await irPara(ctx, centro(f.onde), { alcance: 2.4, prazo: 60 + distancia(e, f.onde) });
+		if ((await c.blocos([f.onde]))[0]?.id !== "furnace") {
+			largar();
+			throw new Falha("a fornalha não está mais lá");
+		}
+		await c.fechar();
+		await c.olhar(centro(f.onde));
+		await c.abrir(f.onde);
+		if (!(await esperarAte(ctx, 2000, async () => (await c.janela()).tipo === "furnace"))) throw new Falha("a fornalha não abriu");
+		await ctx.respirar(150);
+	};
+	try {
+		await abrir();
+		for (let ultimo = -1, mudou = Date.now(); ; await ctx.respirar(400)) {
+			// Um reflexo pode ter fechado a janela.
+			if ((await c.janela()).tipo !== "furnace") await abrir();
+			const { itens } = await c.janela();
+			const cru = itens.find((s) => s.espaco === 0)?.quantidade ?? 0;
+			if (cru !== ultimo) {
+				ultimo = cru;
+				mudou = Date.now();
+			}
+			if (cru === 0 || Date.now() - mudou > 14_000) break;
+		}
+		for (const espaco of [2, 0, 1]) if ((await c.janela()).itens.some((s) => s.espaco === espaco)) await c.clicar(espaco, "mover");
+		await ctx.respirar(200);
+		await c.fechar();
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		const lista = fornadas(ctx);
+		const esta = lista.find((y) => mesmaFornalha(y.onde, f.onde));
+		if (esta && ++esta.falhas >= 3) largar();
+		else if (esta) salvarFornadas(ctx, lista);
+		throw x;
+	}
+	largar();
+	ctx.registrar(`busquei a fornada de ${f.item}`);
+	if (f.pus) await recolher(ctx, f.onde, "furnace");
+}
+
+export { contar };

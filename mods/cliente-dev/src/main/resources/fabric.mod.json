@@ -1,0 +1,18 @@
+{
+	"schemaVersion": 1,
+	"id": "golem-cliente",
+	"version": "0.1.0",
+	"name": "Golem Cliente",
+	"description": "Para o jogo do Golem: não deixa a janela dele mexer no mouse de quem está usando o computador.",
+	"contact": {
+		"sources": "https://github.com/caussao/golem-mc"
+	},
+	"license": "MIT",
+	"environment": "client",
+	"mixins": ["golem-cliente.mixins.json"],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25"
+	}
+}

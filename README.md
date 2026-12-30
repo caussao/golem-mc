@@ -2,15 +2,16 @@
 
 Um jogador autônomo de Minecraft que constrói, planta e sobrevive a partir de ordens em linguagem natural.
 
-> "golem, faz uma casa de carvalho perto do rio"
+> "@golem faz uma casa de carvalho perto do rio"
 
-**Estado:** planejamento. Ainda não há nada para instalar.
+**Estado:** fase 1 (corpo confiável). Do zero, ele faz ferramentas de ferro e uma base, se defende, lembra dos lugares e atende pedidos simples como `@golem pega 6 iron_ingot`, sem usar nenhum modelo de IA. A frase acima, em linguagem livre, chega na fase 2.
 
 - Joga em sobrevivência, com personagem próprio.
-- Obedece ao dono e tem vida própria quando não há ordens.
+- Obedece a um ou mais donos, em dois modos: autônomo, com vida própria, ou ajudante, que só trabalha quando alguém pede.
 - Usa [MCPFabric](https://github.com/denfry/mcpfabric) como ponte com o jogo.
 
-O plano completo, com arquitetura e fases, está em [docs/PLANO.md](docs/PLANO.md).
+- [Como rodar](docs/INSTALACAO.md)
+- [Plano completo, com arquitetura e fases](docs/PLANO.md)
 
 ## Licença
 
