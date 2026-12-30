@@ -536,6 +536,8 @@ function refazerRua(v: Vila, relevo: Relevo, via: Via): void {
 const MAIOR_BURACO = 150;
 /** Da grossura da tampa: com dois blocos, cada degrau dela encosta no do lado. Encher até o fundo levaria dez vezes mais terra. */
 const TAMPA = 2;
+/** Mais fundo que isto, e aberto para o lado, é paredão. Encher até a base levava centenas de blocos: fica só uma beirada em volta da obra. */
+const PAREDAO = 5;
 
 /** Cada coluna de buraco, `"x,z"` → a altura em que se tapa, e a que buraco pertence. */
 type Buracos = Map<string, { y: number; qual: number }>;
@@ -608,7 +610,11 @@ function encostasDe(v: Vila, relevo: Relevo, l: Lote): Encosta[] {
 		const c = colunaEm(relevo, cx, cz);
 		return buracos.get(`${cx},${cz}`)?.y ?? (!c || c.ruim ? undefined : c.y);
 		// Em buraco fundo basta a tampa.
-	}).map((e) => (buracos.has(`${e.x},${e.z}`) ? { ...e, de: Math.max(colunaEm(relevo, e.x, e.z)!.y, e.para - TAMPA) } : e));
+	}).flatMap((e) => {
+		const tampa = { ...e, de: Math.max(colunaEm(relevo, e.x, e.z)?.y ?? e.de, e.para - TAMPA) };
+		if (buracos.has(`${e.x},${e.z}`)) return tampa;
+		return e.para - e.de <= PAREDAO ? e : e.d <= 1 ? tampa : [];
+	});
 }
 
 /** O que ainda não começou ganha terra nos vãos em volta. Refaz-se a conta sempre que o plano muda, porque os vizinhos mudam. */

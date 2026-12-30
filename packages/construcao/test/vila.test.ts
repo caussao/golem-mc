@@ -652,3 +652,14 @@ test("o bosque segue o morro: fora da rua, sem nivelar, cada árvore no chão de
 	assert.ok(pes.filter((p) => luzes.some((l) => Math.abs(l.x - p.x) + Math.abs(l.z - p.z) <= 4)).length > pes.length * 0.8);
 	for (const l of v.lotes) if (l !== b) assert.ok(l.area.x >= b.area.x + b.area.largura || b.area.x >= l.area.x + l.area.largura || l.area.z >= b.area.z + b.area.fundo || b.area.z >= l.area.z + l.area.fundo, `${l.nome} em cima do bosque`);
 });
+
+test("obra na beira de um paredão ganha uma beirada, e não terra até a base dele", () => {
+	const v = planejarVila(pedido(), relevo(80, () => 64));
+	const l = casas(v).toSorted((a, b) => a.area.x - b.area.x)[0]!, borda = l.origem!.x;
+	// O chão cedeu logo depois da parede. Acrescentar uma casa refaz a conta da terra de todas.
+	const r = relevo(80, (x) => (x < borda ? 44 : 64));
+	acrescentar(v, r, { estilo: "cabana" });
+	const terra = v.lotes.find((o) => o.id === l.id)!.alicerce!.map((p) => ({ x: l.origem!.x + p.x, y: l.origem!.y + p.y })).filter((p) => p.x < borda);
+	assert.ok(terra.length > 0, "a beirada foi feita");
+	assert.deepEqual(terra.filter((p) => p.x < borda - 1 || p.y < 62), []);
+});

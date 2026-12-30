@@ -14,6 +14,20 @@ const POR_VEZ = 500;
 
 export type LugarComum = Omit<Lugar, "id"> & { celula: string };
 
+const ESPERA = 5000;
+/** A troca para WAL não respeita o `timeout`: com quatro Golems abrindo juntos um quadro novo, um deles caía com "database is locked". */
+function emWal(db: DatabaseSync): void {
+	const ate = Date.now() + ESPERA;
+	for (;;) {
+		try {
+			return db.exec("PRAGMA journal_mode = WAL");
+		} catch (e) {
+			if (!/locked|busy/i.test((e as Error).message) || Date.now() > ate) throw e;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 + Math.random() * 40);
+		}
+	}
+}
+
 /**
  * O quadro comum da equipe: um arquivo por mundo, aberto por todos os Golems do computador ao mesmo tempo.
  * Guarda quem está mexendo em quê e o que cada um viu. Quem cai para de renovar, e as reservas vencem sozinhas.
@@ -31,9 +45,9 @@ export class Quadro {
 		this.#agora = agora;
 		this.#vida = vida;
 		// Outro processo pode estar gravando: espera a vez dele.
-		this.#db = new DatabaseSync(arquivo, { timeout: 5000 });
+		this.#db = new DatabaseSync(arquivo, { timeout: ESPERA });
+		emWal(this.#db);
 		this.#db.exec(`
-			PRAGMA journal_mode = WAL;
 			PRAGMA synchronous = NORMAL;
 			CREATE TABLE IF NOT EXISTS reserva (chave TEXT PRIMARY KEY, de TEXT NOT NULL, ate INTEGER NOT NULL) WITHOUT ROWID;
 			CREATE TABLE IF NOT EXISTS lugar (
