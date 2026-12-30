@@ -117,9 +117,11 @@ async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promi
 	const alguem = (c: Pos) => corpos.some((x) => Math.abs(x.x - c.x - 0.5) < 0.5 + MEIO_CORPO && Math.abs(x.z - c.z - 0.5) < 0.5 + MEIO_CORPO && x.y < c.y + 1 && x.y + 1.8 > c.y);
 	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
 	const blocos = await ctx.corpo.blocos(celulas);
+	const portas = new Set((await ctx.corpo.blocos(Array.from({ length: 49 }, (_, i) => mais(p, i % 7 - 3, 0, Math.floor(i / 7) - 3)))).filter((b) => b.id.endsWith("_door")).map(chave));
+	const naPorta = (c: Pos) => portas.size > 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => portas.has(chave(mais(c, x!, 0, z!))));
 	for (let i = 0; i < lados.length; i++) {
 		const onde = blocos[i * 2]!;
-		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde) || alguem(onde)) continue;
+		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde) || alguem(onde) || naPorta(onde)) continue;
 		const livre = onde.ar || CEDE_O_LUGAR.test(onde.id);
 		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
 		if (await colocar(ctx, onde, item)) return onde;

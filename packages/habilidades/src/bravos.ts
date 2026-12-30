@@ -1,5 +1,6 @@
 import type { Bloco, Corpo, Entidade, Estado, Pos } from "@golem/corpo";
 import { type Contexto, distancia, mais, pes } from "./contexto.ts";
+import { rastroDe } from "./queda.ts";
 
 /** Só atacam se provocados. */
 const NEUTROS = new Set(["enderman", "zombified_piglin", "polar_bear"]);
@@ -131,6 +132,8 @@ export class Perdas {
 		if (perdeu >= 0.5) {
 			this.ferido = agora;
 			const causa = await this.#causa(ctx, e, antes, perdeu, agora);
+			const passos = /^queda de \d\d/.test(causa) && rastroDe(ctx.corpo, agora);
+			if (passos) ctx.registrar(`caí de alto; antes disso: ${passos}`);
 			const c = (this.#conta ??= { de: antes.e.vida, ate: e.vida, causas: new Map(), desde: agora, ultima: agora });
 			c.causas.set(causa, (c.causas.get(causa) ?? 0) + perdeu);
 			c.ate = e.vida;

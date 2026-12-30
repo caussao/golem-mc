@@ -1116,7 +1116,9 @@ export class Chefe implements Central {
 			if (!r || !cama || r.pausado || entregas.some((e) => e.golem === c.id && e.tipo === "dormir")) continue;
 			const armada = r.tem?.cama && Math.hypot(r.tem.cama.x - cama.x, r.tem.cama.z - cama.z) < 1.5;
 			// Mesmo que ela já não esteja na mão: guardou no baú, deitou na do colega, e o colega ficou sem.
-			await this.#mandarDormir(c, { cama, armar: !armada && !m.armar.includes(cama) ? [cama] : [], ...(c.id === m.guia ? {} : { junto: this.#nome(m.guia) }) }, `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
+			// Quem se mudou dorme na casa dele: ao lado do guia ele ficava longe da própria cama, e a noite não passava para ninguém.
+			const doGuia = m.camas.get(m.guia), emCasa = c.id !== m.guia && armada && doGuia !== undefined && Math.hypot(doGuia.x - cama.x, doGuia.z - cama.z) > PERTO_DO_DORMITORIO * 2;
+			await this.#mandarDormir(c, { cama, armar: !armada && !m.armar.includes(cama) ? [cama] : [], ...(c.id === m.guia || emCasa ? {} : { junto: this.#nome(m.guia) }) }, emCasa ? "todos já vão deitar: a dele é em casa" : `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
 		}
 	}
 	async #mandarDormir(c: Contato, lugar: { cama: Pos; armar: Pos[]; junto?: string }, porque: string): Promise<void> {

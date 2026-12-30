@@ -494,6 +494,27 @@ test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto ar
 	if (obra) assert.equal(nome(obra), nomeDela, "cada um retoma a sua obra");
 });
 
+test("mutirão da cama: quem mora na própria casa é mandado para a cama dele, e não para junto do guia", async () => {
+	let casa: any;
+	const m = await comTudo(["G1", "G2", "G3"], (l) => l.tipo === "casa" && !l.dormitorio && (casa ??= l) === l);
+	const [emCasa] = camasDaCasa(casa) as [{ x: number; y: number; z: number }];
+	// A casa pode ficar encostada no dormitório; aqui ela é a que ele viu do outro lado da vila.
+	const dorme = m.golems[0]!.tem!.cama!;
+	assert.ok(Math.hypot(emCasa.x - dorme.x, emCasa.z - dorme.z) > 16);
+	for (const [i, g] of m.golems.entries()) {
+		g.tem = { camaNaMao: false, semFerro: [...ARMADURA], ...(i === 0 ? {} : { cama: i === 2 ? emCasa : g.tem!.cama! }) };
+		g.dorme = g.mutirao = g.arruma = true;
+		g.onde = { ...g.onde, x: dorme.x + (i === 0 ? 2 : 90), z: dorme.z + 30 * i };
+	}
+	noite(m.golems, true);
+	for (let i = 0; i < 6; i++) {
+		await m.passar(m.outro);
+		if (m.golems[0]!.atual?.tipo === "dormir") m.golems[0]!.andar();
+	}
+	const lugar = (i: number) => { const a = m.golems[i]!.atual; return a?.tipo === "dormir" ? a.lugar : undefined; };
+	assert.deepEqual([lugar(1)?.junto, lugar(2)?.junto, lugar(2)?.cama], ["G1", undefined, emCasa], m.golems.map(oque).join());
+});
+
 test("mutirão da cama: o guia que já chegou ao dormitório ganha mais um pouco para armar as camas; o que ficou no caminho, não", async () => {
 	for (const [x, continua] of [[4, true], [60, false]] as const) {
 		const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, -400]]);

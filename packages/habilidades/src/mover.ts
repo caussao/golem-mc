@@ -1,6 +1,6 @@
 import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
 import { espreitar } from "./caverna.ts";
-import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { atravessarCercas } from "./cercas.ts";
@@ -596,6 +596,39 @@ async function descerDaColuna(ctx: Contexto): Promise<void> {
 	}
 }
 
+/** O que alguém larga de passagem. Móvel da casa e bloco da obra, não. */
+const LARGADO = /^(?:furnace|smoker|blast_furnace|crafting_table|cobblestone|cobbled_deepslate|dirt|coarse_dirt|gravel|sand|stone|andesite|diorite|granite|tuff|netherrack)$/;
+const PORTA_PERTO = 7;
+const naPorta = new WeakSet<object>();
+/** Uma fornalha deixada bem na frente da porta trancou dois no dormitório: tira o que tampa a passagem. */
+async function desimpedirPorta(ctx: Contexto): Promise<boolean> {
+	const { corpo } = ctx, e = await corpo.estado(), p = pes(e), lado = 2 * PORTA_PERTO + 1;
+	if (naPorta.has(ctx.memoria)) return false;
+	const portas = (await corpo.blocos(Array.from({ length: lado * lado }, (_, i) => mais(p, i % lado - PORTA_PERTO, 0, Math.floor(i / lado) - PORTA_PERTO)))).filter((b) => b.id.endsWith("_door"));
+	naPorta.add(ctx.memoria);
+	try {
+		for (const porta of portas.sort((a, b) => noPlano(a, e) - noPlano(b, e))) {
+			const [dx, dz] = /facing=(?:east|west)/.test(porta.estado) ? [1, 0] : [0, 1];
+			const lados = await corpo.blocos([1, -1].flatMap((s) => [mais(porta, dx! * s, 0, dz! * s), mais(porta, dx! * s, 1, dz! * s)]));
+			const tampa = lados.filter((b) => temBloco(b) && LARGADO.test(b.id));
+			if (tampa.length === 0) continue;
+			ctx.registrar(`${tampa[0]!.id} na frente da porta em ${texto(porta)}: tiro dali`);
+			// Do lado em que ele está, que é o outro.
+			const s = Math.sign((e.x - porta.x - 0.5) * dx! + (e.z - porta.z - 0.5) * dz!) || 1, junto = mais(porta, dx! * s, 0, dz! * s);
+			if (!tampa.some((b) => chave(b) === chave(junto))) await irPara(ctx, centro(junto), { alcance: 0.8, prazo: 10, cavar: false }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+			if (!porta.estado.includes("open=true") && !porta.id.startsWith("iron")) await corpo.usarEm(porta);
+			await ctx.respirar(200);
+			await refazerPicareta(ctx);
+			let tirou = false;
+			for (const b of tampa.sort((a, c) => c.y - a.y)) tirou = await quebrar(ctx, b) || tirou;
+			if (tirou) return true;
+		}
+		return false;
+	} finally {
+		naPorta.delete(ctx.memoria);
+	}
+}
+
 /**
  * Quando o navegador não acha saída: abre com as mãos a passagem para um lado e anda um bloco.
  * Resolve o que ele não sabe fazer, como quebrar a folha na altura da cabeça e descer de uma árvore.
@@ -613,6 +646,7 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		ctx.registrar("estou deitado: levanto antes de andar");
 		return levantar(ctx, cama, e);
 	}
+	if (vez <= 2 && await desimpedirPorta(ctx)) return;
 	// Com ela armada em volta do corpo, o navegador não acha por onde sair.
 	if (acima < 0.1 && (await corpo.blocos([p]))[0]?.id.endsWith("_bed")) {
 		ctx.registrar("estou dentro da cama: tiro-a para sair");

@@ -57,7 +57,8 @@ export interface Meios {
 	/** Como `avancar`, sem contar com o que já está nos baús. Só para tarefa da equipe. */
 	juntar?(pedido: Pedido): Promise<Avanco>;
 	/** Longe e sem mais nada a fazer ali: volta pelo atalho até perto destes baús. */
-	paraCasa?(destino: Pos | undefined): Promise<void>;
+	/** `desde`: a partir de quantos blocos da cama vale. */
+	paraCasa?(destino: Pos | undefined, desde?: number): Promise<void>;
 	/** Recebe o terreno que o chefe pediu para olhar. */
 	guardarRelevo?(r: Relevo): Promise<void>;
 	/** Um pouco do serviço numa plantação, num cercado ou numa mina que já existe. */
@@ -137,6 +138,9 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			// O chefe só chama os outros depois que este passo termina: as camas estão armadas, e ele, ao lado da sua.
 			// Já ao lado dela também é um passo: calado, ele dormia sozinho e ninguém era chamado.
 			if (tarefa.lugar && (!t.feito || !(await prontoParaDeitar(ctx, tarefa.lugar)))) {
+				const minha = ctx.memoria.guardado<Pos | null>("cama");
+				// Para a própria cama, no escuro, até quarenta blocos a pé são perigosos.
+				if (!tarefa.lugar.junto && tarefa.lugar.armar.length === 0 && minha && distancia(minha, tarefa.lugar.cama) < 1.5 && eNoite(ctx) === true) await meios.paraCasa?.(minha, 32);
 				await irParaACama(ctx, tarefa.lugar);
 				t.feito = 1;
 				meios.salvar();

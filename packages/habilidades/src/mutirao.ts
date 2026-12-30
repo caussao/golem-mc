@@ -12,6 +12,8 @@ export interface LugarDeDormir { cama: Pos; armar: Pos[]; junto?: string }
 
 /** Daqui para cima, no escuro, vale o `/tp`. */
 const A_PE = 12;
+/** Sem achar o colega, até aqui ele vai sozinho. */
+const CAMA_A_PE = 64;
 const eCama = (i: string) => i.endsWith("_bed");
 const nivel = (a: Pos, b: Pos) => Math.abs(a.y - b.y) < 3;
 
@@ -32,7 +34,13 @@ async function porArmar(ctx: Contexto, camas: readonly Pos[]): Promise<Pos[]> {
 export async function irParaACama(ctx: Contexto, o: LugarDeDormir): Promise<void> {
 	await buscarCamas(ctx, (await porArmar(ctx, o.armar)).length);
 	const e = await ctx.corpo.estado(), longe = noPlano(o.cama, e) > A_PE || !nivel(o.cama, e);
-	if (longe && o.junto) await chegarPerto(ctx, { nome: o.junto, uuid: `nome:${o.junto.toLowerCase()}` }, 3, true);
+	if (longe && o.junto) try {
+		await chegarPerto(ctx, { nome: o.junto, uuid: `nome:${o.junto.toLowerCase()}` }, 3, true);
+	} catch (x) {
+		// Já perto da cama, tanto faz se ele viu o colega: ela é que importa.
+		if (!(x instanceof Falha) || noPlano(o.cama, await ctx.corpo.estado()) > CAMA_A_PE) throw x;
+		ctx.registrar(`${x.message}; sigo a pé até a cama`);
+	}
 	for (const pe of await porArmar(ctx, o.armar)) await armar(ctx, pe);
 	const faltam = await porArmar(ctx, o.armar);
 	if (faltam.length > 0) throw new Falha(`não consegui armar a cama em ${texto(faltam[0]!)}`);

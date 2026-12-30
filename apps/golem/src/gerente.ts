@@ -487,11 +487,11 @@ export class Gerente implements Central {
 	 * Longe de casa, `/kill` nele mesmo leva de volta à cama em segundos, como fazem os jogadores. Só onde a morte não
 	 * custa o inventário. Se deu certo, quem chamou recebe `Morreu` e recomeça já em casa; se não, segue andando.
 	 */
-	async #atalhoParaCasa(destino: Pos | null | undefined): Promise<void> {
+	async #atalhoParaCasa(destino: Pos | null | undefined, desde = LONGE_DE_CASA): Promise<void> {
 		const cama = this.#camaDeVolta();
 		if (!destino || !cama) return;
 		const e = await this.ctx.corpo.estado();
-		if (e.dimensao !== "overworld" || noPlano(cama, destino) > 48 || noPlano(cama, e) < LONGE_DE_CASA) return;
+		if (e.dimensao !== "overworld" || noPlano(cama, destino) > 48 || noPlano(cama, e) < desde) return;
 		await this.#morrerParaCasa("volto para casa pelo atalho");
 	}
 
@@ -1294,7 +1294,7 @@ export class Gerente implements Central {
 		}
 		try {
 			const r = await fazerTarefa(ctx, t, t.autor, {
-				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(), paraCasa: (destino) => this.#atalhoParaCasa(destino),
+				avancar: (p) => this.#avancar(p, nome), salvar: () => this.fila.salvar(), paraCasa: (destino, desde) => this.#atalhoParaCasa(destino, desde),
 				obra: () => this.#obras.avancar(t, { avancar: (ps) => this.#darPasso(ps, nome, loteDaObra) }),
 				cuidar: async (de, onde) => {
 					const campo = this.#obras.campo(de, { ...await ctx.corpo.estado(), ...onde });

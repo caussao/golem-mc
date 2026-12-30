@@ -190,6 +190,11 @@ function naBeira(ver: Ver, e: Pos, rumo: { x: number; z: number }): boolean {
 
 type Leitura = Estado & { quando: number };
 
+/** Os últimos passos de cada corpo: numa queda grande, é o que diz o que ele fazia. */
+const rastros = new WeakMap<object, { quando: number; texto: string }[]>();
+const PASSOS_NO_RASTRO = 16;
+export const rastroDe = (corpo: object, agora = Date.now()): string => (rastros.get(corpo) ?? []).filter((r) => agora - r.quando < 8_000).map((r) => `${((r.quando - agora) / 1000).toFixed(1)}s ${r.texto}`).join("; ");
+
 /** Um por viagem: quem espera o corpo andar mostra a ele cada estado que lê. */
 export class Freio {
 	#pico: number | undefined;
@@ -235,7 +240,10 @@ export class Freio {
 	 */
 	async ver(ctx: Contexto, estado: Estado, movimento = ""): Promise<boolean> {
 		this.#agachou = false;
+		const r = rastros.get(ctx.corpo) ?? [], passo = { quando: Date.now(), texto: `${estado.x.toFixed(1)} ${estado.y.toFixed(1)} ${estado.z.toFixed(1)} ${movimento}${estado.noChao ? "" : " no ar"}` };
+		rastros.set(ctx.corpo, [...r, passo].slice(-PASSOS_NO_RASTRO));
 		const freou = await this.#olhar(ctx, estado, movimento);
+		if (freou) passo.texto += ", freou";
 		await this.soltar(ctx);
 		// O jogo leva um instante para levantá-lo, e agachado ele não abre baú, bancada nem fornalha.
 		return this.#agachou && await ctx.respirar(120) || freou;
