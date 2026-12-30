@@ -151,6 +151,8 @@ const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] 
 	const vem = uteis !== false && casas >= CASAS_PARA_UTEIS;
 	return [...(cercado ? [CERCADO] : []), ...(vem ? UTEIS : []), ...(mina ?? vem ? [{ campo: "mina" } as const] : [])];
 };
+/** Até onde da vila um poste de luz ainda é dela. */
+const ONDE_HA_POSTE = 32;
 /** Por uma pá ou um machado ninguém larga a obra: isso ele pega quando ela acabar. */
 const valeLargar = (e: { itens: string[]; cama: boolean } | undefined) => e !== undefined && (e.cama || e.itens.some((i) => !/_(?:shovel|axe|hoe)$/.test(i)));
 const eArmazem = (l: Lote) => l.pedido?.modelo === "armazem";
@@ -717,7 +719,7 @@ export class Chefe implements Central {
 		delete this.#estado.crescer;
 		if (!c || !this.#vila || !this.#relevo || this.#estado.fase === "sem-vila") return;
 		if (d.relevo) {
-			this.#relevo = juntarRelevos(this.#relevo, d.relevo, areaDaVila(this.#vila));
+			this.#relevo = juntarRelevos(this.#relevo, d.relevo, areaDaVila(this.#vila, ONDE_HA_POSTE));
 			this.#memoria.guardar("relevo", this.#relevo);
 			alongarRua(this.#vila, this.#relevo);
 		}
