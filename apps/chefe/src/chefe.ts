@@ -28,6 +28,8 @@ export interface Prazos {
 	/** Quanto quem falhou numa tarefa fica sem ela. Dobra a cada falha da mesma tarefa. */
 	castigo: number;
 }
+/** Até insistir na luz que ninguém conseguiu terminar. */
+const LUZ_DE_NOVO = 30 * 60_000;
 const PRAZOS: Prazos = { caiu: 60_000, travou: 15 * 60_000, chegada: 10_000, castigo: 60_000 };
 const MAX_CASTIGO = 20 * 60_000;
 
@@ -68,6 +70,8 @@ interface Estado {
 	obras: Record<number, ObraEmCurso>;
 	/** Falta clarear a vila. Fica para o fim: só com tudo de pé se vê onde sobra sombra. */
 	escura?: boolean;
+	/** Ninguém conseguiu clarear o resto: quando mandar tentar de novo. */
+	luzDeNovo?: number;
 	/** A rodada de luz em curso: os pedaços que faltam, e quantas obras estavam prontas quando ela começou. */
 	luz?: { faltam: number[]; prontos: number };
 	/** Por campo pronto, quando alguém cuidou dele pela última vez. */
@@ -332,6 +336,10 @@ export class Chefe implements Central {
 	/** `sobrou`: ele não tem mais nada a fazer. Só assim entra um segundo na luz, em outro pedaço. */
 	#luzPara(c: Contato, r: RetratoDaEquipe, sobrou = false): { parte: number; tarefa: SemChave } | undefined {
 		const s = this.#estado;
+		if (!s.escura && (s.luzDeNovo === undefined ? s.luz?.faltam.length : this.#agora() >= s.luzDeNovo)) {
+			s.escura = true;
+			delete s.luzDeNovo;
+		}
 		if (!s.escura || !r.sabe.includes("iluminar")) return undefined;
 		const casas = this.#lotes().filter((l) => l.tipo === "casa" && l.estado === "pronto").length;
 		const [prontos, total] = this.#contagem();
@@ -721,7 +729,8 @@ export class Chefe implements Central {
 			// Sem ninguém que consiga, a vila não fica esperando para sempre.
 			if (Math.max(0, ...[...this.#falhas].filter(([k]) => k.startsWith("iluminar ")).map(([, n]) => n)) < 4) return;
 			this.#estado.escura = false;
-			this.#falar("não consegui terminar de iluminar a vila. Peça \"ilumina a vila\" para eu tentar de novo.");
+			this.#estado.luzDeNovo = this.#agora() + LUZ_DE_NOVO;
+			this.#falar("não consegui terminar de iluminar a vila. Vou mandar tentar de novo daqui a meia hora.");
 		}
 		this.#estado.fase = "pronta";
 		this.#estado.terminou = this.#agora();
@@ -831,7 +840,7 @@ export class Chefe implements Central {
 		}
 		if (!this.#vila || !this.#relevo) return undefined;
 		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
-		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) ?? this.#juntarPara(c, r) : undefined);
+		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined);
 		if (fase !== "erguendo") return undefined;
 		const vila = this.#vila;
 		const darLote = (l: Lote | undefined) => l && { lote: l.id, tarefa: { ...this.#obra(l), vila: this.#cercas() } };

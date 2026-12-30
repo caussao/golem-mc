@@ -323,6 +323,12 @@ test("ninguém consegue iluminar: a vila é entregue assim mesmo, e ele diz", as
 	}
 	assert.equal(chefe.fase, "pronta");
 	assert.ok(ditos.some((d) => d.includes("não consegui terminar de iluminar")));
+	// Sem ninguém pedir, ele manda tentar de novo mais tarde.
+	for (let i = 0; i < 6 && golems[0]!.atual?.tipo !== "iluminar"; i++) {
+		if (golems[0]!.atual) golems[0]!.acabar();
+		await passar(chefe, 30 * 60_000);
+	}
+	assert.equal(golems[0]!.atual?.tipo, "iluminar");
 });
 
 test("o plano reserva em volta de cada obra o mesmo que o canteiro usa", () => assert.equal(MARGEM_DA_OBRA, MARGEM));
