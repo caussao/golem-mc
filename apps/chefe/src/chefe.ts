@@ -2114,7 +2114,8 @@ export class Chefe implements Central {
 		if (this.#estado.fase !== "erguendo" || !vila || !r.sabe.includes("erguer")) return undefined;
 		const comAlguem = this.#estado.entregas.flatMap((e) => (e.lote === undefined ? [] : loteDe(vila, e.lote) ?? []));
 		const longe = (l: Lote) => (r.onde ? Math.hypot(l.area.x + l.area.largura / 2 - r.onde.x, l.area.z + l.area.fundo / 2 - r.onde.z) : 0);
-		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
+		// Primeiro o que alguém largou no meio; depois as casas e a plantação. A praça e as ruas, quando não há mais andaime por perto:
+		// o trecho com tudo pronto dos lados vai logo, senão as casas passam horas soltas no mato.
 		const sua = this.#guardada(c.id);
 		// Uma resposta que não veio nesta volta não é queda: a obra ainda é dele.
 		const dosOutros = new Set(this.#contatos.flatMap((o) => (o === c || this.#caidos.has(o.id) ? [] : this.#guardada(o.id) ?? [])));
@@ -2129,7 +2130,10 @@ export class Chefe implements Central {
 			if (l.estado === "fazendo") return 0;
 			const pedido = [...this.#estado.primeiro ?? [], ...this.#estado.depois ?? []].indexOf(l.id);
 			if (pedido >= 0) return 0.1 + pedido / 1000;
-			if (!deFrente(l) && !l.solto) return 2;
+			if (!deFrente(l) && !l.solto) {
+				const lados = vila.lotes.filter((o) => deFrente(o) && seAtrapalham(l, o));
+				return l.tipo !== "buraco" && lados.length > 0 && lados.every((o) => o.estado === "pronto") ? 0.9 : 2;
+			}
 			if (this.#prepara(r) && eArmazem(l)) return 1.5;
 			if (l.id === primeira) return 0.6;
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
