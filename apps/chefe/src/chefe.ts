@@ -1338,7 +1338,7 @@ export class Chefe implements Central {
 		const agora = this.#agora(), dono = (item: string) => this.#estado.pedidos?.some((p) => p.item === item);
 		const faltas = oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas(sem));
 		if (this.#estado.crescer && !vindo[COMIDA] && comidaNoEstoque(this.#estoque()) < COMIDA_DO_PASSEIO && !faltas.some((f) => f.item === COMIDA)) faltas.push({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO });
-		return faltas.filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
+		return faltas.filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE || f.item === CAMA ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
 	}
 	#camasDasCasas(sem?: Entrega): number {
 		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length

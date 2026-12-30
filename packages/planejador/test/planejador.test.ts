@@ -118,6 +118,8 @@ test("não gasta o que está guardado", () => {
 	assert.ok(passos.some((p) => p.tipo === "coletar" && p.item === "cobblestone"));
 });
 
+const JAR = join(import.meta.dirname, "../../../run/servidor/versions/26.4.1/server-26.4.1.jar");
+
 test("usa a madeira que está mais perto", () => {
 	const s = situacao({}, { distancia: (f) => (f.item === "birch_log" ? 5 : 300) });
 	const passos = new Planejador(mini).planejar({ tipo: "ter", item: "wooden_pickaxe", quantidade: 1 }, s);
@@ -125,11 +127,22 @@ test("usa a madeira que está mais perto", () => {
 	assert.ok(!passos.some((p) => p.tipo === "coletar" && p.item === "oak_log"));
 });
 
+test("três tábuas de bétula na mão ou no baú não o mandam buscar bétula longe, com carvalho ao lado", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
+	const jogo = await Jogo.doJar(JAR);
+	const perto = (f: { item: string }) => (f.item === "birch_log" ? 62 : f.item === "oak_log" ? 10 : f.item === "coal" ? 200 : 300);
+	const tem = { raw_iron: 12, furnace: 1, crafting_table: 1, wooden_pickaxe: 1 };
+	const noBau = situacao(tem, { distancia: perto, baus: [{ id: "1,64,1", itens: new Map([["birch_planks", 3]]), custo: 10 }] });
+	for (const s of [situacao({ ...tem, birch_planks: 3 }, { distancia: perto }), noBau]) for (const [item, quantidade] of [["iron_ingot", 12], ["barrel", 1], ["chest", 1]] as const) {
+		const passos = new Planejador(jogo).planejar({ tipo: "ter", item, quantidade }, s);
+		assert.ok(!passos.some((p) => p.tipo === "coletar" && p.item === "birch_log"), `${item}: ${JSON.stringify(passos)}`);
+		assert.ok((simular(passos, s).get(item) ?? 0) >= quantidade);
+	}
+});
+
 test("avisa quando não há como conseguir", () => {
 	assert.throws(() => new Planejador(mini).planejar({ tipo: "ter", item: "bedrock", quantidade: 1 }, situacao({})), SemPlano);
 });
 
-const JAR = join(import.meta.dirname, "../../../run/servidor/versions/26.4.1/server-26.4.1.jar");
 test("com os dados reais do jogo: todo plano é executável, e o da picareta de ferro sai em menos de 50 ms", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
 	const jogo = await Jogo.doJar(JAR);
 	const planejador = new Planejador(jogo);

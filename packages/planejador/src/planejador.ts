@@ -291,13 +291,20 @@ class Busca {
 		for (const i of aceitos) {
 			const falta = Math.max(0, vezes - Math.max(0, this.#disponivel(i) - (gasto.get(i) ?? 0)));
 			if (falta > 0 && pilha.has(i)) continue;
-			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(i, falta);
+			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(i, falta) + this.#viagemDaMadeira(i, falta);
 			if (custo < menor) {
 				menor = custo;
 				melhor = i;
 			}
 		}
 		return melhor;
+	}
+
+	/** O resto da ida até a árvore, que o preço por unidade divide por oito: por uma tábua que falta não se vai a 180 blocos havendo outra madeira ao lado. */
+	#viagemDaMadeira(item: string, n: number): number {
+		const tronco = item.endsWith("_planks") ? item.replace("_planks", "_log") : item;
+		if (!tronco.endsWith("_log") || !this.#fontes.has(tronco) || (item !== tronco && this.#disponivel(tronco) * 4 >= n)) return 0;
+		return this.#custoDe(tronco) * 7;
 	}
 
 	/** Uma receita acima: tábua de carvalho sai barata se houver tronco de carvalho na mão. */
@@ -418,7 +425,7 @@ class Busca {
 			const quantidade = Math.ceil(vezes / porUnidade);
 			const falta = Math.max(0, quantidade - this.#disponivel(c));
 			// Buscar combustível longe só para uma fornada raramente compensa: a viagem inteira conta.
-			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(c, falta) + (this.#fontes.has(c) ? this.#precoSemBau(c) - this.#custoDe(c) : 0);
+			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(c, falta) + (this.#fontes.has(c) ? this.#precoSemBau(c) - this.#custoDe(c) : this.#viagemDaMadeira(c, falta));
 			opcoes.push({ combustivel: c, quantidade, custo });
 		}
 		const melhor = opcoes.sort((a, b) => a.custo - b.custo)[0];
