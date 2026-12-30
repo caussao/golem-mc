@@ -1,5 +1,5 @@
 import type { Pos } from "@golem/corpo";
-import { centro, chave, type Contexto, distancia, Falha, mais, noPlano, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, texto } from "./contexto.ts";
 import { colocar, marcarMeu } from "./fabricar.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { tenho } from "./inventario.ts";
@@ -41,10 +41,14 @@ export async function irParaACama(ctx: Contexto, o: LugarDeDormir): Promise<void
 	marcarMeu(ctx, o.cama, true);
 }
 
+/** O chefe sabe da cama assim que ela entra no baú; ao quadro da equipe a notícia chega de 4 em 4 s de cada lado. */
+const NOTICIA_MS = 9_000;
 async function buscarCamas(ctx: Contexto, quantas: number): Promise<void> {
 	const naMao = async () => [...await tenho(ctx)].reduce((s, [i, n]) => s + (eCama(i) ? n : 0), 0);
 	const e = await ctx.corpo.estado();
 	let faltam = quantas - await naMao();
+	const nosBaus = () => meusBaus(ctx, e.dimensao).reduce((s, b) => s + [...itensDoBau(b)].reduce((t, [i, n]) => t + (eCama(i) ? n : 0), 0), 0);
+	if (faltam > 0) await esperarAte(ctx, NOTICIA_MS, async () => nosBaus() >= faltam);
 	for (const bau of meusBaus(ctx, e.dimensao).sort((a, b) => distancia(a, e) - distancia(b, e))) for (const [item, n] of itensDoBau(bau)) {
 		if (faltam <= 0) return;
 		if (!eCama(item) || n <= 0) continue;

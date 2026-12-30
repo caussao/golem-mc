@@ -85,8 +85,8 @@ export interface RetratoDaEquipe {
 	entregas: EntregaDoGolem[];
 	/** O que há nos baús da equipe, até onde ele sabe. */
 	estoque: Record<string, number>;
-	/** O que falta a ele para trabalhar bem. `cama`: onde renasce, se já armou uma. */
-	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[]; pilhas?: number };
+	/** O que falta a ele para trabalhar bem. `cama`: onde renasce, se já armou uma. `relento`: quantos baús da equipe ele sabe que estão sem teto. */
+	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[]; pilhas?: number; relento?: number };
 	corpo?: { vida: number; fome: number };
 	/** O que leva na mochila. */
 	leva?: Record<string, number>;

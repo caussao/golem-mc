@@ -91,6 +91,28 @@ test("passar ao lado de um baú não traz de volta o que um colega já tirou del
 	for (const m of [ma, mb]) m.fechar();
 }));
 
+test("baú que saiu do lugar: os outros ficam sabendo sem ir lá, e quem põe outro ali começa do zero", () => comDois((a, b, relogio) => {
+	const [ma, mb] = [new Memoria(":memory:", () => relogio.agora), new Memoria(":memory:", () => relogio.agora)];
+	const bau = { tipo: "bau", chave: "chest", dimensao: "overworld", x: 1, y: 64, z: 1 } as const, meus = new Set(["1,64,1"]);
+	ma.lembrar({ ...bau, dados: { itens: { bread: 9 }, relento: true } });
+	a.trocar(ma, meus);
+	assert.deepEqual(b.trocar(mb, new Set()), ["1,64,1"]);
+	relogio.agora += 1000;
+	// Ana o leva embora: já nem é mais dela.
+	ma.esquecer(ma.todos("bau")[0]!.id);
+	ma.lembrar({ ...bau, dados: { itens: {} } });
+	ma.esgotar(ma.todos("bau")[0]!.id);
+	a.trocar(ma, new Set());
+	assert.deepEqual(b.trocar(mb, meus), [], "não é um baú novo para ele");
+	assert.deepEqual(mb.todos("bau").map((l) => [l.esgotado, l.dados]), [[true, { itens: {} }]]);
+	relogio.agora += 1000;
+	mb.lembrar({ ...bau, dados: { itens: { coal: 1 } } });
+	b.trocar(mb, meus);
+	assert.deepEqual(a.trocar(ma, new Set()), ["1,64,1"]);
+	assert.deepEqual(ma.todos("bau").map((l) => [l.esgotado, l.dados.itens]), [[false, { coal: 1 }]]);
+	for (const m of [ma, mb]) m.fechar();
+}));
+
 test("milhares de lembranças passam aos poucos, sem faltar nenhuma", () => comDois((a, b, relogio) => {
 	const [ma, mb] = [new Memoria(":memory:", () => relogio.agora), new Memoria(":memory:", () => relogio.agora)];
 	for (let i = 0; i < 1300; i++) {

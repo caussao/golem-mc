@@ -12,6 +12,7 @@ import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Corpo, CorpoMcpFabric, type Pos } from "@golem/corpo";
 import { abastecer, abrirEspaco, aliviar, arrumarBaus, avisarServico, bagunca, coletar, ContextoVivo, Elos, irPara, itensDoBau, maxPilha, meusBaus, pausarParaGuardar, Reflexos, tipoDoItem, tirarDoBau } from "@golem/habilidades";
+import { bausDoProjeto, projetoDoDormitorio, vagasDeBau } from "@golem/construcao";
 import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { esperarNoMundo, fechar, MundoDeTeste, prepararCliente, semGradle, TESTE } from "./jogo-de-teste.ts";
@@ -126,6 +127,34 @@ try {
 	};
 
 	const cenas: Record<string, () => Promise<void>> = {
+		/** Três baús debaixo de uma árvore, ao lado de um dormitório de verdade: vão para dentro dele, e o outro Golem sabe sem ir lá. */
+		async mato() {
+			const casa = projetoDoDormitorio("oak"), o = { x: 14, y: Y - 1, z: -12 }, mundo = (b: Pos): Pos => ({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z });
+			const teto = [...bausDoProjeto(casa), ...vagasDeBau(casa, 4)].map(mundo), mato = [0, 2, 4].map((x) => ({ x, y: Y, z: 6 })), todos = [...teto, ...mato];
+			const [um, dois] = await cena([...teto.slice(0, 2), ...mato], todos) as [ContextoVivo, ContextoVivo];
+			m.comando(...casa.blocos.map((b) => `setblock ${no(mundo(b))} ${b.estado}`), `fill -1 ${Y + 4} 5 5 ${Y + 4} 7 oak_leaves[persistent=true]`);
+			encherBau(mato[0]!, [["brown_mushroom", 3], ["cooked_beef", 4], ["cooked_porkchop", 4], ["bread", 40]]);
+			encherBau(mato[1]!, [...Array.from({ length: 8 }, () => ["dirt", 64] as const), ["iron_ingot", 18], ["coal", 64], ["coal", 49], ["stone_sword", 1]]);
+			encherBau(mato[2]!, [["oak_log", 64], ["oak_log", 12], ["birch_log", 16], ["oak_planks", 3], ["stick", 4]]);
+			await dar(0, { stone_axe: 1, oak_log: 8 });
+			await esperar(2_000);
+			const antes = await tudo(todos), t = Date.now();
+			let r = "andou";
+			for (let i = 0; i < 6 && r !== "pronto"; i++) {
+				r = await arrumarBaus(um, todos);
+				if (r === "falta-bau") { m.comando(`give ${NOMES[0]} chest`); await esperar(1_000); }
+			}
+			linha(r === "pronto", `mato: ${r} em ${Math.round((Date.now() - t) / 1000)} s`);
+			const blocos = await um.corpo.blocos(mato);
+			linha(blocos.every((b) => b.ar), `mato: ${blocos.filter((b) => b.id === "chest").length} baús ainda debaixo da árvore`);
+			await olharBaus(teto, "mato, dentro do dormitório");
+			const semBau = ({ chest: _, ...resto }: Itens): Itens => resto;
+			const mudou = diferenca(semBau(antes), semBau(await tudo(teto)));
+			linha(mudou.length === 0 && await caidos() === 0, `mato: sumiram ou apareceram: ${mudou.join(", ") || "nada"}`);
+			await esperar(9_000);
+			const sabe = meusBaus(dois, "overworld"), fora = sabe.filter((l) => mato.some((p) => k(p) === k(l)));
+			linha(fora.length === 0 && sabe.some((l) => itensDoBau(l).has("iron_ingot")), `mato: o outro lembra de ${fora.length} baús que saíram, e acha o ferro em ${sabe.filter((l) => itensDoBau(l).has("iron_ingot")).map(k).join(" e ") || "lugar nenhum"}`);
+		},
 		/** Os dois chegam juntos, com a mochila cheia de tudo, a oito baús vazios. */
 		async misturado() {
 			const ctxs = await cena(PRACA);

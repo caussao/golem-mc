@@ -198,6 +198,15 @@ test("não trabalha nem ergue andaime em cima da cama, que não é bloco inteiro
 	assert.notDeepEqual([posto.pe.x, posto.pe.z], [cama.x, cama.z]);
 });
 
+test("baú posto num vão da casa pronta fica: é do estoque; na obra que ainda não acabou, sai", () => {
+	for (const limpo of [true, false]) {
+		const obra = { origem: { x: 0, y: 64, z: 0 }, projeto: { nome: "t", tamanho: { x: 3, y: 3, z: 3 }, blocos: [], vazios: [{ x: 1, y: 1, z: 1 }], entrada: { x: 2, y: 1, z: 0 } }, limpo } as unknown as Obra;
+		const c = new Canteiro(obra);
+		for (const p of c.celulas()) { const id = p.x === 1 && p.y === 65 && p.z === 1 ? "chest" : "air"; c.anotar({ ...p, carregado: true, id, estado: id, ar: id === "air", altura: id === "air" ? 0 : 0.875, dureza: 1 } as never); }
+		assert.equal(c.pendencias().limpar.length, limpo ? 0 : 1);
+	}
+});
+
 test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore e beira de água como estão", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const ctx = m.contexto();

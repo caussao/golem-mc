@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, chaoDoLote, colunaEm, comEstacao, completar, descreverVila, dormitorioPronto, ESTILOS, gerar, girar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
-	tirar, trocar, vagasDeCama, validar, type Vila, VilaInviavel, voltaDoLote,
+	tirar, trocar, vagasDeBau, vagasDeCama, validar, type Vila, VilaInviavel, voltaDoLote,
 } from "../src/index.ts";
 import { Cena, escurosEm } from "../src/luz.ts";
 
@@ -116,6 +116,23 @@ test("dormitório virado para qualquer lado: dois baús que abrem, alcançáveis
 			assert.ok(/^(wall_torch|$)/.test(emCima ?? "") && !camada.has(`${b.x},${b.z}`), "em cima só a tocha, que não impede de abrir");
 			assert.ok([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => visto.has(`${b.x + dx!},${b.z + dz!}`)), `baú em ${b.x},${b.z} sem acesso no giro ${giro}`);
 		}
+	}
+});
+
+test("dormitório virado para qualquer lado: cabem mais baús debaixo do teto, sem tapar cama nem caminho, e nenhum vira duplo", () => {
+	for (const giro of [0, 1, 2, 3] as const) {
+		const p = girar(projetoDoDormitorio("oak"), giro), camas = vagasDeCama(p).slice(0, 4), novos = vagasDeBau(p, 4), nome = (b: { x: number; z: number }) => `${b.x},${b.z}`;
+		assert.ok(novos.length + bausDoProjeto(p).length >= 6, `${novos.length} no giro ${giro}`);
+		const vazio = new Set(p.vazios.map((b) => `${b.x},${b.y},${b.z}`));
+		assert.ok(novos.every((b) => vazio.has(`${b.x},${b.y},${b.z}`)), "só onde o projeto deixa vazio");
+		const chao = [...novos, ...bausDoProjeto(p)].filter((b) => b.y === 1), baus = new Set(chao.map(nome));
+		assert.ok(novos.filter((b) => b.y === 2).every((b) => baus.has(nome(b))), "o de cima fica sobre outro baú");
+		for (const b of chao) for (const [dx, dz] of [[1, 0], [0, 1]] as const) assert.ok(!baus.has(nome({ x: b.x + dx, z: b.z + dz })), "lado a lado viram um só");
+		const cheias = new Set([...baus, ...camas.flatMap((b) => [nome(b), nome({ x: b.x, z: b.z - 1 })])]);
+		assert.equal(cheias.size, baus.size + camas.length * 2, "baú em lugar de cama");
+		const porta = p.blocos.find((b) => b.y === 1 && /_door/.test(b.estado))!, visto = new Set([nome(porta)]);
+		for (const k of visto) { const [x, z] = k.split(",").map(Number) as [number, number]; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const n = nome({ x: x + dx, z: z + dz }); if (vazio.has(`${x + dx},1,${z + dz}`) && !cheias.has(n)) visto.add(n); } }
+		assert.ok(camas.every((b) => visto.has(nome({ x: b.x + 1, z: b.z }))), `cama sem caminho no giro ${giro}`);
 	}
 });
 

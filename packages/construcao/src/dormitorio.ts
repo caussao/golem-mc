@@ -97,3 +97,34 @@ export function vagasDeCama(p: Projeto): Pos[] {
 	}
 	return melhor;
 }
+
+/**
+ * Onde ainda cabem baús dentro de uma construção: encostados na parede, um em cima do outro, sem tomar o lugar das camas nem o
+ * caminho da porta até elas. Nunca lado a lado, que dois viram um só. `quantos` dormem ali: as camas que passam disso não contam.
+ */
+export function vagasDeBau(p: Projeto, quantos = Infinity): Pos[] {
+	const nome = (x: number, z: number) => `${x},${z}`;
+	const em = (y: number) => new Set(p.vazios.filter((v) => v.y === y).map((v) => nome(v.x, v.z)));
+	const [pes, cabeca] = [em(1), em(2)];
+	const cobertas = new Set(p.blocos.filter((b) => b.y > 2).map((b) => nome(b.x, b.z)));
+	const firmes = new Set(p.blocos.filter((b) => b.y === 0 && chaoFirme(formaDe(b.estado))).map((b) => nome(b.x, b.z)));
+	const dentro = new Set([...pes].filter((k) => cobertas.has(k) && firmes.has(k)));
+	const portas = p.blocos.filter((b) => b.y === 1 && formaDe(b.estado) === "porta");
+	const camas = vagasDeCama(p).slice(0, quantos), daCama = new Set(camas.flatMap((c) => [nome(c.x, c.z), nome(c.x, c.z - 1)]));
+	// O vão de descer da cama e a frente da porta ficam livres.
+	const livres = new Set([...camas.map((c) => nome(c.x + 1, c.z)), ...portas.flatMap((b) => LADOS.map(([dx, dz]) => nome(b.x + dx, b.z + dz)))]);
+	const baus = new Set(p.blocos.filter((b) => b.y === 1 && /^(chest|barrel)\b/.test(b.estado)).map((b) => nome(b.x, b.z)));
+	const vizinhos = (k: string) => { const [x, z] = k.split(",").map(Number) as [number, number]; return LADOS.map(([dx, dz]) => nome(x + dx, z + dz)); };
+	const passa = (postos: ReadonlySet<string>) => {
+		const visto = new Set(portas.map((b) => nome(b.x, b.z)));
+		for (const k of visto) for (const v of vizinhos(k)) if (dentro.has(v) && !daCama.has(v) && !postos.has(v)) visto.add(v);
+		return camas.every((c) => visto.has(nome(c.x + 1, c.z))) && [...baus, ...postos].every((k) => vizinhos(k).some((v) => visto.has(v)));
+	};
+	const postos = new Set<string>();
+	for (const k of [...dentro].sort()) {
+		if (daCama.has(k) || livres.has(k) || !vizinhos(k).some((v) => !dentro.has(v) && !baus.has(v)) || vizinhos(k).some((v) => baus.has(v) || postos.has(v))) continue;
+		if (passa(new Set([...postos, k]))) postos.add(k);
+	}
+	const lugar = (k: string, y: number): Pos => { const [x, z] = k.split(",").map(Number) as [number, number]; return { x, y, z }; };
+	return [...[...postos].map((k) => lugar(k, 1)), ...[...baus, ...postos].filter((k) => cabeca.has(k)).map((k) => lugar(k, 2))];
+}

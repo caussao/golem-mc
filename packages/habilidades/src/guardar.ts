@@ -12,7 +12,34 @@ import { DE_ALGUEM, irPara } from "./mover.ts";
 /** Baús que ele pode usar: só os que ele mesmo colocou. Os dos outros exigem autorização. */
 export function meusBaus(ctx: Contexto, dimensao: string): Lugar[] {
 	const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
-	return ctx.memoria.todos("bau", dimensao).filter((l) => meus.has(chave(l)));
+	return ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado && meus.has(chave(l)));
+}
+
+/** O baú saiu dali. Fica anotado, sem nada dentro, para a notícia chegar aos outros: apagado, cada um só descobriria indo lá. */
+export function sumiuBau(ctx: Contexto, dimensao: string, onde: Pos): void {
+	const { memoria } = ctx;
+	for (const l of memoria.todos("bau", dimensao).filter((x) => chave(x) === chave(onde))) {
+		memoria.esquecer(l.id);
+		memoria.lembrar({ tipo: "bau", chave: l.chave, dimensao, x: l.x, y: l.y, z: l.z, dados: { itens: {} } });
+	}
+	for (const l of memoria.todos("bau", dimensao)) if (chave(l) === chave(onde)) memoria.esgotar(l.id);
+	marcarMeu(ctx, onde, false);
+}
+
+/** Até esta altura se procura o teto. */
+const TETO = 8;
+/** Destes lugares, quais não têm teto: copa de árvore não é teto, e baú em cima de baú também não. `undefined`: longe demais para ver. */
+export async function aoRelento(ctx: Pick<Contexto, "corpo">, lugares: readonly Pos[]): Promise<(boolean | undefined)[]> {
+	const r: (boolean | undefined)[] = [];
+	for (let i = 0; i < lugares.length; i += 60) {
+		const vez = lugares.slice(i, i + 60);
+		const blocos = await ctx.corpo.blocos(vez.flatMap((p) => Array.from({ length: TETO }, (_, h) => mais(p, 0, h + 1, 0))));
+		r.push(...vez.map((_, n) => {
+			const acima = blocos.slice(n * TETO, n * TETO + TETO);
+			return acima.every((b) => b.carregado) ? !acima.some((b) => !b.ar && b.altura > 0.2 && !/_(?:leaves|log|stem)$/.test(b.id) && !EH_BAU.test(b.id)) : undefined;
+		}));
+	}
+	return r;
 }
 
 export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ?? {}) as Record<string, number>));
@@ -35,8 +62,7 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: Ti
 	const dimensao = (await ctx.corpo.estado()).dimensao;
 	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
 	if (!b || !EH_BAU.test(b.id)) {
-		if (lembrado) ctx.memoria.esquecer(lembrado.id);
-		marcarMeu(ctx, onde, false);
+		sumiuBau(ctx, dimensao, onde);
 		throw new Falha("o baú não está mais lá");
 	}
 	let abriu = false;
@@ -73,10 +99,11 @@ async function anotar(ctx: Contexto, bau: Pos & { dimensao: string; id: string }
 	if (!j.aberta) return;
 	const itens: Record<string, number> = {};
 	for (const s of j.itens) itens[s.item] = (itens[s.item] ?? 0) + s.quantidade;
+	const [relento] = await aoRelento(ctx, [bau]);
 	// Apaga antes: a memória junta os dados novos com os antigos, e item retirado precisa sumir.
 	if (lembrado) ctx.memoria.esquecer(lembrado.id);
 	const { x, y, z } = bau;
-	ctx.memoria.lembrar({ tipo: "bau", chave: bau.id, dimensao: bau.dimensao, x, y, z, dados: { itens, livres: j.tamanho - j.itens.length, emOrdem: emOrdem(j.itens), ...(tipo ? { tipo } : {}) } });
+	ctx.memoria.lembrar({ tipo: "bau", chave: bau.id, dimensao: bau.dimensao, x, y, z, dados: { itens, livres: j.tamanho - j.itens.length, emOrdem: emOrdem(j.itens), ...(relento === undefined ? {} : { relento }), ...(tipo ? { tipo } : {}) } });
 	await ctx.corpo.fechar();
 }
 

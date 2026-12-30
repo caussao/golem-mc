@@ -48,19 +48,21 @@ export interface BauVisto {
 	emOrdem: boolean;
 	/** Quando alguém da equipe o abriu pela última vez. Zero: nunca. */
 	visto: number;
+	/** Sem teto: no mato qualquer um o vê, e quem o abre de noite está na rua. */
+	relento: boolean;
 }
 
 export const EH_BAU = /^(?!ender_)(?:\w+_)?chest$|^barrel$|shulker_box$/;
 
 /** O que se sabe dos baús nestes lugares, na mesma ordem. `blocos`: o que há lá agora; sem isto, vale a memória. */
-export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugares: readonly Pos[], blocos?: readonly { carregado: boolean; id: string; ar: boolean; altura: number }[]): BauVisto[] {
-	const lembrados = new Map<string, Lugar>(ctx.memoria.todos("bau", dimensao).map((l) => [chave(l), l]));
+export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugares: readonly Pos[], blocos?: readonly { carregado: boolean; id: string; ar: boolean; altura: number }[], relento: readonly (boolean | undefined)[] = []): BauVisto[] {
+	const lembrados = new Map<string, Lugar>(ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado).map((l) => [chave(l), l]));
 	const baus = lugares.map((p, i): BauVisto => {
 		const onde = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
 		const l = lembrados.get(chave(onde));
 		const b = blocos?.[i];
 		const dePe = b?.carregado ? EH_BAU.test(b.id) : l !== undefined;
-		const dados = (dePe ? l?.dados ?? {} : {}) as { itens?: Record<string, number>; livres?: number; tipo?: TipoDeBau; emOrdem?: boolean };
+		const dados = (dePe ? l?.dados ?? {} : {}) as { itens?: Record<string, number>; livres?: number; tipo?: TipoDeBau; emOrdem?: boolean; relento?: boolean };
 		const itens = new Map(Object.entries(dados.itens ?? {}).filter(([, n]) => n > 0));
 		return {
 			onde, chave: chave(onde), dePe, itens, ...(dados.tipo ? { tipo: dados.tipo } : {}),
@@ -68,6 +70,7 @@ export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugare
 			livres: dados.livres ?? Math.max(0, 27 - [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0)),
 			// Só quem o abriu com estas regras anota `livres`: o que veio de antes conta como nunca visto.
 			emOrdem: dados.emOrdem ?? itens.size === 0, visto: dados.livres === undefined ? 0 : l!.vistoUltimo,
+			relento: relento[i] ?? dados.relento ?? false,
 		};
 	});
 	dividir(baus);
@@ -115,6 +118,15 @@ const OUTRO_DEPOSITO = 12;
  * por último o fim da fila. `dePe: false` na resposta: falta pôr o baú. Quem pergunta depois, com os mesmos baús, ouve o mesmo.
  */
 export function escolherBau(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
+	return debaixoDeTeto(tipo, itens, baus) ?? escolher(tipo, itens, baus);
+}
+/** O lugar com teto vem antes do que está no mato, se for do tipo ou ainda não for de nenhum. */
+function debaixoDeTeto(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
+	if (!baus.some((b) => b.relento)) return undefined;
+	const b = escolher(tipo, itens, baus.filter((x) => !x.relento));
+	return b && (b.vago || !b.tipo || b.tipo === tipo) && (b.vago || [...itens.keys()].some((i) => cabe(b, i))) ? b : undefined;
+}
+function escolher(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
 	const serve = (b: BauVisto) => b.dePe && [...itens.keys()].some((i) => cabe(b, i));
 	const dele = baus.filter((b) => b.dePe && b.tipo === tipo);
 	const semDono = baus.filter((b) => b.dePe && !b.tipo);
@@ -133,11 +145,15 @@ export function escolherBau(tipo: TipoDeBau, itens: Itens, baus: readonly BauVis
 }
 
 export interface ForaDoLugar { de: BauVisto; tipo: TipoDeBau; itens: Itens; pilhas: number; para: BauVisto }
-/** O que está num baú de outro tipo e tem lugar melhor. */
+/** O que está num baú de outro tipo, ou num baú do mato, e tem lugar melhor. */
 export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
 	return baus.filter((b) => b.dePe).flatMap((de) => pilhasPorTipo(de.itens).flatMap(([tipo, pilhas]): ForaDoLugar[] => {
-		if (tipo === de.tipo) return [];
 		const itens = new Map([...de.itens].filter(([i]) => tipoDoItem(i) === tipo));
+		if (de.relento) {
+			const teto = debaixoDeTeto(tipo, itens, baus);
+			if (teto) return [{ de, tipo, itens, pilhas, para: teto }];
+		}
+		if (tipo === de.tipo) return [];
 		const para = escolherBau(tipo, itens, baus.filter((b) => b !== de));
 		const melhora = para && (!para.tipo || para.tipo === tipo || (para.tipo === "diversos" && de.tipo !== "diversos"));
 		return !melhora || (de.tipo === "diversos" && pilhas <= 1 && !para.dePe) ? [] : [{ de, tipo, itens, pilhas, para }];

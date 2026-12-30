@@ -201,8 +201,8 @@ export class Canteiro {
 		if (!b) return false;
 		if (this.#volta.has(i) && !b.ar && !this.#sai(b)) return true;
 		// Num bosque de pé, a árvore é a colheita.
-		// Cama armada num cômodo é de quem dorme ali.
-		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && b.id.endsWith("_bed")) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
+		// Cama armada num cômodo é de quem dorme ali, e baú a mais é do estoque.
+		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && /_bed$|^chest$/.test(b.id)) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
 		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9 && !b.id.endsWith("_leaves");
 		return !b.ar && confere(quer, b.estado);
 	}

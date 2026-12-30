@@ -2,7 +2,8 @@ import type { Relevo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type BauVisto, combinarTipos, escolherBau, type ForaDoLugar, foraDoLugar, pilhasDe, type TipoDeBau, tipoDoItem, verBaus } from "./baus.ts";
 import { centro, type Contexto, distancia, esperarAte, Falha, noPlano, texto } from "./contexto.ts";
-import { deixarNoBau, porBau, tirarParaArrumar } from "./guardar.ts";
+import { aoRelento, deixarNoBau, meusBaus, porBau, sumiuBau, tirarParaArrumar } from "./guardar.ts";
+import { recolher } from "./fabricar.ts";
 import { aoEncher, cabeNaMochila, eCrua, forca, maxPilha, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
 import { indefesoNoEscuro, naSuperficie, PERTO_NO_ESCURO } from "./noite.ts";
@@ -39,7 +40,23 @@ async function aproximar(ctx: Contexto, lugares: readonly Pos[]): Promise<void> 
 	if (perto && distancia(e, perto) > 20) await irPara(ctx, centro(perto), { alcance: 3, prazo: 90 + distancia(e, perto) });
 }
 
-const verAgora = async (ctx: Contexto, lugares: readonly Pos[]) => verBaus(ctx, (await ctx.corpo.estado()).dimensao, lugares, await ctx.corpo.blocos(lugares));
+const verAgora = async (ctx: Contexto, lugares: readonly Pos[]) => verBaus(ctx, (await ctx.corpo.estado()).dimensao, lugares, await ctx.corpo.blocos(lugares), await aoRelento(ctx, lugares));
+
+/** Até aqui, um baú da equipe largado no mato entra na arrumação mesmo sem estar na lista do chefe. */
+const PERTO_DA_VILA = 64;
+const largados = (ctx: Contexto, dimensao: string, lugares: readonly Pos[]) => meusBaus(ctx, dimensao)
+	.filter((l) => l.dados.relento === true && distancia(l, lugares[0]!) < PERTO_DA_VILA && !lugares.some((p) => distancia(p, l) < 1)).map(({ x, y, z }): Pos => ({ x, y, z }));
+
+/** Leva embora o baú vazio que estava no mato: o próximo a ser posto, debaixo de um teto, é ele. */
+async function levarOBau(ctx: Contexto, onde: Pos): Promise<void> {
+	const { dimensao } = await ctx.corpo.estado();
+	await recolher(ctx, onde, "chest");
+	const [b] = await ctx.corpo.blocos([onde]);
+	if (b?.carregado && b.id !== "chest") {
+		sumiuBau(ctx, dimensao, onde);
+		ctx.registrar(`tirei o baú do mato, em ${texto(onde)}: ele vai para debaixo de um teto`);
+	}
+}
 
 const DESISTE = 3;
 
@@ -268,8 +285,9 @@ const ARRUMAR = "arrumar os baús";
  * Para quem não tem coisa melhor a fazer: guarda o que carrega, recolhe o que está no chão em volta e leva cada coisa ao baú do seu tipo.
  * `andou`: ainda falta, chame de novo. `falta-bau`: precisa de um baú na mochila para continuar.
  */
-export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagens = 6): Promise<"pronto" | "andou" | "falta-bau"> {
-	if (!lugares[0]) throw new Falha("não sei onde ficam os baús da equipe");
+export async function arrumarBaus(ctx: Contexto, combinados: readonly Pos[], viagens = 6): Promise<"pronto" | "andou" | "falta-bau"> {
+	if (!combinados[0]) throw new Falha("não sei onde ficam os baús da equipe");
+	const lugares = [...combinados, ...largados(ctx, (await ctx.corpo.estado()).dimensao, combinados)];
 	if (ctx.equipe && !ctx.equipe.pegar(ARRUMAR)) {
 		ctx.registrar(`${ctx.equipe.alheias().get(ARRUMAR) ?? "outro Golem"} já está arrumando os baús`);
 		return "pronto";
@@ -279,7 +297,7 @@ export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagen
 		if (await aliviar(ctx, lugares, () => false, 1) === "falta-bau") return "falta-bau";
 		// Os baús podem ficar espalhados: olha o chão em volta de cada grupo deles.
 		const olhados: Pos[] = [];
-		const vistos = new Set<string>();
+		const vistos = new Set<string>(), semLevar = new Set<string>();
 		let antes = Infinity;
 		for (let viagem = 0; viagem < viagens;) {
 			const baus = await verAgora(ctx, lugares);
@@ -299,6 +317,12 @@ export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagen
 			}
 			// Todos vistos: a divisão se decide uma vez, com tudo à vista.
 			combinarTipos(ctx, e.dimensao, baus);
+			const vazio = baus.find((b) => b.dePe && b.relento && b.itens.size === 0 && !semLevar.has(b.chave) && baus.some((o) => !o.relento && (o.dePe || o.vago)));
+			if (vazio) {
+				semLevar.add(vazio.chave);
+				await levarOBau(ctx, vazio.onde).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`o baú em ${texto(vazio.onde)} fica ali: ${x.message}`); });
+				continue;
+			}
 			const fora = foraDoLugar(baus);
 			const pilhas = fora.reduce((s, f) => s + f.pilhas, 0);
 			if (pilhas === 0) return "pronto";
@@ -308,13 +332,16 @@ export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagen
 			}
 			antes = pilhas;
 			const itens = await tenho(ctx);
-			if (fora.some((f) => !f.para.dePe) && !itens.get("chest")) return "falta-bau";
 			const espaco = 36 - (await ctx.corpo.inventario()).length - 2;
+			// O que cabe inteiro na mochila sai do mato com baú e tudo: é ele que vai para o lugar novo.
+			const inteiro = fora.some((f) => f.de.relento && fora.filter((o) => o.de === f.de).reduce((s, o) => s + o.pilhas, 0) <= espaco && f.de.itens.size > 0);
+			if (fora.some((f) => !f.para.dePe) && !itens.get("chest") && !inteiro) return "falta-bau";
 			if (espaco < 3) throw new Falha("a mochila está cheia: não dá para arrumar os baús");
 			const cada = new Map<BauVisto, ForaDoLugar[]>();
 			for (const f of fora) cada.set(f.de, [...(cada.get(f.de) ?? []), f]);
 			const total = (fs: ForaDoLugar[]) => fs.reduce((s, f) => s + f.pilhas, 0);
-			const [de, dele] = [...cada].sort((a, b) => total(b[1]) - total(a[1]))[0]!;
+			const vai = (b: BauVisto, fs: ForaDoLugar[]) => Number(inteiro && b.relento && total(fs) <= espaco);
+			const [de, dele] = [...cada].sort((a, b) => vai(...b) - vai(...a) || total(b[1]) - total(a[1]))[0]!;
 			const tirar = new Map<string, number>();
 			let cabem = espaco;
 			for (const [i, n] of dele.flatMap((f) => [...f.itens])) {
@@ -322,10 +349,12 @@ export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagen
 				tirar.set(i, Math.min(n, cabem * maxPilha(i)));
 				cabem -= pilhasDe(i, tirar.get(i)!);
 			}
-			ctx.registrar(`arrumando o baú de ${de.tipo} em ${texto(de.onde)}: tiro ${espaco - cabem} pilhas que não são dele`);
+			ctx.registrar(de.relento ? `o baú de ${de.tipo} em ${texto(de.onde)} está no mato: levo ${espaco - cabem} pilhas para debaixo de um teto` : `arrumando o baú de ${de.tipo} em ${texto(de.onde)}: tiro ${espaco - cabem} pilhas que não são dele`);
 			await tirarParaArrumar(ctx, de.onde, tirar, de.tipo);
-			await guardarPorTipo(ctx, lugares, (i) => (tirar.has(i) ? itens.get(i) ?? 0 : Infinity));
 			viagem++;
+			const [ficou] = await verAgora(ctx, [de.onde]);
+			if (de.relento && ficou?.dePe && ficou.itens.size === 0) await levarOBau(ctx, de.onde);
+			if (await guardarPorTipo(ctx, lugares, (i) => (tirar.has(i) ? itens.get(i) ?? 0 : Infinity)) === "falta-bau") return "falta-bau";
 		}
 		return "andou";
 	} finally {

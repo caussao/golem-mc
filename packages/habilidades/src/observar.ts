@@ -105,6 +105,8 @@ export async function observar(ctx: Contexto, raio = 5): Promise<Varredura> {
 		if (!v.parcial && v.pontos.length < 400) {
 			for (const tipo of ["bau", "estacao"] as const) {
 				for (const l of m.todos(tipo, v.dimensao)) {
+					// O que ele mesmo anotou que saiu dali ainda vai ser contado à equipe.
+					if (l.esgotado) continue;
 					if (pedacos.has(`${Math.floor(l.x / 16)},${Math.floor(l.z / 16)}`) && !vistos.has(`${l.x},${l.y},${l.z}`)) m.esquecer(l.id);
 				}
 			}

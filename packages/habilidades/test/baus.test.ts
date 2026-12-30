@@ -313,3 +313,36 @@ test("os ingredientes do que ele foi fazer contam até a matéria-prima", () => 
 	const jogo = { receitasDe: (i: string) => (receitas[i] ? [{ grade: receitas[i] }] : []) } as never;
 	assert.deepEqual([...ingredientesDe(jogo, "iron_pickaxe")].sort(), ["birch_planks", "iron_ingot", "oak_log", "oak_planks", "raw_iron", "stick"]);
 });
+
+test("baú no mato: com lugar debaixo de um teto, ele leva tudo para lá, tira o baú dali e a equipe fica sabendo", async () => {
+	for (const [caso, cheias] of [["cabe na mochila", 6], ["não cabe", 27]] as const) {
+		const c = cena();
+		const mato = PRACA.slice(0, 2), casa = [30, 32, 34].map((x) => ({ x, y: 64, z: 6 }));
+		for (const p of casa) for (const x of [-1, 0, 1]) c.w.mundo.set(k({ x: p.x + x, y: 67, z: p.z }), "oak_planks");
+		// Copa não é teto.
+		c.w.mundo.set(k({ ...mato[0]!, y: 67 }), "oak_leaves");
+		c.por(mato[0]!, pilhas("oak_log", 64 * cheias));
+		c.por(mato[1]!, pilhas("bread", 64 * 2));
+		for (let i = 0; i < 30; i++) c.mochila[i] = caso === "não cabe" && i < 12 ? { item: "stone_axe", quantidade: 1 } : undefined;
+		if (caso === "não cabe") c.dar({ item: "chest", quantidade: 1 });
+		const antes = c.tudo(), quebrar = c.ctx.corpo.quebrar.bind(c.ctx.corpo);
+		Object.assign(c.ctx.corpo, { quebrar: async (p: Pos) => {
+			if (c.baus.has(k(p))) { assert.ok(c.baus.get(k(p))!.every((m) => !m), "quebrou um baú com coisas dentro"); c.baus.delete(k(p)); c.dar({ item: "chest", quantidade: 1 }); }
+			await quebrar(p);
+			return true;
+		} });
+		for (let i = 0, r = "andou"; r !== "pronto"; i++) {
+			assert.ok(i < 12, `${caso}: ${r}\n${c.ctx.diario.join("\n")}`);
+			r = await arrumarBaus(c.ctx, [...casa, ...mato]);
+		}
+		assert.ok(mato.every((p) => !c.baus.has(k(p))), `${caso}\n${c.ctx.diario.join("\n")}`);
+		assert.deepEqual(casa.map((p) => Object.keys(total(c.baus.get(k(p)) ?? []))).flat().filter((i) => i !== "stone_axe" && i !== "chest").sort(), ["bread", "oak_log"], caso);
+		const semBaus = ({ chest: _, ...r }: Record<string, number>) => r;
+		assert.deepEqual(semBaus(c.tudo()), semBaus(antes), caso);
+		// Na memória: os dois do mato saíram, os da casa ficaram, com teto.
+		const lembra = c.memoria.todos("bau", "overworld");
+		assert.deepEqual(lembra.filter((l) => l.esgotado).map((l) => l.x).sort(), mato.map((p) => p.x).sort(), caso);
+		assert.ok(lembra.filter((l) => !l.esgotado).every((l) => l.dados.relento === false && l.x >= 30), JSON.stringify(lembra));
+		c.memoria.fechar();
+	}
+});

@@ -574,7 +574,7 @@ export class Gerente implements Central {
 				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
 				...(e ? await this.#tarefas.sinais(e).catch(() => ({})) : {}),
-				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido), pilhas: (await this.ctx.corpo.inventario()).length } } : {}),
+				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido), pilhas: (await this.ctx.corpo.inventario()).length, relento: meusBaus(this.ctx, e!.dimensao).filter((l) => l.dados.relento === true).length } } : {}),
 			};
 		},
 		receber: (t) => {

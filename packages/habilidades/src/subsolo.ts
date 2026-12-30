@@ -22,6 +22,10 @@ const MINERIOS = ["coal_ore", "deepslate_coal_ore", "iron_ore", "deepslate_iron_
 
 /** Daqui para o lado, a volta ao serviço custaria mais que o que ele acha. */
 const RAIO = 24;
+/** Com a noite inteira pela frente dá para ir e voltar cavando: uns vinte passos por minuto, e a volta de dia é por cima. */
+const PASSOS_POR_MINUTO = 10;
+const RAIO_DA_NOITE = 72;
+export const raioDaNoite = (falta: number | undefined): number => Math.max(RAIO, Math.min(RAIO_DA_NOITE, ((falta ?? 0) / 60_000 - 1) * PASSOS_POR_MINUTO));
 /** Com tanta pedra, ou com a mochila quase cheia, cava devagar: só para não ficar parado. */
 const PEDRA_QUE_BASTA = 320;
 const MOCHILA_CHEIA = 34;
@@ -230,7 +234,7 @@ async function taparAtras(ctx: Contexto, v: Vao): Promise<void> {
 async function minerioPerto(ctx: Contexto, v: Vao, e: Estado, pular: ReadonlySet<string>): Promise<Pos | undefined> {
 	const obra = deObra(ctx, v.dimensao);
 	const vistos = (await ctx.corpo.varrer(2, MINERIOS, 300)).achados
-		.filter((b) => noPlano(b, v.casa) <= RAIO && Math.abs(b.y - e.y) <= 24 && b.y < (alturaEm(v.dimensao, b) ?? e.y + 6) - 4 && !b.exposto && !pular.has(chave(b)) && !obra(b));
+		.filter((b) => noPlano(b, v.casa) <= raioDaNoite(faltaClarear(ctx)) && Math.abs(b.y - e.y) <= 24 && b.y < (alturaEm(v.dimensao, b) ?? e.y + 6) - 4 && !b.exposto && !pular.has(chave(b)) && !obra(b));
 	const custo = (b: Pos) => noPlano(b, e) + Math.abs(b.y - e.y) * 1.5;
 	return vistos.sort((a, b) => custo(a) - custo(b))[0];
 }
@@ -324,10 +328,11 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 		const desce = !fugirDe && (faltaClarear(ctx) ?? 0) > NOITE_PARA_DESCER_MS && pilhas.some((x) => /^(?:stone|copper|iron|diamond|netherite)_pickaxe$/.test(x.item)) && !(await armadurado(ctx));
 		const fundo = desce ? Math.min(superficie - FUNDO, ONDE_HA_FERRO) : superficie - FUNDO;
 		const dy = alvo ? Math.sign(alvo.y - p.y) as -1 | 0 | 1 : p.y > fundo ? -1 : 0;
+		const raio = raioDaNoite(faltaClarear(ctx));
 		const longe = (i: number) => {
 			const c = mais(p, LADOS[i]![0] * 6, 0, LADOS[i]![1] * 6);
 			if (fugirDe) return noPlano(fugirDe, c) + (i === v.rumo ? 3 : 0);
-			return alvo ? -noPlano(mais(p, LADOS[i]![0], 0, LADOS[i]![1]), alvo) : (i === v.rumo ? 6 : 0) + Math.min(12, ...deles.map((d) => noPlano(d, c))) - Math.max(0, noPlano(c, v.casa) - RAIO) * 4;
+			return alvo ? -noPlano(mais(p, LADOS[i]![0], 0, LADOS[i]![1]), alvo) : (i === v.rumo ? 6 : 0) + Math.min(12, ...deles.map((d) => noPlano(d, c))) - Math.max(0, noPlano(c, v.casa) - raio) * 4;
 		};
 		const ordem = [0, 1, 2, 3].toSorted((a, b) => longe(b) - longe(a));
 		let fez = 0;
@@ -352,7 +357,7 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 			await colocar(ctx, p, "torch");
 		}
 		// Já voltou pelo túnel inteiro mais de uma vez: ali não há mais por onde.
-		v.proximo = andou ? Date.now() + ((v.visitas.get(chave(p)) ?? 0) > 2 ? 5_000 : 300) : !fez || (tem.get("cobblestone") ?? 0) >= PEDRA_QUE_BASTA || pilhas.length >= MOCHILA_CHEIA ? Date.now() + DEVAGAR_MS : 0;
+		v.proximo = andou ? Date.now() + ((v.visitas.get(chave(p)) ?? 0) > 2 ? 5_000 : 300) : !fez || (!alvo && (tem.get("cobblestone") ?? 0) >= PEDRA_QUE_BASTA) || pilhas.length >= MOCHILA_CHEIA ? Date.now() + DEVAGAR_MS : 0;
 		await ctx.respirar(60);
 	}
 	esquecerBecos(ctx);

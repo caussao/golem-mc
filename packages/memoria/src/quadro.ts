@@ -123,7 +123,7 @@ export class Quadro {
 		this.#db.exec("BEGIN IMMEDIATE");
 		try {
 			for (const l of novas) {
-				if (l.tipo === "bau" && !meus.has(l.celula)) continue;
+				if (l.tipo === "bau" && !l.esgotado && !meus.has(l.celula)) continue;
 				this.#sql(`
 					INSERT INTO lugar (de, tipo, chave, dimensao, celula, ultimo, corpo) SELECT ?, ?, ?, ?, ?, ?, ?
 					WHERE NOT EXISTS (SELECT 1 FROM lugar WHERE dimensao = ? AND tipo = ? AND chave = ? AND celula = ? AND ultimo >= ?)
@@ -145,7 +145,7 @@ export class Quadro {
 				if (linha.de === this.nome) continue;
 				const l = JSON.parse(String(linha.corpo)) as LugarComum;
 				memoria.receber(l);
-				if (l.tipo === "bau") baus.push(l.celula);
+				if (l.tipo === "bau" && !l.esgotado) baus.push(l.celula);
 			}
 			marca.enviado = novas.at(-1)?.vistoUltimo ?? marca.enviado;
 			memoria.guardar("quadro", marca);

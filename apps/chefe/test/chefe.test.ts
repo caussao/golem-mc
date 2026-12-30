@@ -787,6 +787,24 @@ test("a cama que a casa em obra pede não faz a obra ir e voltar do mesmo Golem"
 	assert.ok(m.golems.every((g, i) => g.historico.length - antes[i]! <= 2), `${m.golems.map((g, i) => g.historico.length - antes[i]!).join()} tarefas em 10 voltas`);
 });
 
+test("baú da equipe no mato: com o dormitório de pé, manda tirar de lá, e os lugares com teto vêm antes dos da praça", async () => {
+	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 12 });
+	for (const g of m.golems) { g.cuida = g.arruma = true; if (g.atual) g.acabar(); g.tem = { camaNaMao: true, semFerro: [], pilhas: 3, relento: 2 }; }
+	const vila = m.memoria.guardado<any>("vila");
+	vila.lotes.find((l: any) => l.dormitorio).estado = "pronto";
+	m.memoria.guardar("vila", vila);
+	const outro = m.novo(), ordens: Extract<TarefaDeEquipe, { tipo: "arrumar" }>[] = [];
+	for (let i = 0; i < 60; i++) {
+		await m.passar(outro);
+		for (const g of m.golems) { if (g.atual?.tipo === "equipar" && g.atual.camas[0]) g.tem = { ...g.tem!, cama: g.atual.camas[0], camaNaMao: false }; if (g.atual?.tipo === "arrumar" && /mato/.test(g.atual.texto)) ordens.push(g.atual); if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
+	}
+	assert.equal(ordens.length, 1, `uma vez só, e não a cada volta: ${m.golems.map((g) => g.historico.map((t) => t.texto).join("; ")).join("\n")}`);
+	const dorme = m.memoria.guardado<any>("vila").lotes.find((l: any) => l.dormitorio), { x, z, largura, fundo } = dorme.area;
+	const dentro = ordens[0]!.baus.map((b) => b.x >= x && b.x < x + largura && b.z >= z && b.z < z + fundo);
+	assert.ok(dentro.filter(Boolean).length >= 6 && dentro.lastIndexOf(true) < dentro.filter(Boolean).length, JSON.stringify(dentro));
+});
+
 test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo de tempos em tempos, e conta o que faz", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
 	for (const g of m.golems) { g.cuida = true; g.tem = { camaNaMao: false, semFerro: [], pilhas: 35 }; if (g.atual) g.acabar(); }

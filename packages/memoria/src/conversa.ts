@@ -60,7 +60,7 @@ export function acharLugar(m: Memoria, termo: string, perto: Ponto, limite = 5):
 	if (comum && comum.chave !== "base") porTipo(comum.tipo, blocos);
 	else if (!comum) for (const tipo of ["recurso", "estrutura", "bioma", "construcao", "estacao", "mob", "perigo"] as const) porTipo(tipo, blocos);
 	if (achados.length < limite) {
-		achados.push(...m.todos("bau", perto.dimensao).filter((l) => {
+		achados.push(...m.todos("bau", perto.dimensao).filter((l) => !l.esgotado).filter((l) => {
 			const dentro = (l.dados.itens ?? {}) as Record<string, number>;
 			return !l.esgotado && itens.some((i) => (dentro[i] ?? 0) > 0);
 		}).map(chegar).sort(maisPerto));

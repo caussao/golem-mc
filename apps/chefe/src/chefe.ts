@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type DecisaoDoChefe, type GolemNoQuadro, type OrdemAoChefe, type QuadroDaEquipe, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, vagasDeBau, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	colunaEm, juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
@@ -189,6 +189,8 @@ const ALCANCE_DA_EXPLOSAO = 5;
 const DE_CUIDAR: ReadonlySet<string> = new Set(["plantacao", "cercado", "bosque"]);
 /** Entre uma arrumação dos baús e outra. */
 const ARRUMAR_DE_NOVO = 25 * 60_000;
+/** Se não couberam todos debaixo do teto, tenta outra vez depois disto. */
+const MUDAR_BAU_DE_NOVO = 10 * 60_000;
 /** O que não pode faltar nos baús depois de tudo pronto: abaixo da metade, quem está à toa repõe. */
 const RESERVA: readonly Falta[] = [{ item: "coal", quantidade: 32 }, { item: LINGOTE, quantidade: 32 }, { item: "cobblestone", quantidade: 64 }];
 const MADEIRA_DE_RESERVA = 48;
@@ -989,8 +991,10 @@ export class Chefe implements Central {
 		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || (noite && clareia < RESTO_DA_NOITE) || entregas.some((e) => e.tipo === "dormir")) return;
 		const plano = this.#planejarMutirao(noite, clareia);
 		if (typeof plano === "string") {
-			if (plano && plano !== this.#semMutirao) this.#registrar(`a noite não vai passar na cama: ${plano}`);
-			this.#semMutirao = plano;
+			// Só a distância mudou: é a mesma notícia.
+			const mesma = plano.replace(/\d+/g, "");
+			if (plano && mesma !== this.#semMutirao) this.#registrar(`a noite não vai passar na cama: ${plano}`);
+			this.#semMutirao = mesma;
 			return;
 		}
 		const { guia, camas, armar, junto } = plano;
@@ -1914,7 +1918,8 @@ export class Chefe implements Central {
 	/** Os baús da equipe: os do armazém e da praça, e os que o dormitório tiver. */
 	#baus(): Pos[] {
 		const lugares = lugaresDoEstoque(this.#vila!, this.#relevo!);
-		const dele = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").flatMap((l) => bausDoProjeto(l.projeto!).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
+		// Os do dormitório, e onde ainda cabem outros debaixo do teto dele: na praça é o mato, e só vai para lá o que não couber.
+		const dele = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").flatMap((l) => [...bausDoProjeto(l.projeto!), ...vagasDeBau(l.projeto!, Math.max(4, this.#contatos.length))].map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
 		const novos = dele.filter((d) => !lugares.some((p) => p.x === d.x && p.y === d.y && p.z === d.z));
 		return this.#lotes().some((l) => eArmazem(l) && l.estado === "pronto") ? [...lugares, ...novos] : [...novos, ...lugares];
 	}
@@ -2006,6 +2011,8 @@ export class Chefe implements Central {
 		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), ...(c && item === CAMA ? this.#rumoDaLa(c) : {}), vila: this.#cercas() } };
 	}
 
+	/** Quando mandou, pela última vez, tirar os baús do mato. */
+	#mudouBau = -Infinity;
 	/** A mochila cheia não pega mais nada do chão, e baú bagunçado ninguém acha nada. `sempre`: ele não tem mais o que fazer. */
 	#arrumarPara(c: Contato, r: RetratoDaEquipe, sempre = false): Escolha | undefined {
 		const baus = this.#prepara(r) && r.sabe.includes("arrumar") ? this.#baus() : [];
@@ -2015,11 +2022,15 @@ export class Chefe implements Central {
 		const hora = this.#agora() - ultima > ARRUMAR_DE_NOVO && !this.#estado.entregas.some((e) => e.tipo === "arrumar");
 		// Acabou de arrumar e a mochila continua cheia: é coisa que fica com ele, e ir de novo não mudaria nada.
 		const jaFoi = this.#estado.feitos?.findLast((f) => f.golem === c.id && f.oque === "arrumar " && f.fim === "pronto");
-		if (!(cheio && this.#agora() - (jaFoi?.acabou ?? -Infinity) > ARRUMAR_DE_NOVO / 2) && !(hora && sempre)) return undefined;
-		return this.#arrumar(baus);
+		// Baú no mato, já havendo teto: não espera a hora de arrumar.
+		const mato = (r.tem?.relento ?? 0) > 0 && this.#eNoite() !== true && this.#lotes().some((l) => (l.dormitorio || eArmazem(l)) && l.estado === "pronto")
+			&& this.#agora() - this.#mudouBau > MUDAR_BAU_DE_NOVO && !this.#estado.entregas.some((e) => e.tipo === "arrumar");
+		if (!mato && !(cheio && this.#agora() - (jaFoi?.acabou ?? -Infinity) > ARRUMAR_DE_NOVO / 2) && !(hora && sempre)) return undefined;
+		if (mato) this.#mudouBau = this.#agora();
+		return this.#arrumar(baus, false, mato);
 	}
-	#arrumar(baus: Pos[], soEsvaziar = false): Escolha {
-		return { tarefa: { tipo: "arrumar", texto: soEsvaziar ? "deixar nos baús o que juntou de noite" : "esvaziar a mochila e arrumar os baús", baus, ...(soEsvaziar ? { soEsvaziar } : {}), vila: this.#cercas() } };
+	#arrumar(baus: Pos[], soEsvaziar = false, mato = false): Escolha {
+		return { tarefa: { tipo: "arrumar", texto: mato ? "tirar os baús do mato e arrumar tudo" : soEsvaziar ? "deixar nos baús o que juntou de noite" : "esvaziar a mochila e arrumar os baús", baus, ...(soEsvaziar ? { soEsvaziar } : {}), vila: this.#cercas() } };
 	}
 
 	/** Nada mais a fazer: baús em ordem, um turno na mina, e o que mais se gasta não pode faltar. */

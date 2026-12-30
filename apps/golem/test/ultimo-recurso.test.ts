@@ -14,7 +14,7 @@ test("onde a morte pode custar o inventário, cava antes; se já viu que não cu
 		await comGerente("autonomo", 0, async (m, g) => {
 			if (perde !== undefined) g.ctx.memoria.guardar("perde-tudo-ao-morrer", perde);
 			m.trocar.varrer = () => new Promise((ok) => setTimeout(() => ok({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), 40));
-			for (let i = 0; i < 90 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
+			for (let i = 0; i < 240 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
 				salto += 6_000;
 				await dormir(250);
 			}
