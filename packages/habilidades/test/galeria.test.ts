@@ -7,7 +7,7 @@ import { type Contexto, Falha, SemSaida } from "../src/contexto.ts";
 import { daParaGarimpar, garimpar, subirCavando } from "../src/galeria.ts";
 import { coletar } from "../src/minerar.ts";
 import { irPara, lembrarSuperficie } from "../src/mover.ts";
-import { protegerDoPerfil } from "../src/protegidas.ts";
+import { proteger, protegerDoPerfil } from "../src/protegidas.ts";
 
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
 const VAZIO = /^(air|water|lava|torch)$/;
@@ -303,6 +303,25 @@ for (const recusa of [true, false]) test(`rodando por cima do minério sem desce
 	assert.ok(m.diario.some((l) => l.startsWith("desço cavando de")), m.diario.join("; "));
 	assert.ok(porCima <= 8, `${porCima} trechos por cima; ${m.diario.join("; ")}`);
 	assert.ok(m.eu.y < 60, JSON.stringify(m.eu));
+	m.memoria.fechar();
+});
+
+test("fechado no chão embaixo da própria obra: sai de lado e sobe fora dela, sem abrir o piso", async () => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 60, z: 0.5 };
+	m.por("air", 0, 60, 0);
+	m.por("air", 0, 61, 0);
+	m.itens = [];
+	const ctx = m.contexto();
+	proteger(ctx, { dimensao: "overworld", min: { x: -3, y: 63, z: -4 }, max: { x: 8, y: 67, z: 6 } });
+	for (let x = -40; x <= 40; x += 8) for (let z = -40; z <= 40; z += 8) lembrarSuperficie("overworld", x, z, 64);
+	const { ir } = ctx.corpo;
+	// Embaixo da terra o navegador só anda cavando, e no mesmo nível.
+	ctx.corpo.ir = async (p, o) => m.eu.y >= 63 ? ir.call(ctx.corpo, p, o) : o?.cavar !== false && Math.abs(p.y - m.eu.y) < 0.5 ? (m.eu = { x: Math.floor(p.x) + 0.5, y: m.eu.y, z: Math.floor(p.z) + 0.5 }, true) : false;
+	await irPara(ctx, { x: -3.5, y: 64, z: 0.5 });
+	assert.ok(m.diario.some((l) => l.startsWith("estou embaixo da obra")), m.diario.join("; "));
+	assert.ok(Math.hypot(m.eu.x + 3.5, m.eu.z - 0.5) < 3 && m.eu.y >= 63, `${m.eu.x} ${m.eu.y} ${m.eu.z}`);
+	assert.ok(m.cavou.length > 0 && m.cavou.every(({ onde: c }) => !(c.x >= -3 && c.x <= 8 && c.z >= -4 && c.z <= 6 && c.y >= 63)), "o piso da obra ficou inteiro");
 	m.memoria.fechar();
 });
 

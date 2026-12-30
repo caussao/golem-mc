@@ -313,6 +313,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let conferiu = false;
 	let subidas = 0;
 	let descidas = 0;
+	let deBaixo = 0;
 	/** Trechos andados desde que chegou mais perto. */
 	let trechos = 0;
 	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
@@ -344,6 +345,15 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			subidas++;
 			ctx.registrar(`subo cavando de ${texto(e)} até ${texto(destino)}`);
 			if (await subirCavando(ctx, Math.ceil(destino.y - e.y) + 1, destino)) {
+				falhas = 0;
+				avancou = Date.now();
+				continue;
+			}
+		}
+		// Embaixo da própria obra, tudo para cima é piso dela, e perto dela não se cava: o último recurso era morrer.
+		if (deBaixo < 2 && (falhas >= 1 || Date.now() - avancou > SUBIR_MS) && o.cavar !== false && !e.naAgua && destino.y > e.y + 1) {
+			deBaixo++;
+			if (await sairDeBaixo(ctx, e)) {
 				falhas = 0;
 				avancou = Date.now();
 				continue;
@@ -478,6 +488,27 @@ async function sairDeCima(ctx: Contexto, e: Estado, destino: Pos): Promise<boole
 		if (!(await ctx.corpo.ir(p, { alcance: 1.5, cavar: false, segundos: 30 }))) continue;
 		await aguardarTrajeto(ctx, 30);
 		if (!dentroDe(obra, await assentar(ctx), 3)) return true;
+	}
+	return false;
+}
+
+/** Fechado no chão embaixo de uma obra dele? Cava de lado até fora dela e sobe ali. Devolve se saiu. */
+async function sairDeBaixo(ctx: Contexto, e: Estado): Promise<boolean> {
+	const minhas = protegidas(ctx, e.dimensao).filter((c) => !c.dono);
+	const obra = minhas.find((c) => e.y < c.min.y && c.min.y - e.y <= 8 && dentroDe(c, { ...e, y: c.min.y }, 2));
+	if (!obra || (alturaEm(e.dimensao, e) ?? Infinity) <= e.y + 1) return false;
+	const { min, max } = obra;
+	// A escada sobe para longe da obra: o ponto de saída já fica fora da folga em que não se cava.
+	const lados = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dz]) => ({ x: dx! < 0 ? min.x - 3.5 : dx! > 0 ? max.x + 4.5 : e.x, y: e.y, z: dz! < 0 ? min.z - 3.5 : dz! > 0 ? max.z + 4.5 : e.z, dx: dx!, dz: dz! }))
+		.filter((p) => !minhas.some((c) => dentroDe(c, { ...p, y: c.min.y }, 2))).sort((a, b) => noPlano(a, e) - noPlano(b, e));
+	for (const { dx, dz, ...p } of lados) {
+		ctx.registrar(`estou embaixo da obra: saio de lado, por ${texto(p)}`);
+		if (!(await ctx.corpo.ir(p, { alcance: 1, cavar: true, empilhar: false, segundos: 60 }))) continue;
+		await aguardarTrajeto(ctx, 60);
+		const fora = await assentar(ctx);
+		if (dentroDe(obra, { ...fora, y: min.y }, 1)) continue;
+		const longe = { x: p.x + dx * 12, y: min.y, z: p.z + dz * 12 };
+		return fora.y >= min.y || await subirCavando(ctx, Math.ceil(min.y - fora.y) + 3, longe);
 	}
 	return false;
 }
