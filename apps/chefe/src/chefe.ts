@@ -130,6 +130,8 @@ interface Estado {
 	adiantado?: { golem: string; item: string; quantidade: number }[];
 	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
 	crescer?: { pedidos: { pedido: PedidoDeObra; vezes: number }[]; ponta: Pos; vistas: string[] };
+	/** Quando o dormitório ficou pronto. */
+	abrigados?: number;
 	/** As pontas da rua a que ninguém chegou, e até quando não se tenta de novo. */
 	semCaminho?: Record<string, number>;
 }
@@ -1352,6 +1354,7 @@ export class Chefe implements Central {
 				l.estado = "pronto";
 				// Acabou de ser semeado: a primeira colheita ainda demora.
 				if (DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)) (this.#estado.cuidados ??= {})[l.id] = this.#agora();
+				if (l.dormitorio) this.#estado.abrigados = this.#agora();
 				if (e.volta) l.volta = true;
 				delete l.soLimpar;
 				this.#salvarVila();
@@ -1453,11 +1456,14 @@ export class Chefe implements Central {
 	#pontas(): Pos[] {
 		return pontasDaRua(this.#vila!, this.#relevo!).filter((p) => (this.#estado.semCaminho?.[`${p.x},${p.z}`] ?? 0) < this.#agora());
 	}
-	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. */
+	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. Um dia depois do dormitório basta ninguém ter fome: o armazém e a mina não esperam para sempre. */
 	#podePassear(): boolean {
 		if (this.#eNoite() === true || this.#faltaParaNoite() < VAI_ANOITECER) return false;
 		const equipe = this.#equipados();
-		return equipe.length === 0 || (!this.#semAbrigo() && equipe.every((r) => !semCama(r, this.#onde)) && comidaNoEstoque(this.#estoque()) >= COMIDA_DO_PASSEIO);
+		if (equipe.length === 0) return true;
+		if (this.#semAbrigo()) return false;
+		return (equipe.every((r) => !semCama(r, this.#onde)) && comidaNoEstoque(this.#estoque()) >= COMIDA_DO_PASSEIO)
+			|| (this.#agora() - (this.#estado.abrigados ?? this.#estado.comecou ?? 0) >= UM_DIA && equipe.every((r) => (r.corpo?.fome ?? 20) > FOME));
 	}
 	#crescer(pedidos: { pedido: PedidoDeObra; vezes: number }[]): boolean {
 		const { crescer } = this.#estado;

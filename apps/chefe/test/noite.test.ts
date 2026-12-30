@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
-import { comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
+import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
 const FERRAMENTAS = ["iron_pickaxe", "iron_axe", "iron_shovel"];
@@ -301,4 +301,87 @@ test("quem traz a madeira do dormitório e fica livre o ergue, e não a plantaç
 	m.acabar(quem);
 	await m.passar(m.chefe);
 	assert.equal(nome(quem), "dormitório", m.golems.map(nome).join());
+});
+
+test("fim da rua: só com dormitório, cama e comida para todos e dia pela frente, uma ida por Golem, e com duas sem chegar sai do plano por um dia", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], () => true);
+	const camas = m.golems.map((g) => g.tem!.cama!);
+	// Falta a cama de um.
+	noite(m.golems, false);
+	delete m.golems[3]!.tem!.cama;
+	m.bau.white_bed = 0;
+	let r = "";
+	for (let i = 0; i < 30 && !r.includes("A rua encheu"); i++) r = await m.outro.pedir(ana, "acrescenta uma casa pequena");
+	assert.match(r, /A rua encheu/);
+	const olhando = () => m.golems.filter((g) => g.atual?.tipo === "olhar");
+	const espera = async (n: number) => { for (let i = 0; i < n && olhando().length === 0; i++) { for (const g of m.golems) if (g.atual) g.acabar(); await m.passar(m.outro); } return olhando(); };
+	assert.equal((await espera(5)).length, 0, "um ainda dorme no chão");
+	m.golems[3]!.tem!.cama = camas[3]!;
+	m.bau.bread = 15;
+	assert.equal((await espera(5)).length, 0, "quinze comidas não chegam");
+	m.bau.bread = 16;
+	noite(m.golems, false, 2.5 * 60_000);
+	assert.equal((await espera(5)).length, 0, "já vai anoitecer");
+	noite(m.golems, false);
+	const foram: string[] = [], pontas: string[] = [];
+	for (let i = 0; i < 6; i++) {
+		m.bau.bread = 64;
+		const [g] = await espera(6);
+		if (!g) break;
+		foram.push(g.id);
+		const { centro } = g.atual as Extract<NonNullable<typeof g.atual>, { tipo: "olhar" }>;
+		pontas.push(`${centro.x},${centro.z}`);
+		g.acabar("andando em círculos, sem chegar");
+	}
+	const porPonta = Map.groupBy(foram.map((g, i) => ({ g, p: pontas[i]! })), (x) => x.p);
+	assert.ok(porPonta.size >= 1);
+	for (const [p, idas] of porPonta) { assert.equal(idas.length, 2, `${p}: ${foram.join()}`); assert.notEqual(idas[0]!.g, idas[1]!.g, "o segundo é outro"); }
+	assert.equal((await espera(20)).length, 0);
+	assert.doesNotMatch(await m.outro.pedir(ana, "acrescenta uma casa pequena"), /mando olhar/, "o mesmo lugar não volta no mesmo dia");
+});
+
+test("baús sem comida e dois com fome: um só larga o que faz para buscar, e é quem já leva carne", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], (l) => l.tipo !== "casa");
+	const passar = async (n: number) => { for (let i = 0; i < n; i++) { for (const g of m.golems) if (g.atual) g.andar(0); await m.passar(m.outro); } };
+	const buscando = () => m.golems.filter((g) => oque(g).startsWith("comida"));
+	noite(m.golems, false);
+	m.bau.bread = 64;
+	await passar(3);
+	const antes = m.golems.map((g) => g.atual?.chave);
+	m.bau.bread = 0;
+	const fome = (n: number) => { for (const [i, g] of m.golems.entries()) g.mais = { ...g.mais, corpo: { vida: 20, fome: i < n ? 5 : 15 }, leva: i === 2 ? { mutton: 14 } : {} }; };
+	fome(1);
+	await passar(3);
+	assert.deepEqual(m.golems.map((g) => g.atual?.chave), antes, "um só com fome come do que leva");
+	fome(2);
+	await passar(10);
+	assert.deepEqual(buscando().map((g) => g.id), ["G3"], m.golems.map(nome).join());
+	assert.deepEqual(m.golems.map((g) => g.atual?.chave).filter((_, i) => i !== 2), antes.filter((_, i) => i !== 2), "os outros seguem no seu");
+});
+
+test("sem as dezesseis comidas, o fim da rua espera um dia do jogo desde o dormitório, e então vai quem não tem fome, de dia", async () => {
+	const m = await comTudo(["G1", "G2", "G3"], () => true);
+	const estado = m.memoria.guardado<any>("chefe"), pronto = m.relogio.agora;
+	m.memoria.guardar("chefe", { ...estado, abrigados: pronto });
+	const chefe = m.novo(), olhando = () => m.golems.filter((g) => g.atual?.tipo === "olhar").length;
+	const fome = (n: number) => { for (const g of m.golems) g.mais = { ...g.mais, corpo: { vida: 20, fome: n } }; };
+	noite(m.golems, false);
+	m.bau.bread = 3;
+	fome(15);
+	let r = "";
+	for (let i = 0; i < 30 && !r.includes("A rua encheu"); i++) r = await chefe.pedir(ana, "acrescenta uma casa pequena");
+	assert.match(r, /A rua encheu/);
+	const livres = async (ate: number) => { while (m.relogio.agora < ate && olhando() === 0) { for (const g of m.golems) if (g.atual) g.acabar(); m.bau.bread = 3; await m.passar(chefe, 5000); } };
+	await livres(pronto + 19 * 60_000);
+	assert.equal(olhando(), 0, "ainda não passou um dia");
+	fome(6);
+	await livres(pronto + 21 * 60_000);
+	assert.equal(olhando(), 0, "com fome ninguém passeia");
+	fome(15);
+	noite(m.golems, false, 2 * 60_000);
+	await livres(pronto + 22 * 60_000);
+	assert.equal(olhando(), 0, "já vai anoitecer");
+	noite(m.golems, false);
+	await livres(pronto + 23 * 60_000);
+	assert.equal(olhando(), 1, m.golems.map(oque).join());
 });
