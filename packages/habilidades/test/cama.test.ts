@@ -73,6 +73,36 @@ test("quem apanha na cama levanta na hora e não acha que amanheceu, tenha o jog
 	}
 });
 
+test("deitado antes da ordem, sai por um lado livre: não arma a cama em volta de si, e quem já está preso nela sai", async () => {
+	const { levantar } = await import("../src/toca.ts"), { irPara } = await import("../src/mover.ts");
+	for (const caso of ["deitado", "preso", "cercado"] as const) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: -0.5 }), ctx = m.contexto(), eu = { x: 0.5, y: caso === "preso" ? 64 : 64.5625, z: -0.5 };
+		const arma = () => { m.mundo.set("0,64,0", "white_bed[facing=north,part=foot]"); m.mundo.set("0,64,-1", "white_bed[facing=north,part=head]"); };
+		arma();
+		// Parede em toda a volta, menos ao lado do pé; no terceiro, nem ali.
+		for (const [x, z] of [[-1, -1], [1, -1], [0, -2], [-1, 0], [0, 1], ...(caso === "cercado" ? [[1, 0]] : [])]) for (const y of [64, 65]) m.mundo.set(`${x},${y},${z}`, "oak_planks");
+		ctx.memoria.guardar("cama", { x: 0, y: 64, z: 0 });
+		const estado = ctx.corpo.estado.bind(ctx.corpo), colocar = ctx.corpo.colocar.bind(ctx.corpo), andou: string[] = [];
+		Object.assign(ctx.corpo, {
+			estado: async () => ({ ...await estado(), ...eu }),
+			quebrar: async () => { for (const c of ["0,64,0", "0,64,-1"]) m.mundo.set(c, "air"); m.itens.set("white_bed", 1); eu.y = 64; },
+			varrer: async () => ({ pontos: [{ x: 0, y: 64, z: 0, id: "white_bed" }, { x: 0, y: 64, z: -1, id: "white_bed" }], limitado: false }),
+			teclas: async (t: { frente?: boolean }) => {
+				const c = [Math.floor(m.mira.x), 64, Math.floor(m.mira.z)];
+				if (t.frente && !m.mundo.get(c.join())?.includes("planks")) { eu.x = c[0]! + 0.5; eu.z = c[2]! + 0.5; andou.push(c.join()); }
+			},
+			ir: async () => false,
+			colocar: async (...a: Parameters<typeof colocar>) => { const r = await colocar(...a); if (m.mundo.get("0,64,0")?.includes("_bed")) arma(); return r; },
+		});
+		if (caso === "preso") await irPara(ctx, { x: 4.5, y: 64, z: 0.5 }, { alcance: 1, prazo: 3 }).catch(() => undefined);
+		else await levantar(ctx, { x: 0, y: 64, z: 0 }, { ...eu });
+		const dentro = eu.x < 1 && eu.x > 0, diario = `${caso}: ${andou.join(" ")}\n${ctx.diario.join("\n")}`;
+		assert.equal(dentro, caso === "cercado", diario);
+		assert.equal(m.mundo.get("0,64,0")?.includes("_bed") ?? false, caso !== "cercado", diario);
+		assert.equal(ctx.memoria.guardado("cama") === null, caso === "cercado", diario);
+	}
+});
+
 test("ordem que chega com ele deitado o levanta antes de seguir adiante", async () => {
 	const jogos: { deitado: boolean }[] = [];
 	await assert.rejects(deitar((s, jogo) => {

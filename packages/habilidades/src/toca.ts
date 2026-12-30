@@ -210,6 +210,13 @@ async function sairDaCama(ctx: Contexto, destino: Pos): Promise<void> {
 	await centralizar(ctx, destino);
 }
 
+/** Ao lado de uma metade ou da outra, com chão e lugar para o corpo. Os mais perto primeiro. */
+async function vagosEmVolta(ctx: Contexto, partes: readonly Pos[]): Promise<Pos[]> {
+	const e = await ctx.corpo.estado(), lados = partes.flatMap((c) => RUMOS.map(([, x, z]) => mais(c, x, 0, z))).filter((p) => !partes.some((c) => chave(c) === chave(p)));
+	const b = await ctx.corpo.blocos(lados.flatMap((p) => [p, mais(p, 0, 1, 0), mais(p, 0, -1, 0)]));
+	return lados.filter((_, i) => b[3 * i]!.altura < 0.1 && b[3 * i + 1]!.altura < 0.1 && temBloco(b[3 * i + 2]!)).sort((a, c) => noPlano(centro(a), e) - noPlano(centro(c), e));
+}
+
 /** Só o jogo tira alguém da cama, e a tela dela não obedece à ponte: ele a desarma embaixo de si e arma de novo igual. */
 export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<void> {
 	const { corpo } = ctx;
@@ -217,9 +224,21 @@ export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<voi
 	await corpo.quebrar(cama);
 	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) return ctx.registrar("não consegui levantar da cama");
 	const [rumo, x, z] = RUMOS.find(([r]) => antes!.estado.includes(`facing=${r}`)) ?? RUMOS[3];
-	await sairDaCama(ctx, pes(dePe));
+	const pe = antes!.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, partes = [pe, mais(pe, x, 0, z)];
+	const emCima = (p: Pos) => partes.some((c) => c.x === Math.floor(p.x) && c.z === Math.floor(p.z));
+	if (!emCima(dePe)) await sairDaCama(ctx, pes(dePe));
+	// Já deitado quando mandaram dormir, ele "voltava" para cima dela, e a armava em volta de si: ficou preso ali dentro.
+	if (emCima(await corpo.estado())) for (const lado of await vagosEmVolta(ctx, partes)) {
+		await sairDaCama(ctx, lado);
+		if (!emCima(await corpo.estado())) break;
+	}
+	if (emCima(await corpo.estado())) {
+		const minha = ctx.memoria.guardado<Pos | null>("cama");
+		if (minha && emCima(minha)) ctx.memoria.guardar("cama", null);
+		return ctx.registrar("sem lado livre para sair, levo a cama comigo");
+	}
 	// Sem clicar nela: de noite, isso o deitaria outra vez.
-	const armou = await colocar(ctx, antes!.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, id, `${id}[facing=${rumo}]`);
+	const armou = await colocar(ctx, pe, id, `${id}[facing=${rumo}]`);
 	const minha = ctx.memoria.guardado<Pos | null>("cama");
 	if (!armou && minha && chave(minha) === chave(cama)) ctx.memoria.guardar("cama", null);
 }

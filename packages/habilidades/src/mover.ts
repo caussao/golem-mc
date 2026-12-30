@@ -613,6 +613,11 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		ctx.registrar("estou deitado: levanto antes de andar");
 		return levantar(ctx, cama, e);
 	}
+	// Com ela armada em volta do corpo, o navegador não acha por onde sair.
+	if (acima < 0.1 && (await corpo.blocos([p]))[0]?.id.endsWith("_bed")) {
+		ctx.registrar("estou dentro da cama: tiro-a para sair");
+		return levantar(ctx, p, e);
+	}
 	const obras = protegidas(ctx, e.dimensao);
 	const lados = [...LADOS].sort((a, b) => noPlano(mais(p, a[0], 0, a[1]), destino) - noPlano(mais(p, b[0], 0, b[1]), destino));
 	for (let i = 0; i < lados.length; i++) {
