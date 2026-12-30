@@ -4,7 +4,7 @@ import { acabar, Cena, girar, type Obra, type Projeto } from "@golem/construcao"
 import type { Bloco, Pos } from "@golem/corpo";
 import { luzDeBloco } from "../../construcao/src/luz.ts";
 import { projetoDaMina } from "../../construcao/src/mina.ts";
-import { mais } from "../src/contexto.ts";
+import { Interrompida, mais } from "../src/contexto.ts";
 import { alongarMina, type Mina, trabalharNaMina } from "../src/mina.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -175,6 +175,31 @@ test("água no caminho do caracol e lava no do corredor: contorna sem encostar",
 	assert.deepEqual(escuras, []);
 	assert.ok(obra.mina!.galerias[0]!.letras.length >= 20, obra.mina!.galerias[0]!.letras);
 	assert.ok([...m.mundo.values()].filter((e) => e.startsWith("water")).length === 3 * 4 * 7, "mexeu na água");
+});
+
+test("interrompido no meio de um ramal: continua dali, sem fechar nem subir", async () => {
+	const { m, ctx, obra, trabalhar } = pronta();
+	const g = () => obra.mina!.galerias[0]!;
+	await trabalhar(() => g().nos.length === 1);
+	const quebrar = ctx.corpo.quebrar.bind(ctx.corpo);
+	let faltam = 7;
+	Object.assign(ctx.corpo, { quebrar: async (p: Pos) => {
+		if (faltam-- === 0) throw new Interrompida("susto");
+		return quebrar(p);
+	} });
+	await assert.rejects(trabalhar(), Interrompida);
+	assert.ok(g().meio! >= 2, `meio ${g().meio}`);
+	obra.mina = JSON.parse(JSON.stringify(obra.mina));
+	const alto = Math.max(m.eu.y, 0);
+	let subiu = 0;
+	const teclas = ctx.corpo.estado.bind(ctx.corpo);
+	Object.assign(ctx.corpo, { estado: async () => { const e = await teclas(); subiu = Math.max(subiu, e.y - alto); return e; } });
+	await trabalhar(() => g().nos[0]![1] >= 0);
+	assert.equal(g().nos[0]![1], 8);
+	assert.equal(g().meio, undefined);
+	assert.ok(subiu < 2, `subiu ${subiu}`);
+	assert.doesNotMatch(ctx.diario.join("\n"), /conserto/);
+	assert.deepEqual(conferir(m).furos, []);
 });
 
 test("lago embaixo da escada: volta uns degraus e desce por outro lado", async () => {

@@ -3,6 +3,7 @@
  *
  *   node ferramentas/prova-mina-pedida.ts --vaga 7 --dado     material e ferramentas dados, sem monstros nem noite
  *   node ferramentas/prova-mina-pedida.ts --vaga 9            a de verdade: começa sem nada, com monstros
+ *   ... --continuar --frases "trabalha na mina"         o mundo e a memória da última vez
  *
  * Quem confere é o servidor: os blocos da casa, o mundo gravado e o que há nos baús.
  */
@@ -23,7 +24,7 @@ import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
-	vaga: { type: "string", default: "7" }, semente: { type: "string", default: "77" }, dado: { type: "boolean", default: false }, horas: { type: "string", default: "4" },
+	vaga: { type: "string", default: "7" }, semente: { type: "string", default: "77" }, dado: { type: "boolean", default: false }, horas: { type: "string", default: "4" }, continuar: { type: "boolean", default: false },
 	frases: { type: "string", default: "faz uma mina aqui;trabalha na mina;aumenta a mina" },
 } });
 const vaga = Number(values.vaga);
@@ -34,15 +35,16 @@ const ana: Dono = { nome: "Ana", uuid: uuidOffline("Ana") };
 const pasta = join(TESTE, "mina", `pedida-${vaga}`);
 await mkdir(pasta, { recursive: true });
 const arquivo = join(pasta, "golem.db");
-for (const fim of ["", "-wal", "-shm"]) await rm(arquivo + fim, { force: true });
-const m = await MundoDeTeste.abrir({ vaga, semente: values.semente, diario: `mina-pedida-${vaga}`, jogadores: ["Ana"], donos: ["Ana"] });
+if (!values.continuar) for (const fim of ["", "-wal", "-shm"]) await rm(arquivo + fim, { force: true });
+const m = await MundoDeTeste.abrir({ vaga, semente: values.semente, continuar: values.continuar, diario: `mina-pedida-${vaga}`, jogadores: ["Ana"], donos: ["Ana"] });
 let ruins = 0;
 const linha = (ok: boolean, t: string) => { if (!ok) ruins++; const l = `${ok ? "✔" : "✖"} ${t} (${minutos()} min)`; m.anotar(l); console.log(l); };
 
 try {
 	await esperar(5_000);
-	m.comando("clear Golem", "execute at Golem positioned ~4 ~ ~ positioned over motion_blocking_no_leaves run tp Ana ~ ~ ~");
-	if (values.dado) {
+	if (!values.continuar) m.comando("clear Golem");
+	m.comando("execute at Golem positioned ~4 ~ ~ positioned over motion_blocking_no_leaves run tp Ana ~ ~ ~");
+	if (values.dado && !values.continuar) {
 		m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "time set day", "kill @e[type=!player]");
 		for (const i of ["stone_pickaxe 3", "iron_pickaxe", "iron_axe", "iron_shovel", "iron_sword", "cooked_beef 32", "torch 64", "oak_log 64", "oak_log 64", "birch_log 64", "spruce_log 64", "cobblestone 64", "cobblestone 64", "cobblestone 64", "dirt 64", "chest 4", "furnace 2", "coal 32"]) m.comando(`give Golem ${i}`);
 	}
@@ -82,13 +84,13 @@ try {
 	};
 	const olho = setInterval(() => void m.corpo.estado().then((x) => { const a = obra()?.mina; m.anotar(`· em ${Math.floor(x.x)} ${Math.floor(x.y)} ${Math.floor(x.z)}, vida ${x.vida}, fome ${x.fome}; escada ${a?.escada.length ?? 0}, corredores ${a?.galerias.map((g) => `${g.letras.length}/${g.ate}`).join(" e ") ?? "-"}`); }).catch(() => {}), 20_000);
 	let cavado = 0;
-	for (const [i, frase] of values.frases.split(";").entries()) {
+	for (const frase of values.frases.split(";")) {
 		const antes = Date.now();
 		const r = await pedir(frase);
 		linha(/pronto: /.test(r), `"${frase}" em ${((Date.now() - antes) / 60_000).toFixed(1)} min: ${r}`);
 		const o = obra();
 		if (!o?.origem || !/pronto: /.test(r)) break;
-		if (i === 0) {
+		if (/^faz/.test(frase)) {
 			const [ha, total] = [await casaDePe(o), o.projeto!.blocos.length];
 			linha(ha >= total * 0.98, `casa da mina: ${ha} de ${total} blocos no lugar, em ${o.origem.x} ${o.origem.y} ${o.origem.z}`);
 			linha(o.mina !== undefined, "o andamento da mina ficou guardado");

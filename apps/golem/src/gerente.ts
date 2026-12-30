@@ -898,8 +898,10 @@ export class Gerente implements Central {
 			}
 			if (this.#destravar) return await this.#sairDaqui();
 			// Uma que ficou longe e espera o dia não segura a de casa.
-			for (const f of fornadas(ctx)) {
-				if (f.faltaMs <= 0 && (this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now() && !(await this.#esperaClarear(f))) return await this.#buscar(f);
+			const prontas = fornadas(ctx).filter((f) => f.faltaMs <= 0);
+			const naMina = prontas.length > 0 && this.#obras.cavando(await ctx.corpo.estado());
+			for (const f of naMina ? [] : prontas) {
+				if ((this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now() && !(await this.#esperaClarear(f))) return await this.#buscar(f);
 			}
 			// Pedido parado na fornalha dá a vez ao próximo.
 			const vistos = new Set<number>();

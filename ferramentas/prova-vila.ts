@@ -191,6 +191,8 @@ try {
 			const quem = quemE(e.golem);
 			if (largada && e.lote === largada.lote && quem !== largada.por) retomada = quem;
 			const l = e.lote === undefined ? undefined : lote(e.lote);
+			// O que o chefe manda juntar antes das obras também é material dado.
+			if (values.dado && e.lote === undefined) m.comando(...["white_bed 1", "white_bed 1", "iron_ingot 24", "bread 32", "iron_pickaxe", "iron_axe"].map((f) => `give ${quem} ${f}`));
 			if (!values.dado || !l?.projeto) continue;
 			m.comando(`clear ${quem}`, ...[...ferramentas, ...(l.tipo === "plantacao" ? daHorta.map((i) => i.replace("oak", l.pedido?.madeira ?? "oak")) : l.tipo === "mina" ? daMina : [])].map((f) => `give ${quem} ${f}`), ...[...materiais(l.projeto.blocos)].map(([item, n]) => `give ${quem} ${item} ${n}`));
 		}
@@ -234,6 +236,8 @@ try {
 	if (values.derrubar) conferir("a casa de quem caiu foi terminada por outro", retomada !== "", largada ? `casa ${largada.lote}, por ${retomada || "ninguém"}` : "não houve casa pela metade para derrubar");
 	const comMina = terminou ? daVila()!.lotes.filter((l) => l.tipo === "mina") : [];
 	if (comMina.length > 0) await cavarNaVila(comMina[0]!);
+	const comCercado = terminou && values.dado ? daVila()!.lotes.filter((l) => l.tipo === "cercado") : [];
+	if (comCercado.length > 0) await criarNaVila(comCercado[0]!);
 	conferir("responde pelo terminal no fim", /pronta/.test(await conversar("status")) || !terminou);
 	for (const quem of [...programas.keys()]) await fechar(quem);
 
@@ -266,6 +270,30 @@ try {
 if (values.dado) console.log("MATERIAL DADO: não vale como prova.");
 console.log(falhas === 0 ? "Vila completa." : `${falhas} falha(s). Diário: run/teste/diarios/${daqui}-${quantos}.log`);
 process.exit(falhas === 0 ? 0 : 1);
+
+/** Três galinhas soltas por perto: o Golem as leva para o cercado da vila e cria. */
+async function criarNaVila(l: Lote): Promise<void> {
+	const quem = nomes.length === 1 ? nomes[0]! : (await conversar("equipe")).match(/Golem\d?/)![0];
+	const { x, y, z, largura, fundo } = { ...l.area, y: l.y };
+	const dentro = async () => {
+		m.comando("scoreboard objectives add prova dummy", `execute store result score bichos prova if entity @e[type=chicken,x=${x},y=${y - 1},z=${z},dx=${largura - 1},dy=4,dz=${fundo - 1}]`);
+		await esperar(500);
+		return Number((await m.perguntar("scoreboard players get bichos prova", /bichos has (-?\d+) \[/))[1]);
+	};
+	const antes = await dentro();
+	m.comando(`give ${quem} wheat_seeds 32`, ...[[-8, 3], [largura + 6, 4], [3, -9]].map(([dx, dz]) => `execute positioned ${x + dx!} ${y} ${z + dz!} positioned over motion_blocking_no_leaves run summon chicken ~ ~ ~`));
+	const ditos: string[] = [];
+	const parar = m.ouvir((linha) => { if (linha.includes(quem)) ditos.push(linha); });
+	m.anotar("Ana: cuida das galinhas");
+	m.jogador("Ana").falar(`@${quem} cuida das galinhas`);
+	const acabou = () => ditos.find((d) => /pronto: cuida|não consegui|desisti|ainda não tenho/.test(d));
+	await ate(20 * 60, () => acabou() !== undefined, 2_000);
+	parar();
+	const fim = acabou() ?? "não terminou no prazo";
+	conferir("depois de pronto, um Golem cuida do cercado", /pronto: /.test(fim), fim);
+	const ficaram = await dentro();
+	conferir("há bichos dentro do cercado da vila", ficaram >= 2, `${antes} antes, ${ficaram} depois`);
+}
 
 /** Um turno na mina da vila. O mundo gravado diz se ele cavou embaixo de alguém. */
 async function cavarNaVila(l: Lote): Promise<void> {

@@ -112,3 +112,25 @@ test("baús cheios: conta a quem pediu em vez de ficar parado", async () => {
 		assert.ok(ditos.some((d) => /baús da mina estão cheios/.test(d)), ditos.join("\n"));
 	}, { obras });
 });
+test("o que fica pronto na fornalha da casa espera ele subir da mina", async () => {
+	const respostas: ("pronto" | "andou")[] = ["andou", "andou", "pronto"];
+	const { obras } = deMentira(() => respostas.shift() ?? "pronto");
+	const cavar = obras.trabalharNaMina!;
+	let fundo = 0;
+	const diario: string[] = [];
+	obras.trabalharNaMina = async (ctx, o, meios) => {
+		if (fundo === 0) ctx.memoria.guardar("fornadas", [{ onde: { x: 6, y: 64, z: 0 }, dimensao: "overworld", item: "iron_ingot", quantidade: 3, faltaMs: 0, pus: false, falhas: 0 }]);
+		fundo = 40;
+		diario.push("cavou");
+		return cavar(ctx, o, meios);
+	};
+	await comGerente("ajudante", 0, async (m, g) => {
+		m.trocar.estado = () => ({ ...m.fixos.estado as object, y: 64 - fundo });
+		await g.pedir(ana, "faz uma mina");
+		await vazia(g);
+		await g.pedir(ana, "trabalha na mina");
+		await vazia(g);
+	}, { obras, registrar: (t) => diario.push(t) });
+	const cavadas = diario.slice(diario.indexOf("cavou"), diario.lastIndexOf("cavou") + 1);
+	assert.deepEqual(cavadas, ["cavou", "cavou", "cavou"], "largou a mina para ir à fornalha");
+});

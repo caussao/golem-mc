@@ -559,15 +559,15 @@ Como ficou:
 
 #### Lugares úteis
 
-Cada um é um lote com porta para a rua, da madeira e no jeito da vila, e se pede sozinho também. A vila de 4 casas ou mais já nasce com bosque e armazém; dá para pedir outros depois (`mais um armazém`).
+Cada um é um lote com porta para a rua, da madeira e no jeito da vila, e se pede sozinho também. A vila de 4 casas ou mais já nasce com bosque, armazém e mina (`sem mina` tira); dá para pedir outros depois (`mais um armazém`).
 
 | Lugar | Para quê | Situação |
 |---|---|---|
 | Plantação | Trigo, cenoura, batata, beterraba | feita |
-| Cercado | Carne, couro, lã, ovos | feito; o lote na vila já é planejado, falta a prova no jogo |
+| Cercado | Carne, couro, lã, ovos | feito, também como lote da vila: 96 de 96 blocos com o material dado, e depois ele levou 2 de 3 galinhas soltas para dentro |
 | Bosque | Madeira sem sair procurando: planta em malha, corta a que cresceu e replanta | feito |
 | Armazém | Sala de baús. Pronto, vira o estoque comum da equipe | provado: 478 de 479 em 13,5 min com o material dado, e guardou lá |
-| Mineradora | Pedra e minério, com entrada no estilo da vila | em construção |
+| Mineradora | Pedra e minério, com entrada no estilo da vila | feita: do zero, a casa em 32 min e um turno de 25 min até y -31 |
 | Ferraria | Fornalhas em fila | depois |
 | Farm de pedra | Só onde faltar pedra: a mina já dá de sobra | depois |
 | Farm de ferro | Precisa trazer e prender aldeões, que ele ainda não faz | mais tarde |
@@ -577,6 +577,8 @@ Limites conhecidos:
 
 - Todos os Golems e o chefe rodam no mesmo computador.
 - O bosque foi provado no jogo com material dado: 4 mudas, dois cortes (23 e 25 toras) e 4 de 4 replantadas nas duas vezes.
+- Na vila, a mina cava só para trás do seu lote. Numa vila de 2 casas com material dado: 738 células abertas de y 94 a y -54, nenhuma embaixo de casa, rua, praça ou plantação.
+- A mina para quando os baús da casa dela enchem, até alguém esvaziar.
 - O bosque só planta árvores que crescem de uma muda: carvalho, bétula, pinheiro, selva, acácia e cerejeira.
 - O armazém só existe em estilo rústico, com a madeira da vila.
 - A vila tem uma rua só, reta, com a praça no meio.

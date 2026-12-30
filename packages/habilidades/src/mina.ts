@@ -1,7 +1,7 @@
 import type { Caixa2, Obra, Rumo } from "@golem/construcao";
 import type { Bloco, Pilha, Pos } from "@golem/corpo";
 import { COMIDAS, type Pedido, Planejador, SemPlano } from "@golem/planejador";
-import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, Interrompida, mais, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { buscarFornada, colocar, fundir, marcarMeu } from "./fabricar.ts";
 import { fornadas, mesmaFornalha } from "./fornadas.ts";
@@ -31,6 +31,8 @@ export interface Galeria {
 	plano: string;
 	/** De onde saem os ramais e o comprimento do da esquerda e do da direita; -1, por fazer. */
 	nos: [onde: number, esquerda: number, direita: number][];
+	/** Quanto já se abriu do ramal que está por fazer. */
+	meio?: number;
 	/** Onde está a última tocha. */
 	luz: number;
 	fim?: true;
@@ -158,6 +160,8 @@ class Tuneis {
 	/** O pé da escada e a ponta de cada corredor. */
 	pe: No;
 	readonly pontas = new Map<Galeria, No>();
+	/** A ponta do ramal deixado pela metade. */
+	readonly ramais = new Map<Galeria, No>();
 	/** Onde já se viu que não há passagem. */
 	readonly becos = new Set<string>();
 	readonly #pontasDosBecos: Pos[] = [];
@@ -185,7 +189,10 @@ class Tuneis {
 			for (const l of g.letras) corredor.push(this.abrir(seguir(corredor.at(-1)!.p, l), corredor.at(-1), ALTO_DO_CORREDOR));
 			this.pontas.set(g, corredor.at(-1)!);
 			for (const [onde, ...lados] of g.nos) for (const [i, n] of lados.entries()) {
-				for (let k = 0, no = corredor[onde]!; k < n; k++) no = this.abrir(seguir(no.p, virar(m.rumo, i === 0 ? -1 : 1)), no, ALTO_DO_CORREDOR);
+				const parado = n < 0 && lados.indexOf(-1) === i ? g.meio ?? 0 : 0;
+				let no = corredor[onde]!;
+				for (let k = 0; k < Math.max(n, parado); k++) no = this.abrir(seguir(no.p, virar(m.rumo, i === 0 ? -1 : 1)), no, ALTO_DO_CORREDOR);
+				if (parado > 0) this.ramais.set(g, no);
 			}
 		}
 	}
@@ -213,10 +220,10 @@ class Tuneis {
 		return no;
 	}
 	/** O ponto do túnel em que ele está. */
-	em(e: Pos): No | undefined {
+	em(e: Pos, raio = 2.5): No | undefined {
 		const perto = (n: No) => distancia(mais(n.p, 0.5, 0, 0.5), e);
 		const no = this.nos.reduce((a, b) => (perto(b) < perto(a) ? b : a));
-		return perto(no) < 2.5 ? no : undefined;
+		return perto(no) < raio ? no : undefined;
 	}
 	rota(de: No, ate: No): No[] {
 		const subida = [de];
@@ -332,8 +339,8 @@ async function andar(ctx: Contexto, para: Pos): Promise<boolean> {
 }
 
 /** Tira o que caiu no túnel, como cascalho, e repõe o piso que falte. Fica no ponto vizinho. */
-async function desobstruir(ctx: Contexto, t: Tuneis, no: No): Promise<void> {
-	ctx.registrar(`o túnel em ${texto(no.p)} fechou ou furou: conserto`);
+async function desobstruir(ctx: Contexto, t: Tuneis, no: No, motivo: Bloco | undefined): Promise<void> {
+	ctx.registrar(`o túnel em ${texto(no.p)} ${motivo && motivo.altura > 0 ? "fechou" : "furou"}${motivo ? `, com ${motivo.id} em ${texto(motivo)}` : ""}: conserto`);
 	for (let vez = 0, livre = 0; vez < 24 && livre < 2; vez++) {
 		const fechada = (await ctx.corpo.blocos(celulasDe(no.p, no.alto))).find((b) => b.y <= t.piso && b.altura > 0);
 		if (fechada) await quebrar(ctx, fechada);
@@ -366,21 +373,29 @@ async function seguraLiquido(ctx: Contexto, t: Tuneis, teto: Pos): Promise<boole
 /** Anda pelos túneis até este ponto. De fora da mina, entra pela casa. */
 async function irAte(ctx: Contexto, t: Tuneis, no: No): Promise<void> {
 	if (await estaEm(ctx, no.p)) return;
-	let de = t.em(await ctx.corpo.estado());
+	const e = await ctx.corpo.estado();
+	let de = t.em(e);
+	// Fora do mapa, mas lá embaixo: volta ao túnel mais perto. Ir até a casa abriria um atalho por todas as paredes.
+	const vizinho = de || e.y >= t.piso - 1 ? undefined : t.em(e, PERTO_DO_VEIO);
+	if (vizinho) {
+		await irPara(ctx, centro(vizinho.p), { alcance: 0.6, prazo: 60 });
+		t.mexeu = true;
+		de = vizinho;
+	}
 	if (!de) {
 		await irPara(ctx, centro(t.topo.p), { alcance: 1, prazo: 180 });
 		de = t.topo;
 	}
 	const rota = t.rota(de, no);
 	const ver = await ler(ctx, rota.flatMap((n) => [...celulasDe(n.p, n.alto), ...voltaDe(celulasDe(n.p, n.alto))]));
-	const vazou = (n: No) => n !== t.topo && voltaDe(celulasDe(n.p, n.alto)).some((v) => v.y <= t.piso && !t.abertas.has(chave(v)) && !temBloco(ver(v)));
-	const fechou = (n: No) => n !== t.topo && (celulasDe(n.p, n.alto).some((c) => c.y <= t.piso && (ver(c)?.altura ?? 0) > 0) || !temBloco(ver(mais(n.p, 0, -1, 0))));
+	const furo = (n: No) => voltaDe(celulasDe(n.p, n.alto)).find((v) => v.y <= t.piso && !t.abertas.has(chave(v)) && !temBloco(ver(v)));
+	const dentro = (n: No) => celulasDe(n.p, n.alto).find((c) => c.y <= t.piso && (ver(c)?.altura ?? 0) > 0);
 	for (let i = 1, ultimo = 0; i < rota.length; i++) {
-		const ruim = fechou(rota[i]!) || vazou(rota[i]!);
+		const ruim = rota[i] === t.topo ? undefined : dentro(rota[i]!) ?? furo(rota[i]!);
 		if (!ruim && (i - ultimo < TRECHO_ANDADO || i === rota.length - 1)) continue;
 		ultimo = ruim ? i - 1 : i;
 		if (ultimo > 0 || !ruim) await irPara(ctx, centro(rota[ultimo]!.p), { alcance: ruim ? 0.6 : 1.2, prazo: 40, cavar: false });
-		if (ruim) await desobstruir(ctx, t, rota[i]!);
+		if (ruim) await desobstruir(ctx, t, rota[i]!, ver(ruim));
 	}
 	if (!(await estaEm(ctx, no.p))) await irPara(ctx, centro(no.p), { alcance: 0.6, prazo: 40, cavar: false });
 	if (!(await estaEm(ctx, no.p))) await andar(ctx, no.p);
@@ -605,14 +620,17 @@ async function umPouco(ctx: Contexto, o: Mina, m: Andamento, t: Tuneis, g: Galer
 	const lado = no ? no.indexOf(-1) : -1;
 	if (no && lado > 0) {
 		const letra = virar(m.rumo, lado === 1 ? -1 : 1);
-		await irAte(ctx, t, ponta);
-		let feito = 0;
-		for (let aqui: No | undefined = ponta; feito < RAMAL; feito++) {
+		let aqui: No | undefined = t.ramais.get(g) ?? ponta;
+		await irAte(ctx, t, aqui);
+		for (g.meio ??= 0; g.meio < RAMAL; g.meio++) {
 			if (await aperto(ctx)) return;
 			aqui = await passo(ctx, t, aqui, letra, ALTO_DO_CORREDOR);
 			if (!aqui) break;
+			t.ramais.set(g, aqui);
 		}
-		no[lado] = feito;
+		no[lado] = g.meio;
+		delete g.meio;
+		t.ramais.delete(g);
 		return irAte(ctx, t, ponta);
 	}
 	if (!g.plano) {
@@ -841,6 +859,9 @@ export async function trabalharNaMina(ctx: Contexto, o: Mina, meios: MeiosDaObra
 			meios.salvar();
 			if (Date.now() >= fim) return "andou";
 		}
+	} catch (x) {
+		if (x instanceof Interrompida) ctx.registrar(`paro a mina por agora: ${x.message}`);
+		throw x;
 	} finally {
 		meios.salvar();
 	}
