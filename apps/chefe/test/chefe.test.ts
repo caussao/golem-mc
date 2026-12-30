@@ -515,6 +515,22 @@ test("com o dormitório de pé, dois buscam as camas de todos, outro a comida, e
 	assert.equal(oque(planta), "erguer plantacao", "e volta para a mesma obra");
 });
 
+test("o dormitório ficou de pé: quem já estava na rua fica sabendo dos baús dele, uma vez só", async () => {
+	const m = await comPreparo(["G1", "G2"]);
+	const antes = m.golems.map((g) => g.baus.length);
+	const vila = m.memoria.guardado<any>("vila");
+	vila.lotes.push({ ...vila.lotes.find((l: any) => l.dormitorio), id: 900 });
+	m.memoria.guardar("vila", vila);
+	const outro = m.novo();
+	for (let i = 0; i < 5; i++) await m.passar(outro);
+	const dorme = vila.lotes.find((l: any) => l.dormitorio), { x, z, largura, fundo } = dorme.area;
+	for (const [i, g] of m.golems.entries()) {
+		assert.equal(g.baus.length, antes[i]! + 1);
+		const [b] = g.baus.at(-1)!;
+		assert.ok(b!.x >= x && b!.x < x + largura && b!.z >= z && b!.z < z + fundo, "o primeiro da lista é debaixo do teto");
+	}
+});
+
 test("a obra espera por quem foi se equipar: o material dela está com ele", async () => {
 	const m = await comPreparo(["G1", "G2", "G3"]);
 	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!, das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;

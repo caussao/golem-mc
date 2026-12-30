@@ -597,6 +597,18 @@ test("de dia, com armadura, sem equipe ou com a cama ao lado, a noite não o tir
 	}
 });
 
+test("cama ao lado, mas falta a de um colega: a noite não vai acabar em segundos, e ele entra logo no chão", async () => {
+	const c = noite([], { stone_pickaxe: 1 });
+	c.hora(12_700);
+	c.ctx.memoria.guardar("cama", { x: 9, y: 64, z: 0 });
+	const tem = new Set<string>(["Ana"]);
+	Object.assign(c.ctx.memoria, { naCelula: (_: string, __: string, nome: string) => (tem.has(nome) ? [{ chave: "camas", dados: { conta: '{"camas":1,"las":{}}' } }] : []) });
+	Object.assign(c.ctx, { equipe: { nome: "Ana", terras: [], colegas: () => [{ nome: "Bia" }], alheias: () => new Map(), pegar: () => true, soltar() {} } });
+	c.amanhece(60_000);
+	assert.equal(await c.agir(), true);
+	assert.ok(c.cavados.length > 0, c.diario.join("; "));
+});
+
 test("com um zumbi já em cima não começa a cavar; recém-renascido, não cava onde renasce", async () => {
 	const c = noite([bicho("zombie", 5)], { stone_pickaxe: 1 });
 	await c.agir().catch(() => {});

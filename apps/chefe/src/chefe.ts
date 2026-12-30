@@ -527,6 +527,7 @@ export class Chefe implements Central {
 		this.#observar();
 		if (this.#estado.parado) return;
 		await this.#depoisDoPlano();
+		await this.#contarDosBaus();
 		await this.#seguirRonda();
 		await this.#matarAFome();
 		await this.#dormirJuntos();
@@ -2012,6 +2013,19 @@ export class Chefe implements Central {
 		const dele = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").flatMap((l) => [...bausDoProjeto(l.projeto!), ...vagasDeBau(l.projeto!, Math.max(4, this.#contatos.length))].map((b) => deslocarBau(b, l.origem!)));
 		const novos = dele.filter((d) => !lugares.some((p) => p.x === d.x && p.y === d.y && p.z === d.z));
 		return this.#lotes().some((l) => eArmazem(l) && l.estado === "pronto") ? [...lugares, ...novos] : [...novos, ...lugares];
+	}
+	readonly #bausQueSabem = new Map<string, string>();
+	/** Quem saiu antes de o dormitório ou o armazém ficar de pé ainda voltaria com tudo para a praça: diz a cada um onde é agora. */
+	async #contarDosBaus(): Promise<void> {
+		if (!this.#vila || !this.#relevo) return;
+		const ondeE = `${this.#estado.vila} ${this.#lotes().filter((l) => (l.dormitorio || eArmazem(l)) && l.estado === "pronto").map((l) => l.id)}`;
+		await Promise.all(this.#contatos.map(async (c) => {
+			if (!c.mudarBaus || !this.#presentes.has(c.id) || this.#bausQueSabem.get(c.id) === ondeE) return;
+			try {
+				await c.mudarBaus(this.#baus());
+				this.#bausQueSabem.set(c.id, ondeE);
+			} catch { /* na próxima volta */ }
+		}));
 	}
 	/** O lote que espera por este Golem. */
 	#guardada(golem: string): number | undefined {

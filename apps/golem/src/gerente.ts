@@ -583,6 +583,7 @@ export class Gerente implements Central {
 			this.#tarefas.receber(t);
 			if (this.#fazendo === undefined && this.#chamados.length === 0 && !this.#seguindo) this.ctx.interromper("tarefa da equipe");
 		},
+		mudarBaus: (baus) => this.#tarefas.mudarBaus(baus),
 		soltar: (chave) => {
 			if (this.#tarefas.soltar(chave)?.id === this.#fazendo && this.#fazendo !== undefined) this.ctx.interromper("o chefe pediu de volta");
 		},

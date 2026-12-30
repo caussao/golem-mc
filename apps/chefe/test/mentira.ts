@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Relevo } from "@golem/construcao";
+import type { LugarDeBau, Relevo } from "@golem/construcao";
 import { Memoria } from "@golem/memoria";
 import { SemContato } from "../../golem/src/cliente.ts";
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
@@ -54,6 +54,12 @@ export class GolemDeMentira implements Contato {
 		this.historico.push(t);
 		if (this.recusa) throw new Error(this.recusa);
 		if (!this.surdo) this.tarefas.set(t.chave, { tarefa: t, entrega: { chave: t.chave, estado: "fazendo", passos: 0, ...(t.tipo === "erguer" ? { obra: { certos: 0, total: 10, limpo: t.obra.limpo ?? false } } : {}) } });
+	}
+	/** Cada lista de baús que o chefe lhe contou. */
+	readonly baus: LugarDeBau[][] = [];
+	async mudarBaus(baus: LugarDeBau[]): Promise<void> {
+		this.#ver();
+		this.baus.push(baus);
 	}
 	async soltar(chave: string): Promise<void> {
 		this.#ver();

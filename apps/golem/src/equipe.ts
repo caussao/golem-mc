@@ -108,6 +108,8 @@ export interface PortaDaEquipe {
 	receber(tarefa: TarefaDeEquipe): void;
 	/** Larga a tarefa, ou esquece a que já terminou. */
 	soltar(chave: string): void;
+	/** O dormitório ou o armazém ficou de pé: quem está na rua não pode voltar com as coisas para o lugar de antes. */
+	mudarBaus(baus: LugarDeBau[]): void;
 }
 
 /** Até onde vale andar atrás de um terreno melhor. */
@@ -178,6 +180,12 @@ export class TarefasDaEquipe {
 		this.#registros.push({ chave: t.chave, estado: "fazendo", passos: 0, trabalho: trabalho.id, ...(trabalho.obra === undefined ? {} : { obra: trabalho.obra }) });
 		for (const r of this.#registros.splice(0, this.#registros.length - GUARDADAS)) memoria.guardar(relevoDe(r.chave), null);
 		this.#salvar();
+	}
+
+	mudarBaus(baus: LugarDeBau[]): void {
+		this.#ctx.memoria.guardar(ESTOQUE_DA_EQUIPE, baus);
+		for (const { equipe, tarefa } of this.#fila.itens) if (equipe !== undefined && tarefa.tipo === "abastecer") tarefa.baus = baus;
+		this.#fila.salvar();
 	}
 
 	/** Devolve o trabalho que saiu da fila, para quem o estiver fazendo parar. */
@@ -349,6 +357,8 @@ function lerBau(x: unknown): LugarDeBau {
 }
 
 /** Confere cada campo: nada do que chega pela porta vai para a memória sem passar por aqui. */
+export const lerBaus = (x: unknown): LugarDeBau[] => lista(x, "baús", 64).map(lerBau);
+
 export function lerTarefa(x: unknown): TarefaDeEquipe {
 	const o = objeto(x, "tarefa");
 	const vila = o.vila === undefined ? undefined : objeto(o.vila, "vila");

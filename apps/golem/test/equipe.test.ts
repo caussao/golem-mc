@@ -243,6 +243,17 @@ test("o que é para o chefe vai para o chefe, e só isso", async () => {
 	assert.match(m.ditos[0]!, /Ana: status/);
 });
 
+test("os baús mudaram com ele na rua: a busca em curso já entrega no lugar novo", async (t) => {
+	await comPorta(t, { obras: {} }, async ({ g, mandar, memoria }) => {
+		await mandar({ tarefa: { chave: "j1", texto: "juntar carvão", tipo: "juntar", item: "coal", quantidade: 3, baus: [{ x: 5, y: 64, z: 5 }] } });
+		const novos = [{ x: 40, y: 64, z: 5, outra: { x: 41, y: 64, z: 5 }, frente: "south" }, { x: 5, y: 64, z: 5 }];
+		await mandar({ baus: novos });
+		const t = g.fila.itens.find((x) => x.equipe === "j1")!.tarefa;
+		assert.deepEqual(t.tipo === "abastecer" && t.baus, novos);
+		assert.deepEqual(memoria.guardado("estoque da equipe"), novos);
+	});
+});
+
 test("cuidar da plantação da vila: serve para quem não a fez, e volta como pronta", async (t) => {
 	const cuidadas: (string | undefined)[] = [];
 	await comPorta(t, { obras: { cuidarDaLavoura: async (ctx, o) => { await ctx.respirar(20); cuidadas.push(o.nome); return "pronto"; } } }, async ({ ver, mandar, memoria }) => {

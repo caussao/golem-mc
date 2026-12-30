@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, join } from "node:path";
 import type { Vista } from "@golem/construcao";
 import type { Aviso, Central, Retrato } from "./central.ts";
-import { lerTarefa, TarefaRecusada } from "./equipe.ts";
+import { lerBaus, lerTarefa, TarefaRecusada } from "./equipe.ts";
 import { conferirOrigem, criarToken, escutar, json, lerCorpo, lerPagina, mandarPagina, Recusa } from "./local.ts";
 
 const PORTA = 25680;
@@ -85,17 +85,18 @@ export async function abrirPorta(central: Central, opcoes: { arquivo: string; po
 				return json(res, 200, await comPrazo(daEquipe(central).retrato()));
 			case "POST /equipe": {
 				const equipe = daEquipe(central);
-				const { tarefa, soltar } = (await lerCorpo(req, MAX_TAREFA) ?? {}) as { tarefa?: unknown; soltar?: unknown };
+				const { tarefa, soltar, baus } = (await lerCorpo(req, MAX_TAREFA) ?? {}) as { tarefa?: unknown; soltar?: unknown; baus?: unknown };
 				if (typeof soltar === "string") equipe.soltar(soltar);
-				if (tarefa !== undefined) {
+				if (tarefa !== undefined || baus !== undefined) {
 					try {
-						equipe.receber(lerTarefa(tarefa));
+						if (baus !== undefined) equipe.mudarBaus(lerBaus(baus));
+						if (tarefa !== undefined) equipe.receber(lerTarefa(tarefa));
 					} catch (e) {
 						if (e instanceof TarefaRecusada) throw new Recusa(400, e.message);
 						throw e;
 					}
 				}
-				if (typeof soltar !== "string" && tarefa === undefined) throw new Recusa(400, "falta a tarefa");
+				if (typeof soltar !== "string" && tarefa === undefined && baus === undefined) throw new Recusa(400, "falta a tarefa");
 				foto = undefined;
 				return json(res, 200, {});
 			}

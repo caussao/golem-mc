@@ -8,6 +8,7 @@ import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
+import { faltamCamas } from "./camas.ts";
 import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado } from "./subsolo.ts";
 import { colegaAdiantado, colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
 import type { LugarDeDormir } from "./mutirao.ts";
@@ -359,8 +360,8 @@ export class Reflexos {
 		if ((chamado || naTerra === "cama") && !(await this.#largarACama(e, chamado))) return false;
 		await acertarRelogio(this.#ctx);
 		if (eNoite(this.#ctx) !== true || !e.noChao && !e.naAgua || await armadurado(this.#ctx)) return false;
-		// Com cama ao pé, a noite acaba em segundos se todos deitarem: dá esse tempo antes de sumir no chão.
-		if (naTerra === true && (noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && !(await emCasa(this.#ctx, e)) && await temCama(this.#ctx, e)) return false;
+		// Com cama ao pé, a noite acaba em segundos se todos deitarem: dá esse tempo antes de sumir no chão. Faltando a de alguém, não acaba.
+		if (naTerra === true && faltamCamas(this.#ctx, e.dimensao) === 0 && (noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && !(await emCasa(this.#ctx, e)) && await temCama(this.#ctx, e)) return false;
 		try {
 			if (await noiteAdentro(this.#ctx, e, { perdas: this.#perdas, aVista, longeDe: this.#berco })) return true;
 		} catch (x) {
