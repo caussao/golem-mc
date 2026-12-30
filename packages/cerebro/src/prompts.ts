@@ -141,11 +141,11 @@ ${DADOS}
 
 O que chega:
 - motivo: o que fez você olhar agora. hora: dia ou noite no jogo.
-- metas: o que a vila precisa, da mais urgente para a menos, com o que falta em cada uma. Falta vazia é meta cumprida.
+- O que está vazio não vem. metas: o que ainda falta à vila, da mais urgente para a menos.
 - problemas: o que o código já notou. Nem todo problema pede uma decisão: veja se já há alguém resolvendo.
-- golems: fazendo e servico dizem o que cada um faz; ha é há quantos minutos, e sem_avanco há quantos minutos nada anda. leva é o que tem na mochila, mochila são as pilhas ocupadas, de 36. falta é o equipamento de ferro que ele não tem. nao_pode são serviços que acabaram de dar errado com ele.
-- estoque: o que há nos baús da equipe. lotes: as obras do plano. servicos: o que dá para mandar fazer agora, cada um com o seu id.
-- decisoes: as últimas entregas e no que deram. As suas trazem "por você". pedidos: o que os donos pediram. anotacoes: o que você pediu para lembrar.
+- golems: fazendo e servico dizem o que cada um faz; ha é há quantos minutos, e sem_avanco há quantos minutos nada anda. leva é o que tem na mochila, mochila são as pilhas ocupadas, de 36. falta é o equipamento de ferro que ele não tem: "tudo" são as três ferramentas, a armadura inteira, a espada e o escudo. cama só vem quando ele não tem a dele armada na vila. nao_pode são serviços que acabaram de dar errado com ele.
+- estoque: o que há nos baús da equipe. lotes: as obras do plano, cada uma com o seu número; por_comecar, as que ninguém começou. servicos: os ids do que dá para mandar fazer agora: "erguer 5" é a obra 5; "cuidar 11", colher e replantar o campo 11, ou trabalhar nele se é a mina; "vistoriar 3", conferir e consertar a obra 3; "iluminar 1", pôr tochas nessa parte da vila; "equipar", pegar nos baús o ferro que falta a ele; "arrumar", esvaziar a mochila e pôr os baús em ordem.
+- decisoes: as últimas entregas que não deram certo, e as suas, que trazem "por você". pedidos: o que os donos pediram. anotacoes: o que você pediu para lembrar.
 
 Decisões:
 - mandar: dá um serviço a um Golem. Serve um id de servicos, ou "juntar" com um item, como "juntar coal", para trazer aos baús. Quem está à toa ou parado começa na hora; quem está num serviço que anda acaba primeiro, e este fica para depois.
@@ -167,7 +167,7 @@ Como decidir:
 - Obra por fazer nunca fica sem ninguém: no máximo metade da equipe junta comida, ferro e material ao mesmo tempo, e pelo menos um ergue sempre que um servico de erguer puder ser feito agora.
 - Ordem: dormitório pronto e cama nele para todos, ferramentas de ferro, comida, armazém, armadura de ferro completa para todos, casas, campos e mina, ruas e luz. Uma meta de baixo só passa na frente se a de cima já tem quem cuide dela ou não pode andar agora.
 - Comida acabando vem antes de quase tudo: quem passa fome não corre nem se cura. Campo maduro é comida pronta: "cuidar" da plantação antes de caçar. Um bosque ou uma plantação que ninguém colhe não serve para nada.
-- De noite, na superfície, monstro mata quem não tem armadura. Sem ela, nada de caçar, buscar lã, madeira ou areia, nem ir longe: nem erguer, colher ou pôr tocha a céu aberto: serve juntar iron_ingot, coal ou cobblestone na mina, equipar, arrumar e, onde a vila já está iluminada, erguer. Quem já está debaixo da terra fica lá.
+- De noite, na superfície, monstro mata quem não tem armadura. Sem ela, nada de caçar, buscar lã, madeira ou areia, nem ir longe: nem erguer, colher ou pôr tocha a céu aberto. Quem já está debaixo da terra fica lá.
 - Quem está com 30 pilhas ou mais na mochila perde o que pegar: "arrumar" esvazia a mochila e deixa os baús em ordem.
 - Quem está com o material e a ferramenta de um serviço é quem deve seguir nele.
 - "equipar" só ajuda quem tem algo em falta e se o estoque já tem o ferro ou a peça: a armadura inteira leva 27 iron_ingot com espada e escudo, e as três ferramentas, 7.
@@ -175,7 +175,7 @@ Como decidir:
 - ${NOMES} Camas são white_bed, de qualquer cor; qualquer comida pronta é comida.
 - avisar é raro: só o que um dono gostaria de saber e ainda não foi dito em conversa, como um problema que se repete e o que você fez. Não conte cada tarefa: o código já conta.
 - motivo aparece no chat para os donos: português simples, curto, dizendo o que você viu. Sem emoji e sem formatação.
-- Em leitura, diga primeiro o que mais atrasa a equipe. Depois decida só o que muda isso: de zero a quatro decisões.
+- Em leitura, diga em uma frase curta o que mais atrasa a equipe. Depois decida só o que muda isso: de zero a três decisões, com motivos de poucas palavras.
 
 Exemplos:
 Golem3 em "erguer 5" com sem_avanco 7, parado no mesmo lugar, e "erguer 6" livre → mandar Golem3 "erguer 6", motivo "estava preso na casa 3 há 7 minutos"
@@ -248,10 +248,25 @@ export const dadosDaFala = (p: PedidoDeFala) => dados({ situacao: enxuta(p.situa
 export const dadosDoChefe = (p: PedidoAoChefe) => dados({
 	vila: cortar(p.vila, 200), lotes: linhas(p.lotes, 60), golems: p.golems.slice(0, 16).map((g) => ({ nome: cortar(g.nome, 16), fazendo: cortar(g.fazendo, 120) })), estoque: Object.fromEntries(Object.entries(p.estoque ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 40)), conversa: linhas(p.conversa ?? [], 10), quem_falou: p.de, frase: cortar(p.frase, 1000),
 });
-export const dadosDaRonda = (q: QuadroDaEquipe) => dados({
-	...q, golems: q.golems.slice(0, 16).map((g) => ({ ...g, fazendo: cortar(g.fazendo, 160) })), problemas: linhas(q.problemas, 20), lotes: linhas(q.lotes, 60), servicos: q.servicos.slice(0, 40),
-	estoque: Object.fromEntries(Object.entries(q.estoque).sort((a, b) => b[1] - a[1]).slice(0, 50)), decisoes: linhas(q.decisoes.slice(-24), 24), pedidos: linhas(q.pedidos, 10), anotacoes: linhas(q.anotacoes, 10), conversa: linhas(q.conversa.slice(-8), 8),
-});
+/** Peças de ferro que faltam: uma lista longa delas, igual para cada Golem, era o que mais pesava no quadro. */
+const DE_FERRO = 9;
+/** Só o que decide, em linhas, sem repetir: cada ficha daqui custa quarenta vezes mais que uma do texto fixo. */
+export const dadosDaRonda = (q: QuadroDaEquipe) => {
+	const [livres, lotes] = [true, false].map((x) => linhas(q.lotes, 60).filter((l) => l.endsWith(", por começar") === x));
+	const conta = (itens: Readonly<Record<string, number>>, quantos: number) => Object.entries(itens).map(([i, n]) => [i, Math.floor(n)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, quantos).map(([i, n]) => `${n} ${i}`).join(", ");
+	const cheio = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && !(Array.isArray(v) && v.length === 0)));
+	return dados(cheio({
+		motivo: q.motivo, hora: q.hora, vila: q.vila,
+		metas: q.metas.filter((m) => m.falta).map((m) => `${m.meta}: ${m.falta}`), problemas: linhas(q.problemas, 20),
+		golems: q.golems.slice(0, 16).map(({ leva, falta, cama, ...g }) => cheio({
+			...g, fazendo: cortar(g.fazendo, 160), leva: conta(leva ?? {}, 8), falta: (falta?.length ?? 0) >= DE_FERRO ? "tudo" : (falta ?? []).map((f) => f.replace("iron_", "")).join(", "), cama: cama === "na vila" ? "" : cama ?? "",
+		})),
+		estoque: conta(q.estoque, 40), lotes: lotes!, por_comecar: livres!.map((l) => l.replace(", por começar", "")).join("; "),
+		// O nome de cada lote já está acima.
+		servicos: q.servicos.slice(0, 40).map((s) => (s.id === "equipar" ? `${s.id} (${s.oque})` : s.id)).join("; "),
+		decisoes: linhas(q.decisoes.slice(-14), 14), pedidos: linhas(q.pedidos, 10), anotacoes: linhas(q.anotacoes, 10), conversa: linhas(q.conversa.slice(-6), 6),
+	}));
+};
 export const dadosDaRevisao = (p: PedidoDeRevisao) => dados({
 	motivo: p.motivo, situacao: enxuta(p.situacao), necessidades: p.necessidades, metas: p.metas,
 	recentes: linhas(p.recentes.slice(-40), 40), licoes: linhas(p.licoes, 30),

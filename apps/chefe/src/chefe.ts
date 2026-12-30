@@ -175,10 +175,15 @@ const RESERVA: readonly Falta[] = [{ item: "coal", quantidade: 32 }, { item: LIN
 const MADEIRA_DE_RESERVA = 48;
 
 /** De quanto em quanto tempo a IA olha a equipe, sem nada de novo: com obra por fazer ou algo errado, e com tudo em dia. */
-const RONDA = 5 * 60_000;
-const RONDA_CALMA = 15 * 60_000;
-/** Por mais que aconteça, ela não olha de novo antes disto. */
-const ENTRE_RONDAS = 90_000;
+const RONDA = 10 * 60_000;
+const RONDA_CALMA = 20 * 60_000;
+/** Por mais que aconteça, ela não olha de novo antes disto, nem mais vezes por hora: o teto de gastos é um só, e as frases dos donos vêm primeiro. */
+const ENTRE_RONDAS = 3 * 60_000;
+const RONDAS_POR_HORA = 12;
+/** Faltando isto para a noite, vale olhar quem ainda está longe e sem armadura. */
+const VAI_ANOITECER = 3 * 60_000;
+/** O que ele conta sozinho no chat, e a IA já lê em outro lugar do quadro. */
+const DE_SEMPRE = /, você: (?:resumo:|pronto:|\S+ (?:fica com|trouxe|clareou)\b)/;
 /** Sem IA, ou sem dinheiro para ela, quanto esperar para tentar outra vez. */
 const SEM_IA = 3 * 60_000;
 const SEM_TETO = 15 * 60_000;
@@ -218,8 +223,10 @@ const FUNDO = 15;
 /** Faltando isto para anoitecer, todos voltam: a noite são nove minutos, e com todos deitados ela dura segundos. O bastante para vir de até tão longe. */
 const HORA_DE_DEITAR = 90_000;
 const LONGE_DA_CAMA = 250;
-/** Quanto se espera a noite passar. Se um jogador está acordado, ela não passa, e só se tenta outra noite. */
-const SONO = 2 * 60_000;
+/** Quem perdeu vida há tão pouco ainda está na briga. */
+const EM_BRIGA = 20_000;
+/** Quanto se espera a noite passar: mais que os 3 min que cada um fica na cama. Se um jogador está acordado, ela não passa, e só se tenta outra noite. */
+const SONO = 4 * 60_000;
 const SONO_DE_NOVO = 45 * 60_000;
 const SONO_FEITO = 10 * 60_000;
 /** A mina espera por quem não tem mais nada a fazer: um turno lá leva vinte minutos. */
@@ -334,6 +341,8 @@ export class Chefe implements Central {
 	readonly #aToa = new Map<string, number>();
 	/** O que levava quem está fechado no chão, quando se fechou. */
 	readonly #fechados = new Map<string, Readonly<Record<string, number>>>();
+	/** Quando cada um perdeu vida pela última vez. */
+	readonly #ferido = new Map<string, number>();
 	/** Quem passou a noite sem armadura, até clarear. */
 	readonly #daNoite = new Set<string>();
 	/** Desde quando uma obra começada está sem ninguém. */
@@ -345,6 +354,8 @@ export class Chefe implements Central {
 	#rondando: AbortController | undefined;
 	#resposta: Resposta | undefined;
 	#ultimaRonda: number;
+	/** Quando foram as da última hora. */
+	#rondas: number[] = [];
 	#rondaDepoisDe = 0;
 	/** O que aconteceu desde a última ronda e pede outra. */
 	readonly #motivos = new Set<string>();
@@ -406,7 +417,9 @@ export class Chefe implements Central {
 		this.#presentes.clear();
 		await Promise.all(this.#contatos.map(async (c) => {
 			try {
-				this.#vistos.set(c.id, { retrato: await c.retrato(), quando: this.#agora() });
+				const retrato = await c.retrato(), antes = this.#vistos.get(c.id)?.retrato.corpo?.vida;
+				if (antes !== undefined && retrato.corpo && retrato.corpo.vida < antes) this.#ferido.set(c.id, this.#agora());
+				this.#vistos.set(c.id, { retrato, quando: this.#agora() });
 				this.#presentes.add(c.id);
 				if (this.#caidos.delete(c.id)) this.#falar(`${this.#nome(c.id)} voltou.`);
 			} catch { /* o tempo sem resposta decide */ }
@@ -514,7 +527,7 @@ export class Chefe implements Central {
 			const r = this.#respondeu(c.id), antes = this.#lugares.get(c.id);
 			if (this.#caidos.has(c.id)) this.#lugares.delete(c.id);
 			if (!r) continue;
-			if (r.onde && (!antes || Math.hypot(r.onde.x - antes.x, r.onde.y - antes.y, r.onde.z - antes.z) > NO_LUGAR)) this.#lugares.set(c.id, { x: r.onde.x, y: r.onde.y, z: r.onde.z, desde: agora });
+			if (r.onde && (!antes || r.fechado || Math.hypot(r.onde.x - antes.x, r.onde.y - antes.y, r.onde.z - antes.z) > NO_LUGAR)) this.#lugares.set(c.id, { x: r.onde.x, y: r.onde.y, z: r.onde.z, desde: agora });
 			if (!r.fechado) this.#fechados.delete(c.id);
 			else if (!this.#fechados.has(c.id)) this.#fechados.set(c.id, r.leva ?? {});
 			if (!r.livre || entregas.some((e) => e.golem === c.id)) this.#aToa.delete(c.id);
@@ -530,7 +543,7 @@ export class Chefe implements Central {
 			else if (!this.#largadas.has(l.id)) this.#largadas.set(l.id, agora);
 		}
 		const problemas = this.#problemas();
-		for (const p of problemas) if (!this.#notados.has(p.chave)) this.#motivos.add(p.texto);
+		for (const p of problemas) if (p.ja && !this.#notados.has(p.chave)) this.#motivos.add(p.texto);
 		this.#notados = new Set(problemas.map((p) => p.chave));
 	}
 	/** No meio de um serviço que rende: trocar agora perderia a caminhada e o que já juntou. */
@@ -550,22 +563,25 @@ export class Chefe implements Central {
 		const agora = this.#agora(), noite = this.#eNoite() === true;
 		const { entregas, feitos = [], luz, comecou = agora } = this.#estado;
 		const vistos: Problema[] = [];
-		const ver = (chave: string, texto: string) => void vistos.push({ chave, texto });
+		/** `ja`: a IA olha em seguida. O resto espera a próxima ronda, porque o código já cuida. */
+		const ver = (chave: string, texto: string, ja = false) => void vistos.push({ chave, texto, ja });
 		const expostos: string[] = [];
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id), e = entregas.find((x) => x.golem === c.id);
 			if (!r || r.pausado) continue;
 			if (e && e.tipo !== "dormir" && this.#parado(c.id) >= PRESO && agora - e.mudou >= PRESO)
-				ver(`preso ${e.chave}`, `${r.nome} está há ${emMinutos(this.#parado(c.id))} min no mesmo lugar, em "${e.texto}", e nada andou`);
-			if (agora - (this.#aToa.get(c.id) ?? agora) > A_TOA) ver(`à toa ${c.id}`, `${r.nome} está à toa`);
+				ver(`preso ${e.chave}`, `${r.nome} está há ${emMinutos(this.#parado(c.id))} min no mesmo lugar, em "${e.texto}", e nada andou`, true);
+			if (agora - (this.#aToa.get(c.id) ?? agora) > A_TOA) ver(`à toa ${c.id}`, `${r.nome} está à toa`, true);
 			if ((r.tem?.pilhas ?? 0) >= PILHAS_DEMAIS) ver(`mochila ${c.id}`, `a mochila de ${r.nome} está cheia: ${r.tem!.pilhas} de 36 pilhas`);
 			const morte = r.mortes?.at(-1);
-			if (morte) ver(`morte ${c.id} ${morte.quando}`, `${r.nome} morreu ${r.mortes!.length === 1 ? "uma vez" : `${r.mortes!.length} vezes`} na última meia hora; a última há ${emMinutos(agora - morte.quando)} min, ${morte.como}`);
+			if (morte) ver(`morte ${c.id} ${morte.quando}`, `${r.nome} morreu ${r.mortes!.length === 1 ? "uma vez" : `${r.mortes!.length} vezes`} na última meia hora; a última há ${emMinutos(agora - morte.quando)} min, ${morte.como}`, true);
 			if (r.corpo && r.corpo.fome <= 6) ver(`fome ${c.id}`, `${r.nome} está com fome: ${r.corpo.fome} de 20`);
 			if (semArmadura(r)) expostos.push(r.nome);
 		}
 		if (noite && expostos.length > 0) ver("noite", `é noite, e estão sem a armadura completa: ${expostos.join(", ")}`);
-		for (const f of falhasRepetidas(feitos, agora)) ver(`falha ${f.oque} ${f.vezes}`, `"${f.texto}" falhou ${f.vezes} vezes há pouco, com ${f.golems.map((g) => this.#nome(g)).join(" e ")}. O último motivo: ${f.motivo}`);
+		const falta = this.#faltaParaNoite();
+		if (!noite && falta < VAI_ANOITECER && expostos.length > 0) ver("anoitecer", `anoitece em ${emMinutos(falta)} min, e estão sem a armadura completa: ${expostos.join(", ")}`, true);
+		for (const f of falhasRepetidas(feitos, agora)) ver(`falha ${f.oque} ${f.vezes}`, `"${f.texto}" falhou ${f.vezes} vezes há pouco, com ${f.golems.map((g) => this.#nome(g)).join(" e ")}. O último motivo: ${f.motivo}`, true);
 		const busca = Map.groupBy(entregas.filter((e) => e.tipo === "juntar"), (e) => e.item!);
 		for (const [item, l] of busca) if (l.length > 1 && !(item === LINGOTE && expostos.length > 1)) ver(`dois ${item}`, `${l.map((e) => this.#nome(e.golem)).join(" e ")} buscam a mesma coisa: ${item}`);
 		for (const l of this.#lotes()) {
@@ -588,11 +604,15 @@ export class Chefe implements Central {
 	#rondar(): void {
 		const agora = this.#agora(), { fase, vila, entregas } = this.#estado;
 		if (!this.#cerebro?.conduzir || this.#rondando || this.#resposta || !this.#vila || !this.#relevo || (fase !== "erguendo" && fase !== "pronta") || this.#equipados().length === 0 || agora < this.#rondaDepoisDe) return;
+		// De noite, com todos fechados no chão ou na cama, não há o que decidir; o que passou até ali envelhece.
+		if (!this.#contatos.some((c) => { const r = this.#respondeu(c.id); return r && !r.pausado && !r.fechado && !this.#exposto(r) && !entregas.some((e) => e.golem === c.id && e.tipo === "dormir"); })) return this.#motivos.clear();
 		const passou = agora - this.#ultimaRonda;
-		if (passou < ENTRE_RONDAS || (this.#motivos.size === 0 && passou < (fase === "pronta" && this.#notados.size === 0 ? RONDA_CALMA : RONDA))) return;
+		this.#rondas = this.#rondas.filter((q) => q > agora - 60 * 60_000);
+		if (passou < ENTRE_RONDAS || this.#rondas.length >= RONDAS_POR_HORA || (this.#motivos.size === 0 && passou < (fase === "pronta" && this.#notados.size === 0 ? RONDA_CALMA : RONDA))) return;
 		const motivo = [...this.#motivos].slice(0, 3).join("; ") || "de tempos em tempos";
 		this.#motivos.clear();
 		this.#ultimaRonda = agora;
+		this.#rondas.push(agora);
 		const maos = new Map(this.#contatos.map((c) => [c.id, entregas.find((e) => e.golem === c.id)?.chave]));
 		const corte = this.#rondando = new AbortController();
 		// Dentro da promessa: um erro ao montar o quadro também não para a volta.
@@ -610,7 +630,7 @@ export class Chefe implements Central {
 	#quadro(motivo: string): QuadroDaEquipe {
 		const agora = this.#agora(), { entregas, fase, feitos = [], pedidos = [], obras } = this.#estado;
 		const equipe = this.#equipados(), estoque = this.#estoque(), [prontos, total] = this.#contagem();
-		const noite = this.#eNoite(), falta = Math.min(...this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora?.falta ?? []));
+		const noite = this.#eNoite(), falta = this.#faltaParaNoite();
 		return {
 			motivo, hora: noite === undefined ? "ninguém sabe" : noite ? "noite" : `dia, faltam ${emMinutos(falta)} min para anoitecer`,
 			vila: `${prontos} de ${total} obras prontas${fase === "pronta" ? ": a vila está pronta, e agora é manter" : ""}`,
@@ -625,9 +645,10 @@ export class Chefe implements Central {
 				return `${l.id}: ${l.nome}, ${estado}${com ? `, com ${this.#nome(com.golem)}` : ""}`;
 			}),
 			servicos: this.#servicos(),
-			decisoes: [...feitos.slice(-16).map((f) => contarFeito(f, this.#nome(f.golem), agora)), ...this.#recusas.map((x) => `há ${emMinutos(agora - x.quando)} min, não deu para fazer o que você pediu: ${x.texto}`)],
+			// O que está em andamento já está em golems, e o que deu certo ou só esperou a noite não pede nada.
+			decisoes: [...feitos.slice(-24).filter((f) => f.fim !== undefined && (f.fim === "falhou" || f.porque !== undefined)).slice(-10).map((f) => contarFeito(f, this.#nome(f.golem), agora)), ...this.#recusas.map((x) => `há ${emMinutos(agora - x.quando)} min, não deu para fazer o que você pediu: ${x.texto}`)],
 			pedidos: pedidos.map((p) => `juntar ${p.quantidade} ${p.item}, ${p.dela ? "pedido por você" : "pedido por um dono"}`),
-			anotacoes: this.#estado.notas ?? [], conversa: ultimosDitos(this.#memoria),
+			anotacoes: this.#estado.notas ?? [], conversa: ultimosDitos(this.#memoria, 40).filter((d) => !DE_SEMPRE.test(d)).slice(-6),
 		};
 	}
 	#noQuadro(c: Contato): GolemNoQuadro {
@@ -835,14 +856,16 @@ export class Chefe implements Central {
 	/** Com cama para todos e todos por perto, a noite passa em segundos em vez de dez minutos de monstro. */
 	async #dormirJuntos(): Promise<void> {
 		const agora = this.#agora(), { entregas, fase } = this.#estado;
-		const noite = this.#eNoite() === true, falta = Math.min(...this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora?.falta ?? []));
+		const noite = this.#eNoite() === true, falta = this.#faltaParaNoite();
 		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || !(noite || falta < HORA_DE_DEITAR) || entregas.some((e) => e.tipo === "dormir")) return;
 		// Vir de longe custa a todos uns dois minutos: só vale por quem, sem armadura, perderia a noite inteira fechado no chão.
 		if (!noite && this.#equipados().filter(semArmadura).length * 3 < this.#equipados().length) return;
+		const abrigos = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").map((l) => l.area);
+		const dentro = ({ x, z }: Pos) => abrigos.some((a) => x >= a.x && x < a.x + a.largura && z >= a.z && z < a.z + a.fundo);
 		const equipe = this.#contatos.filter((c) => this.#vistos.has(c.id) && !this.#caidos.has(c.id)).map((c) => ({ c, r: this.#respondeu(c.id), e: entregas.find((x) => x.golem === c.id) }));
-		const pode = ({ r, e }: (typeof equipe)[number]) => {
+		const pode = ({ c, r, e }: (typeof equipe)[number]) => {
 			const cama = r?.tem?.cama;
-			return r !== undefined && !r.pausado && !r.fechado && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
+			return r !== undefined && !r.pausado && !r.fechado && agora - (this.#ferido.get(c.id) ?? -Infinity) > EM_BRIGA && (noite || (cama !== undefined && dentro(cama))) && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
 				&& this.#onde.junto(cama) && Math.hypot(cama.x - r.onde.x, cama.z - r.onde.z) <= (noite ? PERTO_DA_CAMA : LONGE_DA_CAMA) && cama.y - r.onde.y < (noite ? FUNDO : FUNDO * 2);
 		};
 		if (equipe.length === 0 || !equipe.every(pode)) return;
@@ -1075,6 +1098,7 @@ export class Chefe implements Central {
 		const horas = this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora ?? []);
 		return horas.length === 0 ? this.#agora() < this.#escuroAte || undefined : horas.filter((h) => h.noite).length * 2 > horas.length;
 	}
+	#faltaParaNoite(): number { return Math.min(...this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora?.falta ?? [])); }
 	/** `sem`: como se esta entrega não existisse. */
 	#tudoQueFalta(sem?: Entrega): Falta[] {
 		const equipe = this.#equipados();
@@ -1220,7 +1244,7 @@ export class Chefe implements Central {
 			}
 			const outros = this.#contatos.some((c) => c.id !== e.golem && this.#respondeu(c.id)?.pausado === false);
 			this.#castigos.set(`${e.golem} ${oque}`, this.#agora() + Math.min(MAX_CASTIGO, this.#prazos.castigo * (outros ? COM_OUTROS : 1) * 2 ** (n - 1)));
-			if (n > 1) this.#motivos.add(`${e.texto} falhou de novo`);
+			this.#motivos.add(`${e.texto} voltou para a fila: ${motivo}`);
 			if (e.tipo === "juntar") {
 				if (n < SEM_JEITO) return this.#salvar();
 				const espera = Math.min(MAIOR_PAUSA, DEIXAR_DE_LADO * 2 ** (n - SEM_JEITO));

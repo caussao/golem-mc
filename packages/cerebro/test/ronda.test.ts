@@ -25,7 +25,7 @@ test("a ronda manda o quadro inteiro e só devolve o que existe: Golem, serviço
 	assert.deepEqual(r.decisoes, [{ tipo: "mandar", golem: "Golem2", servico: "arrumar", motivo: "está cheio" }, { tipo: "anotar", texto: "o rio fica ao sul" }, { tipo: "evitar", servico: "juntar iron_ingot", motivo: "dois não acharam" }]);
 	const enviado = JSON.stringify(s.pedidos[0]);
 	assert.match(enviado, /falhou duas vezes na mesma coisa/);
-	assert.match(enviado, /casa 1, por começar/);
+	assert.match(enviado, /por_comecar[\\":]+4: casa 1/);
 });
 
 test("cancelada, a ronda vira SemIA e não trava ninguém", async (t) => {

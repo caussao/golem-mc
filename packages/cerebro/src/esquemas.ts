@@ -117,7 +117,7 @@ export const ESQUEMA_CHEFE = objeto({ ordens: lista({
 const motivo = texto("Por quê, em uma frase curta que um dono entenda");
 const golem = texto("Nome do Golem, como em golems");
 export const ESQUEMA_RONDA = objeto({
-	leitura: texto("O que está acontecendo e o que mais atrasa a equipe agora, em até três frases"),
+	leitura: texto("O que está acontecendo e o que mais atrasa a equipe agora, em uma frase curta"),
 	decisoes: lista({
 		anyOf: [
 			caso("mandar", {

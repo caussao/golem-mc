@@ -153,29 +153,46 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 /** Quantas vezes se espera pelo pedaço do mapa que ainda não chegou, e quanto de cada vez. */
 const RELEITURAS = 8;
 const ESPERA_DO_MAPA = 1_500;
+/** Quanto mais se procura o chão, para baixo ou para cima, na coluna em que ele não apareceu. */
+const ALEM = 24;
 
-/** O chão em volta de `c`, coluna a coluna. */
-export async function lerRelevo(ctx: Contexto, c: Pos, raio: number, acima = ACIMA, abaixo = ABAIXO): Promise<Relevo> {
+/**
+ * O chão em volta de `c`, coluna a coluna. Sem `acima` e `abaixo`, procura o chão também mais longe: de cima de uma
+ * árvore ou do fundo de um vale, só a altura de quem olha deixaria a vizinhança inteira de fora.
+ */
+export async function lerRelevo(ctx: Contexto, c: Pos, raio: number, acima?: number, abaixo?: number): Promise<Relevo> {
 	const mapa: Relevo = { x: c.x - raio, z: c.z - raio, largura: raio * 2 + 1, fundo: raio * 2 + 1, colunas: [] };
-	const altura = acima + abaixo + 1, porVez = Math.max(1, Math.floor(500 / altura));
-	const coluna = (i: number) => Array.from({ length: altura }, (_, k) => ({ x: mapa.x + i % mapa.largura, y: c.y + acima - k, z: mapa.z + Math.floor(i / mapa.largura) }));
+	const cima = acima ?? ACIMA, baixo = abaixo ?? ABAIXO;
+	const ler = async (quais: readonly number[], de: number, ate: number, fazer: (i: number, blocos: readonly Bloco[]) => void) => {
+		const altura = de - ate + 1, porVez = Math.max(1, Math.floor(500 / altura));
+		const coluna = (i: number) => Array.from({ length: altura }, (_, k) => ({ x: mapa.x + i % mapa.largura, y: c.y + de - k, z: mapa.z + Math.floor(i / mapa.largura) }));
+		for (let k = 0; k < quais.length; k += porVez) {
+			const estas = quais.slice(k, k + porVez), lidos = await ctx.corpo.blocos(estas.flatMap(coluna));
+			for (const [n, i] of estas.entries()) fazer(i, lidos.slice(n * altura, (n + 1) * altura));
+			await ctx.respirar(0);
+		}
+	};
+	const noAlto: number[] = [], noFundo: number[] = [];
 	let faltam = Array.from({ length: mapa.largura * mapa.fundo }, (_, i) => i);
 	for (let vez = 0; ; vez++) {
 		const semMapa: number[] = [];
-		for (let k = 0; k < faltam.length; k += porVez) {
-			const estas = faltam.slice(k, k + porVez), lidos = await ctx.corpo.blocos(estas.flatMap(coluna));
-			for (const [n, i] of estas.entries()) {
-				const blocos = lidos.slice(n * altura, (n + 1) * altura);
-				mapa.colunas[i] = lerColuna(blocos);
-				if (!blocos[0]!.carregado) semMapa.push(i);
-			}
-			await ctx.respirar(0);
-		}
+		await ler(faltam, cima, -baixo, (i, blocos) => {
+			const [topo, ultimo] = [blocos[0]!, blocos.at(-1)!], lida = mapa.colunas[i] = lerColuna(blocos);
+			if (!topo.carregado) semMapa.push(i);
+			else if (lida.y > topo.y) noAlto.push(i);
+			else if (ultimo.carregado && lida.ruim && lida.y === ultimo.y && (VEGETAL.test(ultimo.id) || (ultimo.altura <= 0.2 && !/^(water|lava)$/.test(ultimo.id)))) noFundo.push(i);
+		});
 		// Quem acabou de chegar ainda não recebeu o mapa todo, e o pedaço que falta passaria por terreno ruim. O que não vem mais está longe demais.
-		if (semMapa.length === 0 || vez === RELEITURAS || (vez > 1 && semMapa.length === faltam.length)) return mapa;
+		if (semMapa.length === 0 || vez === RELEITURAS || (vez > 1 && semMapa.length === faltam.length)) break;
 		faltam = semMapa;
 		await ctx.respirar(ESPERA_DO_MAPA);
 	}
+	if (acima === undefined) await ler(noAlto, cima + ALEM, cima, (i, blocos) => { mapa.colunas[i] = lerColuna(blocos); });
+	if (abaixo === undefined) await ler(noFundo, -baixo, -baixo - ALEM, (i, blocos) => {
+		const lida = lerColuna(blocos), jaContada = VEGETAL.test(blocos[0]!.id) ? 1 : 0;
+		mapa.colunas[i] = { ...lida, arvore: lida.arvore + mapa.colunas[i]!.arvore - jaContada };
+	});
+	return mapa;
 }
 
 /** Os lugares já vistos que parecem mais planos em volta de `c`, os melhores primeiro e longe uns dos outros. */

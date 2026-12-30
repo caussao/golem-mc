@@ -4,6 +4,7 @@
  *   node ferramentas/prova-percalcos.ts --cena bancada    mochila cheia e servidor lento
  *   node ferramentas/prova-percalcos.ts --cena barranco   a tocha no fundo, três vezes seguidas
  *   node ferramentas/prova-percalcos.ts --cena caca       bichos em fila, cada vez mais longe de casa
+ *   node ferramentas/prova-percalcos.ts --cena paredao    segundos por pedra, com cada picareta
  *   node ferramentas/prova-percalcos.ts --cena mesa       quanto custa cada volta na bancada
  *   node ferramentas/prova-percalcos.ts --cena inicio     do zero até o ferro, com o tempo de cada passo
  *   node ferramentas/prova-percalcos.ts --cena forno      junta comida para a equipe com uma fornada no fogo
@@ -12,7 +13,7 @@ import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Pos } from "@golem/corpo";
-import { buscarFornada, comidaPronta, ContextoVivo, descrever, distancia, estacoes, executarPasso, Falha, fornadas, irPara, mesmaFornalha, noPlano, passarTempo, planoDeComida, primeiroPossivel, Reflexos, tenho, texto } from "@golem/habilidades";
+import { buscarFornada, coletar, comidaPronta, ContextoVivo, descrever, distancia, estacoes, executarPasso, Falha, fornadas, irPara, mesmaFornalha, noPlano, passarTempo, planoDeComida, primeiroPossivel, Reflexos, tenho, texto } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo, Planejador } from "@golem/planejador";
 import { ate, MundoDeTeste } from "./jogo-de-teste.ts";
@@ -21,7 +22,7 @@ import { SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: {
 	vaga: { type: "string", default: "8" }, semente: { type: "string", default: "321" }, cena: { type: "string", default: "bancada" },
-	metas: { type: "string", default: "cobblestone:35,iron_ingot:12,log:22" }, de: { type: "string", default: "-38,95,52" }, ate: { type: "string", default: "-49,72,37" }, vezes: { type: "string", default: "3" },
+	detalhe: { type: "boolean", default: false }, metas: { type: "string", default: "cobblestone:35,iron_ingot:12,log:22" }, de: { type: "string", default: "-38,95,52" }, ate: { type: "string", default: "-49,72,37" }, vezes: { type: "string", default: "3" },
 	em: { type: "string", default: "0,0" }, ritmos: { type: "string", default: "20,5" }, so: { type: "string", default: "terreno,poco,casa" }, quantos: { type: "string", default: "36" }, minutos: { type: "string", default: "8" },
 } });
 const ponto = (s: string): Pos => { const [x, y, z] = s.split(",").map(Number) as [number, number, number]; return { x, y, z }; };
@@ -227,11 +228,26 @@ try {
 		}).catch(() => {}); }, 1_000);
 		for (const meta of values.metas.split(",")) {
 			const [item, n] = meta.split(":") as [string, string];
-			const perfil = new Perfil();
+			const perfil = new Perfil(values.detalhe ? (nome, a) => { if (/^(?:ir|quebrar|colocar|abrir)$/.test(nome)) m.anotar(`      ${nome} ${JSON.stringify(a)}`); } : undefined);
 			await cumprir(perfil.medir(vivo), item, Number(n), Number(values.minutos));
 			for (const l of perfil.linhas(32)) { m.anotar(l); console.log(`      ${l}`); }
 		}
 		clearInterval(relogio);
+	}
+	if (values.cena === "paredao") {
+		const [cx, cz] = values.em.split(",").map(Number) as [number, number];
+		const y = Math.floor((await altura(cx, cz)).y);
+		/** Um paredão de pedra a três passos, e 35 pedras por tirar. */
+		for (let vez = 1; vez <= Number(values.vezes); vez++) for (const [nome, itens] of [["só a de madeira", ["wooden_pickaxe"]], ["a de madeira e cabo para outra", ["wooden_pickaxe", "crafting_table", "stick 4"]], ["a de pedra", ["stone_pickaxe"]]] as const) {
+			m.comando("clear Golem", "kill @e[type=item]", `fill ${cx - 8} ${y} ${cz - 8} ${cx + 12} ${y + 8} ${cz + 8} air`, `fill ${cx - 8} ${y - 3} ${cz - 8} ${cx + 12} ${y - 1} ${cz + 8} stone`,
+				`fill ${cx + 3} ${y} ${cz - 6} ${cx + 10} ${y + 5} ${cz + 6} stone`, `tp Golem ${cx}.5 ${y} ${cz}.5`, ...itens.map((i) => `give Golem ${i}`));
+			await esperar(2_500);
+			const ctx = novo();
+			const t = Date.now();
+			const motivo = await coletar(ctx, "cobblestone", 35, ["stone"]).then(() => "", (x: unknown) => { if (x instanceof Falha) return x.message; throw x; });
+			const [n, s] = [(await tenho(ctx)).get("cobblestone") ?? 0, (Date.now() - t) / 1000];
+			dizer(n >= 35, `${nome}: ${n} pedras em ${s.toFixed(0)} s, ${(s / Math.max(1, n)).toFixed(2)} s cada${motivo ? `; ${motivo}` : ""}`);
+		}
 	}
 	if (values.cena === "mesa") {
 		const planejador = new Planejador(jogo);

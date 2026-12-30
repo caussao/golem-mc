@@ -2,7 +2,7 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
 	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
@@ -384,7 +384,10 @@ export class Gerente implements Central {
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
 		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
 		if (e.vida > 0 && !this.#morto) this.#comItens = tem.size > 0;
-		const quieto = this.#morto || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
+		// Deitado à espera dos outros não está parado. Longe da cama está: aí encalhou no caminho.
+		const cama = memoria.guardado<Pos | null>("cama");
+		const deitado = cama != null && distancia(e, cama) < 4 && this.fila.itens.find((t) => t.id === this.#fazendo)?.tarefa.tipo === "dormir";
+		const quieto = deitado || this.#morto || esperandoFechado(this.ctx) || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
 			const andou = distancia(e, this.#marco) > 6;

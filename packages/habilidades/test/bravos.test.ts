@@ -3,7 +3,7 @@ import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
 import { abrigar, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
-import { fechadoNoChao } from "../src/subsolo.ts";
+import { esperandoFechado, fechadoNoChao } from "../src/subsolo.ts";
 
 type Bicho = Pos & { uuid: string; tipo: string; vida: number; especie?: Especie; atrasDaParede?: boolean };
 
@@ -396,7 +396,7 @@ test("creeper do outro lado da parede: para de cavar até ele se afastar", async
 });
 
 const cova = (p: Pos) => Math.floor(p.x) === 0 && Math.floor(p.z) === 0 && Math.floor(p.y) >= 64 && Math.floor(p.y) <= 65;
-test("fechado, ferido e sem comida, com vários lá fora: não abre a porta; cava por dentro até irem embora", async () => {
+test("fechado, ferido e sem comida, com vários lá fora: não abre a porta nem cava: espera quieto até irem embora", async () => {
 	const c = cenaViva([bicho("zombie", 2.5), bicho("zombie", 0.5, 3.5), bicho("skeleton", 5.5)].map((b) => ({ ...b, y: 67 })), (p) => cova(p) || p.y >= 67, { stone_pickaxe: 1, cobblestone: 20 });
 	Object.assign(c.e, { vida: 6, fome: 10 });
 	c.daqui(60_000, () => { c.bichos.length = 0; c.hora(1_000); });
@@ -404,8 +404,7 @@ test("fechado, ferido e sem comida, com vários lá fora: não abre a porta; cav
 	await c.agir();
 	assert.doesNotMatch(c.diario.join("; "), /enfrent/);
 	assert.ok(Date.now() - comeco >= 60_000, `saiu depois de ${Date.now() - comeco} ms`);
-	assert.ok(c.cavados.length >= 6);
-	assert.ok(c.cavados.every((p) => p.y <= 65), "não abriu para cima");
+	assert.deepEqual(c.cavados, []);
 });
 
 test("fechado e sem comida, contra um só e com arma: sai e enfrenta", async () => {
@@ -500,13 +499,13 @@ test("fechado por minutos, nunca fica 100 s sem se mexer nem juntar nada: a vigi
 		// Sem picareta, a pedra dos lados não vale a pena.
 		if (!mole) Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => ({ ...b, dureza: 1.5, soltaItem: false })) });
 		Object.assign(c.e, { vida: 6, fome: 10 });
-		c.daqui(5 * 60_000, () => { c.bichos.length = 0; });
+		c.daqui(150_000, () => { c.bichos.length = 0; });
 		let ultima = Date.now();
 		let maior = 0;
 		const { quebrar } = c.corpo as unknown as { quebrar: (p: Pos) => Promise<void> };
 		Object.assign(c.corpo, { quebrar: async (p: Pos) => { maior = Math.max(maior, Date.now() - ultima); ultima = Date.now(); return quebrar(p); } });
 		await c.agir();
-		assert.ok(Date.now() - 1_000_000 > 5 * 60_000 * (mole ? 1 : 2), "ficou até irem embora");
+		assert.ok(Date.now() - 1_000_000 > 150_000 * (mole ? 1 : 2), "ficou até irem embora");
 		assert.ok(maior < 60_000, `${maior} ms parado, mole ${mole}`);
 	}
 });
@@ -586,12 +585,56 @@ test("com um zumbi já em cima não começa a cavar; recém-renascido, não cava
 	const c = noite([bicho("zombie", 5)], { stone_pickaxe: 1 });
 	await c.agir().catch(() => {});
 	assert.ok(!c.diario.join().includes("entro no chão") || c.cavados.length === 0, c.diario.join("; "));
-	const r = noite([bicho("zombie", 18)], {});
+	const r = noite([bicho("zombie", 22)], {});
 	r.e.vida = 0;
 	await assert.rejects(r.agir());
 	r.e.vida = 20;
 	r.amanhece(60_000);
 	assert.equal(await r.agir(), true);
 	assert.match(r.diario.join("; "), /fechado em/);
-	assert.ok(r.cavados.slice(0, 3).every((p) => Math.hypot(p.x, p.z) >= 3.5), "não onde renasce: o próximo a renascer cairia no buraco");
+	assert.ok(r.cavados.slice(0, 2).every((p) => Math.hypot(p.x, p.z) >= 3.5), "não onde renasce: o próximo a renascer cairia no buraco");
+});
+
+test("ao pé de um degrau cava só dois blocos: a tampa se apoia nele", async () => {
+	const c = noite([], {}, (p) => p.y >= 65 || (p.y >= 64 && p.x < 3));
+	c.amanhece(60_000);
+	assert.equal(await c.agir(), true);
+	assert.deepEqual(c.cavados.slice(0, 2).map((p) => [p.x, p.y]), [[2, 63], [2, 62]], c.diario.join("; "));
+	assert.deepEqual([c.postos[0]!.x, c.postos[0]!.y], [2, 64]);
+});
+
+/** Um vão fechado de três células de comprimento, bem abaixo da terra. */
+const sobraDeTunel = (p: Pos) => p.y >= 64 || (Math.floor(p.z) === 0 && Math.floor(p.x) >= 0 && Math.floor(p.x) <= 2 && (Math.floor(p.y) === 50 || Math.floor(p.y) === 51));
+
+test("uma ordem nova no meio do golpe deixou uma célula a mais aberta: ele continua fechado e trabalhando, não sobe", async () => {
+	const c = noite([], { stone_pickaxe: 1 }, sobraDeTunel);
+	Object.assign(c.e, { x: 0.5, y: 50, z: 0.5 });
+	c.amanhece(60_000);
+	assert.equal(await c.agir(), true);
+	assert.ok(Date.now() - 1_000_000 >= 60_000, `saiu cedo: ${c.diario.join("; ")}`);
+	assert.ok(c.cavados.length > 10 && c.cavados.every((p) => p.y < 60), JSON.stringify(c.cavados.slice(0, 5)));
+});
+
+test("fechado com pouca vida e sem comida: não cava mais nada, espera quieto, e a vigia sabe que não está preso", async () => {
+	const c = noite([bicho("skeleton", 12)], { stone_pickaxe: 1, cobblestone: 20 }, sobraDeTunel);
+	Object.assign(c.e, { x: 0.5, y: 50, z: 0.5, vida: 4, fome: 8 });
+	c.amanhece(5 * 60_000);
+	let sabia = false;
+	c.daqui(150_000, () => { sabia = esperandoFechado(c.ctx); });
+	await c.agir();
+	assert.ok(sabia, c.diario.join("; "));
+	assert.ok(Date.now() - 1_000_000 >= 5 * 60_000, `saiu cedo: ${c.diario.join("; ")}`);
+	assert.deepEqual(c.cavados, []);
+	assert.equal(esperandoFechado(c.ctx), false);
+});
+
+test("o túnel da noite não abre célula encostada em lava", async () => {
+	const c = noite([], { stone_pickaxe: 1 });
+	const { blocos } = c.corpo;
+	const lava = (p: Pos) => p.y < 62 && Math.floor(p.x) === 4;
+	Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => (lava(b) ? { ...b, id: "lava", altura: 0, ar: false, dureza: 100 } : b)) });
+	c.amanhece(4 * 60_000);
+	await c.agir();
+	assert.ok(c.cavados.length > 40, String(c.cavados.length));
+	assert.ok(c.cavados.every((p) => p.y >= 62 || Math.abs(p.x - 4) > 1), JSON.stringify(c.cavados.filter((p) => Math.abs(p.x - 4) <= 1)));
 });

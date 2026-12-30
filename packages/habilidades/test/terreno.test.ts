@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completar, gerar, plantaDoEstilo } from "@golem/construcao";
+import { completar, gerar, plantaDoEstilo, type Relevo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { reservadoNaBase } from "../src/fabricar.ts";
@@ -102,4 +102,17 @@ test("o pedaço do mapa que ainda não chegou é relido, em vez de passar por te
 	assert.equal(r.colunas.length, 21 * 21);
 	assert.deepEqual(r.colunas.filter((c) => c.ruim).length, 4, "só o canto fica sem mapa");
 	assert.ok(esperas <= 5, `${esperas} esperas`);
+});
+
+test("de cima de uma árvore alta ou do fundo de um vale, o chão em volta aparece na altura certa", async () => {
+	// Planalto a leste, vale a oeste e, num canto, um buraco sem fim.
+	const m = new MundoFalso({ x: 0.5, y: 80, z: 0.5 }, (x, z) => (x < -8 && z < -8 ? 0 : x > 5 ? 100 : 63)), ctx = m.contexto();
+	for (let y = 64; y < 72; y++) m.mundo.set(`2,${y},2`, "oak_log");
+	const em = (r: Relevo, x: number, z: number) => r.colunas[(z - r.z) * r.largura + x - r.x]!;
+	const r = await lerRelevo(ctx, { x: 0, y: 80, z: 0 }, 10);
+	assert.deepEqual([em(r, 0, 5), em(r, 8, 0)], [{ y: 63, ruim: false, arvore: 0 }, { y: 100, ruim: false, arvore: 0 }]);
+	assert.deepEqual(em(r, 2, 2), { y: 63, ruim: false, arvore: 8 }, "a árvore continua contada, uma vez só");
+	assert.deepEqual([em(r, -10, -10).ruim, em(r, -10, -10).y < 55], [true, true]);
+	// Quem diz até onde quer olhar continua mandando.
+	assert.equal(em(await lerRelevo(ctx, { x: 0, y: 80, z: 0 }, 10, 5, 5), 0, 5).ruim, true);
 });

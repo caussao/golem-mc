@@ -91,6 +91,9 @@ try {
 	const inicio = Date.now();
 	const olhou = await mandar("Golem", { tipo: "olhar", texto: "olhar o terreno", centro, raio: raioDaVila(casas.length + 2) }, 120);
 	const { relevo, madeira = "oak" } = olhou.e as { relevo: Relevo; madeira?: string };
+	// Se não houver plano, é por este chão que se descobre por quê.
+	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ centro, relevo }));
+	linha(`olhei de ${centro.x} ${centro.y} ${centro.z}: ${relevo.colunas.filter((c) => c.ruim).length} de ${relevo.colunas.length} colunas não servem`);
 	let vila: Vila | undefined;
 	for (let n = casas.length; !vila; n--) try { vila = planejarVila({ centro, dimensao: "overworld", madeira, casas: casas.slice(0, n), dormitorio: true }, relevo); } catch (x) { if (n <= 1) throw x; }
 	const l = vila.lotes.find((x) => x.dormitorio) as Required<Lote>;
@@ -163,9 +166,16 @@ try {
 			};
 			/** Um ponto da rua, a mais de vinte blocos do dormitório. */
 			const longe = (vila.eixo === "x" ? o.x > vila.centro.x : o.z > vila.centro.z) ? -20 : 20;
-			for (const noite of ["natural", "cercada"] as const) {
-				m.comando("time set 13500");
-				await esperar(20_000);
+			for (const noite of ["cedo", "natural", "cercada"] as const) {
+				if (noite === "cedo") {
+					// O chefe chama noventa segundos antes de escurecer, e cada um está para um lado, longe.
+					m.comando("time set 9500", ...nomes.map((n, i) => `execute positioned ${o.x + [110, -110, 0, 0][i]!} ~ ${o.z + [0, 0, 110, -110][i]!} positioned over motion_blocking_no_leaves run tp ${n} ~ ~1 ~`));
+					// Eles acertam o relógio uma vez por minuto; numa partida ninguém mexe nele.
+					await esperar(65_000);
+				} else {
+					m.comando("time set 13500");
+					await esperar(20_000);
+				}
 				// Perto o bastante para verem os Golems, longe o bastante para o jogo deixar deitar.
 				if (noite === "cercada") m.comando(...["zombie", "zombie", "zombie", "skeleton", "creeper", "spider"].map((t, i) => `execute positioned ${o.x + (i % 2 ? 22 : -14)} ~ ${o.z + (i - 2) * 6} positioned over motion_blocking_no_leaves run summon ${t} ~ ~1 ~`));
 				await esperar(1_000);
@@ -184,6 +194,21 @@ try {
 				conferir(`noite ${noite}: acordam e saem`, fora.every((f) => / fora /.test(f)), fora.join("; "));
 				if (noite === "natural") m.comando("kill @e[type=!player,type=!item]");
 			}
+			// O Golem4 nunca vem: os outros não podem ficar presos na cama, nem quem apanha.
+			m.comando("kill @e[type=!player,type=!item]", "gamerule spawn_mobs false", "time set 13500");
+			await esperar(3_000);
+			const foi = Date.now(), tarde = nomes.slice(0, 3).map(async (n) => ({ n, r: await mandar(n, { tipo: "dormir", texto: "dormir até amanhecer" }, 400), s: segundos(foi) }));
+			const deitado = async (n: string) => /following/.test((await m.perguntar(`data get entity ${n} sleeping_pos`, new RegExp(`${n} has the following|Found no elements matching sleeping_pos`)))[0]);
+			await ate(90, async () => await deitado("Golem2"), 500);
+			await esperar(8_000);
+			const estava = await deitado("Golem2"), bateu = Date.now();
+			m.comando("damage Golem2 3");
+			const levantou = await ate(20, async () => !(await deitado("Golem2")), 200);
+			conferir("quem apanha na cama levanta", estava && levantou, `estava deitado: ${estava}; em pé ${((Date.now() - bateu) / 1000).toFixed(1)} s depois do golpe`);
+			const voltas = await Promise.all(tarde);
+			const presos: string[] = [];
+			for (const { n } of voltas) if (await deitado(n)) presos.push(n);
+			conferir("a noite não passa e ninguém fica preso na cama", presos.length === 0, `${voltas.map((v) => `${v.n} ${v.r.como}`).join("; ")}; deitados no fim: ${presos.join(" ") || "nenhum"}`);
 			await fotografar("depois-das-noites");
 		}
 	}

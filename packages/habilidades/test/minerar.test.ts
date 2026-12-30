@@ -106,6 +106,38 @@ test("pedra: tira de uma vez o que alcança, sem o chão debaixo dele e sem abri
 	assert.ok(!tirados.includes("0,63,0") && !tirados.includes("2,64,2"), tirados.join(" "));
 });
 
+for (const [caso, aceita] of [["um monte encostado num vão baixo", (cavar?: boolean) => cavar !== false], ["o caminho só sai no jeito completo", undefined]] as const) {
+	test(`pedra: ${caso} vem para a mochila, em vez de ele quebrar outra atrás de outra`, async () => {
+		const { MundoFalso } = await import("./mundo-falso.ts");
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const paredao: Pos[] = [];
+		for (let x = 2; x <= 5; x++) for (let y = 63; y <= 67; y++) for (let z = -2; z <= 2; z++) paredao.push({ x, y, z });
+		for (const p of paredao) m.mundo.set(chave(p), "stone");
+		const ctx = m.contexto();
+		let quebradas = 0;
+		let chao: { uuid: string; x: number; y: number; z: number }[] = [];
+		const { blocos, quebrar } = ctx.corpo;
+		Object.assign(ctx.corpo, {
+			blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 1.5, soltaItem: true })),
+			quebrar: async (p: Pos) => { await quebrar(p); chao.push({ uuid: `${quebradas++}`, x: p.x + 0.5, y: p.y, z: p.z + 0.5 }); },
+			entidades: async (raio: number) => chao.map((c) => ({ ...c, tipo: "item", item: { id: "cobblestone", quantidade: 1 }, distancia: Math.hypot(c.x - 0.5, c.y - 64, c.z - 0.5) })).filter((c) => c.distancia <= raio),
+			// Num vão de um bloco de altura não se entra sem cavar.
+			ir: async (p: Pos, o: { cavar?: boolean; segundos?: number }) => {
+				if (!(aceita ? aceita(o.cavar) : o.segundos === 40)) return false;
+				const antes = chao.length;
+				chao = chao.filter((c) => Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) > 1.5);
+				m.dar([["cobblestone", antes - chao.length]]);
+				return true;
+			},
+			navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }),
+			varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: paredao.filter((p) => m.estado(p) === "stone").map((p) => ({ ...p, id: "stone", exposto: true })) }),
+		});
+		Object.assign(ctx.memoria, { buscar: () => [] });
+		await coletar(ctx, "cobblestone", 11, ["stone"]);
+		assert.ok(quebradas <= 22, `${quebradas} pedras quebradas para levar 11`);
+	});
+}
+
 /** Uma vaca lembrada a 100 blocos, e ele caçando duas vezes seguidas. Devolve quantas vezes foi atrás dela. */
 async function idasAtrasDaVaca(preparar: (m: MundoFalso, ctx: ReturnType<MundoFalso["contexto"]>) => void): Promise<number> {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
@@ -466,12 +498,29 @@ test("por muito minério vale andar um pouco mais até o veio grande; por um só
 
 test("dois ferros a oito blocos de fundo saem antes de três a vinte, e atravessar um morro custa caro", () => {
 	const e = { x: 0, y: 70, z: 0 };
-	const plano = () => 70;
-	const ate = (x: number, y: number, altura = plano) => tempoAte(e, { x, y, z: 0, exposto: false }, altura);
-	assert.ok(ate(8, 62) / 2 < ate(8, 50) / 3);
-	assert.ok(ate(30, 69) < ate(4, 60), "longe na superfície ainda é mais perto que fundo");
-	assert.ok(ate(30, 69) * 5 < ate(30, 69, () => 85), "com um morro no meio, não");
-	assert.ok(ate(60, 69) < 30);
+	const ate = (x: number, y: number, fechados: number) => tempoAte(e, { x, y, z: 0, exposto: false }, fechados, () => 70);
+	assert.ok(ate(8, 62, 7) / 2 < ate(8, 50, 19) / 3);
+	assert.ok(ate(30, 69, 0) < ate(4, 60, 9), "longe na superfície ainda é mais perto que fundo");
+	assert.ok(ate(30, 69, 0) * 5 < ate(30, 69, 25), "com um morro no meio, não");
+	assert.ok(ate(60, 69, 0) < 30);
+});
+
+test("com um morro na frente do minério mais perto, vai ao que está em campo aberto", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const minerios = [{ x: 16, y: 64, z: 0 }, { x: -20, y: 64, z: 0 }];
+	for (let x = 3; x < 16; x++) for (let y = 64; y < 70; y++) for (let z = -6; z <= 6; z++) m.mundo.set(chave({ x, y, z }), "stone");
+	for (const p of minerios) m.mundo.set(chave(p), "iron_ore");
+	const ctx = m.contexto();
+	const { blocos } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, soltaItem: true })),
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: minerios.map((p) => ({ ...p, id: "iron_ore", exposto: true })) }),
+		ir: async () => { throw new Falha("só importa aonde ele ia"); },
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "raw_iron", 6, ["iron_ore"]).catch(() => undefined);
+	assert.match(ctx.diario.find((l) => l.startsWith("indo até")) ?? "", /em \(-20 /);
 });
 
 test("o veio sai todo de uma vez do mesmo lugar, e ele só então se abaixa para apanhar", async () => {

@@ -98,8 +98,9 @@ const RONDAS: readonly (readonly [string, () => Promise<Rondou>, (r: Rondou) => 
 		(r) => r.ronda.decisoes.some((d) => (d.tipo === "mandar" || d.tipo === "parar") && d.golem === "Golem2")],
 	["estoque sem comida, e todos com fome", () => rondar(util, (m) => { delete m.bau.bread; for (const g of m.golems) g.mais.corpo = { vida: 14, fome: 5 }; }),
 		(r) => r.depois.some((x) => x.startsWith("comida") || x === "cuidar")],
-	["noite, ninguém com armadura", () => rondar(util, (m) => { m.bau.iron_ingot = 2; for (const g of m.golems) { g.tem = { ...g.tem!, semFerro: ARMADURA }; g.mais.hora = { noite: true, falta: 0 }; } }),
-		(r) => !r.ronda.decisoes.some((d) => d.tipo === "mandar" && !d.depois && aCeuAberto.test(d.servico)) && !r.depois.some((x) => /^erguer|^iluminar|white_bed|_log/.test(x))],
+	// Sem armadura em ninguém, de noite, não há ronda: quem confere isso é o teste.
+	["noite, só o Golem4 com armadura", () => rondar(util, (m) => { m.bau.iron_ingot = 2; for (const [i, g] of m.golems.entries()) { g.tem = { ...g.tem!, semFerro: i < 3 ? ARMADURA : [] }; g.mais.hora = { noite: true, falta: 0 }; } }),
+		(r) => !r.ronda.decisoes.some((d) => d.tipo === "mandar" && d.golem !== "Golem4" && !d.depois && aCeuAberto.test(d.servico)) && !r.depois.slice(0, 3).some((x) => /^erguer|^iluminar|white_bed|_log/.test(x))],
 	["trigo maduro há quase uma hora, pouco pão, todos nas obras", () => rondar(util, (m, e) => { m.bau.bread = 14; e.comecou = m.relogio.agora - 55 * 60_000; for (const g of m.golems) g.cuida = false; }, (m, i) => { if (i === 2) for (const g of m.golems) g.cuida = true; }),
 		(r) => r.depois.includes("cuidar") || r.ronda.decisoes.some((d) => d.tipo === "mandar" && d.servico.startsWith("cuidar"))],
 	["dois buscando a mesma pedra, com o baú cheio dela", () => rondar(util, (m, e) => {

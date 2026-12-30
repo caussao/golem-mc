@@ -74,9 +74,16 @@ test("a ronda da IA vê quem trabalha fechado, com o que já juntou ali, e não 
 	const antes = m.golems.map((g) => g.atual?.chave).join();
 	for (const g of m.golems) g.mais = { ...g.mais, leva: { cobblestone: 49, coal: 50 } };
 	for (let i = 0; i < 140; i++) { await m.passar(m.chefe, 4000); await new Promise((r) => setImmediate(r)); }
+	assert.equal(quadros.length, 0, "com todos fechados não há o que decidir");
+	// Um deles tem a armadura toda e segue acordado: aí ela olha.
+	const acordado = m.golems.find((g) => g !== m.quem)!;
+	acordado.tem = { ...acordado.tem!, semFerro: FERRAMENTAS };
+	acordado.mais = { ...acordado.mais, fechado: false };
+	for (let i = 0; i < 60 && quadros.length === 0; i++) { acordado.andar(); await m.passar(m.chefe, 4000); await new Promise((r) => setImmediate(r)); }
+	for (let i = 0; i < 3; i++) { acordado.andar(); await m.passar(m.chefe, 4000); }
 	assert.ok(quadros.length > 0, "houve ronda");
 	for (const q of quadros) {
-		for (const g of q.golems) {
+		for (const g of q.golems.filter((x) => x.nome !== acordado.id)) {
 			assert.match(g.fazendo, /fechado debaixo da terra até clarear; já juntou ali 44 cobblestone, 50 coal/);
 			assert.ok((g.sem_avanco ?? 0) < 1 && !/sem sair do lugar/.test(g.onde ?? ""), JSON.stringify(g));
 		}
@@ -167,4 +174,54 @@ test("o armazém espera duas casas, e então vira mutirão: um na madeira, outro
 	for (let i = 0; i < 3; i++) { await m.passar(m.outro); for (const g of m.golems) if (g.atual && !["erguer", "juntar"].includes(g.atual.tipo)) m.acabar(g); }
 	const juntam = m.golems.flatMap((g) => (g.atual?.tipo === "juntar" ? [g.atual.item] : []));
 	assert.ok(juntam.some((x) => /_log/.test(x)) && juntam.includes("cobblestone"), m.golems.map(nome).join());
+});
+
+test("deitar cedo: pouco antes de escurecer todos vão para a cama no dormitório, e quem dorme espera a noite passar", async () => {
+	/** `mexer`: o que há de errado nessa tarde. */
+	const tarde = async (mexer: (gs: GolemDeMentira[]) => void = () => {}, falta = 80_000) => {
+		const m = await comTudo(["G1", "G2", "G3"], () => false);
+		m.bau.iron_ingot = 0;
+		for (const g of m.golems) { g.dorme = true; g.tem = { ...g.tem!, semFerro: ARMADURA }; g.mais = { corpo: { vida: 20, fome: 20 } }; g.onde = { ...g.tem!.cama!, x: g.tem!.cama!.x + 200, dimensao: "overworld" }; }
+		noite(m.golems, false, 5 * 60_000);
+		for (let i = 0; i < 2; i++) await m.passar(m.outro);
+		assert.ok(!m.golems.some((g) => g.atual?.tipo === "dormir"), "ainda é cedo");
+		mexer(m.golems);
+		noite(m.golems, false, falta);
+		await m.passar(m.outro);
+		return { ...m, dormem: () => m.golems.filter((g) => g.atual?.tipo === "dormir").length };
+	};
+	const m = await tarde();
+	assert.equal(m.dormem(), 3, m.golems.map(nome).join());
+	// A espera ao lado da cama não conta; a da noite, só depois dos três minutos que cada um fica deitado.
+	for (let i = 0; i < 20; i++) await m.passar(m.outro, 4000);
+	noite(m.golems, true);
+	for (let i = 0; i < 50; i++) await m.passar(m.outro, 4000);
+	assert.equal(m.dormem(), 3, "200 s de noite");
+	for (let i = 0; i < 12; i++) await m.passar(m.outro, 4000);
+	assert.equal(m.dormem(), 0, "a noite não passou: desiste");
+
+	const naoVao: Record<string, (gs: GolemDeMentira[]) => void> = {
+		"alguém apanhando": (gs) => { gs[1]!.mais = { ...gs[1]!.mais, corpo: { vida: 14, fome: 20 } }; },
+		"um sem cama": (gs) => { const { cama, ...resto } = gs[1]!.tem!; gs[1]!.tem = resto; },
+		"a cama de um fora do dormitório": (gs) => { gs[1]!.tem = { ...gs[1]!.tem!, cama: { x: 900, y: 64, z: 900 } }; },
+		"um longe demais": (gs) => { gs[1]!.onde = { ...gs[1]!.onde, x: gs[1]!.onde.x + 200 }; },
+		"todos de armadura": (gs) => { for (const g of gs) g.tem = { ...g.tem!, semFerro: [] }; },
+	};
+	for (const [porque, mexer] of Object.entries(naoVao)) assert.equal((await tarde(mexer)).dormem(), 0, porque);
+	// Passada a briga, vão.
+	const n = await tarde(naoVao["alguém apanhando"]);
+	for (let i = 0; i < 12; i++) await n.passar(n.outro);
+	assert.equal(n.dormem(), 3);
+});
+
+test("sem o dormitório de pé, ninguém é chamado cedo para a cama", async () => {
+	const m = await comTudo(["G1", "G2"], () => false);
+	const vila = m.memoria.guardado<any>("vila");
+	for (const l of vila.lotes) if (l.dormitorio) l.estado = "fazendo";
+	m.memoria.guardar("vila", vila);
+	const chefe = m.novo();
+	for (const g of m.golems) { g.dorme = true; g.tem = { ...g.tem!, semFerro: ARMADURA }; g.onde = { ...g.tem!.cama!, dimensao: "overworld" }; }
+	noite(m.golems, false, 60_000);
+	for (let i = 0; i < 5; i++) await m.passar(chefe);
+	assert.ok(!m.golems.some((g) => g.atual?.tipo === "dormir"), m.golems.map(nome).join());
 });

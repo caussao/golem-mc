@@ -7,6 +7,10 @@ import type { ContextoVivo } from "@golem/habilidades";
 export class Perfil {
 	readonly tempos = new Map<string, { ms: number; vezes: number }>();
 
+	readonly #aoPedir: ((nome: string, a: unknown[], ms: number) => void) | undefined;
+	/** `aoPedir` ouve cada pedido ao corpo, quando ele termina. */
+	constructor(aoPedir?: (nome: string, a: unknown[], ms: number) => void) { this.#aoPedir = aoPedir; }
+
 	/** Devolve o mesmo contexto, medido. */
 	medir(ctx: ContextoVivo): ContextoVivo {
 		const { corpo } = ctx;
@@ -18,9 +22,14 @@ export class Perfil {
 			if (r instanceof Promise) r.then(fim, fim);
 			return r;
 		};
-		const medido = new Proxy(corpo, { get(alvo, nome) {
+		const medido = new Proxy(corpo, { get: (alvo, nome) => {
 			const v: unknown = Reflect.get(alvo, nome, alvo);
-			return typeof v === "function" ? (...a: unknown[]) => contar(String(nome), () => (v as (...x: unknown[]) => unknown).apply(alvo, a)) : v;
+			return typeof v === "function" ? (...a: unknown[]) => {
+				const t = performance.now();
+				const r = contar(String(nome), () => (v as (...x: unknown[]) => unknown).apply(alvo, a));
+				if (this.#aoPedir) void Promise.resolve(r).then(() => this.#aoPedir!(String(nome), a, performance.now() - t), () => {});
+				return r;
+			} : v;
 		} });
 		return new Proxy(ctx, {
 			get: (alvo, nome) => {

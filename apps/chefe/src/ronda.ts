@@ -20,9 +20,11 @@ export interface Feito {
 export const MAX_FEITOS = 40;
 
 export interface Problema {
-	/** O mesmo enquanto o problema for o mesmo: só um novo faz o chefe olhar antes da hora. */
+	/** O mesmo enquanto o problema for o mesmo. */
 	chave: string;
 	texto: string;
+	/** Quando aparece, a IA olha antes da hora. */
+	ja: boolean;
 }
 
 /** O que a IA respondeu, e como estava cada um quando ela olhou. */
@@ -34,7 +36,7 @@ const DE_POUCO = 25 * 60_000;
 /** `há 6 min, Golem2: juntar 32 barras de ferro, por você (faltava armadura): falhou em 4 min, sem picareta`. */
 export function contarFeito(f: Feito, nome: string, agora: number): string {
 	const fim = f.fim === undefined ? "em andamento" : `${{ pronto: "deu certo", falhou: "falhou", largou: "largou" }[f.fim]} em ${emMinutos(f.acabou! - f.quando)} min${f.motivo ? `, ${f.motivo}` : ""}`;
-	return `há ${emMinutos(agora - f.quando)} min, ${nome}: ${f.texto} [${f.oque}]${f.porque === undefined ? "" : `, por você (${f.porque})`}: ${fim}`;
+	return `há ${emMinutos(agora - f.quando)} min, ${nome}: ${f.oque.trim()}${f.porque === undefined ? "" : `, por você (${f.porque})`}: ${fim}`;
 }
 
 /** O mesmo serviço dando errado mais de uma vez há pouco, com quem for. Depois que deu certo, passou. */

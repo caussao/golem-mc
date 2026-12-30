@@ -212,3 +212,48 @@ for (const soEsvaziar of [false, true]) test(`${soEsvaziar ? "esvaziando a mochi
 	}
 	assert.fail(`não acabou em ${passos} passos\n${c.ctx.diario.join("\n")}`);
 });
+
+test("ordem de superfície no meio da noite, sem armadura: espera fechado em vez de subir; de dia vai", async () => {
+	const casos = [{ tipo: "arrumar", baus: [{ x: 30, y: 64, z: 0 }] }, { tipo: "cuidar", de: "plantacao" }, { tipo: "reparar" }, { tipo: "olhar", centro: { x: 40, y: 64, z: 0 }, raio: 8 }] as const;
+	for (const tarefa of casos) for (const noite of [true, false]) {
+		const c = cena(tarefa as never);
+		c.m.dar([["stone_pickaxe", 1], ["cobblestone", 20]]);
+		Object.assign(c.ctx, { equipe: { terras: [], pegar: () => true, soltar: () => {}, soltarTodas: () => {}, alheias: () => new Map() } });
+		c.ctx.corpo.hora = async () => undefined as unknown as number;
+		c.ctx.memoria.guardar("amanheceu", Date.now() - (noite ? 20 * 60_000 - 1_500 : 60_000));
+		let foi = false;
+		const ir = async () => { foi = true; return "pronto" as const; };
+		const { ir: andar } = c.ctx.corpo;
+		c.ctx.corpo.ir = async (p, o) => { if (p.x > 15) foi = true; return andar.call(c.ctx.corpo, p, o); };
+		const r = await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: ir, juntar: ir, cuidar: ir, obra: ir }).catch(() => undefined);
+		if (noite) assert.equal(r, "andou", `${tarefa.tipo}: conta como andando`);
+		if (noite || tarefa.tipo !== "olhar") assert.equal(foi, !noite, `${tarefa.tipo}, ${noite ? "noite" : "dia"}`);
+	}
+});
+
+test("chamado antes de escurecer, vai para o lado da cama, espera, e só deita quando já é noite", async () => {
+	const c = cena({ tipo: "dormir" }), cama = { x: 9, y: 64, z: 0 }, { memoria, corpo } = c.ctx;
+	c.m.mundo.set("9,64,0", "white_bed[facing=east,part=head]");
+	c.m.mundo.set("8,64,0", "white_bed[facing=east,part=foot]");
+	memoria.guardar("cama", cama);
+	let noite = false, deitou = 0, deitado = false;
+	const hora = () => (noite ? 13_000 : 11_800);
+	const estado = corpo.estado.bind(corpo), respirou: number[] = [];
+	Object.assign(corpo, {
+		hora: async () => hora(), varrer: async () => ({ dimensao: "overworld", raio: 2, pedacos: [], achados: [], pontos: [{ ...cama, id: "white_bed" }] }),
+		estado: async () => ({ ...await estado(), ...(deitado ? { x: 9.5, y: 64.5625, z: 0.5 } : {}) }),
+		usarEm: async () => { if (noite) { deitou++; deitado = true; } },
+	});
+	Object.assign(c.ctx, { equipe: { terras: [], pegar: () => true, soltar: () => {}, alheias: () => new Map() }, respirar: async (ms = 100) => { respirou.push(ms); if (deitado) { deitado = false; noite = false; memoria.guardar("amanheceu", Date.now()); } return false; } });
+	const passo = () => fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto" });
+	memoria.guardar("amanheceu", Date.now() - 9.5 * 60_000);
+	for (let i = 0; i < 3; i++) assert.equal(await passo(), "andou", c.ctx.diario.join("\n"));
+	const e = await corpo.estado();
+	assert.ok(Math.hypot(e.x - cama.x, e.z - cama.z) < 4, "ao lado dela");
+	assert.equal(deitou, 0);
+	assert.ok(respirou.some((ms) => ms >= 2000), "espera");
+	noite = true;
+	memoria.guardar("amanheceu", Date.now() - 11 * 60_000);
+	assert.equal(await passo(), "pronto", c.ctx.diario.join("\n"));
+	assert.equal(deitou, 1);
+});

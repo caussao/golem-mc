@@ -4,6 +4,7 @@ import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, Sem
 import { comTudo, obrasEmCurso, oque } from "./mentira.ts";
 
 const casa = (l: any) => l.tipo === "casa";
+const MORTE = { mortes: [{ quando: 1_000_000, como: "morri para um creeper" }] };
 /** Uma IA que responde o que o teste mandar, na hora em que ele mandar. */
 function ia(responde: (q: QuadroDaEquipe) => DecisaoDoChefe[] | Promise<DecisaoDoChefe[]>) {
 	const quadros: QuadroDaEquipe[] = [];
@@ -22,7 +23,7 @@ test("a ronda recebe a situação toda, e o que ela manda chega ao Golem com o m
 	});
 	const m = await comTudo(["G1", "G2", "G3"], casa, { cerebro });
 	for (const g of m.golems) g.mais = { corpo: { vida: 18, fome: 15 }, hora: { noite: false, falta: 6 * 60_000 }, leva: { cobblestone: 12 }, mortes: [{ quando: 1_000_000, como: "morri para um creeper" }] };
-	await voltas(m, 80);
+	for (let i = 0; i < 100; i++) { for (const g of m.golems) if (g.atual?.tipo === "erguer") g.andar(0); await voltas(m, 1); }
 	const q = quadros[0]!;
 	assert.equal(q.golems.length, 3);
 	assert.match(q.golems[0]!.mortes!, /creeper/);
@@ -77,16 +78,33 @@ test("o código continua dono do que é possível: obra no escuro, serviço repe
 	});
 	const m = await comTudo(["G1", "G2", "G3"], (l) => casa(l) && l.id % 2 === 0, { cerebro });
 	const total = m.outro.vila!.lotes.length;
-	for (const g of m.golems) { g.tem = { ...g.tem!, semFerro: ["iron_chestplate"] }; g.mais = { hora: { noite: true, falta: 0 } }; }
+	// Só com um de armadura há o que decidir de noite. A morte faz a IA olhar logo.
+	for (const [i, g] of m.golems.entries()) { g.tem = { ...g.tem!, semFerro: i < 2 ? ["iron_chestplate"] : [] }; g.mais = { hora: { noite: true, falta: 0 }, ...MORTE }; }
 	m.bau.iron_ingot = 0;
-	await voltas(m, 80);
+	await voltas(m, 100);
 	assert.ok(quadros.length >= 1);
-	assert.ok(m.golems.every((g) => !g.historico.some((t) => t.tipo === "erguer")), m.golems.map(oque).join());
+	assert.ok(m.golems.slice(0, 2).every((g) => !g.historico.some((t) => t.tipo === "erguer")), m.golems.map(oque).join());
 	assert.equal(m.outro.vila!.lotes.length, total);
 	assert.ok(m.golems.every((g) => g.atual));
 	await voltas(m, 1, 6 * 60_000);
 	await voltas(m, 3);
 	assert.ok(quadros.at(-1)!.decisoes.some((d) => /não deu para fazer/.test(d)), "e ela fica sabendo");
+});
+
+test("as rondas cabem na hora: poucas quando nada muda, no máximo doze com tudo dando errado, nenhuma com todos fechados de noite", async () => {
+	const hora = async (cada: (m: Awaited<ReturnType<typeof comTudo>>, i: number) => void) => {
+		const { quadros, cerebro } = ia(() => []);
+		const m = await comTudo(["G1", "G2", "G3"], casa, { cerebro });
+		for (let i = 0; i < 900; i++) { cada(m, i); await voltas(m, 1, 4000); }
+		return quadros;
+	};
+	const calma = await hora((m) => { for (const g of m.golems) if (g.atual) g.andar(0); });
+	assert.ok(calma.length >= 3 && calma.length <= 7, `${calma.length} numa hora calma`);
+	const ruim = await hora((m, i) => { for (const g of m.golems) g.mais = { mortes: [{ quando: 1_000_000 + Math.floor(i / 20) * 80_000, como: "morri para um creeper" }] }; });
+	assert.ok(ruim.length >= 8 && ruim.length <= 12, `${ruim.length} numa hora ruim`);
+	assert.ok(ruim.some((q) => /morreu/.test(q.motivo)), ruim.map((q) => q.motivo).join("\n"));
+	const noite = await hora((m, i) => { for (const g of m.golems) { g.tem = { ...g.tem!, semFerro: ["iron_chestplate"] }; g.mais = { fechado: true, hora: { noite: true, falta: 0 }, mortes: [{ quando: 1_000_000 + i * 4000, como: "caí" }] }; } });
+	assert.equal(noite.length, 0);
 });
 
 test("quem falhou não recebe de novo a mesma coisa enquanto outro pode, nem depois de o chefe reiniciar", async () => {
@@ -127,7 +145,8 @@ test("com metade da equipe juntando e ninguém numa obra, a IA não manda mais u
 	});
 	const m = await comTudo(["G1", "G2", "G3", "G4"], casa, { cerebro });
 	for (const k of ["bread", "iron_ingot", "birch_log", "oak_log", "coal"]) delete m.bau[k];
-	await voltas(m, 80);
+	for (const g of m.golems) g.mais = MORTE;
+	await voltas(m, 100);
 	assert.ok(mandou);
 	for (const g of m.golems) if (g.atual) m.acabar(g);
 	await voltas(m, 3);

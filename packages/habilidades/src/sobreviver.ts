@@ -563,6 +563,8 @@ export class Reflexos {
 			try {
 				await abrigar(this.#ctx);
 				this.#fugas = 0;
+				// Já fechado, a noite continua dali: sair para o serviço seria começar tudo de novo.
+				this.#semCavarAte = 0;
 				if (!(await recuperar(this.#ctx))) await this.#semCura();
 				return true;
 			} catch (x) {
@@ -591,7 +593,7 @@ export class Reflexos {
 			this.#ctx.registrar(`sem comida para me curar, e lá fora só há um ${so!.tipo}: enfrento`);
 			return;
 		}
-		this.#ctx.registrar("sem comida para me curar: fico fechado e cavo por dentro até eles irem embora");
+		this.#ctx.registrar("sem comida para me curar: fico fechado e quieto até eles irem embora");
 		await trabalharFechado(this.#ctx, { perdas: this.#perdas, pode: (agora, calmoHa) => calmoHa > 8_000 && (eNoite(this.#ctx) !== true || agora.vida > VIDA_CRITICA) });
 	}
 
@@ -817,11 +819,18 @@ async function subirColuna(ctx: Contexto): Promise<boolean> {
 	return subiu >= 1.9;
 }
 
+/** Com tudo isto de carne crua na mochila, comer uma ou duas não faz falta. */
+const SOBRA_DE_CARNE = 8;
+
 export async function comer(ctx: Contexto): Promise<boolean> {
-	const comida = melhorComida(await ctx.corpo.inventario());
+	const pilhas = await ctx.corpo.inventario();
 	const { fome: antes } = await ctx.corpo.estado();
 	// Carne crua espera a fornalha: comida na hora, enche três vezes menos, e ele passaria o dia caçando. Frango cru ainda envenena.
-	if (!comida || (eCrua(comida.item) && antes > (comida.item === "chicken" ? 0 : 2))) return false;
+	const cruas = pilhas.filter((p) => eCrua(p.item) && p.item !== "chicken");
+	const comida = melhorComida(cruas.length > 0 ? pilhas.filter((p) => p.item !== "chicken") : pilhas);
+	// Com carne de sobra e fome que já não o deixa correr, esperar a fornalha custa mais do que a carne.
+	const ate = comida?.item === "chicken" ? 0 : cruas.reduce((s, p) => s + p.quantidade, 0) >= SOBRA_DE_CARNE ? 6 : 2;
+	if (!comida || (eCrua(comida.item) && antes > ate)) return false;
 	await ctx.corpo.parar();
 	await ctx.corpo.fechar();
 	await segurar(ctx, comida.item);
@@ -852,9 +861,11 @@ export const viraTampa = (b: Bloco | undefined): boolean => b !== undefined && b
  */
 async function enterrar(ctx: Contexto, p: Pos, temBlocos: boolean, tampar: (onde: Pos) => Promise<boolean>): Promise<boolean> {
 	const { corpo } = ctx;
-	const fundo = [-1, -2, -3].map((y) => mais(p, 0, y, 0));
+	// Ao pé de um degrau ou de um tronco a tampa se apoia nele: dois blocos bastam, e é um segundo a menos à mostra.
+	const rasa = (await corpo.blocos([mais(p, 1, 0, 0), mais(p, -1, 0, 0), mais(p, 0, 0, 1), mais(p, 0, 0, -1)])).some((b) => temBloco(b) && b.altura === 1);
+	const fundo = (rasa ? [-1, -2] : [-1, -2, -3]).map((y) => mais(p, 0, y, 0));
 	const poco = await corpo.blocos(fundo, true);
-	const emVolta = await corpo.blocos([mais(p, 0, -4, 0), ...fundo.flatMap((f) => [mais(f, 1, 0, 0), mais(f, -1, 0, 0), mais(f, 0, 0, 1), mais(f, 0, 0, -1)])]);
+	const emVolta = await corpo.blocos([mais(p, 0, -fundo.length - 1, 0), ...fundo.flatMap((f) => [mais(f, 1, 0, 0), mais(f, -1, 0, 0), mais(f, 0, 0, 1), mais(f, 0, 0, -1)])]);
 	if (!poco.every((b) => temBloco(b) && b.dureza >= 0 && b.dureza <= 2 && b.soltaItem !== false) || !emVolta.every(temBloco)) return false;
 	// De mãos vazias, a tampa é a própria terra que sai do buraco.
 	if (!temBlocos && !poco.some(viraTampa)) return false;
@@ -867,13 +878,14 @@ async function enterrar(ctx: Contexto, p: Pos, temBlocos: boolean, tampar: (onde
 		});
 	}
 	if (!temBlocos) await esperarAte(ctx, 2_000, async () => (await corpo.inventario()).some((x) => BLOCOS_COMUNS.includes(x.item)));
-	return await tampar(fundo[0]!) && estaFechado(ctx);
+	return await tampar(rasa ? p : fundo[0]!) && estaFechado(ctx);
 }
 
 /** Abrigo de emergência: enterra-se ou, se o chão não deixar, fecha todos os lados com blocos comuns. */
 export async function abrigar(ctx: Contexto): Promise<void> {
 	const { corpo } = ctx;
 	if (await estaFechado(ctx)) return;
+	const inicio = Date.now();
 	await corpo.parar();
 	// Quem vinha correndo ainda desliza: a célula escolhida antes de parar já não é a dele, e o corpo fica no lugar das paredes.
 	const assentar = async (): Promise<Estado> => {
@@ -928,7 +940,7 @@ export async function abrigar(ctx: Contexto): Promise<void> {
 	const colados = (await corpo.entidades(6, ["hostile"])).filter((x) => hostil(corpo, x) && Math.abs(x.y - p.y) < 2);
 	if (colados.length >= 2) throw new Falha("cercado demais para fechar um abrigo aqui");
 	if (await enterrar(ctx, p, material.length > 0, por)) {
-		ctx.registrar(`abrigo cavado em ${texto(p)}`);
+		ctx.registrar(`abrigo cavado em ${texto(p)}, em ${((Date.now() - inicio) / 1000).toFixed(1)} s`);
 		return;
 	}
 	p = pes(await corpo.estado());
@@ -992,6 +1004,8 @@ const dentroComEle = (x: Entidade, e: Pos) => noPlano(x, e) < 1.1 && Math.abs(x.
 const CERCADO_MS = 4 * 60_000;
 const DIA_MS = 20 * 60_000;
 const ANOITECE_MS = 10.5 * 60_000;
+/** A mesma hora na conta do jogo. */
+const ESCURECE = ANOITECE_MS / 50;
 
 /**
  * Lê a hora do mundo, que o golem-cliente informa, no máximo uma vez por minuto. Sem ele, só se sabe a hora
@@ -1053,7 +1067,22 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 		return false;
 	}
 	ctx.registrar("dormindo");
-	const acordou = await esperarAte(ctx, 30_000, async () => !(await deitado()));
-	if (acordou) ctx.memoria.guardar("amanheceu", Date.now());
-	return acordou;
+	const { vida } = await corpo.estado();
+	let ferido = false;
+	// Em equipe a noite só passa com o último na cama, e ele pode estar vindo de longe.
+	const saiu = await esperarAte(ctx, ctx.equipe ? 180_000 : 30_000, async () => (ferido ||= (await corpo.estado()).vida < vida) || !(await deitado())).catch(async (x: unknown) => {
+		// Mandaram fazer outra coisa: deitado ele não obedeceria.
+		await corpo.renascer();
+		throw x;
+	});
+	// Deitado ele não anda nem luta: fechar a tela da cama é o que o levanta.
+	if (await deitado()) {
+		await corpo.renascer();
+		if (!(await esperarAte(ctx, 1500, async () => !(await deitado())))) ctx.registrar("não consegui levantar da cama");
+	}
+	// Quem apanha acorda no meio da noite. A hora nova chega um instante depois de ele levantar.
+	const dia = saiu && !ferido && await esperarAte(ctx, 2000, async () => (await corpo.hora().catch(() => undefined) ?? 0) % 24_000 < ESCURECE);
+	if (dia) ctx.memoria.guardar("amanheceu", Date.now());
+	else ctx.registrar(ferido ? "me acertaram na cama: levantei" : "a noite não passou: levantei");
+	return dia;
 }

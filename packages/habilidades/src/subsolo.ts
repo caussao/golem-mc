@@ -48,6 +48,13 @@ interface Vao {
 	proximo: number;
 }
 const vaos = new WeakMap<object, Vao>();
+const fechados = new WeakSet<object>();
+/** Está fechado no chão de propósito: ficar horas ali não é estar preso, e tirá-lo dali à força é o que mata. */
+export const esperandoFechado = (ctx: Pick<Contexto, "corpo">): boolean => fechados.has(ctx.corpo);
+/** Com esta vida ou menos ele não cava: um golpe a mais é o último. */
+const VIDA_PARA_CAVAR = 8;
+/** Uma sobra de túnel, e não uma caverna. */
+const VAO_PEQUENO = 24;
 
 async function solidos(ctx: Contexto, ps: readonly Pos[]): Promise<boolean> {
 	for (let i = 0; i < ps.length; i += 400) if (!(await ctx.corpo.blocos(ps.slice(i, i + 400))).every(temBloco)) return false;
@@ -63,14 +70,37 @@ const casca = (abertas: ReadonlyMap<string, Pos>, de: Iterable<Pos> = abertas.va
 	return [...fora.values()];
 };
 
+/** As células dadas e as vazias ligadas a elas, se são poucas e o resto da volta é sólido. */
+async function completar(ctx: Contexto, de: ReadonlyMap<string, Pos>): Promise<Map<string, Pos> | undefined> {
+	const todas = new Map(de);
+	let borda = casca(todas);
+	while (borda.length > 0) {
+		const furos: Bloco[] = [];
+		for (let i = 0; i < borda.length; i += 400) furos.push(...(await ctx.corpo.blocos(borda.slice(i, i + 400))).filter((b) => !temBloco(b)));
+		if (furos.length === 0) return todas;
+		if (todas.size + furos.length > de.size + VAO_PEQUENO || furos.some((b) => !b.carregado || b.altura > 0 || /water|lava|fire/.test(b.id))) return undefined;
+		const novas = furos.map((b) => ({ x: b.x, y: b.y, z: b.z }));
+		for (const c of novas) todas.set(chave(c), c);
+		borda = casca(todas, novas);
+	}
+	return todas;
+}
+
 /** O vão em volta dele, se está mesmo fechado: o de antes, ou a célula em que acabou de se enterrar. */
 async function vaoFechado(ctx: Contexto): Promise<Vao | undefined> {
 	const e = await ctx.corpo.estado();
 	const p = pes(e);
 	const v = vaos.get(ctx.corpo);
-	if (v && v.dimensao === e.dimensao && v.abertas.has(chave(p)) && await solidos(ctx, casca(v.abertas))) return v;
-	if (!(await estaFechado(ctx))) return undefined;
-	const novo: Vao = { dimensao: e.dimensao, abertas: new Map([p, mais(p, 0, 1, 0)].map((c) => [chave(c), c])), casa: p, rumo: -1, teimou: 0, semCaminho: new Set(), visitas: new Map(), passos: 0, proximo: 0 };
+	const daqui = new Map([p, mais(p, 0, 1, 0)].map((c) => [chave(c), c]));
+	// Uma ordem nova no meio de um golpe deixa aberta uma célula que ele não anotou: se atrás dela tudo é sólido, segue fechado.
+	if (v && v.dimensao === e.dimensao && v.abertas.has(chave(p))) {
+		const todas = await completar(ctx, v.abertas);
+		if (todas) v.abertas = todas;
+		if (todas) return v;
+	}
+	const abertas = await completar(ctx, daqui);
+	if (!abertas) return undefined;
+	const novo: Vao = { dimensao: e.dimensao, abertas, casa: p, rumo: -1, teimou: 0, semCaminho: new Set(), visitas: new Map(), passos: 0, proximo: 0 };
 	vaos.set(ctx.corpo, novo);
 	return novo;
 }
@@ -193,10 +223,20 @@ export interface ComoTrabalhar {
  * junta o que cava no caminho. Cada célula só é aberta depois de conferir que tudo em volta dela é sólido, então o túnel
  * nunca dá para a superfície, para uma caverna nem para a água. Devolve `false` se não está fechado.
  */
-export async function trabalharFechado(ctx: Contexto, { perdas, calado, pode }: ComoTrabalhar): Promise<boolean> {
-	const { corpo } = ctx;
+export async function trabalharFechado(ctx: Contexto, como: ComoTrabalhar): Promise<boolean> {
 	const v = await vaoFechado(ctx);
 	if (!v) return false;
+	fechados.add(ctx.corpo);
+	try {
+		return await trabalharNoVao(ctx, v, como);
+	} finally {
+		fechados.delete(ctx.corpo);
+	}
+}
+
+async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, pode }: ComoTrabalhar): Promise<boolean> {
+	const { corpo } = ctx;
+	let quieto = false;
 	await acertarRelogio(ctx, true);
 	const inicio = Date.now();
 	const antes = contar(await corpo.inventario());
@@ -217,6 +257,14 @@ export async function trabalharFechado(ctx: Contexto, { perdas, calado, pode }: 
 		if (pode(e, Date.now() - perigo)) break;
 		const pilhas = await corpo.inventario();
 		if (e.fome < 18 && pilhas.length > 0) await comer(ctx);
+		if (e.vida <= VIDA_PARA_CAVAR) {
+			// O túnel escuro atrás dele também cria bicho: fica só com a célula em que cabe.
+			if (!quieto) await taparAtras(ctx, v);
+			quieto = true;
+			await ctx.respirar(1000);
+			continue;
+		}
+		quieto = false;
 		if (Date.now() < v.proximo) {
 			await ctx.respirar(1000);
 			continue;
@@ -277,9 +325,10 @@ async function exposto(ctx: Contexto, e: Estado): Promise<boolean> {
 	return acima === 0 || !protegidas(ctx, e.dimensao).some((c) => dentroDe(c, e));
 }
 
-const FUNDO_DO_POCO = 3;
 /** Parar, cavar três blocos e pôr a tampa leva uns cinco segundos; um zumbi anda dois blocos e meio em cada um, e cai no poço atrás dele. */
-export const FOLGA_PARA_CAVAR = 13;
+export const FOLGA_PARA_CAVAR = 15;
+/** Onde a tampa tem em que se apoiar bastam dois blocos: vale andar um pouco até lá. */
+const PRECO_DO_FUNDO = 3;
 /**
  * O chão mais perto em que dá para se enterrar: três blocos que saem com o que ele tem, e tudo firme em volta. Longe, olha uma
  * coluna a cada duas ou três: ler tudo levaria segundos.
@@ -306,9 +355,13 @@ export async function ondeCavar(ctx: Contexto, e: Estado, raio: number, temBloco
 		.filter((c) => vazio(c) && vazio(mais(c, 0, 1, 0)) && temBloco(ver(mais(c, 0, -1, 0))) && !FOLHAGEM.test(ver(mais(c, 0, -1, 0))!.id) && serve(c))
 		.sort((x, y) => custo(x) - custo(y)).slice(0, 80);
 	for (let i = 0; i < pisos.length; i += 20) {
-		const vez = pisos.slice(i, i + 20).map((c) => ({ c, poco: Array.from({ length: FUNDO_DO_POCO }, (_, h) => mais(c, 0, -1 - h, 0)) }));
-		await ler(vez.flatMap(({ c, poco }) => [mais(c, 0, -FUNDO_DO_POCO - 1, 0), ...poco.flatMap((q) => [q, ...LADOS.map(([x, z]) => mais(q, x, 0, z))])]));
-		const bom = vez.find(({ c, poco }) => temBloco(ver(mais(c, 0, -FUNDO_DO_POCO - 1, 0))) && !poco.some(obra) && (temBlocos || poco.some((q) => viraTampa(ver(q))))
+		const lados = (q: Pos) => LADOS.map(([x, z]) => mais(q, x, 0, z));
+		await ler(pisos.slice(i, i + 20).flatMap((c) => [0, -1, -2, -3, -4].flatMap((h) => [mais(c, 0, h, 0), ...lados(mais(c, 0, h, 0))])));
+		const vez = pisos.slice(i, i + 20).map((c) => {
+			const rasa = lados(c).some((q) => ver(q)?.altura === 1);
+			return { c, custo: custo(c) + (rasa ? 0 : PRECO_DO_FUNDO), poco: (rasa ? [-1, -2] : [-1, -2, -3]).map((h) => mais(c, 0, h, 0)) };
+		}).sort((x, y) => x.custo - y.custo);
+		const bom = vez.find(({ c, poco }) => !lados(c).some((q) => /lava|fire/.test(ver(q)?.id ?? "")) && temBloco(ver(mais(c, 0, -poco.length - 1, 0))) && !poco.some(obra) && (temBlocos || poco.some((q) => viraTampa(ver(q))))
 			&& poco.every((q) => { const x = ver(q); return temBloco(x) && vale(x!, false) && x!.dureza <= 2 && !DE_ALGUEM.test(x!.id) && LADOS.every(([sx, sz]) => temBloco(ver(mais(q, sx, 0, sz)))); }));
 		if (bom) return bom.c;
 	}
@@ -324,11 +377,16 @@ const RODADA_MS = 45_000;
  * Com armadura, só vai quem está inteiro.
  */
 export async function entregaEsperaODia(ctx: Contexto, baus: readonly Pos[]): Promise<boolean> {
-	if (!ctx.equipe || baus.length === 0) return false;
+	return baus.length > 0 && servicoEsperaODia(ctx, baus);
+}
+
+/** O mesmo para qualquer serviço da equipe na superfície. `onde`: os lugares a que ele vai, se são sabidos. */
+export async function servicoEsperaODia(ctx: Contexto, onde: readonly Pos[] = []): Promise<boolean> {
+	if (!ctx.equipe) return false;
 	await acertarRelogio(ctx);
 	if (eNoite(ctx) !== true) return false;
 	const e = await ctx.corpo.estado();
-	if (e.dimensao !== "overworld" || Math.min(...baus.map((b) => distancia(b, e))) <= ENTREGA_AO_LADO) return false;
+	if (e.dimensao !== "overworld" || Math.min(Infinity, ...onde.map((b) => distancia(b, e))) <= ENTREGA_AO_LADO) return false;
 	return !(await armadurado(ctx)) || e.vida < e.vidaMaxima - 4;
 }
 
@@ -337,7 +395,7 @@ export async function renderDeNoite(ctx: Contexto, ms = RODADA_MS): Promise<bool
 	const fim = Date.now() + ms;
 	const pode = () => eNoite(ctx) !== true || Date.now() >= fim;
 	if (await trabalharFechado(ctx, { calado: true, pode })) return true;
-	const onde = await acharOnde(ctx, await ctx.corpo.estado(), [0, 4, 12]);
+	const onde = await acharOnde(ctx, await ctx.corpo.estado(), [4, 12]);
 	if (!onde || !(await enterrarSe(ctx, onde))) return false;
 	return trabalharFechado(ctx, { calado: true, pode });
 }
@@ -345,8 +403,9 @@ export async function renderDeNoite(ctx: Contexto, ms = RODADA_MS): Promise<bool
 async function acharOnde(ctx: Contexto, e: Estado, raios: readonly number[], serve?: (c: Pos) => boolean): Promise<Pos | undefined> {
 	const itens = contar(await ctx.corpo.inventario());
 	const temBlocos = BLOCOS_COMUNS.some((b) => (itens.get(b) ?? 0) > 0);
+	const nao = recusados.get(ctx.corpo);
 	for (const raio of raios) {
-		const onde = await ondeCavar(ctx, e, raio, temBlocos, serve);
+		const onde = await ondeCavar(ctx, e, raio, temBlocos, (c) => (nao?.get(chave(c)) ?? 0) < Date.now() && (serve?.(c) ?? true));
 		if (onde) return onde;
 	}
 	return undefined;
@@ -356,22 +415,37 @@ async function acharOnde(ctx: Contexto, e: Estado, raios: readonly number[], ser
 async function enterrarSe(ctx: Contexto, onde: Pos, perdas?: Perdas): Promise<boolean> {
 	const e = await ctx.corpo.estado();
 	if (noPlano(centro(onde), e) > 0.6) {
-		if (!(await ctx.corpo.ir({ ...centro(onde), y: onde.y }, { alcance: 0.5, cavar: false, empilhar: false, segundos: 12 }))) return false;
-		await esperarAte(ctx, 12_000, async () => {
+		// Se não chegar no tempo de uma caminhada direta, há algo no meio: ali parado ele é o alvo.
+		const prazo = 1_500 + distancia(centro(onde), e) * 400;
+		if (!(await ctx.corpo.ir({ ...centro(onde), y: onde.y }, { alcance: 0.4, cavar: false, empilhar: false, segundos: 12 }))) return naoServiu(ctx, onde);
+		await esperarAte(ctx, prazo, async () => {
 			const [n, agora] = await Promise.all([ctx.corpo.navegacao(), ctx.corpo.estado()]);
 			await perdas?.ver(ctx, agora);
-			return !n.ativa || agora.vida < e.vida - 1;
+			return !n.ativa || agora.vida < e.vida - 1 || (noPlano(centro(onde), agora) < 0.6 && Math.abs(agora.y - onde.y) < 0.6);
 		});
 		await ctx.corpo.parar();
 		const agora = await ctx.corpo.estado();
 		if (agora.vida <= 0) throw new Morreu("morri procurando onde me enterrar");
-		if (agora.vida < e.vida - 1 || noPlano(centro(onde), agora) > 1.5) return false;
+		if (agora.vida < e.vida - 1) return false;
+		if (noPlano(centro(onde), agora) > 1 || Math.abs(agora.y - onde.y) > 1) return naoServiu(ctx, onde);
 	}
 	// No meio do poço, com um zumbi caindo junto, não há saída: ainda dá para correr.
 	const colados = (await ctx.corpo.entidades(FOLGA_PARA_CAVAR - 2, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 6);
 	if (colados.length > 0) return false;
-	await abrigar(ctx);
+	try {
+		await abrigar(ctx);
+	} catch (x) {
+		naoServiu(ctx, onde);
+		throw x;
+	}
 	return true;
+}
+/** Lugares a que não chegou ou que não fecharam: por um minuto, outro. */
+const recusados = new WeakMap<object, Map<string, number>>();
+function naoServiu(ctx: Contexto, onde: Pos): false {
+	const m = recusados.get(ctx.corpo) ?? new Map<string, number>();
+	recusados.set(ctx.corpo, m.set(chave(onde), Date.now() + 60_000));
+	return false;
 }
 
 /**
@@ -386,7 +460,7 @@ export async function noiteAdentro(ctx: Contexto, e: Estado, { perdas, aVista = 
 	if (!(await exposto(ctx, e))) return false;
 	// Com eles à vista, só um chão a que ele chegue bem antes deles.
 	const deles = aVista ? (await ctx.corpo.entidades(24, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 10) : [];
-	const onde = await acharOnde(ctx, e, aVista ? [0, 4, 12] : [0, 4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR));
+	const onde = await acharOnde(ctx, e, aVista ? [4, 12] : [4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR));
 	if (!onde && aVista) return false;
 	ctx.registrar(onde ? "escureceu e estou sem armadura: entro no chão e trabalho fechado até clarear" : "escureceu, estou sem armadura e não vejo chão em que dê para me enterrar por perto");
 	if (!onde) return false;

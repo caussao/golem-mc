@@ -1,7 +1,7 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, olharTerreno, procurar, servicoEsperaODia, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear, TORA } from "./comum.ts";
@@ -62,9 +62,21 @@ export interface Meios {
 	cuidar?(de: TipoDeCampo): Promise<Avanco>;
 }
 
+/** Serviço da equipe a céu aberto, de noite e sem a armadura inteira: espera o sol, venha a ordem de onde vier. */
+async function deSuperficieANoite(ctx: Contexto, tarefa: Tarefa): Promise<boolean> {
+	switch (tarefa.tipo) {
+		case "arrumar": return entregaEsperaODia(ctx, tarefa.baus);
+		case "olhar": return servicoEsperaODia(ctx, [tarefa.centro]);
+		case "cuidar": return tarefa.de !== "mina" && servicoEsperaODia(ctx);
+		case "reparar": return servicoEsperaODia(ctx);
+		default: return false;
+	}
+}
+
 /** Faz o próximo pedaço da tarefa. O que já foi feito fica em `t`, gravado antes de seguir. */
 export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | undefined, meios: Meios): Promise<Avanco> {
 	const { tarefa } = t;
+	if (await deSuperficieANoite(ctx, tarefa)) return renderAteClarear(ctx, undefined, meios);
 	switch (tarefa.tipo) {
 		case "obter": {
 			const cor = qualquerCor(tarefa) ? await daCorQueHouver(ctx, tarefa.item) : undefined;
@@ -123,15 +135,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			// Chamado pouco antes de escurecer: vai para o lado da cama e espera ali.
 			const cama = ctx.memoria.guardado<Pos | null>("cama"), falta = faltaParaNoite(ctx) ?? Infinity;
 			const espera = eNoite(ctx) === false && falta < ESPERA_ESCURECER;
-			try {
-				if (!espera || !cama || distancia(cama, await ctx.corpo.estado()) > 4) await dormirAgora(ctx, { ficar: true });
-			} catch (x) {
-				// Em equipe a noite só passa com todos deitados: quem chegou antes tenta mais duas vezes.
-				if (!(x instanceof Falha) || !ctx.equipe || eNoite(ctx) !== true || (t.feito ?? 0) >= 2) throw x;
-				t.feito = (t.feito ?? 0) + 1;
-				meios.salvar();
-				return "andou";
-			}
+			if (!espera || !cama || distancia(cama, await ctx.corpo.estado()) > 4) await dormirAgora(ctx, { ficar: true });
 			if (!espera || !cama) return "pronto";
 			if (eNoite(ctx) === false) await ctx.respirar(Math.min(falta + 2000, 5000));
 			return "andou";

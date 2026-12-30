@@ -14,16 +14,17 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: { a
 /** Na ordem: vale a primeira que servir. */
 const CAUSAS: readonly (readonly [causa: string, abre: RegExp])[] = [
 	["sem serviço", /^IA ligada|^Em equipe:|^Mundo:/],
-	["luta, fuga e cura", /^perdi \d+ de vida|^recuando|^só \d+ de vida|^sem comida para me curar|^abrigo|^morri|^renasci|^recuperado/],
+	["luta, fuga e cura", /^perdi \d+ de vida|^recuando|^só \d+ de vida|^sem comida para me curar|^morri|^renasci|^recuperado/],
+	["noite no abrigo", /^escureceu|^fechado em|^abrigo cavado|^parado há|^amanheceu/],
 	["bloco recusado", /^não deu para (?:pôr|quebrar)/],
 	["bancada: pôr, usar e levar", /: fabricar \d+ (?!\w*(?:planks|stick|crafting_table|torch)\b)/],
 	["muda no alto da copa", /^a copa ficou alta/],
-	["cortar árvore", /^árvore alta|^indo até \w+_log |: coletar \d+ \w+_log/],
+	["cortar árvore", /^árvore (?:alta )?em|^replantei|^colhi|^no caminho: \d+ \w+_sapling|^indo até \w+_log |: coletar \d+ \w+_log/],
 	["esperar ou aproveitar o fogo", /^enquanto a fornalha|^deixei .* no fogo|^lembrete|: aproveitar enquanto/],
 	["caminho que não chegou", /^da outra vez não cheguei/],
 	["caçar", /^caçando|^lembro de \w+ em|: caçar |^comida:/],
 	["procurar", /^procurando|^explorando|^lembro de/],
-	["minerar", /^indo até \w+_ore|^indo até (?:stone|deepslate|sand|dirt)|^juntando|^no caminho: \w+_ore|: coletar \d+ (?:cobblestone|coal|raw_\w+)/],
+	["minerar", /^indo até \w+_ore|^indo até (?:stone|deepslate|sand|dirt)|^juntando|^no caminho: \w+_ore|^sem ferramenta|^fiz \d+ \w+_pickaxe|a picareta acabou|: coletar \d+ (?:cobblestone|coal|raw_\w+)/],
 	["baús", /^deixei|: pegar |^pus um baú|^esvaziei|^recolhi/],
 	["obra", /^obra /],
 ];
