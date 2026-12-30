@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Estado } from "@golem/corpo";
 import { type Contexto, esperarAbrigado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
-import { comidaGuardada, comidaParaObra, necessidades, precisaComerJa, refeicaoAMao } from "../src/necessidades.ts";
+import { desvioAte, comidaGuardada, comidaParaObra, necessidades, precisaComerJa, refeicaoAMao } from "../src/necessidades.ts";
 
 const corpo = (vida: number, fome: number) => ({ vida, vidaMaxima: 20, fome }) as Estado;
 
@@ -134,4 +134,11 @@ test("qualquer comida pronta do baú serve, a que mais enche primeiro; a crua, n
 	assert.deepEqual(com({ sweet_berries: 40, bread: 5 }), { tipo: "ter", item: "bread", quantidade: 5 });
 	assert.equal(com({ beef: 9 }), undefined);
 	memoria.fechar();
+});
+
+test("baú no rumo da obra não custa caminhada; o do outro lado custa a ida e a volta", () => {
+	const obra = { x: 0, y: 64, z: 0 }, longe = { x: 110, y: 64, z: 0 };
+	assert.equal(desvioAte({ x: 4, y: 64, z: 0 }, longe, obra), 0);
+	assert.equal(desvioAte({ x: 4, y: 64, z: 0 }, longe, undefined), 106);
+	assert.equal(desvioAte({ x: 130, y: 64, z: 0 }, longe, obra), 20);
 });

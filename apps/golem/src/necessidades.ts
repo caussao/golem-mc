@@ -1,4 +1,4 @@
-import type { Estado } from "@golem/corpo";
+import type { Estado, Pos } from "@golem/corpo";
 import {
 	buscarComida, camaNaMao, comidaPronta, eCrua, type Contexto, distancia, dormirAgora, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, ferido, FOME_QUE_CURA, fornadas, guardarTudo, horaDeVoltar, itensDoBau, meusBaus, naSuperficie, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, semFolga, sobras, tenho, VIDA_DE_PARAR,
 } from "@golem/habilidades";
@@ -193,6 +193,12 @@ export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o:
 	if (!crua || !assa) return { acao: precisaComer(e, itens) ? comerPerto : comerJa };
 	const assada = COZIDA[crua]!;
 	return { pedido: { tipo: "ter", item: assada, quantidade: (itens.get(assada) ?? 0) + itens.get(crua)! } };
+}
+
+/** Quanto o baú custa em caminhada. O que fica no rumo da obra sai de graça: por duas toras ele foi à floresta com vinte e duas guardadas na vila. */
+export function desvioAte(bau: Pos, daqui: Pos, canteiro: Pos | undefined): number {
+	const reto = distancia(bau, daqui);
+	return canteiro ? Math.min(reto, Math.max(0, reto + distancia(bau, canteiro) - distancia(daqui, canteiro))) : reto;
 }
 
 function madeiraPreferida(itens: ReadonlyMap<string, number>): string {

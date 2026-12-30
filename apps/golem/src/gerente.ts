@@ -15,7 +15,7 @@ import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { ABRIGAR_SE, comidaGuardada, comidaParaObra, precisaComerJa, refeicaoAMao, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
+import { ABRIGAR_SE, desvioAte, comidaGuardada, comidaParaObra, precisaComerJa, refeicaoAMao, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, pedeJogador, pedeTp, type Modo } from "./ordens.ts";
@@ -1640,12 +1640,14 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
 		const daEquipe = terraDaEquipe(ctx, e.dimensao);
+		const t = this.fila.itens.find((x) => x.id === this.#fazendo), obra = t && this.#obras.erguendo(t) ? this.#obras.achar(t.obra) : undefined;
+		const canteiro = obra?.dimensao === e.dimensao ? obra.origem : undefined;
 		return {
 			inventario: await tenho(ctx),
 			// Uma que já vai ficar livre conta: fazer outra custa mais que a espera.
 			estacoes: { mesa: this.#estacaoLivre("crafting_table", e), fornalha: this.#estacaoLivre("furnace", e) || this.#fogoLogo(e).length > 0 },
 			noFogo: new Map(fornadas(ctx).map((f) => [f.item, vagasNoFogo(f, e)])),
-			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + distancia(l, e) / 3 })),
+			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + desvioAte(l, e, canteiro) / 3 })),
 			distancia: (f: Fonte) => {
 				if (COMUM.has(f.item)) return 5;
 				const [l] = ctx.memoria.buscar({ tipo: f.tipo === "mob" ? "mob" : "recurso", chaves: f.de, perto: e, limite: 1, aceitar: (x) => serve(ctx, x) && !(x.chave.endsWith("_log") && daEquipe(x)) });
