@@ -4,6 +4,7 @@ import { hostil } from "./bravos.ts";
 import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano } from "./contexto.ts";
 import { buscarFornada, fabricar, fundir, levarBancada } from "./fabricar.ts";
 import { fornadas } from "./fornadas.ts";
+import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { eCrua, tenho } from "./inventario.ts";
 import { apanhar, quebrar, temBloco } from "./minerar.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
@@ -180,13 +181,24 @@ export async function fazerFechado(ctx: Contexto, peca: Peca): Promise<boolean> 
 }
 
 const ARVORE_AO_LADO = 12;
+const BAU_AO_LADO = 16;
 const BICHO_LONGE = 16;
 const TETO_DA_MADEIRA_MS = 25_000;
 /** Uma vez por noite: se não deu, não dá. */
 const tentou = new WeakMap<object, number>();
 
+/** O baú ao lado que tem uma picareta, ou os troncos que faltam para ela. */
+export function picaretaDoBau(ctx: Contexto, e: Estado, faltam: number): { onde: Pos; item: string; quantos: number } | undefined {
+	const perto = meusBaus(ctx, e.dimensao).filter((l) => distancia(centro(l), e) <= BAU_AO_LADO).sort((a, b) => distancia(a, e) - distancia(b, e));
+	for (const serve of [(i: string) => i.endsWith("_pickaxe"), (i: string, n: number) => TRONCO.test(i) && n >= faltam]) for (const l of perto) {
+		const [item] = [...itensDoBau(l)].find(([i, n]) => serve(i, n)) ?? [];
+		if (item) return { onde: { x: l.x, y: l.y, z: l.z }, item, quantos: item.endsWith("_pickaxe") ? 1 : faltam };
+	}
+	return undefined;
+}
+
 /**
- * Vai se fechar no chão por dez minutos sem picareta: com uma árvore ao lado e ninguém por perto, corta antes o que falta para
+ * Vai se fechar no chão por dez minutos sem picareta: com um baú ou uma árvore ao lado e ninguém por perto, pega antes o que falta para
  * uma. Para no meio se algo aparecer, se perder vida ou no fim do tempo.
  */
 export async function madeiraAntesDoChao(ctx: Contexto, e: Estado): Promise<void> {
@@ -196,6 +208,18 @@ export async function madeiraAntesDoChao(ctx: Contexto, e: Estado): Promise<void
 	if (await faltam() === 0) return;
 	const calmo = async (x: Estado) => !(await corpo.entidades(BICHO_LONGE, ["hostile"])).some((b) => hostil(corpo, b) && Math.abs(b.y - x.y) < 10);
 	if (!(await calmo(e))) return;
+	const doBau = picaretaDoBau(ctx, e, await faltam());
+	if (doBau) {
+		tentou.set(corpo, Date.now());
+		ctx.registrar(`escureceu e estou sem picareta: pego antes ${doBau.quantos} ${doBau.item} no baú`);
+		try {
+			return await tirarDoBau(ctx, doBau.onde, doBau.item, doBau.quantos);
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(x.message);
+			e = await corpo.estado();
+		}
+	}
 	const obras = [...protegidas(ctx, e.dimensao), ...(ctx.equipe?.terras ?? []).filter((c) => c.dimensao === e.dimensao)];
 	const alvos = (await corpo.varrer(1, TRONCOS, 200)).achados
 		.filter((b) => noPlano(b, e) <= ARVORE_AO_LADO && b.y >= e.y - 3 && b.y <= e.y + 4 && !obras.some((o) => dentroDe(o, b, 3)));

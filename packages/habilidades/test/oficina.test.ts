@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nichosPara, proximaPeca, troncosQueFaltam } from "../src/oficina.ts";
+import type { Janela, Varredura } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import { madeiraAntesDoChao, nichosPara, picaretaDoBau, proximaPeca, troncosQueFaltam } from "../src/oficina.ts";
+import { MundoFalso } from "./mundo-falso.ts";
 
 const m = (o: Record<string, number>) => new Map(Object.entries(o));
 
@@ -66,4 +69,27 @@ test("fechado e sem arma: faz a espada com a pedra que cavou, ou de madeira", ()
 	assert.deepEqual(proximaPeca(m({ ...tem, oak_planks: 4 })), { fazer: "wooden_sword" });
 	assert.equal(proximaPeca(m({ ...tem, cobblestone: 2 })), undefined, "sem cabo");
 	assert.equal(proximaPeca(m({ ...tem, stone_axe: 1, cobblestone: 2, stick: 1 })), undefined, "o machado já serve");
+});
+
+test("sem picareta e perto da vila, pega no baú ao lado o que falta antes de se fechar no chão", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const memoria = new Memoria(":memory:"), ctx = { ...w.contexto(), memoria };
+	const e = await ctx.corpo.estado();
+	const por = (x: number, itens: Record<string, number>) => memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: e.dimensao, x, y: 64, z: 0, dados: { itens } });
+	por(3, { oak_log: 30 });
+	assert.equal(picaretaDoBau(ctx, e, 3), undefined, "o baú de outra pessoa não conta");
+	memoria.guardar("meus", ["3,64,0", "9,64,0", "40,64,0"]);
+	assert.deepEqual(picaretaDoBau(ctx, e, 3), { onde: { x: 3, y: 64, z: 0 }, item: "oak_log", quantos: 3 });
+	por(9, { stone_pickaxe: 1 });
+	assert.equal(picaretaDoBau(ctx, e, 3)?.item, "stone_pickaxe", "pronta vale mais que a madeira");
+	assert.equal(picaretaDoBau(ctx, { ...e, x: -8 }, 3)?.item, "oak_log", "longe demais no escuro");
+	const abertos: number[] = [];
+	ctx.corpo.abrir = async (p) => { abertos.push(p.x); };
+	ctx.corpo.fechar = async () => {};
+	ctx.corpo.varrer = async () => ({ achados: [], total: 0 }) as unknown as Varredura;
+	ctx.corpo.janela = async () => ({ aberta: true, tipo: "generic_9x3", tamanho: 27, itens: [] }) as unknown as Janela;
+	w.mundo.set("9,64,0", "chest");
+	await madeiraAntesDoChao(ctx, e);
+	assert.ok(abertos.length > 0 && abertos.every((x) => x === 9), "foi ao baú, e baú já vazio não derruba a noite");
+	memoria.fechar();
 });
