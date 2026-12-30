@@ -1,7 +1,8 @@
-import type { Pos } from "@golem/corpo";
+import type { Pilha, Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
-import { centro, chave, type Contexto, esperarAte, Falha, mais, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, contar, esperarAte, Falha, mais, texto } from "./contexto.ts";
 import { comReserva, reservaDoBau } from "./equipe.ts";
+import { carrego } from "./estoque.ts";
 import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
@@ -68,6 +69,15 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>):
 	}
 }
 
+/** Com a mochila cheia, a pilha que fica no baú no lugar da que ele tira: primeiro o que a obra não usa, depois um monte repetido. */
+function pilhaDeTroca(ctx: Contexto, pilhas: readonly Pilha[], item: string): Pilha | undefined {
+	const total = contar(pilhas);
+	const daObra = (p: Pilha) => ctx.separado?.has(p.item) === true;
+	const repetida = (p: Pilha) => pilhas.some((q) => q !== p && q.item === p.item);
+	return pilhas.filter((p) => p.item !== item && (daObra(p) ? repetida(p) : total.get(p.item)! - p.quantidade >= carrego(p.item)))
+		.sort((a, b) => Number(daObra(a)) - Number(daObra(b)) || a.quantidade - b.quantidade)[0];
+}
+
 /**
  * Passa a quantidade exata entre o baú aberto e o inventário, e devolve quanto passou.
  * Pilha inteira vai de uma vez; de uma pilha maior, os itens saem um a um.
@@ -78,14 +88,21 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 	for (let voltas = 0; falta > 0 && voltas < 40; voltas++) {
 		const j = await c.janela();
 		if (!j.aberta) break;
-		const mochila = (await c.inventario()).map((p) => ({ espaco: espacoNaJanela(j, p.espaco), item: p.item, quantidade: p.quantidade }));
+		const pilhas = await c.inventario();
+		const mochila = pilhas.map((p) => ({ espaco: espacoNaJanela(j, p.espaco), item: p.item, quantidade: p.quantidade }));
 		const todosDaMochila = Array.from({ length: 36 }, (_, i) => j.tamanho + i);
 		const todosDoBau = Array.from({ length: j.tamanho }, (_, i) => i);
 		const [de, para, lugares] = direcao === "tirar" ? [j.itens, mochila, todosDaMochila] : [mochila, j.itens, todosDoBau];
 		const origem = de.filter((s) => s.item === item).sort((a, b) => a.quantidade - b.quantidade)[0];
 		const livre = lugares.find((s) => !para.some((x) => x.espaco === s));
-		if (!origem || livre === undefined) break;
-		if (origem.quantidade <= falta) {
+		if (!origem) break;
+		if (livre === undefined) {
+			const troco = direcao === "tirar" ? pilhaDeTroca(ctx, pilhas, item) : undefined;
+			if (!troco) break;
+			for (const espaco of [origem.espaco, espacoNaJanela(j, troco.espaco), origem.espaco]) await c.clicar(espaco, "pegar");
+			falta -= origem.quantidade;
+			ctx.registrar(`mochila cheia: troquei ${troco.quantidade} ${troco.item} por ${origem.quantidade} ${item} no baú`);
+		} else if (origem.quantidade <= falta) {
 			await c.clicar(origem.espaco, "mover");
 			falta -= origem.quantidade;
 		} else {
@@ -101,6 +118,7 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 
 export async function tirarDoBau(ctx: Contexto, onde: Pos, item: string, quantidade: number): Promise<void> {
 	const veio = await noBau(ctx, onde, () => passar(ctx, "tirar", item, quantidade));
+	if (veio < quantidade && (await ctx.corpo.inventario()).length >= 36) throw new Falha(`a mochila está cheia: não coube ${quantidade - veio} ${item}`);
 	if (veio < quantidade) throw new Falha(`o baú só tinha ${veio} de ${quantidade} ${item}`);
 }
 

@@ -10,7 +10,7 @@ import { lerRelevo } from "./terreno.ts";
 
 const CHEIO = 26;
 /** Quanto de cada coisa ele leva consigo ao sair do estoque: o do dia a dia, o que ainda vai ao fogo, e com que acender. */
-const carrego = (i: string) => (eCrua(i) || i.startsWith("raw_") ? Infinity : i === "coal" || i === "charcoal" ? 16 : /^(crafting_table|furnace|chest)$/.test(i) ? 1 : ficaComigo(i));
+export const carrego = (i: string) => (eCrua(i) || i.startsWith("raw_") ? Infinity : i === "coal" || i === "charcoal" ? 16 : /^(crafting_table|furnace|chest)$/.test(i) ? 1 : ficaComigo(i));
 
 /**
  * Leva `quantidade` do item para o estoque comum, nos lugares combinados. Quem chega primeiro põe o baú.

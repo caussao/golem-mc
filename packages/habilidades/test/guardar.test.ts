@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Janela } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { reservadoNaBase } from "../src/fabricar.ts";
-import { guardarNoBau } from "../src/guardar.ts";
+import { guardarNoBau, tirarDoBau } from "../src/guardar.ts";
 import { guardarTudo } from "../src/passeios.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -72,5 +72,39 @@ test("baú dele com pedra em cima: tira a pedra e segue", async () => {
 	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
 	await guardarNoBau(ctx, { x: 2, y: 64, z: 0 }, new Map(), () => false);
 	assert.deepEqual([w.itens.get("dirt"), w.estado({ x: 2, y: 65, z: 0 })], [0, "air"]);
+	memoria.fechar();
+});
+
+test("mochila cheia: deixa no baú o que não faz falta e leva o que veio buscar", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	w.mundo.set("2,64,0", "chest");
+	const { ctx, memoria } = comBau(w, 1);
+	type Monte = { item: string; quantidade: number } | undefined;
+	// Janela de verdade, com cursor: 27 espaços do baú, 27 da mochila e 9 da barra.
+	const cheia = (obra: readonly string[]) => {
+		const j: Monte[] = Array.from({ length: 63 }, () => undefined);
+		for (let i = 0; i < 27; i++) j[i] = { item: "sandstone", quantidade: 64 };
+		j[3] = { item: "cobblestone", quantidade: 40 };
+		for (let i = 27; i < 63; i++) j[i] = { item: "iron_pickaxe", quantidade: 1 };
+		obra.forEach((item, i) => { j[30 + i] = { item, quantidade: 10 + i }; });
+		let mao: Monte;
+		ctx.corpo.clicar = async (s) => { [mao, j[s]] = [j[s], mao]; return ctx.corpo.janela(); };
+		ctx.corpo.inventario = async () => j.slice(27).flatMap((p, i) => (p ? [{ espaco: i < 27 ? i + 9 : i - 27, ...p }] : []));
+		ctx.corpo.abrir = async () => {};
+		ctx.corpo.janela = async () => ({ aberta: true, tipo: "generic_9x3", tamanho: 27, itens: j.slice(0, 27).flatMap((p, i) => (p ? [{ espaco: i, ...p }] : [])) }) as unknown as Janela;
+		return { j, mao: () => mao, tem: (item: string) => j.slice(27).filter((p) => p?.item === item).reduce((s, p) => s + p!.quantidade, 0) };
+	};
+	ctx.separado = new Set(["cobblestone", "cherry_log", "cherry_planks"]);
+	const a = cheia(["cherry_log", "sunflower", "raw_iron"]);
+	await tirarDoBau(ctx, { x: 2, y: 64, z: 0 }, "cobblestone", 24);
+	assert.deepEqual([a.tem("cobblestone"), a.tem("sunflower"), a.tem("cherry_log"), a.tem("raw_iron"), a.j[3]?.item, a.mao()], [40, 0, 10, 12, "sunflower", undefined]);
+	// Só material da obra: sai um monte repetido, o menor.
+	const b = cheia(["cherry_log", "cherry_planks", "cherry_planks"]);
+	await tirarDoBau(ctx, { x: 2, y: 64, z: 0 }, "cobblestone", 24);
+	assert.deepEqual([b.tem("cobblestone"), b.tem("cherry_planks"), b.tem("cherry_log")], [40, 12, 10]);
+	// Nada para deixar: diz que é a mochila, e não o baú.
+	const c = cheia(["cherry_log"]);
+	await assert.rejects(tirarDoBau(ctx, { x: 2, y: 64, z: 0 }, "cobblestone", 24), /mochila está cheia/);
+	assert.equal(c.tem("cherry_log"), 10);
 	memoria.fechar();
 });
