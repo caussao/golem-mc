@@ -997,6 +997,25 @@ test("enquanto um procura o terreno, os outros já juntam cama, pedra e comida; 
 	assert.ok(m.golems.every((g) => g.atual), "ninguém parado");
 });
 
+test("a vila mudou de lugar: a madeira é a de perto da praça nova, e não a que já cortavam no lugar velho", async () => {
+	const m = montar(["A", "B", "C", "D"]);
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };
+	await m.passar(m.chefe);
+	await m.chefe.pedir(ana, "faz uma vila com 6 casas");
+	await m.passar(m.chefe);
+	m.golems[2]!.mais = { leva: { spruce_log: 19 } };
+	const t = [...m.golems[0]!.tarefas.values()].find((x) => x.entrega.estado === "fazendo")!;
+	m.golems[0]!.acabar();
+	for (const c of t.entrega.relevo!.colunas) c.ruim = true;
+	t.entrega.planos = [{ x: 90, y: 70, z: 5 }];
+	await m.passar(m.chefe);
+	await m.passar(m.chefe);
+	m.golems.find((g) => g.atual?.tipo === "olhar")!.acabar();
+	await m.passar(m.chefe);
+	assert.equal(m.chefe.fase, "erguendo");
+	assert.equal(m.chefe.vila!.madeira, "birch");
+});
+
 test("só falta quem olhe o terreno, e todos já juntam: um larga para olhar", async () => {
 	const m = montar(["A", "B"]);
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };

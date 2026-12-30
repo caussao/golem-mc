@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
+import { E_NOITE } from "@golem/habilidades";
 import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
@@ -384,4 +385,36 @@ test("sem as dezesseis comidas, o fim da rua espera um dia do jogo desde o dormi
 	noite(m.golems, false);
 	await livres(pronto + 23 * 60_000);
 	assert.equal(olhando(), 1, m.golems.map(oque).join());
+});
+
+test("a casa que ficou sem a cama porque anoiteceu espera por quem a ergueu, e ele a acaba ao clarear", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], () => false);
+	for (const g of m.golems) g.tem = { ...g.tem!, semFerro: ARMADURA };
+	m.bau.iron_ingot = 0;
+	noite(m.golems, false);
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	const dono = m.golems.find((g) => g.atual?.tipo === "erguer")!, casa = nome(dono);
+	const dela = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && nome(g) === casa;
+	noite(m.golems, true);
+	dono.acabar(E_NOITE);
+	for (let i = 0; i < 10; i++) { await m.passar(m.outro, 60_000); assert.ok(!m.golems.some(dela), "de noite ninguém a pega"); }
+	noite(m.golems, false);
+	for (let i = 0; i < 6 && !m.golems.some(dela); i++) { for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") g.acabar(); await m.passar(m.outro); }
+	assert.deepEqual(m.golems.filter(dela).map((g) => g.id), [dono.id], m.golems.map(nome).join());
+});
+
+test("um só atrás de ferro, por mais armadura que falte", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], () => true);
+	for (const g of m.golems) g.tem = { ...g.tem!, semFerro: [...ARMADURA] };
+	m.bau.iron_ingot = 0;
+	noite(m.golems, false);
+	let vistos = 0;
+	for (let i = 0; i < 20; i++) {
+		await m.passar(m.outro);
+		const n = m.golems.filter((g) => oque(g).startsWith("iron_ingot")).length;
+		assert.ok(n <= 1, m.golems.map(oque).join());
+		vistos += n;
+		for (const g of m.golems) if (g.atual && !oque(g).startsWith("iron_ingot")) g.acabar();
+	}
+	assert.ok(vistos > 0);
 });

@@ -282,6 +282,7 @@ const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] 
 const ONDE_HA_POSTE = 32;
 /** Quanto a obra espera por quem foi se equipar. */
 const GUARDADA = 8 * 60_000;
+const NOITE_TODA = 12 * 60_000;
 /** Por uma ferramenta ninguém larga a obra: a de pedra serve, e a de ferro ele pega quando ela acabar. */
 const valeLargar = (e: { itens: string[]; cama: boolean } | undefined) => e !== undefined && (e.cama || e.itens.some((i) => !/_(?:pickaxe|shovel|axe|hoe)$/.test(i)));
 const eArmazem = (l: Lote) => l.pedido?.modelo === "armazem";
@@ -294,6 +295,8 @@ const MUTIRAO = 2;
 const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16 };
 /** Com tantas toras já juntas de uma árvore, é dela que se faz a vila. */
 const TORAS_QUE_DECIDEM = 8;
+/** A esta distância do primeiro terreno, a árvore que ele começou a cortar já não é a de perto. */
+const PRACA_MUDOU = 48;
 /** O que se cava fechado no chão, e a partir de quanto vale ir aos baús assim que clareia. */
 const DA_NOITE = /^(?:cobblestone|cobbled_deepslate|coal|raw_iron|iron_ingot)$/;
 const VALE_A_IDA = 32;
@@ -768,7 +771,7 @@ export class Chefe implements Central {
 				const baus = this.#baus();
 				if (baus.length === 0 || !this.#prepara(r)) return "ainda não há baús da equipe";
 				if (this.#noEscuro(c, qual)) return "é noite, e ele está sem a armadura completa";
-				if (outros.filter((e) => e.item === qual).length >= (qual === LINGOTE && this.#equipados().filter(semArmadura).length > 1 ? 2 : 1)) return "outro já foi buscar isso";
+				if (outros.some((e) => e.item === qual)) return "outro já foi buscar isso";
 				if ((this.#estoque()[qual] ?? 0) >= JA_CHEGA) return "já há bastante disso nos baús";
 				// A vila não sobe com todos atrás de ferro e comida.
 				if (outros.filter((e) => e.tipo === "juntar").length >= Math.ceil(this.#equipados().length / 2) && outros.every((e) => e.tipo !== "erguer") && this.#proximoLote(c, r)) return "metade da equipe já junta coisas, e ninguém ergue: ele é preciso numa obra";
@@ -1267,6 +1270,8 @@ export class Chefe implements Central {
 				this.#devolver(e, `${r.nome}: ${d.motivo ?? "não deu certo"}`, !noite);
 				// A noite é a mesma para todos os que não têm armadura: mandar o próximo seria ouvir o mesmo não.
 				if (noite) this.#escuroAte = this.#agora() + ESCURO;
+				// Faltava só a cama da casa, e lã é coisa de dia: a obra é de quem a trouxe até ali, e ele a acaba ao clarear.
+				if (noite && e.tipo === "erguer") (this.#estado.guardadas ??= {})[c.id] = { lote: e.lote!, ate: this.#agora() + NOITE_TODA };
 				if (noite && e.item && (this.#noite.get(e.item) ?? 0) < this.#agora()) this.#noite.set(e.item, this.#agora() + NOITE);
 				if (noite) for (const o of this.#contatos) if (o === c || this.#respondeu(o.id)?.tem?.semFerro.includes("iron_chestplate")) this.#castigos.set(`${o.id} ${this.#oque(e)}`, this.#agora() + ATE_CLAREAR);
 				await soltar(e.chave);
@@ -1414,7 +1419,7 @@ export class Chefe implements Central {
 		}
 		let { relevo } = d;
 		const centro = { x: relevo.x + Math.floor(relevo.largura / 2), y: 0, z: relevo.z + Math.floor(relevo.fundo / 2) };
-		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: this.#jaCortada() ?? d.madeira });
+		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: this.#jaCortada(centro) ?? d.madeira });
 		const quer = pedido.casas + (pedido.torres ?? 0);
 		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira.
 		if (plano.vila && plano.cabem >= quer * (pedido.perto || pedido.onde ? 0.5 : 0.8)) {
@@ -1831,8 +1836,10 @@ export class Chefe implements Central {
 		}
 	}
 
-	/** A árvore que quem adiantava as toras já está cortando. */
-	#jaCortada(): string | undefined {
+	/** A árvore que quem adiantava as toras já está cortando. Se a vila mudou de lugar, aquela árvore ficou longe: vale a de lá. */
+	#jaCortada(centro: Pos): string | undefined {
+		const [primeiro] = this.#estado.olhados ?? [];
+		if (primeiro && Math.hypot(primeiro.x - centro.x, primeiro.z - centro.z) > PRACA_MUDOU) return undefined;
 		const quem = [...this.#estado.entregas.filter((e) => e.adiantada), ...this.#estado.adiantado ?? []].find((e) => e.item === TORA)?.golem;
 		const leva = Object.entries((quem === undefined ? undefined : this.#respondeu(quem))?.leva ?? {}).filter(([i, n]) => i.endsWith("_log") && n >= TORAS_QUE_DECIDEM);
 		return leva.sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "");

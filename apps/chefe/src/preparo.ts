@@ -47,8 +47,8 @@ export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readon
 	const daEquipe = [
 		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? viagem : 0 },
 		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? Math.min(COMIDA_POR_VIAGEM, COMIDA_POR_GOLEM * equipe.length - comida) : 0 },
-		// Um segundo atrás de ferro, só depois de alguém cuidar da comida.
-		{ item: LINGOTE, quantidade: ferro > 0 ? (jaVem ? viagem : 0) : armadura > 0 ? FERRO_DE_ARMADURA : 0 },
+		// Um só de cada vez atrás de ferro: dois com o mesmo serviço disputam o mesmo minério.
+		{ item: LINGOTE, quantidade: ferro <= 0 && armadura > 0 && !jaVem ? FERRO_DE_ARMADURA : 0 },
 	];
 	// O que um dono pediu para a equipe vem antes do que o chefe acha.
 	const dosDonos = pedidos.map((p) => ({ ...p, quantidade: p.quantidade - (vindo[p.item] ?? 0) }));
