@@ -1,4 +1,4 @@
-import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
+import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
 import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger, tenho } from "@golem/habilidades";
 import { diario } from "./diario.ts";
@@ -26,18 +26,18 @@ export type TarefaDeEquipe = {
 	texto: string;
 	/** O que já está de pé ou subindo, e o terreno inteiro da vila. */
 	/** `baus`: onde fica o estoque de todos. */
-	vila?: { obras: Caixa[]; terras: Caixa[]; baus?: Pos[] };
+	vila?: { obras: Caixa[]; terras: Caixa[]; baus?: LugarDeBau[] };
 } & (
 	| { tipo: "erguer"; obra: ObraDaEquipe }
 	| { tipo: "iluminar"; luz: LuzDaEquipe }
 	/** `longe`: outros já procuraram por perto e não acharam. */
 	/** `rumo`: por onde começar a procurar, para dois atrás da mesma coisa não olharem o mesmo lado. */
-	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[]; longe?: true; rumo?: Pos }
+	| { tipo: "juntar"; item: string; quantidade: number; baus: LugarDeBau[]; longe?: true; rumo?: Pos; }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
 	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
 	/** `soEsvaziar`: vários de uma vez, cada um só com a própria mochila. */
-	| { tipo: "arrumar"; baus: Pos[]; soEsvaziar?: true }
+	| { tipo: "arrumar"; baus: LugarDeBau[]; soEsvaziar?: true }
 	/** Todos na cama ao mesmo tempo, para a noite passar. */
 	/** `lugar`: a cama dele no dormitório, as que ele arma antes (a dele por último) e o colega até quem ir de /tp. */
 	| { tipo: "dormir"; lugar?: { cama: Pos; armar: Pos[]; junto?: string } }
@@ -343,13 +343,18 @@ function lerLuz(x: unknown): LuzDaEquipe {
 	};
 }
 
+function lerBau(x: unknown): LugarDeBau {
+	const o = objeto(x, "baú"), frente = RUMOS.find((r) => r === o.frente);
+	return { ...lugar(x, "baú"), ...(o.outra === undefined ? {} : { outra: lugar(o.outra, "outra metade do baú") }), ...(frente ? { frente } : {}), ...(o.armazem === true ? { armazem: true } : {}) };
+}
+
 /** Confere cada campo: nada do que chega pela porta vai para a memória sem passar por aqui. */
 export function lerTarefa(x: unknown): TarefaDeEquipe {
 	const o = objeto(x, "tarefa");
 	const vila = o.vila === undefined ? undefined : objeto(o.vila, "vila");
 	const base = {
 		chave: palavra(o.chave, "chave", 64), texto: palavra(o.texto, "texto"),
-		...(vila ? { vila: { obras: lista(vila.obras, "obras da vila", 200).map(caixa), terras: lista(vila.terras, "terras", 200).map(caixa), ...(vila.baus === undefined ? {} : { baus: lista(vila.baus, "baús da vila", 64).map((b) => lugar(b, "baú")) }) } } : {}),
+		...(vila ? { vila: { obras: lista(vila.obras, "obras da vila", 200).map(caixa), terras: lista(vila.terras, "terras", 200).map(caixa), ...(vila.baus === undefined ? {} : { baus: lista(vila.baus, "baús da vila", 64).map(lerBau) }) } } : {}),
 	};
 	switch (o.tipo) {
 		case "erguer":
@@ -359,9 +364,9 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 			const obra = lerObra(o.obra);
 			return { ...base, tipo: "cuidar", obra: { ...obra, campo: obra.campo ?? recusar("só se cuida de um campo") } };
 		}
-		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }) };
+		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
-		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
+		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
 		case "dormir": {
 			const l = o.lugar === undefined ? undefined : objeto(o.lugar, "lugar de dormir");
 			return { ...base, tipo: "dormir", ...(l ? { lugar: { cama: lugar(l.cama, "cama"), armar: lista(l.armar, "camas por armar", 16).map((c) => lugar(c, "cama")), ...(l.junto === undefined ? {} : { junto: JOGADOR.test(palavra(l.junto, "colega", 16)) ? l.junto as string : recusar("o colega não tem nome de jogador") }) } } : {}) };

@@ -1,3 +1,4 @@
+import { type LugarDeBau, metadePrincipal, outraMetade, type Rumo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
 import { COMIDAS } from "@golem/planejador";
@@ -50,28 +51,67 @@ export interface BauVisto {
 	visto: number;
 	/** Sem teto: no mato qualquer um o vê, e quem o abre de noite está na rua. */
 	relento: boolean;
+	/** Fica no armazém. */
+	armazem: boolean;
+	/** Para onde ele tem de abrir, para a outra metade se juntar a ele. */
+	frente?: Rumo;
+	/** A outra metade, se ele é duplo. */
+	outra?: Pos;
+	/** É simples, mas com um baú posto aqui vira duplo. */
+	crescer?: Pos;
 }
+
+/** O que há agora num lugar. */
+export type Visto = Pos & { carregado: boolean; id: string; ar: boolean; altura: number; estado?: string };
+/** Os espaços de um baú simples. Um duplo tem o dobro. */
+export const ESPACOS_DO_BAU = 27;
+const inteira = (p: Pos): Pos => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
+const daVaga = (b: Visto | undefined) => (b ? b.carregado && !/water|lava/.test(b.id) && (b.ar || b.altura <= 0.2) : true);
+/** A outra metade que a memória guardou. */
+export const metadeLembrada = (l: Pick<Lugar, "dados">): Pos | undefined => (l.dados.outra as Pos | null | undefined) ?? undefined;
 
 export const EH_BAU = /^(?!ender_)(?:\w+_)?chest$|^barrel$|shulker_box$/;
 
-/** O que se sabe dos baús nestes lugares, na mesma ordem. `blocos`: o que há lá agora; sem isto, vale a memória. */
-export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugares: readonly Pos[], blocos?: readonly { carregado: boolean; id: string; ar: boolean; altura: number }[], relento: readonly (boolean | undefined)[] = []): BauVisto[] {
+/**
+ * O que se sabe dos baús nestes lugares, na mesma ordem, cada duplo uma vez só. `blocos`: o que há lá e nas outras metades agora;
+ * sem isto, vale a memória.
+ */
+export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugares: readonly LugarDeBau[], blocos?: readonly Visto[], relento: readonly (boolean | undefined)[] = []): BauVisto[] {
 	const lembrados = new Map<string, Lugar>(ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado).map((l) => [chave(l), l]));
-	const baus = lugares.map((p, i): BauVisto => {
-		const onde = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
-		const l = lembrados.get(chave(onde));
-		const b = blocos?.[i];
-		const dePe = b?.carregado ? EH_BAU.test(b.id) : l !== undefined;
-		const dados = (dePe ? l?.dados ?? {} : {}) as { itens?: Record<string, number>; livres?: number; tipo?: TipoDeBau; emOrdem?: boolean; relento?: boolean };
+	const ha = new Map(blocos?.map((b) => [chave(b), b]));
+	/** O baú que está de pé aqui, com a outra metade dele, se tiver. */
+	const dePeEm = (p: Pos): { onde: Pos; outra?: Pos } | undefined => {
+		const b = ha.get(chave(p)), l = lembrados.get(chave(p));
+		if (b?.carregado ? !EH_BAU.test(b.id) : !l) return undefined;
+		const outra = b?.carregado ? outraMetade(p, b.estado ?? "") : metadeLembrada(l!);
+		return outra ? { onde: metadePrincipal(p, outra), outra: chave(metadePrincipal(p, outra)) === chave(p) ? outra : p } : { onde: p };
+	};
+	const feitos = new Set<string>();
+	const baus = lugares.flatMap((lugar, i): BauVisto[] => {
+		const p = inteira(lugar), par = lugar.outra && inteira(lugar.outra);
+		// Do armazém que o chefe deu por pronto, longe demais para ver, vale o que está no projeto.
+		const longe = lugar.armazem && blocos && !ha.get(chave(p))?.carregado ? { onde: p, ...(par ? { outra: par } : {}) } : undefined;
+		const la = dePeEm(p) ?? (par && dePeEm(par)) ?? longe;
+		const onde = la?.onde ?? p, { outra } = la ?? {};
+		if (feitos.has(chave(onde)) || (outra && feitos.has(chave(outra)))) return [];
+		for (const c of outra ? [onde, outra] : [onde]) feitos.add(chave(c));
+		// Quem o conheceu simples pode ter anotado a metade que hoje não é a principal.
+		const l = la && (lembrados.get(chave(onde)) ?? (outra && lembrados.get(chave(outra))));
+		const dados = (l?.dados ?? {}) as { itens?: Record<string, number>; livres?: number; tipo?: TipoDeBau; emOrdem?: boolean; relento?: boolean };
 		const itens = new Map(Object.entries(dados.itens ?? {}).filter(([, n]) => n > 0));
-		return {
-			onde, chave: chave(onde), dePe, itens, ...(dados.tipo ? { tipo: dados.tipo } : {}),
-			vago: !dePe && (b ? b.carregado && !/water|lava/.test(b.id) && (b.ar || b.altura <= 0.2) : true),
-			livres: dados.livres ?? Math.max(0, 27 - [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0)),
-			// Só quem o abriu com estas regras anota `livres`: o que veio de antes conta como nunca visto.
-			emOrdem: dados.emOrdem ?? itens.size === 0, visto: dados.livres === undefined ? 0 : l!.vistoUltimo,
-			relento: relento[i] ?? dados.relento ?? false,
-		};
+		const mudou = l !== undefined && (metadeLembrada(l) === undefined) !== (outra === undefined), espacos = ESPACOS_DO_BAU * (outra ? 2 : 1);
+		const falta = la && !outra && par ? (chave(onde) === chave(p) ? par : p) : undefined;
+		// Virado para outro lado, ele não se junta a ninguém.
+		const junta = falta && ha.get(chave(falta)) && daVaga(ha.get(chave(falta))) && (ha.get(chave(onde))?.estado ?? "").includes(`facing=${lugar.frente}`);
+		return [{
+			onde, chave: chave(onde), dePe: la !== undefined, itens, ...(dados.tipo ? { tipo: dados.tipo } : {}),
+			vago: !la && daVaga(blocos ? ha.get(chave(p)) : undefined),
+			livres: dados.livres !== undefined && !mudou ? dados.livres : Math.max(0, espacos - [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0)),
+			// Só quem o abriu com estas regras anota `livres`: o que veio de antes, ou mudou de tamanho, conta como nunca visto.
+			emOrdem: dados.emOrdem ?? itens.size === 0, visto: !l || dados.livres === undefined || mudou ? 0 : l.vistoUltimo,
+			relento: !lugar.armazem && (relento[i] ?? dados.relento ?? false), armazem: lugar.armazem === true,
+			...(lugar.frente ? { frente: lugar.frente } : {}), ...(outra ? { outra } : {}), ...(junta ? { crescer: falta } : {}),
+		}];
 	});
 	dividir(baus);
 	return baus;
@@ -103,7 +143,9 @@ function dividir(baus: BauVisto[]): void {
 /** Grava os tipos que `verBaus` deduziu: daqui em diante valem para todos, mesmo com o conteúdo mudando. */
 export function combinarTipos(ctx: Pick<Contexto, "memoria">, dimensao: string, baus: readonly BauVisto[]): void {
 	const lembrados = new Map(ctx.memoria.todos("bau", dimensao).map((l) => [chave(l), l]));
-	for (const b of baus) {
+	// Com o armazém de pé, os outros só esperam a mudança: não guardam mais tipo nenhum.
+	const la = baus.filter((b) => b.armazem);
+	for (const b of la.length > 0 ? la : baus) {
 		const l = lembrados.get(b.chave);
 		if (l && b.tipo && !l.dados.tipo) ctx.memoria.lembrar({ tipo: "bau", chave: l.chave, dimensao, ...b.onde, dados: { ...l.dados, tipo: b.tipo } });
 	}
@@ -118,7 +160,15 @@ const OUTRO_DEPOSITO = 12;
  * por último o fim da fila. `dePe: false` na resposta: falta pôr o baú. Quem pergunta depois, com os mesmos baús, ouve o mesmo.
  */
 export function escolherBau(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
-	return debaixoDeTeto(tipo, itens, baus) ?? escolher(tipo, itens, baus);
+	return noArmazem(tipo, itens, baus) ?? debaixoDeTeto(tipo, itens, baus) ?? escolher(tipo, itens, baus);
+}
+/** Este baú tem de crescer, ou ainda nem existe: para guardar isto nele, falta pôr um. */
+export const faltaPor = (b: BauVisto, itens: Itens): Pos | undefined => (!b.dePe ? b.onde : b.crescer && ![...itens.keys()].some((i) => cabe(b, i)) ? b.crescer : undefined);
+/** Com o armazém de pé, tudo vai para lá enquanto houver baú do tipo com lugar, ou um ainda sem tipo. */
+function noArmazem(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
+	const la = baus.filter((b) => b.armazem);
+	const b = la.length > 0 ? escolher(tipo, itens, la) : undefined;
+	return b && (!b.tipo || b.tipo === tipo) && (b.vago || b.crescer || [...itens.keys()].some((i) => cabe(b, i))) ? b : undefined;
 }
 /** O lugar com teto vem antes do que está no mato, se for do tipo ou ainda não for de nenhum. */
 function debaixoDeTeto(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
@@ -134,6 +184,9 @@ function escolher(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): Bau
 	// O armazém ficou pronto: os baús dele vêm antes na lista, e o tipo se muda da praça para lá.
 	const mudar = comVaga && semDono[0] && baus.indexOf(semDono[0]) < baus.indexOf(dele[0]!) && distancia(semDono[0].onde, comVaga.onde) > OUTRO_DEPOSITO;
 	if (comVaga) return mudar ? semDono[0] : comVaga;
+	// Cheio, mas simples: com a outra metade ele dobra, e o tipo continua num lugar só.
+	const cresce = dele.find((b) => b.crescer);
+	if (cresce) return cresce;
 	const ultimo = dele.at(-1);
 	const aoLado = (l: readonly BauVisto[]) => (ultimo ? [...l].sort((a, b) => distancia(a.onde, ultimo.onde) - distancia(b.onde, ultimo.onde)) : l)[0];
 	const livre = aoLado(semDono);
@@ -144,11 +197,21 @@ function escolher(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): Bau
 	return (poucos ? diversos : undefined) ?? aoLado(baus.filter((b) => b.vago)) ?? diversos ?? baus.findLast(serve);
 }
 
-export interface ForaDoLugar { de: BauVisto; tipo: TipoDeBau; itens: Itens; pilhas: number; para: BauVisto }
-/** O que está num baú de outro tipo, ou num baú do mato, e tem lugar melhor. */
+/** `mudanca`: vai de outro depósito para o armazém. */
+export interface ForaDoLugar { de: BauVisto; tipo: TipoDeBau; itens: Itens; pilhas: number; para: BauVisto; mudanca?: true }
+/** O que está num baú de outro tipo, num baú do mato ou, com o armazém de pé, fora dele, e tem lugar melhor. */
 export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
-	return baus.filter((b) => b.dePe).flatMap((de) => pilhasPorTipo(de.itens).flatMap(([tipo, pilhas]): ForaDoLugar[] => {
-		const itens = new Map([...de.itens].filter(([i]) => tipoDoItem(i) === tipo));
+	const armazem = baus.some((b) => b.armazem);
+	return baus.filter((b) => b.dePe).flatMap((de) => pilhasPorTipo(de.itens).flatMap(([tipo]): ForaDoLugar[] => {
+		// Cama guardada debaixo do teto onde se dorme já está onde vai servir.
+		const fica = (i: string) => armazem && !de.armazem && !de.relento && i.endsWith("_bed");
+		const itens = new Map([...de.itens].filter(([i]) => tipoDoItem(i) === tipo && !fica(i)));
+		if (itens.size === 0) return [];
+		const pilhas = [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0);
+		if (armazem && !de.armazem) {
+			const la = noArmazem(tipo, itens, baus);
+			if (la) return [{ de, tipo, itens, pilhas, para: la, mudanca: true }];
+		}
 		if (de.relento) {
 			const teto = debaixoDeTeto(tipo, itens, baus);
 			if (teto) return [{ de, tipo, itens, pilhas, para: teto }];
@@ -161,7 +224,7 @@ export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
 }
 
 /** Quantas pilhas estão no baú errado, pelo que a equipe lembra, mais os baús com pilhas espalhadas. Zero: não há o que arrumar. */
-export function bagunca(ctx: Pick<Contexto, "memoria">, lugares: readonly Pos[], dimensao = "overworld"): number {
+export function bagunca(ctx: Pick<Contexto, "memoria">, lugares: readonly LugarDeBau[], dimensao = "overworld"): number {
 	const baus = verBaus(ctx, dimensao, lugares);
 	return foraDoLugar(baus).reduce((s, f) => s + f.pilhas, 0) + baus.filter((b) => !b.emOrdem).length;
 }

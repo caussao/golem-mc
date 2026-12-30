@@ -518,7 +518,7 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 			tentadas++;
 			const ok = t.fazer === "tirar" ? await quebrar(ctx, t) : t.fazer === "ajeitar" ? await ajeitar(ctx, c, t, e.espaco, pilhas) : await por(ctx, c, t, e.espaco, pilhas);
 			mexidas.set(chave(t), t);
-			if (/_door|_bed/.test(t.estado)) for (const [x, y, z] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const) mexidas.set(`${t.x + x},${t.y + y},${t.z + z}`, { x: t.x + x, y: t.y + y, z: t.z + z });
+			if (/_door|_bed|^chest/.test(t.estado)) for (const [x, y, z] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const) mexidas.set(`${t.x + x},${t.y + y},${t.z + z}`, { x: t.x + x, y: t.y + y, z: t.z + z });
 			if (t.fazer === "tirar") await ler(ctx, c, [t]);
 			if (ok) feitas++;
 			else contra([t]);
@@ -543,7 +543,9 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 async function por(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas: readonly Pilha[]): Promise<boolean> {
 	if (!pilhas.some((p) => p.item === t.item)) return false;
 	if (!pilhas.some((p) => p.item === t.item && p.espaco === mao)) await segurar(ctx, t.item);
-	const estado = comoSePoe(t.estado);
+	// O jogo só faz a metade de um duplo ao lado da outra: o primeiro dos dois se põe simples, virado para o lado certo.
+	const duplo = /^chest\[.*type=(?:left|right)/.test(t.estado), par = duplo && c.par(t, t.estado) !== undefined;
+	const estado = duplo && !par ? t.estado.replace(/,type=\w+|type=\w+,/, "") : comoSePoe(t.estado);
 	const r = await ctx.corpo.colocar(t, estado);
 	if (!r.aceito) {
 		ctx.registrar(`não deu para pôr ${t.estado} em ${texto(t)}: ${r.motivo}`);
@@ -552,7 +554,7 @@ async function por(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pilhas
 	return esperarAte(ctx, 600, async () => {
 		const [b] = await ctx.corpo.blocos([t]);
 		if (b) c.anotar(b);
-		return b !== undefined && !b.ar && b.altura >= 0 && b.id === estado.split("[")[0];
+		return b !== undefined && !b.ar && b.altura >= 0 && b.id === estado.split("[")[0] && (!par || confere(t.estado, b.estado));
 	});
 }
 

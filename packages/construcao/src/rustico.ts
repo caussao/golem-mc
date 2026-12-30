@@ -1,7 +1,8 @@
 import { tora } from "./blocos.ts";
 import type { BlocoDoProjeto, Modelo, Projeto, Rumo, Tamanho } from "./contrato.ts";
 import type { Elemento, Planta } from "./elementos.ts";
-import { escreverEstado, lerEstado } from "./estados.ts";
+import { estadoDaMetade } from "./armazem.ts";
+import { escreverEstado, lerEstado, PASSO } from "./estados.ts";
 
 /** O estilo rústico: seis casas prontas, que só mudam de madeira e de enfeite conforme o que há no lugar. */
 
@@ -98,6 +99,14 @@ class Desenho {
 	}
 	moveis(...lista: readonly (readonly [x: number, y: number, z: number, bloco: string, rumo: Rumo])[]): this {
 		for (const [x, y, z, bloco, rumo] of lista) this.por({ tipo: "movel", x, y, z, bloco, rumo });
+		return this;
+	}
+	/** Baús de dois em dois, que o jogo junta num só, com 54 espaços. `x`, `y`, `z`: a metade mais a oeste, ou mais ao norte. */
+	duplos(...lista: readonly (readonly [x: number, y: number, z: number, rumo: Rumo])[]): this {
+		for (const [x, y, z, rumo] of lista) {
+			const a = { x, y, z }, b = { x: x + Math.abs(PASSO[rumo].z), y, z: z + Math.abs(PASSO[rumo].x) };
+			for (const [p, outra] of [[a, b], [b, a]] as const) this.por({ tipo: "movel", ...p, bloco: estadoDaMetade(p, outra, rumo), rumo });
+		}
 		return this;
 	}
 	tochas(...lista: readonly (readonly [x: number, y: number, z: number])[]): this {
@@ -282,7 +291,7 @@ function chale(w: Madeiras): Planta {
 		.planta("chalé em A");
 }
 
-/** Baixo e comprido, de pedra embaixo e tábua em cima: baús e barris nas três paredes, com um corredor largo no meio. */
+/** Baixo e comprido, de pedra embaixo e tábua em cima: baús duplos nas três paredes, com um corredor largo no meio. */
 function armazem(w: Madeiras): Planta {
 	const [L, P] = [9, 11];
 	const d = new Desenho().por(
@@ -290,19 +299,15 @@ function armazem(w: Madeiras): Planta {
 		{ tipo: "paredes", x: 0, y: 1, z: 0, largura: L, profundidade: P, altura: 4, bloco: `${w.media}_planks`, cantos: `stripped_${tora(w.clara)}`, pilares: 5, base: "cobblestone", topo: `stripped_${tora(w.clara)}` },
 		{ tipo: "telhado", forma: "duas-aguas", x: 0, y: 5, z: 0, largura: L, profundidade: P, eixo: "z", beiral: 1, avanco: 1, bloco: `${w.media}_planks`, empena: `${w.media}_planks`, borda: tabua(w.escura) },
 	);
-	const moveis: (readonly [number, number, number, string, Rumo])[] = [];
-	// O barril embaixo abre com um bloco em cima; o baú, não: por isso ele fica por cima, de dois em dois, que viram um grande.
-	for (const z of [2, 3, 4, 6, 7, 8]) {
-		const emCima = z === 4 || z === 6 ? "barrel" : "chest";
-		moveis.push([1, 1, z, "barrel", "east"], [1, 2, z, emCima, "east"], [7, 1, z, "barrel", "west"], [7, 2, z, emCima, "west"]);
-	}
-	for (const x of [3, 4, 5]) moveis.push([x, 1, 9, "barrel", "north"]);
+	// Um baú abre com outro em cima, mas não com um bloco cheio. O vão entre dois pares não deixa a metade de um se juntar ao vizinho.
+	for (const z of [1, 4, 7]) for (const y of [1, 2]) d.duplos([1, y, z, "east"], [7, y, z, "west"]);
 	return d
 		.por({ tipo: "porta", x: 4, y: 1, z: 0, bloco: `${w.media}_door` })
 		.janela(2, 2, 0, "north", { altura: 2, veneziana: w.media }).janela(6, 2, 0, "north", { altura: 2, veneziana: w.media })
 		.janela(4, 6, 0, "north", { altura: 1 }).janela(4, 3, 10, "south", { altura: 1 })
 		.b(2, 1, -1, "barrel[facing=up]").b(6, 1, -1, "hay_block")
-		.moveis(...moveis, [7, 1, 1, "crafting_table", "west"])
+		.duplos([2, 1, 9, "north"], [5, 1, 9, "north"])
+		.moveis([7, 1, 3, "crafting_table", "west"])
 		.tochas([1, 3, 5], [7, 3, 5], [3, 3, 1], [2, 3, 9])
 		.planta("armazém");
 }

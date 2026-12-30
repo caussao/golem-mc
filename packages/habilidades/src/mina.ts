@@ -1,4 +1,4 @@
-import type { Caixa2, Obra, Rumo } from "@golem/construcao";
+import { type Caixa2, metadePrincipal, type Obra, outraMetade, type Rumo } from "@golem/construcao";
 import type { Bloco, Pilha, Pos } from "@golem/corpo";
 import { COMIDAS, type Pedido, Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, Interrompida, mais, noPlano, olhos, pes, texto } from "./contexto.ts";
@@ -987,10 +987,11 @@ async function adotar(ctx: Contexto, o: Mina, m: Andamento): Promise<void> {
 	const lembrados = new Set(meusBaus(ctx, o.dimensao).map(chave));
 	for (const b of await ctx.corpo.blocos(daCasa(o, "chest"))) {
 		if (b.id !== "chest") return;
-		const onde = { x: b.x, y: b.y, z: b.z };
-		if (lembrados.has(chave(onde))) continue;
+		const onde = { x: b.x, y: b.y, z: b.z }, outra = outraMetade(onde, b.estado);
+		// Do duplo, só uma das metades conta.
+		if (lembrados.has(chave(onde)) || (outra && chave(metadePrincipal(onde, outra)) !== chave(onde))) continue;
 		marcarMeu(ctx, onde, true);
-		ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {} } });
+		ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {}, ...(outra ? { outra } : {}) } });
 	}
 	m.adotada = true;
 }

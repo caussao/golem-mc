@@ -1,6 +1,8 @@
 import type { Pos, Varredura } from "@golem/corpo";
+import { metadePrincipal, outraMetade } from "@golem/construcao";
 import type { NovoLugar } from "@golem/memoria";
 import { chave, type Contexto, debaixoDagua, distancia, noPlano } from "./contexto.ts";
+import { juntarNaMemoria } from "./guardar.ts";
 import { lembrarSuperficie } from "./mover.ts";
 
 const MINERIOS = ["iron", "coal", "copper", "gold", "diamond", "redstone", "lapis", "emerald"].flatMap((m) => [`${m}_ore`, `deepslate_${m}_ore`]);
@@ -41,12 +43,25 @@ async function conferirLembrancas(ctx: Contexto, v: Varredura): Promise<{ acabou
 	return { acabou: foi("recurso"), sumiu: foi("lugar") };
 }
 
+/** A outra metade de cada baú duplo à vista, pelas duas: a varredura mostra dois baús, e é um só. */
+async function metades(ctx: Contexto, v: Varredura): Promise<Map<string, Pos>> {
+	const baus = v.pontos.filter((p) => p.recipiente && p.id.endsWith("chest")), r = new Map<string, Pos>();
+	for (let i = 0; i < baus.length; i += 200) for (const b of await ctx.corpo.blocos(baus.slice(i, i + 200).map(({ x, y, z }) => ({ x, y, z })))) {
+		const outra = b.carregado ? outraMetade(b, b.estado) : undefined;
+		if (outra) r.set(chave(b), outra);
+	}
+	return r;
+}
+
 /** Olha em volta e atualiza a memória. Não usa IA nem para a tarefa em andamento. */
 export async function observar(ctx: Contexto, raio = 5): Promise<Varredura> {
 	const v = await ctx.corpo.varrer(raio, PROCURADOS, LIMITE);
 	const vivos = await ctx.corpo.entidades(48, ["passive", "hostile"]);
 	const conferidas = v.parcial ? await conferirLembrancas(ctx, v) : undefined;
 	const m = ctx.memoria;
+	const duplos = await metades(ctx, v);
+	const principal = (p: Pos) => { const outra = duplos.get(chave(p)); return !outra || chave(metadePrincipal(p, outra)) === chave(p); };
+	if (duplos.size > 0) for (const l of m.todos("bau", v.dimensao)) if (!l.esgotado && !principal(l)) juntarNaMemoria(ctx, v.dimensao, metadePrincipal(l, duplos.get(chave(l))!), { x: l.x, y: l.y, z: l.z });
 	/** Com raio-X ligado ninguém confere se dava para ver: só vale como visto o que ele mesmo pôs. */
 	const origem = v.parcial ? "visto" as const : "raio-x" as const;
 	const meus = new Set(m.guardado<string[]>("meus") ?? []);
@@ -91,7 +106,7 @@ export async function observar(ctx: Contexto, raio = 5): Promise<Varredura> {
 			const l: Omit<NovoLugar, "tipo" | "chave"> = { dimensao: v.dimensao, x: p.x, y: p.y, z: p.z, origem: meus.has(chave(p)) ? "visto" : origem };
 			vistos.add(`${p.x},${p.y},${p.z}`);
 			if (ESTACOES.has(p.id) || p.id.endsWith("_bed")) m.lembrar({ ...l, tipo: "estacao", chave: p.id.endsWith("_bed") ? "bed" : p.id });
-			else if (p.recipiente) m.lembrar({ ...l, tipo: "bau", chave: p.id });
+			else if (p.recipiente && principal(p)) m.lembrar({ ...l, tipo: "bau", chave: p.id, ...(p.id.endsWith("chest") ? { dados: { outra: duplos.get(chave(p)) ?? null } } : {}) });
 			if (p.id === "spawner") m.lembrar({ ...l, tipo: "perigo", chave: "spawner" });
 			const estrutura = ESTRUTURAS[p.id];
 			if (estrutura) m.lembrar({ ...l, tipo: "estrutura", chave: estrutura, celula: `${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}` });

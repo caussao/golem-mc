@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, ehDormitorio, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, deslocarBau, ehDormitorio, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, temCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
+import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, ESPACOS_DO_BAU, Falha, itensDoBau, lembrarCerca, temCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { LuzDaEquipe, ObraDaEquipe } from "./equipe.ts";
@@ -534,9 +534,10 @@ export class Obras {
 		this.#lembrar(o);
 		// Os baús da sala de baús são dele: é onde passa a guardar.
 		if (o.projeto?.nome === "armazém" && !o.vistoria?.so) for (const b of bausDoProjeto(o.projeto)) {
-			const onde = { x: o.origem!.x + b.x, y: o.origem!.y + b.y, z: o.origem!.z + b.z };
+			const { x, y, z, outra } = deslocarBau(b, o.origem!), onde = { x, y, z };
+			const novo = !this.#ctx.memoria.todos("bau", o.dimensao).some((l) => !l.esgotado && l.x === x && l.y === y && l.z === z && l.dados.livres !== undefined);
 			marcarMeu(this.#ctx, onde, true);
-			this.#ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {} } });
+			this.#ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {}, ...(outra ? { outra } : {}), ...(novo ? { livres: ESPACOS_DO_BAU * (outra ? 2 : 1), emOrdem: true } : {}) } });
 		}
 		this.#soltar(o);
 		if (o.pedido.terreno) {

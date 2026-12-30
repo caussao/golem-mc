@@ -1,4 +1,4 @@
-import { type BlocoDoProjeto, comoSePoe, confere, ehDormitorio, type Estado, itemDe, lerEstado, type Obra, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
+import { type BlocoDoProjeto, comoSePoe, confere, ehDormitorio, type Estado, itemDe, lerEstado, metadePrincipal, type Obra, outraMetade, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { BLOCOS_COMUNS } from "./inventario.ts";
 
@@ -204,7 +204,19 @@ export class Canteiro {
 		// Cama armada num cômodo é de quem dorme ali, e baú a mais é do estoque.
 		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && /_bed$|^chest$/.test(b.id)) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
 		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9 && !b.id.endsWith("_leaves");
-		return !b.ar && confere(quer, b.estado);
+		return !b.ar && (confere(quer, b.estado) || this.#esperaAMetade(b, quer));
+	}
+
+	/** O que há na célula da outra metade deste baú do projeto, se já é um baú com que ele pode se juntar. */
+	par(p: Pos, quer: Estado): Bloco | undefined {
+		const o = outraMetade(p, quer), b = o && this.ver(o);
+		return b && confere(quer.replace(/type=\w+/, "type=single"), b.estado) ? b : undefined;
+	}
+	/** O primeiro dos dois baús fica simples até chegar o outro, que então se junta a ele. Se os dois já estão ali, separados, só o principal fica. */
+	#esperaAMetade(b: Bloco, quer: Estado): boolean {
+		const o = outraMetade(b, quer);
+		if (!o || !confere(quer.replace(/type=\w+/, "type=single"), b.estado)) return false;
+		return !this.par(b, quer) || metadePrincipal(b, o).x === b.x && metadePrincipal(b, o).z === b.z;
 	}
 
 	/** Tirar esta terra de volta da casa faz bem? Não, se soltar água ou lava, ou se deixar uma árvore no ar. */

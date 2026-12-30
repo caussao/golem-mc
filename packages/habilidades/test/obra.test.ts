@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto, projetoDoDormitorio, terraEmVolta, vagasDeCama } from "@golem/construcao";
+import { bausDoProjeto, completar, gerar, girar, materiais, outraMetade, type Obra, plantaDoEstilo, type Projeto, projetoDoDormitorio, terraEmVolta, vagasDeCama } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { Canteiro, type Tarefinha } from "../src/canteiro.ts";
@@ -21,6 +21,38 @@ test("ergue uma cabana inteira, com telhado e móveis, e não deixa andaime", as
 		const [x, y, z] = c.split(",").map(Number) as [number, number, number];
 		if (/dirt|cobblestone/.test(e) && y > 63) assert.ok(obra.projeto!.blocos.some((b) => b.x + o.x === x && b.y + o.y === y && b.z + o.z === z), `andaime em ${c}`);
 	}
+});
+
+test("ergue o armazém com as próprias mãos: os baús se juntam aos pares, nenhum fica simples e nenhum é refeito", async () => {
+	for (const giro of [0, 1] as const) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const { r, obra, ctx } = await erguer(m, girar(gerar(plantaDoEstilo(completar({ modelo: "armazem" }))), giro));
+		const resumo = `${ctx.diario.join("\n")}\n${m.recusas.slice(0, 10).join("\n")}\n${obra.certos}/${obra.total}`;
+		assert.deepEqual([r, obra.certos], ["pronto", obra.total], resumo);
+		const o = obra.origem!, baus = [...m.mundo].filter(([, e]) => e.startsWith("chest"));
+		assert.equal(baus.length, 28);
+		assert.ok(baus.every(([, e]) => /type=(left|right)/.test(e)), resumo);
+		for (const b of bausDoProjeto(obra.projeto!)) assert.deepEqual(outraMetade(b, m.estado({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z })), b.outra);
+		assert.equal(m.recusas.filter((x) => x.startsWith("chest")).length, 0, resumo);
+	}
+});
+
+test("dois baús que ficaram simples lado a lado: a conferência conta um certo e refaz só o outro", () => {
+	const metades = [{ x: 1, y: 1, z: 1, estado: "chest[facing=south,type=right]" }, { x: 2, y: 1, z: 1, estado: "chest[facing=south,type=left]" }];
+	const projeto: Projeto = { nome: "p", estilo: "x", tamanho: { x: 4, y: 3, z: 4 }, blocos: metades, vazios: [], entrada: { x: 0, y: 1, z: 0, rumo: "south" } };
+	const obra = { id: 1, projeto, origem: { x: 0, y: 63, z: 0 }, limpo: true, chao: { x: 0, z: 0, largura: 4, alturas: Array.from({ length: 16 }, () => 63) } } as unknown as Obra;
+	const conferir = (a: string, b: string) => {
+		const c = new Canteiro(obra);
+		for (const p of c.celulas()) { const e = p.y !== 64 || p.z !== 1 || p.x < 1 || p.x > 2 ? "air" : p.x === 1 ? a : b; c.anotar({ ...p, carregado: true, id: e.split("[")[0]!, estado: e, ar: e === "air", altura: e === "air" ? 0 : 1, dureza: 1 } as never); }
+		const { mobilia } = c.pendencias();
+		return [c.conferir().certos, mobilia.map((t) => `${t.fazer} ${t.x}`)];
+	};
+	const s = "chest[facing=south,type=single]";
+	assert.deepEqual(conferir(metades[0]!.estado, metades[1]!.estado), [2, []]);
+	assert.deepEqual(conferir(s, "air"), [1, ["por 2"]], "o primeiro espera o segundo");
+	assert.deepEqual(conferir("air", s), [1, ["por 1"]]);
+	assert.deepEqual(conferir(s, s), [1, ["tirar 2"]]);
+	assert.deepEqual(conferir("chest[facing=east,type=single]", s), [1, ["tirar 1"]], "virado para outro lado não serve");
 });
 
 test("em terreno torto nivela, põe alicerce e ainda fecha tudo", async () => {

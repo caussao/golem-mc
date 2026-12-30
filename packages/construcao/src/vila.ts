@@ -1,4 +1,4 @@
-import { bausDoProjeto } from "./armazem.ts";
+import { bausDoProjeto, deslocarBau, type LugarDeBau } from "./armazem.ts";
 import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Obra, PedidoDeObra, Projeto, Rumo, Tamanho } from "./contrato.ts";
 import { girar, idDe, RUMOS, virar } from "./estados.ts";
@@ -862,9 +862,9 @@ export function mudarEstilo(v: Vila, relevo: Relevo, novo: PedidoDeObra): Lote[]
 }
 
 /** Onde ficam os baús do estoque comum: no armazém, se já houver um, e dos dois lados da praça, fora de qualquer lote. */
-export function lugaresDoEstoque(v: Vila, relevo: Relevo): Pos[] {
+export function lugaresDoEstoque(v: Vila, relevo: Relevo): LugarDeBau[] {
 	const armazens = v.lotes.filter((l) => l.pedido?.modelo === "armazem" && l.estado === "pronto" && l.projeto && l.origem);
-	const guardados = armazens.flatMap((l) => bausDoProjeto(l.projeto!).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
+	const guardados = armazens.flatMap((l) => bausDoProjeto(l.projeto!).map((b): LugarDeBau => ({ ...deslocarBau(b, l.origem!), armazem: true })));
 	// Com travessa, a rua sai dos quatro lados da praça: os baús ficam dos lados de cada saída.
 	const beira: [number, number][] = v.travessa ? [-1, 1].flatMap((a) => [-1, 1].flatMap((b): [number, number][] => [[a * (MEIA_PRACA + 1), b * 3], [a * 3, b * (MEIA_PRACA + 1)]]))
 		: [-1, 1].flatMap((lado) => [-3, -1, 1, 3].map((u): [number, number] => [u, lado * (MEIA_PRACA + 3)]));

@@ -1,6 +1,7 @@
+import { estadoDaMetade, metadePrincipal, outraMetade, type Rumo } from "@golem/construcao";
 import type { Janela, Pilha, Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
-import { EH_BAU, pilhasPorTipo, type TipoDeBau } from "./baus.ts";
+import { EH_BAU, ESPACOS_DO_BAU, metadeLembrada, pilhasPorTipo, type TipoDeBau } from "./baus.ts";
 import { centro, chave, type Contexto, contar, esperarAte, Falha, mais, texto } from "./contexto.ts";
 import { comReserva, reservaDoBau } from "./equipe.ts";
 import { carrego } from "./estoque.ts";
@@ -12,7 +13,18 @@ import { DE_ALGUEM, irPara } from "./mover.ts";
 /** Baús que ele pode usar: só os que ele mesmo colocou. Os dos outros exigem autorização. */
 export function meusBaus(ctx: Contexto, dimensao: string): Lugar[] {
 	const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
-	return ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado && meus.has(chave(l)));
+	const baus = ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado && meus.has(chave(l)));
+	const metades = new Set(baus.flatMap((l) => { const o = metadeLembrada(l); return o ? [chave(o)] : []; }));
+	return metades.size === 0 ? baus : baus.filter((l) => !metades.has(chave(l)));
+}
+
+/** O baú deste lugar e, se ele é duplo, a outra metade. Do duplo, `onde` é sempre a mesma metade, tanto faz por qual se perguntou. */
+export async function bauEm(ctx: Pick<Contexto, "corpo">, { x, y, z }: Pos): Promise<{ onde: Pos; outra?: Pos }> {
+	const p = { x, y, z }, [b] = await ctx.corpo.blocos([p]);
+	const outra = b?.carregado ? outraMetade(p, b.estado) : undefined;
+	if (!outra) return { onde: p };
+	const onde = metadePrincipal(p, outra);
+	return { onde, outra: chave(onde) === chave(p) ? outra : p };
 }
 
 /** O baú saiu dali. Fica anotado, sem nada dentro, para a notícia chegar aos outros: apagado, cada um só descobriria indo lá. */
@@ -47,19 +59,49 @@ export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ??
 /** Vai até o baú, abre, faz o que for pedido e anota o conteúdo real na memória. */
 async function noBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
 	await irPara(ctx, centro(onde), { alcance: 2.4 });
-	return comReserva(ctx, reservaDoBau((await ctx.corpo.estado()).dimensao, onde), "o baú", () => mexerNoBau(ctx, onde, fazer));
+	const { dimensao } = await ctx.corpo.estado(), bau = await bauEm(ctx, await oQueSobrou(ctx, dimensao, onde));
+	if (bau.outra) juntarNaMemoria(ctx, dimensao, bau.onde, bau.outra);
+	return comReserva(ctx, reservaDoBau(dimensao, bau.onde), "o baú", () => mexerNoBau(ctx, bau, fazer));
 }
 
-/** Tira o bloco que ele mesmo pôs em cima de um baú dele, ao fechar a base ou um abrigo: tampado, o baú não abre. */
-async function destampar(ctx: Contexto, bau: Pos): Promise<void> {
-	const [b] = await ctx.corpo.blocos([mais(bau, 0, 1, 0)]);
-	if (!temBloco(b) || DE_ALGUEM.test(b!.id) || !(ctx.memoria.guardado<string[]>("meus") ?? []).includes(chave(bau))) return;
-	if (await quebrar(ctx, b!)) ctx.registrar(`tirei ${b!.id} de cima do baú em ${texto(bau)}`);
+/** Quebraram a metade principal do duplo: o que ficou é um baú simples, na outra. */
+async function oQueSobrou(ctx: Contexto, dimensao: string, onde: Pos): Promise<Pos> {
+	const l = ctx.memoria.todos("bau", dimensao).find((x) => !x.esgotado && chave(x) === chave(onde)), outra = l && metadeLembrada(l);
+	if (!outra) return onde;
+	const [aqui, la] = await ctx.corpo.blocos([onde, outra]);
+	if (!aqui?.carregado || EH_BAU.test(aqui.id) || !la || !EH_BAU.test(la.id)) return onde;
+	const meu = (ctx.memoria.guardado<string[]>("meus") ?? []).includes(chave(onde));
+	sumiuBau(ctx, dimensao, onde);
+	if (meu) marcarMeu(ctx, outra, true);
+	return outra;
+}
+
+/** Um baú posto ao lado fez dos dois um só: o que se sabia pela outra metade passa para a principal, e a outra deixa de existir para a equipe. */
+export function juntarNaMemoria(ctx: Contexto, dimensao: string, onde: Pos, outra: Pos): void {
+	const baus = ctx.memoria.todos("bau", dimensao).filter((l) => !l.esgotado);
+	const [daqui, dali] = [onde, outra].map((p) => baus.find((l) => chave(l) === chave(p)));
+	const meu = (ctx.memoria.guardado<string[]>("meus") ?? []).includes(chave(outra));
+	if (dali && !daqui) ctx.memoria.lembrar({ tipo: "bau", chave: dali.chave, dimensao, ...onde, dados: dali.dados });
+	if (dali && meu) sumiuBau(ctx, dimensao, outra);
+	else if (dali) ctx.memoria.esquecer(dali.id);
+	if (meu) {
+		marcarMeu(ctx, outra, false);
+		marcarMeu(ctx, onde, true);
+	}
+}
+
+/** Tira o bloco que ele mesmo pôs em cima de um baú dele, ao fechar a base ou um abrigo: tampado, o baú não abre. No duplo, nem por um lado só. */
+async function destampar(ctx: Contexto, bau: Pos, outra?: Pos): Promise<void> {
+	if (!(ctx.memoria.guardado<string[]>("meus") ?? []).includes(chave(bau))) return;
+	for (const b of await ctx.corpo.blocos([bau, ...(outra ? [outra] : [])].map((p) => mais(p, 0, 1, 0)))) {
+		if (!temBloco(b) || DE_ALGUEM.test(b.id)) continue;
+		if (await quebrar(ctx, b)) ctx.registrar(`tirei ${b.id} de cima do baú em ${texto(bau)}`);
+	}
 }
 
 /** Já saiu da memória: quem tentar de novo vai a outro. */
 export const BAU_SUMIU = "o baú não está mais lá";
-async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
+async function mexerNoBau<T>(ctx: Contexto, { onde, outra }: { onde: Pos; outra?: Pos }, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
 	const [b] = await ctx.corpo.blocos([onde]);
 	const dimensao = (await ctx.corpo.estado()).dimensao;
 	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
@@ -72,7 +114,7 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: Ti
 	for (let vez = 0; vez < 3 && !abriu; vez++) {
 		if (vez > 0) {
 			await ctx.respirar(400);
-			await destampar(ctx, onde);
+			await destampar(ctx, onde, outra);
 			await irPara(ctx, centro(onde), { alcance: 2.4, prazo: 20 });
 		}
 		await ctx.corpo.fechar();
@@ -81,8 +123,9 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: Ti
 		abriu = await esperarAte(ctx, 2500, async () => (await ctx.corpo.janela()).aberta);
 	}
 	if (!abriu) {
-		const [acima] = await ctx.corpo.blocos([{ ...onde, y: onde.y + 1 }]);
-		throw new Falha(`o baú não abriu${acima && !acima.ar ? `: há ${acima.id} em cima dele` : ""}`);
+		const acima = (await ctx.corpo.blocos([onde, ...(outra ? [outra] : [])].map((p) => mais(p, 0, 1, 0)))).filter((x) => !x.ar);
+		const tampa = acima.find((x) => !EH_BAU.test(x.id)) ?? acima[0];
+		throw new Falha(`o baú não abriu${tampa ? `: há ${tampa.id} em cima dele` : ""}`);
 	}
 	await ctx.respirar(150);
 	// O de cada um, na memória: quem fez pode mudar.
@@ -91,12 +134,12 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: Ti
 		return await fazer(dele);
 	} finally {
 		// Uma ordem de parar cai aqui no meio: sem `finally`, o que ele já mexeu ficaria por anotar.
-		await ctx.respirar(150).finally(() => anotar(ctx, { ...onde, dimensao, id: b.id }, lembrado, dele.tipo));
+		await ctx.respirar(150).finally(() => anotar(ctx, { ...onde, dimensao, id: b.id }, lembrado, dele.tipo, outra));
 	}
 }
 
 /** Lê o que ficou no baú aberto, guarda na memória e fecha. Janela que um golpe fechou não diz nada: vale o que se sabia. */
-async function anotar(ctx: Contexto, bau: Pos & { dimensao: string; id: string }, lembrado: Lugar | undefined, tipo: TipoDeBau | undefined): Promise<void> {
+async function anotar(ctx: Contexto, bau: Pos & { dimensao: string; id: string }, lembrado: Lugar | undefined, tipo: TipoDeBau | undefined, outra: Pos | undefined): Promise<void> {
 	const j = await ctx.corpo.janela();
 	if (!j.aberta) return;
 	const itens: Record<string, number> = {};
@@ -105,7 +148,7 @@ async function anotar(ctx: Contexto, bau: Pos & { dimensao: string; id: string }
 	// Apaga antes: a memória junta os dados novos com os antigos, e item retirado precisa sumir.
 	if (lembrado) ctx.memoria.esquecer(lembrado.id);
 	const { x, y, z } = bau;
-	ctx.memoria.lembrar({ tipo: "bau", chave: bau.id, dimensao: bau.dimensao, x, y, z, dados: { itens, livres: j.tamanho - j.itens.length, emOrdem: emOrdem(j.itens), ...(relento === undefined ? {} : { relento }), ...(tipo ? { tipo } : {}) } });
+	ctx.memoria.lembrar({ tipo: "bau", chave: bau.id, dimensao: bau.dimensao, x, y, z, dados: { itens, livres: j.tamanho - j.itens.length, emOrdem: emOrdem(j.itens), ...(relento === undefined ? {} : { relento }), ...(tipo ? { tipo } : {}), ...(outra ? { outra } : {}) } });
 	await ctx.corpo.fechar();
 }
 
@@ -248,20 +291,33 @@ export async function deixarNoBau(ctx: Contexto, onde: Pos, tipo: TipoDeBau, lev
 	});
 }
 
-/** Tira estes itens de um baú da equipe, junto, e deixa as pilhas que ficam em ordem. Vazio, só abre, vê e arruma. */
-export async function tirarParaArrumar(ctx: Contexto, onde: Pos, tirar: ReadonlyMap<string, number>, tipo?: TipoDeBau): Promise<void> {
+/** Tira estes itens de um baú da equipe, junto, e deixa as pilhas que ficam em ordem. Vazio, só abre, vê e arruma. `mudanca`: esvaziado, ou só com camas, ele não guarda mais tipo nenhum. */
+export async function tirarParaArrumar(ctx: Contexto, onde: Pos, tirar: ReadonlyMap<string, number>, tipo?: TipoDeBau, mudanca = false): Promise<void> {
 	marcarMeu(ctx, onde, true);
 	await noBau(ctx, onde, async (dele) => {
 		if (tipo) dele.tipo = tipo;
 		for (const [item, n] of tirar) await passar(ctx, "tirar", item, n);
 		await porEmOrdem(ctx);
+		const j = await ctx.corpo.janela();
+		if (mudanca && j.aberta && j.itens.every((s) => s.item.endsWith("_bed"))) delete dele.tipo;
 	});
 }
 
-/** Põe um baú novo e o registra como dele. */
-export async function porBau(ctx: Contexto, onde: Pos, tipo?: TipoDeBau): Promise<void> {
-	if (!(await colocar(ctx, onde, "chest"))) throw new Falha("não consegui pôr o baú");
-	const { dimensao } = await ctx.corpo.estado();
-	marcarMeu(ctx, onde, true);
-	ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...onde, dados: { itens: {}, ...(tipo ? { livres: 27, emOrdem: true, tipo } : {}) } });
+/**
+ * Põe um baú novo e o registra como dele. `frente`: para onde ele abre, quando ali cabe um duplo; `par`: o que já está ao lado,
+ * a que este se junta. Devolve onde fica o baú: do duplo, a metade principal.
+ */
+export async function porBau(ctx: Contexto, onde: Pos, tipo?: TipoDeBau, { frente, par }: { frente?: Rumo; par?: Pos } = {}): Promise<Pos> {
+	const estado = !frente ? "chest" : par ? estadoDaMetade(onde, par, frente) : `chest[facing=${frente}]`;
+	// Virado para outro lado ele ainda guarda coisas, só não cresce. A metade que não se juntasse seria um baú perdido.
+	if (!(await colocar(ctx, onde, "chest", estado)) && (!frente || par || !(await colocar(ctx, onde, "chest")))) throw new Falha("não consegui pôr o baú");
+	const { dimensao } = await ctx.corpo.estado(), bau = await bauEm(ctx, onde);
+	marcarMeu(ctx, bau.onde, true);
+	if (bau.outra) {
+		juntarNaMemoria(ctx, dimensao, bau.onde, bau.outra);
+		const dados = ctx.memoria.todos("bau", dimensao).find((l) => !l.esgotado && chave(l) === chave(bau.onde))?.dados ?? {};
+		const livres = typeof dados.livres === "number" ? { livres: dados.livres + ESPACOS_DO_BAU } : {};
+		ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...bau.onde, dados: { itens: {}, ...dados, ...livres, ...(tipo ? { tipo } : {}), outra: bau.outra } });
+	} else ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...bau.onde, dados: { itens: {}, ...(tipo ? { livres: ESPACOS_DO_BAU, emOrdem: true, tipo } : {}) } });
+	return bau.onde;
 }

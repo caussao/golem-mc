@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type DecisaoDoChefe, type GolemNoQuadro, type OrdemAoChefe, type QuadroDaEquipe, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, vagasDeBau, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, vagasDeBau, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, deslocarBau, type Lote, loteDe, type LugarDeBau, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
 	colunaEm, juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
@@ -68,6 +68,8 @@ interface Entrega {
 	volta?: true;
 	/** Só em `juntar`: começou antes de haver plano, e ainda não tem onde entregar. */
 	adiantada?: true;
+	/** Só em `arrumar`: leva o estoque para este armazém. */
+	mudanca?: number;
 	quando: number;
 	passos: number;
 	/** Quando algo andou pela última vez: um passo, ou mais material na mochila. */
@@ -199,6 +201,8 @@ const DE_CUIDAR: ReadonlySet<string> = new Set(["plantacao", "cercado", "bosque"
 const ARRUMAR_DE_NOVO = 25 * 60_000;
 /** Se não couberam todos debaixo do teto, tenta outra vez depois disto. */
 const MUDAR_BAU_DE_NOVO = 10 * 60_000;
+/** Interrompida tantas vezes, a mudança para o armazém fica para a arrumação de sempre. */
+const MUDANCAS = 3;
 /** O que não pode faltar nos baús depois de tudo pronto: abaixo da metade, quem está à toa repõe. */
 const RESERVA: readonly Falta[] = [{ item: "coal", quantidade: 32 }, { item: LINGOTE, quantidade: 32 }, { item: "cobblestone", quantidade: 64 }];
 const MADEIRA_DE_RESERVA = 48;
@@ -1665,7 +1669,8 @@ export class Chefe implements Central {
 			this.#registrar(falta.length === 0 ? `${r.nome} está equipado, com a armadura toda` : `${r.nome} pegou o que havia; ainda falta: ${falta.map((i) => nomeEmPortugues(i)).join(", ")}`);
 		} else if (e.tipo === "arrumar") {
 			this.#estado.arrumou = this.#agora();
-			this.#registrar(`${r.nome} arrumou os baús`);
+			if (e.mudanca !== undefined && this.#estado.mudanca) this.#estado.mudanca.feita = true;
+			this.#registrar(e.mudanca === undefined ? `${r.nome} arrumou os baús` : `${r.nome} levou o estoque para o armazém`);
 		} else if (e.tipo === "dormir") {
 			this.#sonoDepoisDe = this.#agora() + SONO_FEITO;
 			// A hora que os outros contam ainda é a de antes: sem isto, ele os mandaria deitar outra vez.
@@ -1904,6 +1909,7 @@ export class Chefe implements Central {
 		this.#estado.entregas.push(e);
 		this.#estado.feitos = [...this.#estado.feitos ?? [], { quando: agora, golem: c.id, oque: this.#oque(e), texto: e.texto, ...(e.porque === undefined ? {} : { porque: e.porque }) }].slice(-MAX_FEITOS);
 		if (e.tipo === "erguer") delete this.#estado.guardadas?.[c.id];
+		if (e.mudanca !== undefined) this.#estado.mudanca = { lote: e.mudanca, vezes: this.#mudancas(e.mudanca) + 1, quando: agora };
 		const lote = e.lote === undefined ? undefined : loteDe(this.#vila!, e.lote);
 		if (lote?.estado === "livre") {
 			lote.estado = "fazendo";
@@ -2000,10 +2006,10 @@ export class Chefe implements Central {
 		return pilhas >= BAUS_CHEIOS || casas.filter((x) => x.estado === "pronto").length >= Math.min(CASAS_ANTES_DO_ARMAZEM, casas.length) ? l : undefined;
 	}
 	/** Os baús da equipe: os do armazém e da praça, e os que o dormitório tiver. */
-	#baus(): Pos[] {
+	#baus(): LugarDeBau[] {
 		const lugares = lugaresDoEstoque(this.#vila!, this.#relevo!);
 		// Os do dormitório, e onde ainda cabem outros debaixo do teto dele: na praça é o mato, e só vai para lá o que não couber.
-		const dele = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").flatMap((l) => [...bausDoProjeto(l.projeto!), ...vagasDeBau(l.projeto!, Math.max(4, this.#contatos.length))].map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
+		const dele = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").flatMap((l) => [...bausDoProjeto(l.projeto!), ...vagasDeBau(l.projeto!, Math.max(4, this.#contatos.length))].map((b) => deslocarBau(b, l.origem!)));
 		const novos = dele.filter((d) => !lugares.some((p) => p.x === d.x && p.y === d.y && p.z === d.z));
 		return this.#lotes().some((l) => eArmazem(l) && l.estado === "pronto") ? [...lugares, ...novos] : [...novos, ...lugares];
 	}
@@ -2092,7 +2098,7 @@ export class Chefe implements Central {
 		const [dx, dz] = n < 0.5 ? [-lados[0]![1], lados[0]![0]] : [x / n, z / n];
 		return { rumo: { x: Math.round(de.x - dx * RUMO_DA_LA), y: Math.round(de.y), z: Math.round(de.z - dz * RUMO_DA_LA) } };
 	}
-	#juntar(falta: Falta, baus: Pos[], c?: Contato): Escolha {
+	#juntar(falta: Falta, baus: LugarDeBau[], c?: Contato): Escolha {
 		const { item } = falta, quantidade = Math.ceil(falta.quantidade);
 		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), ...(c && item === CAMA ? this.#rumoDaLa(c) : {}), vila: this.#cercas() } };
 	}
@@ -2116,7 +2122,20 @@ export class Chefe implements Central {
 		if (mato) this.#mudouBau = this.#agora();
 		return this.#arrumar(baus, false, mato);
 	}
-	#arrumar(baus: Pos[], soEsvaziar = false, mato = false): Escolha {
+	#mudancas(lote: number): number {
+		const { mudanca } = this.#estado;
+		return mudanca?.lote === lote ? mudanca.vezes : 0;
+	}
+	/** O armazém ficou de pé: o que estava nos baús do dormitório vai todo para lá, uma vez. A cama que falta vem antes. */
+	#mudancaPara(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
+		const armazem = this.#lotes().find((l) => eArmazem(l) && l.estado === "pronto"), { mudanca, entregas } = this.#estado;
+		if (!armazem || !this.#prepara(r) || !r.sabe.includes("arrumar") || this.#castigado(c.id, "arrumar ") || this.#eNoite() === true) return undefined;
+		if (mudanca?.lote === armazem.id && (mudanca.feita || mudanca.vezes >= MUDANCAS || this.#agora() - mudanca.quando < MUDAR_BAU_DE_NOVO)) return undefined;
+		if (entregas.some((e) => e.tipo === "arrumar") || !Object.values(this.#estoque()).some((n) => n > 0)) return undefined;
+		if (entregas.every((e) => e.item !== CAMA) && this.#juntarPara(c, r)?.item === CAMA) return undefined;
+		return { mudanca: armazem.id, tarefa: { tipo: "arrumar", texto: "levar as coisas do dormitório para o armazém", baus: this.#baus(), vila: this.#cercas() } };
+	}
+	#arrumar(baus: LugarDeBau[], soEsvaziar = false, mato = false): Escolha {
 		return { tarefa: { tipo: "arrumar", texto: mato ? "tirar os baús do mato e arrumar tudo" : soEsvaziar ? "deixar nos baús o que juntou de noite" : "esvaziar a mochila e arrumar os baús", baus, ...(soEsvaziar ? { soEsvaziar } : {}), vila: this.#cercas() } };
 	}
 
@@ -2223,7 +2242,7 @@ export class Chefe implements Central {
 		if (crescer && (fase === "erguendo" || fase === "pronta") && r.sabe.includes("olhar") && !entregas.some((e) => e.tipo === "olhar") && !this.#castigado(c.id, "olhar ") && this.#podePassear())
 			return { tarefa: { tipo: "olhar", texto: "olhar o terreno no fim da rua", centro: crescer.ponta, raio: RAIO_DA_PONTA } };
 		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
-		if (fase === "pronta") return this.#arrumarPara(c, r) ?? this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? this.#vistoriaPara(c, r) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined) ?? this.#deSobra(c, r);
+		if (fase === "pronta") return this.#mudancaPara(c, r) ?? this.#arrumarPara(c, r) ?? this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? this.#vistoriaPara(c, r) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined) ?? this.#deSobra(c, r);
 		if (fase !== "erguendo") return undefined;
 		if (this.#prepara(r) && this.#exposto(r)) return this.#deNoite(c, r);
 		const vila = this.#vila;
@@ -2242,7 +2261,7 @@ export class Chefe implements Central {
 			const semMaterial = quantos > 1 && teto && !entregas.some((e) => e.tipo === "juntar" && this.#deMaterial(e)) ? this.#materialPara(c, r, [teto]) : undefined;
 			if (semMaterial) return semMaterial;
 			if (falta?.item === CAMA && (r.tem?.pilhas ?? 0) < PILHAS_PARA_ESVAZIAR && !(erguer && ninguemErgue && quantos > 0)) return falta;
-			const cheia = this.#arrumarPara(c, r);
+			const cheia = (falta?.item === CAMA ? undefined : this.#mudancaPara(c, r)) ?? this.#arrumarPara(c, r);
 			if (cheia) return cheia;
 			// Cama, comida e o que um dono pediu ainda vêm antes; o campo, o ferro e as casas esperam estes dois minutos.
 			const passaNaFrente = falta?.item === COMIDA || this.#estado.pedidos?.some((p) => p.item === falta?.item);
@@ -2309,7 +2328,7 @@ export class Chefe implements Central {
 	}
 
 	/** O que ninguém pode atravessar cavando, e o terreno de onde não se tira material. */
-	#cercas(): { obras: Caixa[]; terras: Caixa[]; baus: Pos[] } {
+	#cercas(): { obras: Caixa[]; terras: Caixa[]; baus: LugarDeBau[] } {
 		const { dimensao, lotes } = this.#vila!;
 		const obras = lotes.filter((l) => l.projeto && l.estado !== "livre").map((l): Caixa => {
 			const { tamanho: t } = l.projeto!;
@@ -2570,6 +2589,7 @@ export class Chefe implements Central {
 		delete this.#estado.feitos;
 		delete this.#estado.notas;
 		delete this.#estado.arrumou;
+		delete this.#estado.mudanca;
 		delete this.#estado.guardadas;
 		this.#ordens.clear();
 		this.#recusas = [];
@@ -2703,7 +2723,7 @@ function juntarEmVila(ordens: OrdemDoChefe[]): OrdemDoChefe[] {
 }
 
 const textoDeJuntar = ({ item, quantidade: n }: Falta) => `juntar ${n} ${item === CAMA ? (n === 1 ? "cama" : "camas") : nomeEmPortugues(item, n)} para a equipe`;
-interface Escolha { tarefa: SemChave; adiantada?: true; lote?: number; parte?: number; item?: string; quantidade?: number; itens?: string[]; cama?: boolean; porque?: string }
+interface Escolha { tarefa: SemChave; adiantada?: true; mudanca?: number; lote?: number; parte?: number; item?: string; quantidade?: number; itens?: string[]; cama?: boolean; porque?: string }
 type SemChave = TarefaDeEquipe extends infer T ? (T extends TarefaDeEquipe ? Omit<T, "chave"> : never) : never;
 const PAREI = 'parei a equipe. O que está pela metade fica guardado; diga "continua" para seguir.';
 const blocos = (n: number) => (n === 1 ? "1 bloco" : `${n} blocos`);

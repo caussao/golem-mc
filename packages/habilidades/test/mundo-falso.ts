@@ -1,4 +1,4 @@
-import { itemDe, lerEstado, PASSO, type Rumo } from "@golem/construcao";
+import { itemDe, lerEstado, outraMetade, PASSO, type Rumo } from "@golem/construcao";
 import type { Bloco, Corpo, Estado, OpcoesIr, Pilha, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
 import { BLOCOS_COMUNS } from "../src/inventario.ts";
@@ -11,6 +11,32 @@ const altura = (e: string) => {
 	if (id.endsWith("_slab") && props.type === "bottom") return 0.5;
 	return /_fence$|_wall$/.test(id) ? 1.5 : 1;
 };
+
+/** Como o jogo põe um baú: ao lado de outro simples, virado para o mesmo lado, os dois viram um duplo. `undefined`: nenhum clique dá o que se pediu. */
+export function porBauNoMundo(mundo: Map<string, string>, p: Pos, estado: string): string | undefined {
+	const { props } = lerEstado(estado), facing = props.facing;
+	if (!facing) {
+		mundo.set(k(p), estado);
+		return estado;
+	}
+	for (const type of ["left", "right"] as const) {
+		const quero: string = `chest[facing=${facing},type=${type}]`, outra: Pos = outraMetade(p, quero)!;
+		if (!/^chest\[/.test(mundo.get(k(outra)) ?? "") || lerEstado(mundo.get(k(outra))!).props.facing !== facing || /type=(left|right)/.test(mundo.get(k(outra))!)) continue;
+		if (props.type && props.type !== type) continue;
+		mundo.set(k(p), quero);
+		mundo.set(k(outra), `chest[facing=${facing},type=${type === "left" ? "right" : "left"}]`);
+		return quero;
+	}
+	if (props.type && props.type !== "single") return undefined;
+	mundo.set(k(p), `chest[facing=${facing},type=single]`);
+	return mundo.get(k(p));
+}
+/** Sem uma das metades, a outra volta a ser um baú simples. */
+export function tirarBauDoMundo(mundo: Map<string, string>, p: Pos): void {
+	const outra = outraMetade(p, mundo.get(k(p)) ?? "");
+	if (outra && mundo.has(k(outra))) mundo.set(k(outra), mundo.get(k(outra))!.replace(/type=\w+/, "type=single"));
+	mundo.set(k(p), "air");
+}
 
 /** Um Minecraft de papel: terreno, inventário e as regras de pôr bloco que importam para erguer uma casa. */
 export class MundoFalso {
@@ -134,6 +160,9 @@ export class MundoFalso {
 			const e = this.estado(v);
 			if (/^(air|short_grass|snow|water)$/.test(e) || /_door|_bed|chest|barrel|furnace|crafting_table|trapdoor|_gate/.test(e)) return false;
 			if (Math.hypot(...(["x", "y", "z"] as const).map((c) => Math.max(v[c] - (corpo[c] + (c === "y" ? 1.62 : 0)), 0, corpo[c] + (c === "y" ? 1.62 : 0) - v[c] - 1))) > 5.5) return false;
+			// Do lado de uma laje só se clica na metade em que ela está: no jogo, a de baixo não se encosta numa de cima.
+			const daLaje = y === 0 && id.endsWith("_slab") ? /_slab\[.*type=(top|bottom)/.exec(e)?.[1] : undefined;
+			if (daLaje) return daLaje === props.type;
 			if (props.axis) return props.axis === (x ? "x" : y ? "y" : "z");
 			if (props.type === "top" || (props.half === "top")) return y !== -1;
 			if (props.type === "bottom" || props.half === "bottom") return y !== 1;
@@ -142,7 +171,9 @@ export class MundoFalso {
 			return true;
 		});
 		if (faces.length === 0) return nao("sem apoio");
+		if (id === "chest" && !porBauNoMundo(this.mundo, p, estado)) return nao("nenhum clique dá esse estado");
 		this.itens.set(item, this.itens.get(item)! - 1);
+		if (id === "chest") return { aceito: true, motivo: "" };
 		const alagado = id.endsWith("_slab") && this.estado(p).startsWith("water");
 		this.mundo.set(k(p), alagado ? estado.replace("]", ",waterlogged=true]") : estado);
 		if (id.endsWith("_door")) this.mundo.set(k({ ...p, y: p.y + 1 }), estado.replace("half=lower", "half=upper"));
@@ -171,6 +202,7 @@ export class MundoFalso {
 
 	#quebrar(p: Pos): void {
 		const e = this.estado(p);
+		if (e.startsWith("chest[")) tirarBauDoMundo(this.mundo, p);
 		this.mundo.set(k(p), "air");
 		if (e.startsWith("carrots[")) return this.dar([["carrot", e.includes("age=7") ? 3 : 1]]);
 		if (e.startsWith("wheat[")) return this.dar(e.includes("age=7") ? [["wheat", 1], ["wheat_seeds", 2]] : [["wheat_seeds", 1]]);

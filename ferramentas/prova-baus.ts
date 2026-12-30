@@ -3,16 +3,17 @@
  *
  *   node ferramentas/prova-baus.ts --vaga 4 --so misturado,procura,cheio,mesmo,bagunca,coleta,longe
  *
+ * `mudanca`: um dormitório de baús simples cheios e o armazém de baús duplos recém-pronto a cem blocos dali.
  * O mundo é plano e o console dá os itens e põe os baús. O que se mede sai do servidor (`data get`), nunca da memória deles.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Corpo, CorpoMcpFabric, type Pos } from "@golem/corpo";
-import { abastecer, abrirEspaco, aliviar, arrumarBaus, avisarServico, bagunca, coletar, ContextoVivo, Elos, irPara, itensDoBau, maxPilha, meusBaus, pausarParaGuardar, Reflexos, tipoDoItem, tirarDoBau } from "@golem/habilidades";
-import { bausDoProjeto, projetoDoDormitorio, vagasDeBau } from "@golem/construcao";
+import { abastecer, abrirEspaco, aliviar, arrumarBaus, avisarServico, bagunca, coletar, ContextoVivo, Elos, irPara, itensDoBau, guardarTudo, maxPilha, meusBaus, pausarParaGuardar, proteger, Reflexos, tipoDoItem, tirarDoBau } from "@golem/habilidades";
+import { bausDoProjeto, completar, deslocarBau, gerar, type LugarDeBau, plantaDoEstilo, projetoDoDormitorio, vagasDeBau } from "@golem/construcao";
 import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { esperarNoMundo, fechar, MundoDeTeste, prepararCliente, semGradle, TESTE } from "./jogo-de-teste.ts";
@@ -127,6 +128,75 @@ try {
 	};
 
 	const cenas: Record<string, () => Promise<void>> = {
+		/** O armazém ficou pronto longe do dormitório: vai tudo para ele, um tipo por baú duplo, e o outro Golem sabe sem ir lá. */
+		async mudanca() {
+			const casa = projetoDoDormitorio("oak"), sala = gerar(plantaDoEstilo(completar({ modelo: "armazem", madeira: "spruce" })));
+			const o = { x: 14, y: Y - 1, z: -12 }, la = { x: 114, y: Y - 1, z: -12 }, chest = (e: string) => e.startsWith("chest");
+			// Como nas vilas de antes: baús simples, um a um.
+			const simples: LugarDeBau[] = [...bausDoProjeto(casa), ...vagasDeBau(casa, 4)].map(({ x, y, z }) => deslocarBau({ x, y, z }, o));
+			const armazem = bausDoProjeto(sala).map((b): LugarDeBau => ({ ...deslocarBau(b, la), armazem: true })), lugares = [...armazem, ...simples];
+			const [um, dois] = await cena([], lugares) as [ContextoVivo, ContextoVivo];
+			m.comando("forceload add 96 -32 143 31", `fill 90 ${Y} -20 140 ${Y + 9} 20 air`, `fill 90 ${Y - 1} -20 140 ${Y - 1} 20 grass_block`);
+			await esperar(2_000);
+			for (const [p, de] of [[casa, o], [sala, la]] as const) for (const b of [...p.blocos].sort((a, c) => Number(/torch|_door/.test(a.estado)) - Number(/torch|_door/.test(c.estado)))) {
+				if (p === casa && chest(b.estado)) continue;
+				m.comando(`setblock ${no(deslocarBau(b, de))} ${b.estado}${/_door/.test(b.estado) ? " strict" : ""}`);
+			}
+			for (const p of simples) m.comando(`setblock ${no(p)} chest`);
+			for (const c of [um, dois]) {
+				c.memoria.guardar("meus", simples.map(k));
+				// Como o chefe manda junto com cada tarefa: ninguém cava atalho por dentro das obras.
+				for (const [p, de] of [[casa, o], [sala, la]] as const) proteger(c, { dimensao: "overworld", min: { x: de.x, y: de.y, z: de.z }, max: { x: de.x + p.tamanho.x - 1, y: de.y + p.tamanho.y - 1, z: de.z + p.tamanho.z - 1 } });
+			}
+			await esperar(2_000);
+			const itens = Object.entries({ ...MISTURA, leather: 64, stone_axe: 1 });
+			simples.forEach((p, b) => encherBau(p, Array.from({ length: 16 }, (_, s) => { const [i, n] = itens[(b * 5 + s * 3) % itens.length]!; return [i, Math.max(1, Math.min(maxPilha(i), (n * (s + 3)) % 65))] as const; })));
+			m.comando(`item replace block ${no(simples[0]!)} container.20 with white_bed`, `tp Golem 16 ${Y} -2`, `tp Golem2 10 ${Y} 6`);
+			await dar(0, { iron_axe: 1, bread: 10 });
+			await esperar(2_000);
+			/** O duplo inteiro: a metade `right` guarda os primeiros 27 espaços. */
+			const inteiro = async (p: LugarDeBau): Promise<Pilha[]> => {
+				const [aqui, ali] = [await doBau(p), await doBau(p.outra!)];
+				const direita = /Test passed/.test((await m.perguntar(`execute if block ${no(p)} chest[type=right]`, /Test passed|Test failed/))[0]);
+				const [a, b] = direita ? [aqui, ali] : [ali, aqui];
+				return [...a, ...b.map((x) => ({ ...x, espaco: x.espaco + 27 }))];
+			};
+			const soma = async () => somar(...(await Promise.all([...armazem.map(inteiro), ...simples.map(doBau), daMochila(0), daMochila(1)])).map(contar));
+			const antes = await soma(), pilhas = (await Promise.all(simples.map(doBau))).reduce((s, b) => s + b.length, 0), t = Date.now();
+			let r = "andou", idas = 0, estava = false;
+			const conta = setInterval(() => void um.corpo.estado().then((e) => { const agora = e.x > 90; if (agora && !estava) idas++; estava = agora; }, () => undefined), 1_000);
+			for (let i = 0; i < 6 && r !== "pronto"; i++) r = await arrumarBaus(um, lugares);
+			clearInterval(conta);
+			linha(r === "pronto", `mudança: ${r} em ${Math.round((Date.now() - t) / 1000)} s, ${idas} idas de ${la.x - o.x} blocos para ${pilhas} pilhas em ${simples.length} baús simples`);
+			const cada = await Promise.all(armazem.map(inteiro)), cheios = cada.filter((b) => b.length > 0), sobrou = await Promise.all(simples.map(doBau));
+			cada.forEach((b, i) => { if (b.length > 0) console.log(`    ${k(armazem[i]!)} ${resumo(b)}`); });
+			linha(cheios.every((b) => tiposDe(b).length === 1) && new Set(cheios.flatMap(tiposDe)).size === cheios.length, `mudança: ${cheios.length} duplos com coisa, cada um com um tipo, e nenhum tipo em dois`);
+			linha(cheios.every(emOrdem), `mudança: ${cheios.filter(emOrdem).length} de ${cheios.length} em ordem`);
+			linha(sobrou.flat().every((x) => x.item === "white_bed"), `mudança: no dormitório ficou ${resumo(sobrou.flat())}`);
+			const depois = await soma(), mudou = diferenca(antes, depois);
+			linha(mudou.length === 0 && await caidos() === 0, `mudança: ${Object.values(antes).reduce((s, n) => s + n, 0)} itens antes; sumiram ou apareceram: ${mudou.join(", ") || "nenhum"}; no chão: ${await caidos()}`);
+			const paredes = await Promise.all(([[casa, o], [sala, la]] as const).flatMap(([p, de]) => p.blocos.filter((b) => !/chest|_door|_slab|_stairs|_fence|trapdoor|grass|dirt/.test(b.estado)).map(async (b) => /passed/.test((await m.perguntar(`execute if block ${no(deslocarBau(b, de))} ${b.estado}`, /Test passed|Test failed/))[0]))));
+			linha(paredes.every(Boolean), `mudança: ${paredes.filter((x) => !x).length} blocos faltando nas duas casas, de ${paredes.length} conferidos`);
+			await esperar(9_000);
+			const nosBaus = somar(...cada.map(contar), ...sobrou.map(contar));
+			for (const [i, c] of [um, dois].entries()) {
+				const lembra = meusBaus(c, "overworld"), conta2 = somar(...lembra.map((l) => Object.fromEntries(itensDoBau(l)))), errado = diferenca(nosBaus, conta2);
+				linha(errado.length === 0, `mudança: ${i === 0 ? "quem levou" : "o outro, sem ir lá,"} conta ${Object.values(conta2).reduce((s, n) => s + n, 0)} itens no estoque; o servidor, ${Object.values(nosBaus).reduce((s, n) => s + n, 0)}${errado.length > 0 ? `: ${errado.join(", ")}` : ""}`);
+			}
+			const outra = await arrumarBaus(um, lugares);
+			linha(outra === "pronto" && diferenca(depois, await soma()).length === 0, `mudança: chamado de novo, ${outra}, sem mexer em nada`);
+			// "guarda as coisas no baú", pedido por um jogador ao lado do armazém.
+			await dar(0, { redstone: 200, lapis_lazuli: 100, flint: 70 });
+			await guardarTudo(um);
+			const novos = (await Promise.all(armazem.map(inteiro))).map((b) => b.filter((x) => /redstone|lapis|flint/.test(x.item))).filter((b) => b.length > 0);
+			const noBau = contar(novos.flat());
+			linha(noBau.redstone === 200 && noBau.lapis_lazuli === 100 && noBau.flint === 70, `mudança: a pedido, guardou nos duplos ${resumo(novos.flat())}, em ${novos.length} baús`);
+			await mkdir(PASTA, { recursive: true });
+			m.comando("gamemode spectator Golem", `tp Golem ${la.x + sala.entrada.x + 0.5} ${Y + 0.6} ${la.z + 2.4} facing ${la.x + sala.entrada.x + 0.5} ${Y + 0.9} ${la.z + 10}`);
+			await esperar(12_000);
+			await writeFile(join(PASTA, "armazem-por-dentro.png"), await m.foto());
+			m.comando("gamemode survival Golem");
+		},
 		/** Três baús debaixo de uma árvore, ao lado de um dormitório de verdade: vão para dentro dele, e o outro Golem sabe sem ir lá. */
 		async mato() {
 			const casa = projetoDoDormitorio("oak"), o = { x: 14, y: Y - 1, z: -12 }, mundo = (b: Pos): Pos => ({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z });

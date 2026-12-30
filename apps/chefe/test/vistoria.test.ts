@@ -105,7 +105,7 @@ test("quem ergue já conta o que conferiu, e a obra não pede outra ida", async 
 	Object.assign(g!, { vistoria: true, arruma: true });
 	const vila = m.memoria.guardado<Vila>("vila")!, estado = m.memoria.guardado<any>("chefe");
 	const agora = m.relogio.agora, feita = vila.lotes.find((l) => l.id === 3)!;
-	m.memoria.guardar("chefe", { ...estado, escura: false, arrumou: agora, vistorias: Object.fromEntries(vila.lotes.filter((l) => l.id !== 3).map((l) => [l.id, { quando: agora, erros: 0, amostra: [], vezes: 0 }])) });
+	m.memoria.guardar("chefe", { ...estado, escura: false, arrumou: agora, mudanca: { lote: vila.lotes.find((l) => l.pedido?.modelo === "armazem")?.id, vezes: 1, quando: agora, feita: true }, vistorias: Object.fromEntries(vila.lotes.filter((l) => l.id !== 3).map((l) => [l.id, { quando: agora, erros: 0, amostra: [], vezes: 0 }])) });
 	const c = m.novo();
 	await m.passar(c);
 	assert.equal(g!.atual?.tipo, "erguer");

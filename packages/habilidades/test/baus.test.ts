@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Janela, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
-import { TIPOS_DE_BAU, bagunca, type TipoDeBau, tipoDoItem } from "../src/baus.ts";
+import { TIPOS_DE_BAU, bagunca, foraDoLugar, verBaus, type TipoDeBau, tipoDoItem } from "../src/baus.ts";
 import { Falha } from "../src/contexto.ts";
 import { abastecer, aliviar, arrumarBaus, avisarServico, ingredientesDe, pausarParaGuardar } from "../src/estoque.ts";
 import { abrirEspaco, maxPilha } from "../src/inventario.ts";
 import { contarCamas } from "../src/camas.ts";
 import { Oportunidades } from "../src/oportunidade.ts";
+import { itensDoBau, meusBaus, porBau, tirarDoBau } from "../src/guardar.ts";
 import { guardarTudo } from "../src/passeios.ts";
-import { MundoFalso } from "./mundo-falso.ts";
+import { type LugarDeBau, metadePrincipal, outraMetade, projetoDoDormitorio, vagasDeBau } from "@golem/construcao";
+import { MundoFalso, porBauNoMundo, tirarBauDoMundo } from "./mundo-falso.ts";
 
 type Monte = { item: string; quantidade: number } | undefined;
 const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
@@ -36,6 +38,16 @@ function cena(baus = new Map<string, Monte[]>(), mundo?: Map<string, string>, eu
 		w.mundo.set(k(onde), "chest");
 		baus.set(k(onde), Array.from({ length: 27 }, (_, i) => conteudo[i] && { ...conteudo[i] }));
 	};
+	/** Do duplo, o que há dentro fica guardado na metade principal, com 54 espaços. */
+	const dono = (p: Pos): Pos => { const o = outraMetade(p, w.estado(p)); return o ? metadePrincipal(p, o) : p; };
+	const porVirado = (onde: Pos, estado: string, conteudo: Monte[] = []): boolean => {
+		if (!porBauNoMundo(w.mundo, onde, estado)) return false;
+		const outra = outraMetade(onde, w.estado(onde)), d = dono(onde);
+		const juntos = [...(outra ? baus.get(k(outra)) ?? [] : []), ...conteudo].filter(Boolean);
+		if (outra) baus.delete(k(outra));
+		baus.set(k(d), Array.from({ length: outra ? 54 : 27 }, (_, i) => juntos[i] && { ...juntos[i] }));
+		return true;
+	};
 	const dar = (...ms: Monte[]) => { for (const m of ms) mochila[mochila.findIndex((x) => !x)] = m && { ...m }; };
 	/** Na janela: primeiro o baú, depois a mochila e a barra. */
 	const lugar = (s: number): [Monte[], number] => {
@@ -47,7 +59,7 @@ function cena(baus = new Map<string, Monte[]>(), mundo?: Map<string, string>, eu
 	const ir = ctx.corpo.ir;
 	Object.assign(ctx.corpo, {
 		inventario, janela, vestido: async () => [],
-		abrir: async (p: Pos) => { aberto = baus.get(k(p)); },
+		abrir: async (p: Pos) => { aberto = baus.get(k(dono(p))); },
 		fechar: async () => { if (mao) dar(mao); mao = undefined; aberto = undefined; },
 		clicar: async (s: number, modo: string, botao = 0) => {
 			const [l, i] = lugar(s);
@@ -72,8 +84,9 @@ function cena(baus = new Map<string, Monte[]>(), mundo?: Map<string, string>, eu
 		teclas: async (t: { frente?: boolean }) => { if (t.frente) w.eu = { x: Math.floor(w.mira.x) + 0.5, y: w.eu.y, z: Math.floor(w.mira.z) + 0.5 }; },
 		colocar: async (p: Pos, estado: string) => {
 			const m = mochila[naMao];
-			if (m?.item !== estado || w.estado(p) !== "air") return { aceito: false, motivo: "" };
-			if (--m.quantidade === 0) mochila[naMao] = undefined;
+			if (m?.item !== estado.split("[")[0] || w.estado(p) !== "air" || (estado.startsWith("chest[") && !porVirado(p, estado))) return { aceito: false, motivo: "" };
+			if (--m!.quantidade === 0) mochila[naMao] = undefined;
+			if (estado.startsWith("chest[")) return { aceito: true, motivo: "" };
 			if (estado === "chest") por(p);
 			else w.mundo.set(k(p), estado);
 			return { aceito: true, motivo: "" };
@@ -92,7 +105,7 @@ function cena(baus = new Map<string, Monte[]>(), mundo?: Map<string, string>, eu
 	/** Que tipos há em cada baú, no mundo e não na memória. */
 	const tipos = () => [...baus.values()].map((b) => [...new Set(b.flatMap((m) => (m ? [tipoDoItem(m.item)] : [])))]);
 	const tudo = () => total([...mochila, ...[...baus.values()].flat(), mao, ...caidos.map((c) => ({ item: c.item.id, quantidade: c.item.quantidade }))]);
-	return { w, ctx, memoria, mochila, baus, caidos, por, dar, tipos, tudo };
+	return { w, ctx, memoria, mochila, baus, caidos, por, porVirado, dono, dar, tipos, tudo };
 }
 const MISTURA: Monte[] = [
 	...pilhas("oak_log", 100), ...pilhas("cobblestone", 200), ...pilhas("sand", 70), ...pilhas("iron_ingot", 20), ...pilhas("bread", 40), ...pilhas("wheat_seeds", 30), ...pilhas("bone", 9),
@@ -345,4 +358,116 @@ test("baú no mato: com lugar debaixo de um teto, ele leva tudo para lá, tira o
 		assert.ok(lembra.filter((l) => !l.esgotado).every((l) => l.dados.relento === false && l.x >= 30), JSON.stringify(lembra));
 		c.memoria.fechar();
 	}
+});
+
+/** Um armazém de baús duplos em `x`, virados para o norte, e os do dormitório, simples e longe dali. */
+const duplosEm = (x: number, quantos: number): LugarDeBau[] => Array.from({ length: quantos }, (_, i) => ({ x: x + i * 3, y: 64, z: 6, outra: { x: x + i * 3 + 1, y: 64, z: 6 }, frente: "north" as const, armazem: true as const }));
+const comDuplos = (c: ReturnType<typeof cena>, armazem: readonly LugarDeBau[]) => { for (const p of armazem) { c.porVirado(p, "chest[facing=north]"); c.porVirado(p.outra!, "chest[facing=north]"); } };
+const ateOFim = async (c: ReturnType<typeof cena>, lugares: readonly LugarDeBau[]) => {
+	for (let i = 0, r = "andou"; r !== "pronto"; i++) {
+		assert.ok(i < 12, `${r}\n${c.ctx.diario.join("\n")}`);
+		r = await arrumarBaus(c.ctx, lugares);
+	}
+};
+
+test("o armazém ficou pronto: o que estava no dormitório vai todo para ele, um tipo por baú, em poucas viagens, e a cama fica", async () => {
+	const c = cena();
+	const casa = PRACA.slice(0, 5), armazem = duplosEm(100, 9), lugares = [...armazem, ...casa];
+	comDuplos(c, armazem);
+	for (const p of casa) for (const x of [-1, 0, 1]) c.w.mundo.set(k({ x: p.x + x, y: 67, z: p.z }), "oak_planks");
+	casa.forEach((p, i) => c.por(p, [...MISTURA.filter((_, n) => n % 5 === i), ...pilhas(["oak_log", "cobblestone", "dirt", "bread", "bone"][i]!, 64 * 12), ...(i === 2 ? [{ item: "white_bed", quantidade: 1 }] : [])]));
+	const antes = c.tudo();
+	let idas = 0, la = false;
+	const ir = c.ctx.corpo.ir;
+	c.ctx.corpo.ir = async (p, o) => { const r = await ir(p, o); const agora = c.w.eu.x > 60; if (agora && !la) idas++; la = agora; return r; };
+	await ateOFim(c, lugares);
+	const diario = c.ctx.diario.join("\n");
+	assert.deepEqual(casa.map((p) => total(c.baus.get(k(p))!)), [{}, {}, { white_bed: 1 }, {}, {}], diario);
+	const cheios = armazem.map((p) => [...new Set(c.baus.get(k(p))!.flatMap((m) => (m ? [tipoDoItem(m.item)] : [])))]);
+	assert.ok(cheios.every((x) => x.length <= 1), `${JSON.stringify(cheios)}\n${diario}`);
+	assert.equal(new Set(cheios.flat()).size, cheios.flat().length, "cada tipo num duplo só");
+	assert.ok([...c.baus.values()].every(emOrdem));
+	assert.deepEqual(c.tudo(), antes);
+	assert.ok(idas <= 4, `${idas} idas para 72 pilhas\n${diario}`);
+	// Na memória: os antigos vazios e sem tipo, e o estoque contado uma vez só.
+	const lembra = meusBaus(c.ctx, "overworld");
+	for (const p of casa) { const l = lembra.find((x) => k(x) === k(p))!; assert.deepEqual([[...itensDoBau(l)].filter(([i]) => i !== "white_bed"), l.dados.tipo], [[], undefined], k(p)); }
+	assert.ok(lembra.filter((l) => l.x >= 100).every((l) => armazem.some((p) => k(p) === k(l))), "só uma metade de cada duplo");
+	const soma: Record<string, number> = {};
+	for (const l of lembra) for (const [i, n] of itensDoBau(l)) soma[i] = (soma[i] ?? 0) + n;
+	assert.deepEqual(soma, total([...c.baus.values()].flat()));
+	// Uma segunda volta não mexe em nada.
+	const foto = JSON.stringify([...c.baus]);
+	assert.equal(await arrumarBaus(c.ctx, lugares), "pronto");
+	assert.equal(JSON.stringify([...c.baus]), foto);
+	assert.equal(foraDoLugar(verBaus(c.ctx, "overworld", lugares)).length, 0);
+	c.memoria.fechar();
+});
+
+test("mudança interrompida, com baú que não abre e armazém pequeno: não perde nada, não repete sem fim", async () => {
+	const c = cena();
+	const casa = PRACA.slice(0, 4), armazem = duplosEm(60, 2), lugares = [...armazem, ...casa];
+	comDuplos(c, armazem);
+	casa.forEach((p, i) => c.por(p, pilhas(["oak_log", "cobblestone", "bread", "iron_ingot"][i]!, 64 * 10)));
+	const antes = c.tudo(), abrir = c.ctx.corpo.abrir;
+	c.ctx.corpo.abrir = async (p) => { if (k(p) !== k(casa[3]!)) await abrir(p); };
+	await ateOFim(c, lugares);
+	assert.deepEqual(c.tudo(), antes);
+	assert.equal(armazem.filter((p) => total(c.baus.get(k(p))!)).length, 2);
+	assert.equal(total(c.baus.get(k(casa[3]!))!).iron_ingot, 640, "o que não abre fica como está");
+	const foto = JSON.stringify([...c.baus]);
+	await ateOFim(c, lugares);
+	assert.equal(JSON.stringify([...c.baus]), foto);
+	c.memoria.fechar();
+});
+
+test("baú simples que enche cresce: ele põe outro ao lado, os dois viram um só, e a outra metade nunca é um baú à parte", async () => {
+	const c = cena();
+	const lugar: LugarDeBau = { x: 0, y: 64, z: 6, outra: { x: 1, y: 64, z: 6 }, frente: "north" }, outro: LugarDeBau = { x: 5, y: 64, z: 6 };
+	c.dar(...pilhas("cobblestone", 64 * 20), { item: "chest", quantidade: 1 });
+	assert.equal(await abastecer(c.ctx, "cobblestone", 64 * 20, [lugar, outro]), "pronto");
+	assert.match(c.w.estado(lugar), /facing=north,type=single/);
+	c.dar(...pilhas("cobblestone", 64 * 20), { item: "chest", quantidade: 2 });
+	assert.equal(await abastecer(c.ctx, "cobblestone", 64 * 20, [lugar, outro]), "pronto");
+	assert.deepEqual([outraMetade(lugar, c.w.estado(lugar)), c.w.estado(outro)], [lugar.outra, "air"], c.ctx.diario.join("\n"));
+	assert.equal(total(c.baus.get(k(lugar))!).cobblestone, 64 * 40);
+	const lembra = meusBaus(c.ctx, "overworld");
+	assert.deepEqual(lembra.map((l) => [l.x, l.dados.outra]), [[0, lugar.outra]]);
+	// Perguntado pela outra metade, é o mesmo baú.
+	const [visto, ...resto] = verBaus(c.ctx, "overworld", [{ ...lugar.outra! }, lugar], await c.ctx.corpo.blocos([lugar, lugar.outra!]));
+	assert.deepEqual([visto!.onde, visto!.outra, resto.length, visto!.livres], [{ x: 0, y: 64, z: 6 }, lugar.outra, 0, 54 - c.baus.get(k(lugar))!.filter(Boolean).length]);
+	await tirarDoBau(c.ctx, lugar.outra!, "cobblestone", 64);
+	assert.equal(meusBaus(c.ctx, "overworld").length, 1);
+	// Alguém quebra a metade principal: o que sobrou ainda é dele.
+	tirarBauDoMundo(c.w.mundo, lugar);
+	c.baus.set(k(lugar.outra!), c.baus.get(k(lugar))!.slice(0, 27));
+	c.baus.delete(k(lugar));
+	await tirarDoBau(c.ctx, lugar, "cobblestone", 64);
+	assert.deepEqual(meusBaus(c.ctx, "overworld").map((l) => [l.x, l.dados.outra, l.dados.livres]), [[1, undefined, 2]]);
+	c.memoria.fechar();
+});
+
+test("baú posto ao lado de um simples virado para outro lado não se junta, e os dois continuam valendo", async () => {
+	const c = cena();
+	c.w.mundo.set("0,64,6", "chest[facing=south,type=single]");
+	c.baus.set("0,64,6", Array.from({ length: 27 }, () => ({ item: "cobblestone", quantidade: 64 })));
+	c.dar(...pilhas("cobblestone", 128), { item: "chest", quantidade: 2 });
+	const lugares: LugarDeBau[] = [{ x: 0, y: 64, z: 6, outra: { x: 1, y: 64, z: 6 }, frente: "north" }, { x: 5, y: 64, z: 6 }];
+	assert.equal(await abastecer(c.ctx, "cobblestone", 128, lugares), "pronto");
+	assert.equal(total(c.baus.get("5,64,6")!).cobblestone, 128, c.ctx.diario.join("\n"));
+	await assert.rejects(porBau(c.ctx, { x: 1, y: 64, z: 6 }, "pedras", { frente: "north", par: { x: 0, y: 64, z: 6 } }), /não consegui/, "metade sem par não é posta");
+	c.memoria.fechar();
+});
+
+test("no dormitório novo as vagas viram duplos, e o de cima do duplo do projeto se junta também", async () => {
+	const p = projetoDoDormitorio("oak"), [vaga] = vagasDeBau(p, 4);
+	assert.ok(vaga!.outra && vaga!.y === 2);
+	const c = cena();
+	const o = { x: 0, y: 63, z: 4 }, soma = (q: Pos) => ({ x: q.x + o.x, y: q.y + o.y, z: q.z + o.z }), la: LugarDeBau = { ...vaga!, ...soma(vaga!), outra: soma(vaga!.outra!) };
+	c.dar({ item: "chest", quantidade: 2 });
+	assert.deepEqual(await porBau(c.ctx, la, "pedras", { frente: la.frente! }), soma(vaga!));
+	const ficou = await porBau(c.ctx, la.outra!, "pedras", { frente: la.frente!, par: la });
+	assert.deepEqual(ficou, soma(vaga!), "vale a metade principal");
+	assert.deepEqual(meusBaus(c.ctx, "overworld").map((l) => [k(l), l.dados.livres]), [[k(soma(vaga!)), 54]]);
+	c.memoria.fechar();
 });
