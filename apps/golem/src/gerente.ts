@@ -15,7 +15,7 @@ import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { ABRIGAR_SE, comidaGuardada, comidaParaObra, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
+import { ABRIGAR_SE, comidaGuardada, comidaParaObra, precisaComerJa, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, pedeJogador, pedeTp, type Modo } from "./ordens.ts";
@@ -1172,7 +1172,7 @@ export class Gerente implements Central {
 				const la = obra?.dimensao === (await ctx.corpo.estado()).dimensao ? obra.origem : t.tarefa.tipo === "abastecer" ? t.tarefa.baus[0] : t.tarefa.tipo === "equipar" ? t.tarefa.camas[0] : undefined;
 				if (la) await atalhoPeloColega(ctx, la);
 			}
-			if (this.#obras.erguendo(t) && await this.#comerNaObra(nome)) return "andou";
+			if ((this.#obras.erguendo(t) || await precisaComerJa(ctx)) && await this.#comerNaObra(nome)) return "andou";
 			if (t.tarefa.tipo === "ir") await this.#atalhoParaCasa(acharDestino(ctx, t.tarefa.lugar, await ctx.corpo.estado()));
 		} catch (e) {
 			this.#fazendo = undefined;

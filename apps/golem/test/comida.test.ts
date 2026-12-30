@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Estado } from "@golem/corpo";
 import { type Contexto, esperarAbrigado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
-import { comidaParaObra, necessidades } from "../src/necessidades.ts";
+import { comidaGuardada, comidaParaObra, necessidades, precisaComerJa } from "../src/necessidades.ts";
 
 const corpo = (vida: number, fome: number) => ({ vida, vidaMaxima: 20, fome }) as Estado;
 
@@ -84,5 +84,45 @@ test("a cama sai da cor de que já há três lãs, na mochila ou nos baús; sen�
 	assert.equal(await cama({ black_wool: 2 }), "white_bed", "com duas, ovelha preta é rara");
 	assert.equal(await cama({ white_wool: 2, black_wool: 3, gray_wool: 5 }), "gray_bed", "a que mais houver");
 	assert.equal(await cama({ black_wool: 1, white_wool: 1 }, { black_wool: 2 }), "black_bed", "a do baú soma");
+	memoria.fechar();
+});
+
+test("quase sem vida e sem nada pronto para comer, a comida de perto vem antes de tudo; com pão, os reflexos bastam", async () => {
+	const memoria = new Memoria(":memory:");
+	const estado = { ...corpo(5, 10), x: 0, y: 64, z: 0, dimensao: "overworld" } as unknown as Estado;
+	let itens: Record<string, number> = { beef: 0 };
+	const ctx = { memoria, evitar: new Map(), procura: { item: "", vezes: 0 }, registrar: () => {}, corpo: {
+		inventario: async () => Object.entries(itens).map(([item, quantidade], espaco) => ({ item, quantidade, espaco })), vestido: async () => [], estado: async () => estado, entidades: async () => [],
+		varrer: async () => ({ dimensao: "overworld", raio: 3, pedacos: [], pontos: [], achados: [] }), blocos: async () => [],
+	} } as unknown as Contexto;
+	const [primeira] = await necessidades(ctx, estado);
+	assert.equal(primeira!.nome, "comida para me curar");
+	assert.ok("acao" in primeira!.fazer);
+	await assert.rejects(primeira!.fazer.acao(ctx), /não há nada de comer a 48 blocos/, "não sai andando para longe");
+	const naObra = comidaParaObra(new Map(), corpo(5, 10));
+	assert.ok(naObra && "acao" in naObra && naObra.acao === primeira!.fazer.acao);
+	assert.equal(await precisaComerJa(ctx), true);
+	itens = { bread: 1 };
+	assert.equal(await precisaComerJa(ctx), false);
+	assert.ok(!(await necessidades(ctx, estado)).some((v) => v.nome === "comida para me curar"));
+	itens = {};
+	Object.assign(estado, corpo(5, 19));
+	assert.equal(await precisaComerJa(ctx), false, "com a fome cheia a vida volta sozinha");
+	memoria.fechar();
+});
+
+test("qualquer comida pronta do baú serve, a que mais enche primeiro; a crua, não", () => {
+	const memoria = new Memoria(":memory:");
+	const estado = { ...corpo(20, 10), x: 0, y: 64, z: 0, dimensao: "overworld" } as unknown as Estado;
+	const ctx = { memoria } as unknown as Contexto;
+	memoria.guardar("meus", ["3,64,3"]);
+	const com = (itens: Record<string, number>) => {
+		for (const l of memoria.todos("bau", "overworld")) memoria.esquecer(l.id);
+		memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", x: 3, y: 64, z: 3, dados: { dono: "golem", itens } });
+		return comidaGuardada(ctx, estado, new Map(), false);
+	};
+	assert.deepEqual(com({ baked_potato: 6, beef: 9 }), { tipo: "ter", item: "baked_potato", quantidade: 6 });
+	assert.deepEqual(com({ sweet_berries: 40, bread: 5 }), { tipo: "ter", item: "bread", quantidade: 5 });
+	assert.equal(com({ beef: 9 }), undefined);
 	memoria.fechar();
 });

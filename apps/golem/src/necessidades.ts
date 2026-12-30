@@ -1,8 +1,8 @@
 import type { Estado } from "@golem/corpo";
 import {
-	cacar, camaNaMao, eCrua, type Contexto, distancia, dormirAgora, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, ferido, FOME_QUE_CURA, fornadas, guardarTudo, horaDeVoltar, intocavel, itensDoBau, meusBaus, naSuperficie, noMeuCercado, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, semFolga, sobras, tenho,
+	buscarComida, camaNaMao, comidaPronta, eCrua, type Contexto, distancia, dormirAgora, dormirNaCama, eNoite, entrarNaToca, escurecendo, esperarAbrigado, esperarAte, explorar, fazerToca, ferido, FOME_QUE_CURA, fornadas, guardarTudo, horaDeVoltar, itensDoBau, meusBaus, naSuperficie, noPlano, PERTO_NO_ESCURO, porCama, pontosDeComida, semFolga, sobras, tenho, VIDA_DE_PARAR,
 } from "@golem/habilidades";
-import type { Pedido } from "@golem/planejador";
+import { COMIDAS, type Pedido } from "@golem/planejador";
 import { corDaCama } from "./cores.ts";
 import { metas, pesos } from "./revisor.ts";
 
@@ -13,7 +13,6 @@ export interface Necessidade {
 	fazer: { pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> } | { obra: () => Promise<"pronto" | "andou" | "esperando"> };
 }
 
-const CARNES: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
 const COZIDA: Readonly<Record<string, string>> = { beef: "cooked_beef", porkchop: "cooked_porkchop", mutton: "cooked_mutton", chicken: "cooked_chicken" };
 const NIVEL = ["wooden", "stone", "copper", "iron", "diamond", "netherite"];
 
@@ -57,7 +56,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 	const noFogo = fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64);
 	const comida = pontosDeComida(itens) + pontosDeComida(new Map(noFogo.map((f) => [f.item, f.quantidade])));
 	const pedra = nivel("pickaxe") >= 1;
-	if (comida < 12 && (!aberto || (e.fome <= FOME_NO_FIM && !ferido(e)))) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: buscarComida } });
+	if (comida < 12 && (!aberto || (e.fome <= FOME_NO_FIM && !ferido(e)))) lista.push({ nome: "comida", nota: e.fome < 8 ? 95 : e.fome < 15 ? 75 : pedra ? 45 : 20, fazer: { acao: comerJa } });
+	if (precisaComer(e, itens) && !aberto) lista.push({ nome: "comida para me curar", nota: 98, fazer: { acao: comerPerto } });
 	// O que já está pronto em casa vem antes de caçar, e é tudo o que resta à noite.
 	const guardada = comida >= 12 || e.fome >= 18 ? undefined : comidaGuardada(ctx, e, itens, aberto);
 	if (guardada) lista.push({ nome: "comida do baú", nota: e.fome < 15 ? 97 : 57, fazer: { pedido: guardada } });
@@ -170,7 +170,7 @@ const podeAssar = (itens: ReadonlyMap<string, number>): boolean => (itens.get("f
 /** A comida pronta que há nos baús dele por perto, como um pedido. */
 export function comidaGuardada(ctx: Contexto, e: Estado, itens: ReadonlyMap<string, number>, escuro: boolean): Pedido | undefined {
 	const [melhor] = meusBaus(ctx, e.dimensao).filter((b) => noPlano(b, e) < (escuro ? PERTO_NO_ESCURO : 60))
-		.flatMap((b) => [...itensDoBau(b)].filter(([i, q]) => q > 0 && (i === "bread" || Object.values(COZIDA).includes(i)))).sort((a, b) => b[1] - a[1]);
+		.flatMap((b) => [...itensDoBau(b)].filter(([i, q]) => q > 0 && comidaPronta(i))).sort((a, b) => Math.min(8, b[1]) * COMIDAS[b[0]]! - Math.min(8, a[1]) * COMIDAS[a[0]]!);
 	return melhor && { tipo: "ter", item: melhor[0], quantidade: (itens.get(melhor[0]) ?? 0) + Math.min(8, melhor[1]) };
 }
 
@@ -188,7 +188,7 @@ export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o:
 	const assa = podeAssar(itens);
 	if (o.guardada) return { pedido: o.guardada };
 	if ((!crua || !assa) && o.escuro && e.fome > FOME_NO_FIM) return semCura && o.noite ? { acao: esperarAbrigado } : undefined;
-	if (!crua || !assa) return { acao: buscarComida };
+	if (!crua || !assa) return { acao: precisaComer(e, itens) ? comerPerto : comerJa };
 	const assada = COZIDA[crua]!;
 	return { pedido: { tipo: "ter", item: assada, quantidade: (itens.get(assada) ?? 0) + itens.get(crua)! } };
 }
@@ -197,12 +197,15 @@ function madeiraPreferida(itens: ReadonlyMap<string, number>): string {
 	return [...itens.keys()].find((i) => i.endsWith("_log") && !i.startsWith("stripped")) ?? "oak_log";
 }
 
-/** Caça o bicho comestível mais perto; sem nenhum à vista nem na memória, sai para procurar. */
-async function buscarComida(ctx: Contexto): Promise<void> {
+/** Com a vida assim, a comida longe não serve: ele morreria no caminho. */
+export const COMIDA_PERTO = 48;
+/** Quase sem vida e sem como se curar: antes de viajar ou descer à mina, comida. */
+export const precisaComer = (e: Pick<Estado, "vida" | "fome">, itens: ReadonlyMap<string, number>): boolean =>
+	e.vida <= VIDA_DE_PARAR && e.fome < FOME_QUE_CURA && ![...itens.keys()].some(comidaPronta);
+/** Só abre a mochila com a vida baixa: é conferido a cada passo de qualquer tarefa. */
+export async function precisaComerJa(ctx: Contexto): Promise<boolean> {
 	const e = await ctx.corpo.estado();
-	const visto = (await ctx.corpo.entidades(56, ["passive"])).find((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
-	const [lembrado] = ctx.memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1 });
-	const bicho = visto?.tipo ?? (lembrado && lembrado.confianca > 0.2 ? lembrado.chave : undefined);
-	if (bicho) await cacar(ctx, CARNES[bicho]!, 2, [bicho]);
-	else await explorar(ctx);
+	return e.vida <= VIDA_DE_PARAR && precisaComer(e, await tenho(ctx));
 }
+const comerJa = (ctx: Contexto) => buscarComida(ctx);
+const comerPerto = (ctx: Contexto) => buscarComida(ctx, { raio: COMIDA_PERTO });

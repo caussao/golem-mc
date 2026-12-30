@@ -1,14 +1,25 @@
 import type { Entidade, Estado, Pos } from "@golem/corpo";
-import { embravecer, Golpes, hostil } from "./bravos.ts";
-import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
+import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from "./bravos.ts";
+import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
+import { dentroDe, protegidas } from "./protegidas.ts";
 import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 
+/** Abaixo disto a vida não volta sozinha. */
+const FOME_PARA_CURAR = 18;
 const VIDA_CRITICA = 8;
+/** Com esta vida ele não segue viagem nem desce à mina: o próximo susto o mataria. */
+export const VIDA_DE_PARAR = 6;
+/** E só volta a andar com esta. */
+const VIDA_DE_SEGUIR = 14;
+/** Menos que o tempo parado que a vigia estranha. A cura inteira leva uns 40 s. */
+const DESCANSO_MS = 70_000;
+/** Se não deu para se curar, segue a vida por este tempo antes de parar de novo. */
+const ENTRE_DESCANSOS_MS = 3 * 60_000;
 /** Fechar o abrigo leva de 3 a 4 segundos, e um zumbi anda uns 3 blocos por segundo. */
 const FOLGA_PARA_ABRIGO = 14;
 /** Batem só de perto e não escalam. O creeper fica de fora: explode embaixo da coluna. */
@@ -26,11 +37,15 @@ export class Reflexos {
 	/** Creepers de que já se afastou ainda longe: atrás de uma parede, eles o fariam fugir sem parar. */
 	readonly #evitados = new Map<string, number>();
 	readonly #golpes = new Golpes();
+	readonly #perdas = new Perdas();
 	/** Quantas vezes já fugiu com pouca vida. */
 	recuos = 0;
 	#ultima: { vida: number; quando: number } | undefined;
 	#semComerAte = 0;
 	#semAbrigoAte = 0;
+	#semDescansoAte = 0;
+	#avisouSemCura = -Infinity;
+	#saiuAte = 0;
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
 	#limite = VIDA_CRITICA;
 
@@ -41,9 +56,14 @@ export class Reflexos {
 	readonly agir = async (): Promise<boolean> => {
 		const { corpo } = this.#ctx;
 		const e = await corpo.estado();
+		await this.#perdas.ver(this.#ctx, e);
 		if (e.vida <= 0) throw new Morreu("morri");
 		if (e.vida > VIDA_CRITICA) this.#limite = VIDA_CRITICA;
 		if (await faltaAr(this.#ctx, e)) return this.#respirar();
+		if (Date.now() - this.#perdas.encostado < 1_000 && Date.now() > this.#saiuAte) {
+			this.#saiuAte = Date.now() + 1_500;
+			if (await this.#sairDoQueMachuca(e)) return true;
+		}
 		const inimigos = await this.#inimigos(e);
 		const perto = inimigos.filter((x) => x.distancia <= 4.5);
 		// O creeper acende a três blocos e mata de uma vez quem está sem armadura: a hora de sair é antes.
@@ -64,8 +84,80 @@ export class Reflexos {
 			if (await comer(this.#ctx)) return true;
 			this.#semComerAte = Date.now() + 15_000;
 		}
+		if (e.vida <= VIDA_DE_PARAR && Date.now() > this.#semDescansoAte && inimigos.length === 0) return this.#descansar(e);
 		return false;
 	};
+
+	/** Fogo, cacto, magma: parado encostado neles ele perde a vida inteira em vinte segundos. Vai para o chão seguro mais perto. */
+	async #sairDoQueMachuca(e: Estado): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		const p = pes(e);
+		const volta: Pos[] = [];
+		for (let x = -4; x <= 4; x++) for (let y = -2; y <= 3; y++) for (let z = -4; z <= 4; z++) volta.push(mais(p, x, y, z));
+		const vistos = new Map((await corpo.blocos(volta)).map((b) => [chave(b), b]));
+		const ver = (c: Pos) => vistos.get(chave(c));
+		const livre = (c: Pos) => { const b = ver(c); return b !== undefined && b.altura === 0 && !MACHUCA.test(b.id) && b.id !== "water"; };
+		const serve = (c: Pos) => temBloco(ver(mais(c, 0, -1, 0))) && !MACHUCA.test(ver(mais(c, 0, -1, 0))!.id) && livre(c) && livre(mais(c, 0, 1, 0))
+			&& [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([x, z]) => [0, 1].every((y) => !MACHUCA.test(ver(mais(c, x!, y, z!))?.id ?? "")));
+		const [la] = volta.filter((c) => Math.abs(c.y - p.y) <= 1 && serve(c)).sort((a, b) => distancia(centro(a), e) - distancia(centro(b), e));
+		if (!la) return false;
+		await corpo.parar();
+		await corpo.fechar();
+		this.#ctx.registrar(`saio do que me machuca, para ${texto(la)}`);
+		const longe = async () => noPlano(await corpo.estado(), centro(la)) < 0.5;
+		if (await corpo.ir({ ...centro(la), y: la.y }, { alcance: 0.6, cavar: false, empilhar: false, segundos: 4 })) await esperarAte(this.#ctx, 2_500, async () => !(await corpo.navegacao()).ativa);
+		if (!(await longe())) {
+			// Sem caminho, ou o navegador recusou a partida: vai em linha reta.
+			await corpo.olhar({ ...centro(la), y: la.y + 1.6 });
+			await corpo.teclas({ frente: true, pular: la.y > p.y });
+			await esperarAte(this.#ctx, 1_200, longe);
+			await corpo.teclas({});
+		}
+		return true;
+	}
+
+	/** Quase sem vida, no meio de qualquer tarefa: para, fecha-se e espera a vida voltar. Sem ter como se curar, não adianta esperar. */
+	async #descansar(e: Estado): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		if (!e.noChao || e.naAgua || await encostaNoQueMachuca(this.#ctx, e)) return false;
+		const comida = melhorComida(await corpo.inventario());
+		if (e.fome < FOME_PARA_CURAR && (!comida || eCrua(comida.item))) {
+			// Pode achar comida logo em seguida: aí sim vale parar.
+			this.#semDescansoAte = Date.now() + 10_000;
+			if (Date.now() < this.#avisouSemCura + ENTRE_DESCANSOS_MS) return false;
+			this.#avisouSemCura = Date.now();
+			this.#ctx.registrar(`só ${e.vida.toFixed(0)} de vida e nada para comer: parado eu não me curo`);
+			return false;
+		}
+		this.#perdas.dizer(this.#ctx);
+		this.#ctx.registrar(`só ${e.vida.toFixed(0)} de vida: me recupero antes de seguir`);
+		await corpo.parar();
+		await corpo.fechar();
+		// Dentro de uma obra o abrigo abriria um buraco no piso.
+		if (!protegidas(this.#ctx, e.dimensao).some((c) => dentroDe(c, e, 2))) {
+			await abrigar(this.#ctx).catch((x: unknown) => {
+				if (!(x instanceof Falha)) throw x;
+				this.#ctx.registrar(`descanso sem abrigo: ${x.message}`);
+			});
+		}
+		let maior = 0;
+		for (const fim = Date.now() + DESCANSO_MS; Date.now() < fim; await this.#ctx.respirar(1000)) {
+			const agora = await corpo.estado();
+			await this.#perdas.ver(this.#ctx, agora);
+			if (agora.vida <= 0) throw new Morreu("morri descansando");
+			if (agora.vida >= Math.min(VIDA_DE_SEGUIR, agora.vidaMaxima)) {
+				this.#ctx.registrar(`recuperado: ${agora.vida.toFixed(0)} de vida`);
+				return true;
+			}
+			// Algo o machuca ali, ou chegou alguém: quem cuida disso são os outros reflexos.
+			if (agora.vida < maior - 1 || await faltaAr(this.#ctx, agora)) return true;
+			maior = Math.max(maior, agora.vida);
+			if (!(await estaFechado(this.#ctx)) && (await corpo.entidades(12, ["hostile"])).some((x) => hostil(corpo, x) && naAltura(x, agora))) return true;
+			if (agora.fome < FOME_PARA_CURAR && !(await comer(this.#ctx))) break;
+		}
+		this.#semDescansoAte = Date.now() + ENTRE_DESCANSOS_MS;
+		return true;
+	}
 
 	/** Alguém que ataca de longe já o alcança? A bruxa atira de dez blocos; a flecha, que vem de mais longe, só conta quando acerta. */
 	async #noAlvo(e: Estado, inimigos: readonly Entidade[], apanhou: boolean): Promise<boolean> {
@@ -81,6 +173,7 @@ export class Reflexos {
 		const agora = Date.now();
 		const { corpo } = this.#ctx;
 		const vivos = await corpo.entidades(14, ["hostile"]);
+		await this.#perdas.ver(this.#ctx, e, vivos);
 		// Quem fere de longe e ele não alcança continua ferindo: a poção da bruxa não tem golpe que a denuncie.
 		const deLonge = new Set(vivos.filter((x) => DE_LONGE.has(x.tipo)).map((x) => x.uuid));
 		for (const [id, i] of this.#ignorar) if (i.ate < agora || (deLonge.has(id) && e.vida < i.vida - 1.5)) this.#ignorar.delete(id);
@@ -112,6 +205,7 @@ export class Reflexos {
 		try {
 			for (const fim = Date.now() + 20_000; Date.now() < fim; ) {
 				const e = await corpo.estado();
+				await this.#perdas.ver(this.#ctx, e);
 				if (e.vida <= 0) throw new Morreu("morri lutando");
 				if (await faltaAr(this.#ctx, e)) {
 					await corpo.teclas({});
@@ -210,6 +304,7 @@ export class Reflexos {
 	/** Com pouca vida: abre distância, fecha-se em blocos, come e se recupera. */
 	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
 		this.recuos++;
+		this.#perdas.dizer(this.#ctx);
 		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
 		if (!(await estaFechado(this.#ctx))) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
@@ -440,11 +535,14 @@ export async function abrigar(ctx: Contexto): Promise<void> {
  */
 export async function recuperar(ctx: Contexto, maximoMs = 80_000): Promise<boolean> {
 	const inicio = Date.now();
-	while (Date.now() - inicio < maximoMs) {
+	for (let teto = maximoMs; Date.now() - inicio < teto; ) {
 		const e = await ctx.corpo.estado();
 		if (e.vida <= 0) throw new Morreu("morri no abrigo");
 		if (!(await estaFechado(ctx)) || await faltaAr(ctx)) return true;
-		const cercado = (await ctx.corpo.entidades(8, ["hostile"])).some((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 4);
+		const naPorta = (await ctx.corpo.entidades(8, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 4).length;
+		const cercado = naPorta > 0;
+		// Abrir com dois ou mais do lado de fora é morrer no buraco.
+		teto = naPorta >= 2 ? Math.max(maximoMs, CERCADO_MS) : maximoMs;
 		if (e.vida >= e.vidaMaxima - 3 && !cercado) return true;
 		const semCura = e.fome < 18 && !(await comer(ctx));
 		if (semCura && (!cercado || Date.now() - inicio > 15_000)) return false;
@@ -453,6 +551,7 @@ export async function recuperar(ctx: Contexto, maximoMs = 80_000): Promise<boole
 	return true;
 }
 
+const CERCADO_MS = 4 * 60_000;
 const DIA_MS = 20 * 60_000;
 const ANOITECE_MS = 10.5 * 60_000;
 

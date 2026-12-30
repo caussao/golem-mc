@@ -1,15 +1,19 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import type { Lugar, Tipo } from "@golem/memoria";
-import { COMIDAS, Planejador, SemPlano } from "@golem/planejador";
-import { centro, chave, type Contexto, distancia, esperarAte, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
+import { COMIDAS, type Pedido, Planejador, SemPlano } from "@golem/planejador";
+import { centro, chave, type Contexto, distancia, esperarAte, evitarLugar, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
-import { irAoSeco, colocar, marcarMeu, planosPerto, recolher, reservadoNaBase, RUMOS } from "./fabricar.ts";
-import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
-import { abrirEspaco, arrumarBarra, eCrua, tenho } from "./inventario.ts";
-import { abater, apanhar, quebrar, temBloco } from "./minerar.ts";
+import { buscarFornada, irAoSeco, colocar, marcarMeu, planosPerto, recolher, reservadoNaBase, RUMOS } from "./fabricar.ts";
+import { noMeuCercado } from "./cercas.ts";
+import { fornadas } from "./fornadas.ts";
+import { guardarNoBau, itensDoBau, meusBaus, porBau, tirarDoBau } from "./guardar.ts";
+import { abrirEspaco, arrumarBarra, comidaPronta, eCrua, tenho } from "./inventario.ts";
+import { aoAlcance, bagasMaduras, CAPIM, colherBagas, colherMaduras, juntarSementes, minhaHorta, plantasMaduras, semearHorta } from "./lavoura.ts";
+import { abater, apanhar, cacar, quebrar, temBloco } from "./minerar.ts";
+import { E_NOITE, indefesoNoEscuro, PERTO_NO_ESCURO, SoDeDia } from "./noite.ts";
 import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
-import { estacoes, intocavel } from "./protegidas.ts";
+import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
 import { observar } from "./observar.ts";
 import { acertarRelogio, dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
@@ -217,6 +221,171 @@ export async function cacarBichos(ctx: Contexto, bicho: string, quantidade: numb
 	return mortos;
 }
 
+const CARNES: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef", pig: "porkchop", sheep: "mutton", chicken: "chicken" };
+/** Além disto, a viagem gasta mais do que a comida enche. */
+const LONGE_PARA_COMER = 250;
+/** Quantas vezes sai à procura antes de dizer que não há. */
+const BUSCAS_DE_COMIDA = 3;
+/** Trigo que fica no baú para os bichos do cercado, se não é ele quem passa fome. */
+const TRIGO_DOS_BICHOS = 6;
+/** Um arbusto dá duas ou três bagas, e um pão vale mais que duas: só compensa o que está perto. */
+const BAGAS_POR_VEZ = 16;
+
+/** O próximo passo para conseguir comida. `custo` é em blocos de caminhada, contando o trabalho de preparar. */
+export type PlanoDeComida = { como: string; custo: number } & ({ pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> });
+export interface OpcoesDeComida {
+	/** Quantas comidas prontas a mais. */
+	quanto?: number;
+	/** É ele quem está com fome: vale também o que já está pronto no baú e, no fim, maçã das folhas. */
+	paraMim?: boolean;
+	/** Só o que houver a esta distância, sem sair à procura. */
+	raio?: number;
+}
+
+/**
+ * De onde tirar comida agora, do mais barato ao mais caro: o que já tem na mochila, os baús dele, bicho, planta madura
+ * da equipe ou de uma vila, baga e melancia. Sem nada disso, procura um pouco; por fim semeia uma horta e diz o que falta.
+ */
+export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false, raio = LONGE_PARA_COMER }: OpcoesDeComida = {}): Promise<PlanoDeComida> {
+	const { corpo, memoria } = ctx;
+	const e = await corpo.estado();
+	const itens = await tenho(ctx);
+	const n = (i: string) => itens.get(i) ?? 0;
+	const fazer = (item: string, mais: number, como: string, custo: number): PlanoDeComida => ({ como, custo, pedido: { tipo: "ter", item, quantidade: n(item) + Math.min(mais, quanto) } });
+	if (n("wheat") >= 3) return fazer("bread", Math.floor(n("wheat") / 3), "fazer pão com o trigo que tenho", 0);
+	const [crua] = [...itens.keys()].filter((i) => `cooked_${i}` in COMIDAS && n(i) > 0).sort((a, b) => n(b) - n(a));
+	if (crua) return fazer(`cooked_${crua}`, n(crua), `assar ${crua}`, 0);
+	if (n("potato") > 0) return fazer("baked_potato", n("potato"), "assar batata", 0);
+	const fogo = fornadas(ctx).find((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64 && comidaPronta(f.item));
+	if (fogo) return { como: `buscar ${fogo.quantidade} ${fogo.item} no fogo`, custo: 0, acao: (c) => buscarFornada(c, fogo) };
+
+	const escuro = !(paraMim && e.fome <= 3) && await indefesoNoEscuro(ctx);
+	const ate = Math.min(raio, escuro ? PERTO_NO_ESCURO : LONGE_PARA_COMER);
+	const planos: PlanoDeComida[] = [];
+	for (const b of meusBaus(ctx, e.dimensao)) {
+		const longe = noPlano(b, e);
+		if (longe > Math.min(ate, 150)) continue;
+		const la = itensDoBau(b);
+		const tirar = (item: string, q: number) => planos.push({ como: `tirar ${q} ${item} do baú`, custo: longe, acao: (c) => tirarDoBau(c, b, item, q) });
+		const [pronta] = paraMim ? [...la].filter(([i, q]) => q > 0 && comidaPronta(i)).sort((x, y) => COMIDAS[y[0]]! * y[1] - COMIDAS[x[0]]! * x[1]) : [];
+		if (pronta) tirar(pronta[0], Math.min(pronta[1], quanto));
+		const trigo = (la.get("wheat") ?? 0) - (paraMim ? 0 : TRIGO_DOS_BICHOS);
+		if (trigo >= 3) tirar("wheat", Math.min(quanto * 3, trigo - trigo % 3));
+		const [carne] = [...la].filter(([i, q]) => q > 0 && eCrua(i)).sort((x, y) => y[1] - x[1]);
+		if (carne) tirar(carne[0], Math.min(carne[1], quanto));
+	}
+	const caca = (tipo: string, custo: number, onde: Pos) => planos.push({ como: `caçar ${tipo} em ${texto(onde)}`, custo,
+		...(paraMim ? { acao: (c: Contexto) => cacar(c, CARNES[tipo]!, 2, [tipo]) } : { pedido: { tipo: "ter" as const, item: `cooked_${CARNES[tipo]!}`, quantidade: n(`cooked_${CARNES[tipo]!}`) + quanto } }) });
+	const vivos = (await corpo.entidades(Math.min(56, ate), ["passive"])).filter((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
+	for (const x of vivos.slice(0, 4)) {
+		if (await emCercado(ctx, x)) continue;
+		caca(x.tipo, x.distancia + 15, x);
+		break;
+	}
+	const [lembrado] = memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1,
+		aceitar: (l) => noPlano(l, e) > 40 && noPlano(l, e) <= ate && serve(ctx, l) && !intocavel(ctx, e.dimensao, l) && !noMeuCercado(ctx, e.dimensao, l) });
+	if (lembrado && lembrado.confianca > 0.1) caca(lembrado.chave, noPlano(lembrado, e) + 40, lembrado);
+	const chunks = Math.max(1, Math.min(6, Math.ceil(ate / 16)));
+	const maduras = (await plantasMaduras(ctx, chunks)).filter((p) => noPlano(p, e) <= ate);
+	for (const id of ["wheat", "carrots", "potatoes"]) {
+		const pes = maduras.filter((p) => p.id === id);
+		if (pes.length + (id === "wheat" ? n("wheat") : 2) < 3) continue;
+		planos.push({ como: `colher ${pes.length} ${id} em ${texto(pes[0]!)}`, custo: distancia(pes[0]!, e) + (id === "wheat" ? 5 : id === "potatoes" ? 10 : 0),
+			acao: async (c) => { if (await colherMaduras(c, pes, id === "wheat" ? quanto * 3 : quanto) === 0) throw new Falha(`não cheguei à plantação em ${texto(pes[0]!)}`); } });
+	}
+	const bagas = (await bagasMaduras(ctx, chunks)).filter((p) => noPlano(p, e) <= ate && serve(ctx, { chave: "sweet_berry_bush", ...p }));
+	if (bagas[0]) planos.push({ como: `colher bagas em ${texto(bagas[0])}`, custo: distancia(bagas[0], e) + 25, acao: async (c) => {
+		const antes = (await tenho(c)).get("sweet_berries") ?? 0;
+		await colherBagas(c, bagas, BAGAS_POR_VEZ);
+		// Sem trazer nada, outro lugar serve melhor da próxima vez.
+		if (((await tenho(c)).get("sweet_berries") ?? 0) === antes) evitarLugar(c, "sweet_berry_bush", bagas[0]!);
+	} });
+	const [melancia] = memoria.buscar({ tipo: "recurso", chaves: ["melon"], perto: e, limite: 1, aceitar: (l) => noPlano(l, e) <= ate && serve(ctx, l) && !intocavel(ctx, e.dimensao, l) });
+	if (melancia) planos.push({ ...fazer("melon_slice", quanto, `colher melancia em ${texto(melancia)}`, noPlano(melancia, e) + 20) });
+	const [melhor] = planos.sort((a, b) => a.custo - b.custo);
+	if (melhor) return melhor;
+	if (escuro) return { como: "esperar o dia", custo: Infinity, acao: async () => { throw new SoDeDia(E_NOITE); } };
+	if (raio < LONGE_PARA_COMER) return { como: "desistir", custo: Infinity, acao: async () => { throw new Falha(`não há nada de comer a ${raio} blocos daqui`); } };
+	const vezes = ctx.procura.item === PROCURA_DE_COMIDA ? ctx.procura.vezes : 0;
+	// Antes de se afastar: perto de casa ela será colhida; do outro lado do mundo, não.
+	if (!paraMim && vezes === 0 && !semeouAgora.has(ctx.memoria) && await daParaSemear(ctx)) {
+		return { como: "semear uma horta", custo: Infinity, acao: async (c) => {
+			semeouAgora.add(c.memoria);
+			await semear(c);
+		} };
+	}
+	if (vezes < BUSCAS_DE_COMIDA) {
+		return { como: "procurar comida", custo: Infinity, acao: async (c) => {
+			c.procura = { item: PROCURA_DE_COMIDA, vezes: vezes + 1 };
+			await explorar(c);
+		} };
+	}
+	return { como: "o último recurso", custo: Infinity, acao: async (c) => { if (!paraMim || !(await macaDasFolhas(c))) await semComida(c); } };
+}
+const PROCURA_DE_COMIDA = "comida";
+/** Se não deu certo uma vez, não tenta outra no mesmo lugar. */
+const semeouAgora = new WeakSet<object>();
+
+/** Uma folha de carvalho em cada duzentas solta maçã: só vale para quem está passando fome. */
+async function macaDasFolhas(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const tem = async () => (await tenho(ctx)).get("apple") ?? 0;
+	const antes = await tem();
+	const obras = protegidas(ctx, e.dimensao);
+	const folhas = (await ctx.corpo.varrer(2, ["oak_leaves", "dark_oak_leaves"], 400)).achados.filter((p) => Math.abs(p.y - e.y) < 6 && !obras.some((c) => dentroDe(c, p, 4)))
+		.sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 150);
+	if (folhas.length < 20) return false;
+	ctx.registrar("comida: tirando folhas de carvalho atrás de maçã");
+	await aoAlcance(ctx, folhas, 3, async (perto) => {
+		for (const p of perto) await quebrar(ctx, p);
+		await apanhar(ctx, "apple", 7);
+		return await tem() === antes;
+	});
+	return await tem() > antes;
+}
+
+const TUFOS_PARA_SEMEAR = 24;
+/** Ainda não tem horta, e o capim daqui dá sementes para uma: sem capim à vista, a procura por ele não teria fim. */
+async function daParaSemear(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const horta = minhaHorta(ctx, e.dimensao);
+	// Pisada, comida por um bicho ou já colhida por outro: não é mais horta.
+	if (horta && (await ctx.corpo.blocos(horta.celulas.map((c) => mais(c, 0, 1, 0)))).some((b) => !b.carregado || b.id === "wheat")) return false;
+	const itens = await tenho(ctx);
+	if ((itens.get("wheat_seeds") ?? 0) >= 6) return true;
+	return (await ctx.corpo.varrer(2, CAPIM, 200)).achados.filter((p) => Math.abs(p.y - e.y) < 8).length >= TUFOS_PARA_SEMEAR;
+}
+
+async function semear(ctx: Contexto): Promise<void> {
+	try {
+		if (![...(await tenho(ctx)).keys()].some((i) => i.endsWith("_hoe"))) await conseguirSo(ctx, "wooden_hoe", 1, "uma enxada");
+		const tem = (await tenho(ctx)).get("wheat_seeds") ?? 0;
+		if (tem < 6) await juntarSementes(ctx, 9 - tem);
+		const pes = await semearHorta(ctx);
+		const horta = minhaHorta(ctx, (await ctx.corpo.estado()).dimensao);
+		ctx.registrar(pes > 0 ? `semeei ${pes} pés de trigo em ${texto(horta!.celulas[0]!)}: dão pão em uns 30 min` : "aqui não há terra livre para uma horta");
+	} catch (x) {
+		ctx.registrar(`sem horta: ${soFalha(x).message}`);
+	}
+}
+
+/** Nada serviu. Não é falha de percurso, que se tenta de novo em seguida: é falta do que comer, e quem pediu precisa saber. */
+async function semComida(ctx: Contexto): Promise<void> {
+	ctx.procura = { item: "", vezes: 0 };
+	if (await daParaSemear(ctx)) await semear(ctx);
+	const horta = minhaHorta(ctx, (await ctx.corpo.estado()).dimensao);
+	throw new SemPlano(`não achei comida: nada nos baús, nem bicho, plantação madura, baga ou melancia por perto${horta ? `. A horta que semeei em ${texto(horta.celulas[0]!)} há ${Math.round((Date.now() - horta.desde) / 60_000)} min ainda cresce` : ""}`);
+}
+
+/** Dá um passo atrás de comida para ele mesmo. */
+export async function buscarComida(ctx: Contexto, o: OpcoesDeComida = {}): Promise<void> {
+	const plano = await planoDeComida(ctx, { quanto: 4, paraMim: true, ...o });
+	ctx.registrar(`comida: ${plano.como}`);
+	if ("acao" in plano) return plano.acao(ctx);
+	// Um passo só: o que vai para o fogo fica assando, e quem chamou já conta com ele.
+	await conseguirSo(ctx, plano.pedido.item, plano.pedido.quantidade, plano.pedido.item, 1);
+}
+
 /** O que fica com ele: ferramentas, armadura, um pouco de comida, luz e blocos para se virar no caminho. */
 const COMIGO: Readonly<Record<string, number>> = { cobblestone: 32, torch: 16 };
 const EQUIPAMENTO = /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots)$|^(shield|bow|crossbow|shears|bucket|water_bucket|flint_and_steel)$/;
@@ -254,24 +423,27 @@ export async function guardarTudo(ctx: Contexto, fica: (item: string) => number 
 	if (!(await guardar(onde))) throw new Falha("o baú encheu e ainda sobrou coisa para guardar");
 }
 
-async function conseguirBau(ctx: Contexto): Promise<void> {
+const conseguirBau = (ctx: Contexto) => conseguirSo(ctx, "chest", 1, "um baú");
+
+/** Consegue um item sem depender de quem distribui o trabalho. `nome`: como ele aparece no motivo, se não der. */
+async function conseguirSo(ctx: Contexto, item: string, quantidade: number, nome: string, passos = 20): Promise<void> {
 	const planejador = new Planejador(ctx.jogo);
-	for (let i = 0; i < 20; i++) {
+	for (let i = 0; i < passos; i++) {
 		const inventario = await tenho(ctx);
-		if (inventario.get("chest")) return;
+		if ((inventario.get(item) ?? 0) >= quantidade) return;
 		// Fabricar precisa de lugar na mochila.
 		await abrirEspaco(ctx, 2);
 		try {
 			const e = await ctx.corpo.estado();
-			const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 20);
-			const [passo] = planejador.planejar({ tipo: "ter", item: "chest", quantidade: 1 }, { inventario, estacoes: { mesa } });
+			const ha = (qual: string) => estacoes(ctx, e.dimensao).some((l) => l.chave === qual && distancia(l, e) < 20);
+			const [passo] = planejador.planejar({ tipo: "ter", item, quantidade }, { inventario, estacoes: { mesa: ha("crafting_table"), fornalha: ha("furnace") } });
 			if (passo) await executarPasso(ctx, passo);
 		} catch (x) {
-			if (x instanceof SemPlano) throw new Falha(`não sei como conseguir um baú: ${x.message}`);
+			if (x instanceof SemPlano) throw new Falha(`não sei como conseguir ${nome}: ${x.message}`);
 			throw x;
 		}
 	}
-	throw new Falha("não consegui fazer um baú");
+	if (passos > 1) throw new Falha(`não consegui fazer ${nome}`);
 }
 
 /** Chão firme, dois blocos livres para a tampa abrir e nenhum baú ao lado, que se juntaria a este. */

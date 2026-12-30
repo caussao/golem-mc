@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, recolher, tenho, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, tenho, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -13,7 +13,6 @@ export const FERRAMENTAS = { iron_pickaxe: 3, iron_axe: 3, iron_shovel: 1 } as c
 export const PROTECAO = { iron_chestplate: 8, iron_leggings: 7, iron_helmet: 5, iron_boots: 4, iron_sword: 2, shield: 1 } as const;
 export const DE_FERRO = { ...FERRAMENTAS, ...PROTECAO } as const;
 export type DeFerro = keyof typeof DE_FERRO;
-const CARNE_DE: Readonly<Record<string, string>> = { cow: "cooked_beef", pig: "cooked_porkchop", sheep: "cooked_mutton", chicken: "cooked_chicken" };
 /** De quantas em quantas ele caça e assa. */
 const FORNADA = 8;
 
@@ -34,9 +33,18 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		t.meta ??= quantidade + tem;
 		meios.salvar();
 		if (tem < t.meta) {
-			const qual = item === COMIDA ? await qualComida(ctx, itens) : (await daCorQueHouver(ctx, item)).item;
-			const passo = Math.min(t.meta - tem, item === COMIDA ? FORNADA : 1);
-			const r = await meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + passo }).catch(async (x) => {
+			const buscar = async (): Promise<Avanco> => {
+				if (item !== COMIDA) {
+					const qual = (await daCorQueHouver(ctx, item)).item;
+					return meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + 1 });
+				}
+				const plano = await planoDeComida(ctx, { quanto: Math.min(t.meta! - tem, FORNADA) });
+				ctx.registrar(`comida: ${plano.como}`);
+				if (!("acao" in plano)) return meios.juntar!(plano.pedido);
+				await plano.acao(ctx);
+				return "andou";
+			};
+			const r = await buscar().catch(async (x: unknown) => {
 				// Metade nos baús serve a alguém hoje; na mochila dele, a ninguém.
 				const juntou = contar(await tenho(ctx), serve) - (t.meta! - quantidade);
 				if (!(x instanceof Falha || x instanceof SemPlano) || juntou * 2 < quantidade) throw x;
@@ -65,14 +73,6 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		meios.salvar();
 	}
 	return "pronto";
-}
-
-/** A carne do bicho mais perto; sem nenhum à vista nem na lembrança, pão. */
-async function qualComida(ctx: Contexto, itens: ReadonlyMap<string, number>): Promise<string> {
-	const crua = Object.values(CARNE_DE).find((c) => (itens.get(c.replace("cooked_", "")) ?? 0) >= 2);
-	if (crua) return crua;
-	const [bicho] = ctx.memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNE_DE), perto: await ctx.corpo.estado(), limite: 1 });
-	return bicho && bicho.confianca > 0.1 ? CARNE_DE[bicho.chave]! : "bread";
 }
 
 /** Até onde vale ir buscar a própria cama, em vez de fazer outra. */

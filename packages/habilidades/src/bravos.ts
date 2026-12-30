@@ -1,4 +1,4 @@
-import type { Corpo, Entidade, Estado, Pos } from "@golem/corpo";
+import type { Bloco, Corpo, Entidade, Estado, Pos } from "@golem/corpo";
 import { type Contexto, distancia, mais, pes } from "./contexto.ts";
 
 /** Só atacam se provocados. */
@@ -11,7 +11,7 @@ const ALCANCE = 4;
 const GOTA = 1.05;
 /** Machucam sem encostar: estando por perto, o golpe pode ter sido deles. */
 const A_DISTANCIA = new Set(["skeleton", "stray", "bogged", "parched", "pillager", "witch", "blaze", "ghast", "breeze", "guardian", "elder_guardian", "evoker", "illusioner", "piglin", "shulker", "wither", "warden", "ender_dragon", "drowned"]);
-const MACHUCA = /^(?:fire|soul_fire|lava|magma_block|campfire|soul_campfire|cactus|sweet_berry_bush|wither_rose|pointed_dripstone)$/;
+export const MACHUCA = /^(?:fire|soul_fire|lava|magma_block|campfire|soul_campfire|cactus|sweet_berry_bush|wither_rose|pointed_dripstone)$/;
 /** Leituras mais afastadas que isto não dizem o que houve no meio. */
 const VALE_MS = 2_000;
 
@@ -76,9 +76,109 @@ export class Golpes {
 	}
 }
 
-async function encostaNoQueMachuca(ctx: Contexto, e: Pos): Promise<boolean> {
+async function emVoltaDele(ctx: Pick<Contexto, "corpo">, e: Pos): Promise<Bloco[]> {
 	const p = pes(e);
 	const volta: Pos[] = [];
 	for (let x = -1; x <= 1; x++) for (let y = -1; y <= 2; y++) for (let z = -1; z <= 1; z++) volta.push(mais(p, x, y, z));
-	return (await ctx.corpo.blocos(volta)).some((b) => MACHUCA.test(b.id));
+	return ctx.corpo.blocos(volta);
+}
+export const encostaNoQueMachuca = async (ctx: Pick<Contexto, "corpo">, e: Pos): Promise<boolean> => (await emVoltaDele(ctx, e)).some((b) => MACHUCA.test(b.id));
+
+const NOME_DO_QUE_MACHUCA: Readonly<Record<string, string>> = {
+	lava: "lava", magma_block: "pedra de magma", cactus: "cacto", sweet_berry_bush: "arbusto de bagas", wither_rose: "rosa do wither", pointed_dripstone: "estalactite",
+};
+/** Depois de sair do fogo ele ainda queima uns segundos. */
+const AINDA_QUEIMA_MS = 9_000;
+/** Junta as perdas até passar este tempo sem outra. */
+const SEM_PERDER_MS = 6_000;
+/** Perdendo aos poucos, sem parar, sai uma linha a cada tanto. */
+const LINHA_A_CADA_MS = 30_000;
+const BATEM = /^(?:player|wolf|iron_golem|bee|polar_bear|goat|llama|trader_llama|panda|dolphin|pufferfish)$/;
+
+interface Conta { de: number; ate: number; causas: Map<string, number>; desde: number; ultima: number }
+
+/** Anota no diário cada perda de vida e a causa provável. O jogo só diz quanto resta: a causa sai do que há em volta. */
+export class Perdas {
+	#antes: { e: Estado; quando: number } | undefined;
+	#alturas: { y: number; quando: number }[] = [];
+	#vivos: { x: Entidade; quando: number }[] = [];
+	#fogo = 0;
+	/** Quando a última perda veio de um bloco encostado nele: enquanto não sair dali, continua. */
+	encostado = -Infinity;
+	#conta: Conta | undefined;
+
+	/** O creeper que explodiu e o enderman que se foi já não estão lá na hora de procurar a causa. */
+	#lembrar(hostis: readonly Entidade[], agora: number): void {
+		this.#vivos = [...this.#vivos.filter((v) => agora - v.quando < VALE_MS && !hostis.some((h) => h.uuid === v.x.uuid)), ...hostis.map((x) => ({ x, quando: agora }))];
+	}
+
+	/** `hostis`: os que já foram lidos agora. */
+	async ver(ctx: Pick<Contexto, "corpo" | "registrar">, e: Estado, hostis?: readonly Entidade[], agora = Date.now()): Promise<void> {
+		const antes = this.#antes;
+		this.#antes = { e, quando: agora };
+		if (hostis) this.#lembrar(hostis, agora);
+		this.#alturas = [...this.#alturas.filter((a) => agora - a.quando < VALE_MS), { y: e.y, quando: agora }];
+		if (!antes || antes.e.vida <= 0 || antes.e.dimensao !== e.dimensao) {
+			this.#alturas = [{ y: e.y, quando: agora }];
+			return;
+		}
+		const perdeu = antes.e.vida - e.vida;
+		// Meio coração de diferença também pode ser arredondamento da cura.
+		if (perdeu >= 0.5) {
+			const causa = await this.#causa(ctx, e, antes, perdeu, agora);
+			const c = (this.#conta ??= { de: antes.e.vida, ate: e.vida, causas: new Map(), desde: agora, ultima: agora });
+			c.causas.set(causa, (c.causas.get(causa) ?? 0) + perdeu);
+			c.ate = e.vida;
+			c.ultima = agora;
+		}
+		const c = this.#conta;
+		if (c && (e.vida <= 0 || agora - c.ultima >= SEM_PERDER_MS || agora - c.desde >= LINHA_A_CADA_MS)) this.#contar(ctx, c);
+	}
+
+	/** Diz já o que perdeu até aqui: quem vai se fechar num abrigo só volta a olhar minutos depois. */
+	dizer(ctx: Pick<Contexto, "registrar">): void {
+		if (this.#conta) this.#contar(ctx, this.#conta);
+	}
+
+	#contar(ctx: Pick<Contexto, "registrar">, c: Conta): void {
+		this.#conta = undefined;
+		const causas = [...c.causas].sort((a, b) => b[1] - a[1]);
+		const total = causas.reduce((s, [, n]) => s + n, 0);
+		const como = causas.length === 1 ? causas[0]![0] : causas.map(([k, n]) => `${k} ${n.toFixed(0)}`).join(", ");
+		ctx.registrar(`perdi ${total.toFixed(0)} de vida (${c.de.toFixed(0)} → ${Math.max(0, c.ate).toFixed(0)}): ${como}`);
+	}
+
+	async #causa(ctx: Pick<Contexto, "corpo">, e: Estado, antes: { e: Estado; quando: number }, perdeu: number, agora: number): Promise<string> {
+		if (e.ar <= 0 || antes.e.ar <= 0) return "afogamento";
+		const caiu = Math.max(...this.#alturas.map((a) => a.y)) - e.y;
+		if (caiu > 3 && !e.naAgua) {
+			this.#alturas = [{ y: e.y, quando: agora }];
+			return `queda de ${Math.round(caiu)} blocos`;
+		}
+		const aosPoucos = perdeu <= GOTA * Math.ceil((agora - antes.quando) / 1000);
+		this.#lembrar(await ctx.corpo.entidades(16, ["hostile"]), agora);
+		const volta = await emVoltaDele(ctx, e);
+		const p = pes(e);
+		const dentro = volta.filter((b) => MACHUCA.test(b.id)).sort((a, b) => distancia(a, p) - distancia(b, p))[0];
+		const longe = (x: Entidade) => Math.min(distancia(x, e), distancia(x, antes.e));
+		const perto = this.#vivos.filter((v) => agora - v.quando < VALE_MS && hostil(ctx.corpo as Corpo, v.x, agora)).map((v) => v.x).sort((a, b) => longe(a) - longe(b));
+		const daMao = perto.find((x) => longe(x) <= ALCANCE);
+		// Lava tira quatro por vez, e o resto um: mais que isso, ou com alguém batendo, não foi o bloco.
+		if (dentro && (aosPoucos || !daMao)) {
+			this.encostado = agora;
+			const nome = NOME_DO_QUE_MACHUCA[dentro.id];
+			if (!nome || dentro.id === "lava") this.#fogo = agora;
+			return nome ?? "fogo";
+		}
+		if (aosPoucos && agora - this.#fogo < AINDA_QUEIMA_MS) return "fogo";
+		if (aosPoucos && e.fome <= 0) return "fome";
+		const creeper = perto.find((x) => x.tipo === "creeper" && longe(x) < 8);
+		if (creeper && perdeu > 2) return "creeper";
+		if (daMao) return daMao.tipo;
+		const deLonge = perto.find((x) => A_DISTANCIA.has(x.tipo));
+		if (deLonge) return deLonge.tipo;
+		if (volta.some((b) => b.x === p.x && b.z === p.z && b.y === Math.floor(e.y + 1.62) && !b.ar && b.altura >= 1)) return "sufocado dentro de um bloco";
+		const outro = (await ctx.corpo.entidades(6, ["player", "passive"])).find((x) => BATEM.test(x.tipo));
+		return outro?.tipo ?? "causa que não vi";
+	}
 }

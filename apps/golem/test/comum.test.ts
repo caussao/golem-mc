@@ -19,6 +19,7 @@ function cena(tarefa: Tarefa, junta: (m: MundoFalso, p: Pedido) => void = (m, p)
 	// O baú guarda a pilha em que se clica.
 	let aberta = false;
 	ctx.corpo.vestido = async () => [];
+	ctx.corpo.varrer = async () => ({ dimensao: "overworld", raio: 6, pedacos: [], pontos: [], achados: [] });
 	ctx.corpo.fechar = async () => { aberta = false; };
 	ctx.corpo.abrir = async () => { aberta = true; };
 	ctx.corpo.janela = async () => ({ aberta, tipo: "generic_9x3", tamanho: aberta ? 27 : 0, itens: [] }) as unknown as Janela;
@@ -57,11 +58,11 @@ test("um só junta as camas de todos, da cor que houver, e leva tudo de uma vez 
 test("comida para todos: a carne do bicho que ele lembra, em fornadas; sem bicho, pão", async () => {
 	const c = cena(juntar("comida", 20));
 	c.m.dar([["chest", 1]]);
-	c.ctx.memoria.lembrar({ tipo: "mob", chave: "pig", dimensao: "overworld", x: 20, y: 64, z: 5 });
+	c.ctx.memoria.lembrar({ tipo: "mob", chave: "pig", dimensao: "overworld", x: 60, y: 64, z: 5 });
 	await c.ate();
 	assert.deepEqual(c.pedidos, ["cooked_porkchop 8", "cooked_porkchop 16", "cooked_porkchop 20"]);
 	const pao = cena(juntar("comida", 6));
-	pao.m.dar([["chest", 1]]);
+	pao.m.dar([["chest", 1], ["wheat", 18]]);
 	await pao.ate();
 	assert.deepEqual(pao.pedidos, ["bread 6"]);
 });

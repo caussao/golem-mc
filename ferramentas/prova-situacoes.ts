@@ -15,8 +15,8 @@ import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { CorpoMcpFabric, type Fala } from "@golem/corpo";
-import { colocar, distancia, PuloInutil, dormirNaCama, estaFechado, guardarNoBau, itensDoBau, mais, meusBaus, pes, porBau, tenho, tirarDoBau } from "@golem/habilidades";
-import { Memoria } from "@golem/memoria";
+import { acertarRelogio, colocar, distancia, PuloInutil, dormirNaCama, estaFechado, guardarNoBau, itensDoBau, mais, meusBaus, pes, porBau, tenho, tirarDoBau } from "@golem/habilidades";
+import { marcar, Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { Gerente } from "../apps/golem/src/gerente.ts";
 import { abrirClientes, anotarVaga, desligar, esperarNoMundo, fechar, prepararCliente, prepararMundo, TESTE } from "./jogo-de-teste.ts";
@@ -109,6 +109,28 @@ try {
 		const teve = await ate(15, async () => (await corpo.estado()).fome <= 13);
 		console_("effect clear Golem");
 		return teve;
+	};
+
+	/** De noite e sem armadura ele não sai para longe: quem prova a procura precisa do sol. */
+	const deDia = async () => {
+		console_("time set 1000");
+		await esperar(1_200);
+		await acertarRelogio(gerente.ctx, true);
+	};
+	/** Um baú vazio ao lado e o pedido do chefe. Diz se ficou pronto, em quanto tempo e, se não, por quê. */
+	const juntarComida = async (quantidade: number, segundos: number) => {
+		const p = pes(await corpo.estado());
+		const bau = { x: p.x - 3, y: p.y, z: p.z };
+		console_(`setblock ${bau.x} ${bau.y} ${bau.z} minecraft:chest`);
+		await esperar(800);
+		const chaveDoPedido = `comida${Date.now()}`;
+		const inicio = Date.now();
+		gerente.equipe.receber({ chave: chaveDoPedido, texto: `juntar ${quantidade} comidas`, tipo: "juntar", item: "comida", quantidade, baus: [bau] });
+		const entrega = async () => (await gerente.equipe.retrato()).entregas.find((x) => x.chave === chaveDoPedido);
+		const acabou = await ate(segundos, async () => (await entrega())?.estado !== "fazendo");
+		const e = await entrega();
+		gerente.equipe.soltar(chaveDoPedido);
+		return { acabou, pronto: e?.estado === "pronto", como: `${e?.estado ?? "sumiu"} em ${((Date.now() - inicio) / 1000).toFixed(0)} s${e && "motivo" in e && e.motivo ? ` (${e.motivo})` : ""}` };
 	};
 
 	const situacoes: Record<string, () => Promise<void>> = {
@@ -430,6 +452,145 @@ try {
 			await ate(60, async () => { menor = Math.min(menor, (await corpo.estado()).ar); return false; });
 			conferir("fugindo de uma aranha na água, não se afoga", morreu() === 0 && menor > 0 && linhas.some((l) => l.startsWith("recuando")),
 				`mortes ${morreu()}, ar no mínimo ${menor}, ${linhas.filter((l) => l.startsWith("não deu para pôr")).length} blocos recusados, ${await vida()}`);
+		},
+		// Comida sem bicho nenhum por perto, pedida como o chefe pede.
+		hortadavila: async () => {
+			await comecar("crafting_table 1", "cobblestone 16");
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x + 24} ${o.y - 1} ${o.z} ${o.x + 35} ${o.y - 1} ${o.z + 1} minecraft:farmland[moisture=7]`, `fill ${o.x + 24} ${o.y - 1} ${o.z + 2} ${o.x + 35} ${o.y - 1} ${o.z + 2} minecraft:water`,
+				`fill ${o.x + 24} ${o.y} ${o.z} ${o.x + 35} ${o.y} ${o.z + 1} minecraft:wheat[age=7]`, `summon minecraft:villager ${o.x + 30} ${o.y} ${o.z + 6} {NoAI:1b}`);
+			const r = await juntarComida(4, 150);
+			const pes_ = await corpo.blocos(Array.from({ length: 24 }, (_, i) => ({ x: o.x + 24 + i % 12, y: o.y, z: o.z + Math.floor(i / 12) })));
+			conferir("sem bichos, junta comida da horta da vila e planta de novo", r.pronto && pes_.filter((b) => b.id === "wheat").length >= 20, `${r.como}; ${pes_.filter((b) => b.id === "wheat").length} de 24 pés no lugar`);
+		},
+		hortadejogador: async () => {
+			await comecar("crafting_table 1");
+			await deDia();
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x + 14} ${o.y - 1} ${o.z} ${o.x + 25} ${o.y - 1} ${o.z} minecraft:farmland[moisture=7]`, `fill ${o.x + 14} ${o.y} ${o.z} ${o.x + 25} ${o.y} ${o.z} minecraft:wheat[age=7]`);
+			const r = await juntarComida(4, 200);
+			const pes_ = await corpo.blocos(Array.from({ length: 12 }, (_, i) => ({ x: o.x + 14 + i, y: o.y, z: o.z })));
+			const inteira = pes_.filter((b) => !b.carregado || (b.id === "wheat" && b.estado.includes("age=7"))).length;
+			conferir("a horta sem aldeão fica como estava, e ele diz por que não juntou", !r.pronto && r.acabou && inteira === 12, `${r.como}; ${inteira} de 12 pés intactos`);
+		},
+		bagas: async () => {
+			await comecar("crafting_table 1");
+			const o = pes(await corpo.estado());
+			console_(...Array.from({ length: 8 }, (_, i) => `setblock ${o.x + 18 + (i % 4) * 2} ${o.y} ${o.z + (i >> 2) * 3} minecraft:sweet_berry_bush[age=3]`));
+			const r = await juntarComida(8, 120);
+			const ha = await corpo.blocos(Array.from({ length: 8 }, (_, i) => ({ x: o.x + 18 + (i % 4) * 2, y: o.y, z: o.z + (i >> 2) * 3 })));
+			conferir("sem bichos nem horta, junta bagas sem acabar com os arbustos", r.pronto && ha.every((b) => b.id === "sweet_berry_bush") && morreu() === 0, `${r.como}; ${ha.filter((b) => b.id === "sweet_berry_bush").length} de 8 arbustos; ${await vida()}`);
+		},
+		semear: async () => {
+			// Nada para comer em lugar nenhum: diz isso e deixa uma horta. Depois que ela cresce, o mesmo pedido dá certo.
+			await comecar("crafting_table 1", "wooden_hoe 1");
+			await deDia();
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x - 24} ${o.y} ${o.z - 24} ${o.x + 24} ${o.y} ${o.z + 24} minecraft:short_grass replace minecraft:air`, `fill ${o.x + 6} ${o.y - 1} ${o.z} ${o.x + 8} ${o.y - 1} ${o.z + 1} minecraft:water`);
+			const r = await juntarComida(2, 420);
+			const horta = memoria.guardado<{ celulas: { x: number; y: number; z: number }[] } | null>("horta");
+			console_("gamerule random_tick_speed 1500", `tp Golem ${o.x} ${o.y} ${o.z}`);
+			await esperar(20_000);
+			console_("gamerule random_tick_speed 3");
+			const depois = await juntarComida(1, 120);
+			conferir("sem nada, diz por quê e semeia; crescida, a horta dá comida", !r.pronto && r.acabou && /não achei comida/.test(r.como) && (horta?.celulas.length ?? 0) >= 3 && depois.pronto, `antes: ${r.como}; ${horta?.celulas.length ?? 0} pés; depois: ${depois.como}`);
+			memoria.guardar("horta", null);
+		},
+		autonomocomfome: async () => {
+			// Por conta própria, com fome e sem bicho nenhum: come da horta da vila em vez de andar procurando.
+			await comecar("crafting_table 1", "stone_pickaxe 1", "stone_sword 1", "stone_axe 1", "stone_shovel 1");
+			await deDia();
+			const o = pes(await corpo.estado());
+			console_(`fill ${o.x + 30} ${o.y - 1} ${o.z} ${o.x + 41} ${o.y - 1} ${o.z} minecraft:farmland[moisture=7]`, `fill ${o.x + 30} ${o.y} ${o.z} ${o.x + 41} ${o.y} ${o.z} minecraft:wheat[age=7]`,
+				`summon minecraft:villager ${o.x + 35} ${o.y} ${o.z + 5} {NoAI:1b}`);
+			await comFome();
+			const antes = (await corpo.estado()).fome;
+			const inicio = Date.now();
+			dizer("Ana", "modo autônomo");
+			// Uma refeição de verdade. Ele não come até encher: o pão que não cabe na fome fica para depois.
+			let menor = antes;
+			const comeu = await ate(180, async () => {
+				const { fome } = await corpo.estado();
+				menor = Math.min(menor, fome);
+				return fome >= menor + 4;
+			});
+			const agora = await corpo.estado();
+			dizer("Ana", "modo ajudante");
+			conferir("autônomo, com fome e sem bichos, come da horta da vila", comeu && morreu() === 0, `fome ${antes} → ${menor} → ${agora.fome} em ${((Date.now() - inicio) / 1000).toFixed(0)} s, a ${distancia(o, agora).toFixed(0)} blocos de onde estava`);
+		},
+		// Quase sem vida: a viagem espera a cura.
+		fracoviaja: async () => {
+			await comecar("bread 6", "cobblestone 32");
+			await comFome();
+			dizer("Ana", "para");
+			await esperar(600);
+			console_("damage Golem 15");
+			await esperar(400);
+			const o = await corpo.estado();
+			marcar(memoria, "Torre", { x: Math.floor(o.x) + 90, y: Math.floor(o.y), z: Math.floor(o.z), dimensao: "overworld" }, "Ana");
+			// Longe o bastante para não o verem ainda; quem sai fraco passa por eles fraco.
+			console_(...[-6, -2, 2, 6].map((z) => `summon minecraft:zombie ${o.x + 45} ${o.y} ${o.z + z} {PersistenceRequired:1b}`), `summon minecraft:skeleton ${o.x + 52} ${o.y} ${o.z} {PersistenceRequired:1b}`);
+			const inicio = Date.now();
+			dizer("Ana", "continua");
+			dizer("Ana", "vai pra Torre");
+			let saiuCom: number | undefined;
+			let saiuEm = 0;
+			let menor = 20;
+			linhas.length = 0;
+			const chegou = await ate(150, async () => {
+				const e = await corpo.estado();
+				if (saiuCom !== undefined) menor = Math.min(menor, e.vida);
+				if (saiuCom === undefined && distancia(e, o) > 10) [saiuCom, saiuEm] = [e.vida, Date.now() - inicio];
+				return novos().some((d) => d.startsWith("Ana, pronto")) || morreu() > 0;
+			});
+			conferir("com 5 de vida e pão, se recupera antes de viajar", chegou && morreu() === 0 && (saiuCom ?? 0) >= 12, `saiu com ${saiuCom?.toFixed(0)} de vida aos ${(saiuEm / 1000).toFixed(0)} s, no mínimo ${menor.toFixed(0)}, fugiu ${linhas.filter((l) => l.startsWith("recuando")).length} vezes, ${chegou ? "chegou" : "não chegou"} em ${((Date.now() - inicio) / 1000).toFixed(0)} s, mortes ${morreu()}`);
+		},
+		fracosemcomida: async () => {
+			// Sem ter o que comer, busca o que há perto; sem nada perto, faz o serviço em vez de esperar para sempre.
+			for (const bagas of [true, false]) {
+				await comecar("cobblestone 32");
+				await deDia();
+				await comFome();
+				dizer("Ana", "para");
+				await esperar(600);
+				console_("damage Golem 15");
+				await esperar(400);
+				const o = pes(await corpo.estado());
+				if (bagas) console_(...Array.from({ length: 10 }, (_, i) => `setblock ${o.x + 15 + (i % 5) * 2} ${o.y} ${o.z + (i >> 1) % 2 * 3} minecraft:sweet_berry_bush[age=3]`));
+				await esperar(500);
+				const { fome } = await corpo.estado();
+				const inicio = Date.now();
+				dizer("Ana", "continua");
+				dizer("Ana", "pega 6 dirt");
+				let maior = 0;
+				const terminou = await ate(240, async () => { maior = Math.max(maior, (await corpo.estado()).fome); return novos().some((d) => d.startsWith("Ana, pronto")); });
+				conferir(`com 5 de vida e fome, ${bagas ? "come as bagas de perto e " : "sem nada por perto, "}termina o serviço`, terminou && morreu() === 0 && (!bagas || maior > fome), `${((Date.now() - inicio) / 1000).toFixed(0)} s, fome ${fome} → ${maior}, ${await vida()}, mortes ${morreu()}`);
+			}
+		},
+		perdas: async () => {
+			await comecar();
+			dizer("Ana", "para");
+			await esperar(800);
+			const o = pes(await corpo.estado());
+			const linha = () => linhas.filter((l) => l.startsWith("perdi "));
+			const provar = async (nome: string, quer: RegExp, ...cs: string[]) => {
+				await limpar();
+				console_(`tp Golem ${o.x}.5 ${o.y} ${o.z}.5`);
+				await esperar(2_500);
+				linhas.length = 0;
+				const antes = gerente.mortes;
+				console_(...cs);
+				const veio = await ate(45, () => linha().length > 0);
+				conferir(`diário: ${nome}`, veio && quer.test(linha()[0]!) && linha().length <= 2, linha().join(" | ") || "nenhuma linha");
+				if (/fogo|cacto/.test(nome)) conferir(`${nome}: sai de perto antes de morrer`, (await corpo.estado()).vida >= 8 && gerente.mortes === antes, await vida());
+				console_("kill @e[type=!player]", `fill ${o.x - 3} ${o.y} ${o.z - 3} ${o.x + 3} ${o.y + 3} ${o.z + 3} minecraft:air`);
+			};
+			await provar("queda", /queda de \d+ blocos$/, `tp Golem ${o.x}.5 ${o.y + 9} ${o.z}.5`);
+			await provar("zumbi", /zombie/, ...["~1.2 ~ ~", "~-1.2 ~ ~", "~ ~ ~1.2"].map((p) => `execute at Golem run summon minecraft:zombie ${p} {attributes:[{id:"minecraft:max_health",base:60}],Health:60f}`));
+			await provar("fogo", /fogo/, `setblock ${o.x} ${o.y} ${o.z} minecraft:fire`);
+			await provar("cacto", /cacto/, `setblock ${o.x + 1} ${o.y - 1} ${o.z} minecraft:sand`, `setblock ${o.x + 1} ${o.y} ${o.z} minecraft:cactus`, `tp Golem ${o.x}.72 ${o.y} ${o.z}.5`);
+			await provar("fome", /fome/, "effect give Golem minecraft:hunger 40 255");
+			await limpar();
 		},
 		prisao: async () => {
 			await comecar();

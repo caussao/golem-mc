@@ -1,14 +1,14 @@
 import { lerEstado, type Obra } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
-import { chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { explorar } from "./explorar.ts";
 import { arrumarBarra, espacoSemDesgaste, segurar, tenho } from "./inventario.ts";
-import { apanhar, quebrar } from "./minerar.ts";
-import { irPara } from "./mover.ts";
+import { ALCANCE, apanhar, quebrar } from "./minerar.ts";
+import { centralizar, irPara } from "./mover.ts";
 import type { MeiosDaObra } from "./obra.ts";
-import { dentroDe, protegidas } from "./protegidas.ts";
+import { dentroDe, intocavel, protegidas } from "./protegidas.ts";
 
 type Avanco = "pronto" | "andou" | "esperando";
 
@@ -375,6 +375,183 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 	if (comecar && (s.molhar.length > 0 || s.crescendo < Math.min(SEMENTES_PARA_COMECAR, vagas) * 0.8)) return "andou";
 	await sairDoCampo(ctx, cerca);
 	return "pronto";
+}
+
+type Planta = Pos & { id: string };
+/** O que cada planta dá e com que ela nasce de novo. A beterraba enche pouco: fica para a plantação. */
+const DE_COMER: Readonly<Record<string, { item: string; muda: string }>> = {
+	wheat: { item: "wheat", muda: TRIGO }, carrots: { item: "carrot", muda: "carrot" }, potatoes: { item: "potato", muda: "potato" },
+};
+const ALDEAO_PERTO = 32;
+const VILA_PERTO = 64;
+/** A horta de emergência, fora de qualquer obra. */
+interface Horta { dimensao: string; celulas: Pos[]; desde: number }
+const HORTA = "horta";
+/** Doze pés dão quatro pães por colheita. */
+const PES_DA_HORTA = 12;
+export const minhaHorta = (ctx: Pick<Contexto, "memoria">, dimensao: string): Horta | undefined => {
+	const h = ctx.memoria.guardado<Horta | null>(HORTA);
+	return h?.dimensao === dimensao ? h : undefined;
+};
+
+/** Baú, cama ou bancada que não são dele: tem alguém morando ali. */
+function casaDeOutro(ctx: Contexto, dimensao: string, p: Pos): boolean {
+	const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
+	return (["bau", "estacao"] as const).some((t) => ctx.memoria.todos(t, dimensao).some((l) => !meus.has(chave(l)) && noPlano(l, p) < 16));
+}
+
+/** As plantas maduras que ele pode colher: as da equipe, a da horta dele e as de uma vila de aldeões. As outras são de algum jogador. */
+export async function plantasMaduras(ctx: Contexto, raio = 6): Promise<Planta[]> {
+	const e = await ctx.corpo.estado();
+	const vistas = (await ctx.corpo.varrer(raio, Object.keys(DE_COMER), 500)).achados.filter((p) => !intocavel(ctx, e.dimensao, p));
+	if (vistas.length === 0) return [];
+	const minha = new Set(minhaHorta(ctx, e.dimensao)?.celulas.map((c) => chave(mais(c, 0, 1, 0))));
+	const nossas = protegidas(ctx, e.dimensao).filter((c) => !c.dono);
+	const aldeoes = [...(await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === "villager").map((x) => ({ p: x as Pos, ate: ALDEAO_PERTO })),
+		...ctx.memoria.todos("estrutura", e.dimensao).filter((l) => l.chave === "vila").map((l) => ({ p: l as Pos, ate: VILA_PERTO }))];
+	const pode = vistas.filter((p) => minha.has(chave(p)) || nossas.some((c) => dentroDe(c, p)) || aldeoes.some((a) => noPlano(a.p, p) <= a.ate))
+		.sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 200);
+	const blocos = pode.length === 0 ? [] : await ctx.corpo.blocos(pode);
+	return pode.filter((_, i) => blocos[i]!.id in DE_COMER && lerEstado(blocos[i]!.estado).props.age === MADURO[blocos[i]!.id]);
+}
+
+/** Anda de alvo em alvo e trata de uma vez os que o braço alcança. Os que não têm caminho ficam para trás. */
+export async function aoAlcance(ctx: Contexto, alvos: readonly Planta[], alcance: number, agir: (perto: Planta[]) => Promise<boolean>): Promise<void> {
+	let falta = [...alvos];
+	let ruins = 0;
+	for (const fim = Date.now() + 90_000; falta.length > 0 && Date.now() < fim && ruins < 4; ) {
+		const olho = olhos(await ctx.corpo.estado());
+		falta.sort((a, b) => distancia(centro(a), olho) - distancia(centro(b), olho));
+		const perto = falta.filter((p) => distancia(centro(p), olho) <= ALCANCE);
+		if (perto.length === 0) {
+			const alvo = falta[0]!;
+			const foi = await irPara(ctx, centro(alvo), { alcance, prazo: 45 + distancia(alvo, olho) }).then(() => true, (x: unknown) => {
+				if (!(x instanceof Falha)) throw x;
+				return false;
+			});
+			if (foi && distancia(centro(alvo), olhos(await ctx.corpo.estado())) <= ALCANCE) continue;
+			ruins++;
+			falta = falta.filter((p) => p !== alvo);
+			continue;
+		}
+		falta = falta.filter((p) => !perto.includes(p));
+		if (!(await agir(perto))) return;
+	}
+}
+
+/** Colhe até `quantas` plantas maduras e planta de novo cada uma. Devolve quantas colheu. */
+export async function colherMaduras(ctx: Contexto, plantas: readonly Planta[], quantas: number): Promise<number> {
+	let colhidas = 0;
+	ctx.registrar(`colhendo ${plantas[0]?.id} maduro em ${texto(plantas[0]!)}`);
+	await aoAlcance(ctx, plantas, 2.5, async (perto) => {
+		const leva = perto.slice(0, quantas - colhidas);
+		const mao = espacoSemDesgaste(await ctx.corpo.inventario());
+		if (mao !== undefined) await ctx.corpo.selecionar(mao);
+		for (const p of leva) {
+			await ctx.corpo.olhar(mais(p, 0.5, 0.3, 0.5));
+			await ctx.corpo.quebrar(p);
+			await ctx.respirar(60);
+		}
+		for (const b of (await ctx.corpo.blocos(leva)).filter((x) => !x.ar)) await quebrar(ctx, b);
+		await ctx.respirar(500);
+		await apanhar(ctx, (id) => leva.some((p) => DE_COMER[p.id]!.item === id || DE_COMER[p.id]!.muda === id), 7);
+		await replantar(ctx, leva);
+		colhidas += leva.length;
+		return colhidas < quantas;
+	});
+	await sairDaTerraArada(ctx);
+	return colhidas;
+}
+
+/** Em cima da terra arada, que é mais baixa que um bloco, a bancada iria parar em lugar errado, e um pulo a estragaria. */
+async function sairDaTerraArada(ctx: Contexto): Promise<void> {
+	const e = await ctx.corpo.estado();
+	const chao = pes({ ...e, y: e.y + 0.2 });
+	const volta = Array.from({ length: 225 }, (_, i) => mais(chao, i % 15 - 7, -1, Math.floor(i / 15) - 7)).sort((a, b) => noPlano(centro(a), e) - noPlano(centro(b), e)).slice(0, 170);
+	const vistos = await ctx.corpo.blocos(volta.flatMap((p) => [p, mais(p, 0, 1, 0), mais(p, 0, 2, 0)]));
+	if (vistos[0]?.id !== "farmland") return;
+	const [firme] = volta.filter((_, i) => vistos[3 * i]!.altura === 1 && vistos[3 * i]!.id !== "farmland" && vistos[3 * i + 1]!.ar && vistos[3 * i + 2]!.ar);
+	// Pode ser a célula ao lado, perto demais para contar como caminhada.
+	if (firme && await pisar(ctx, mais(firme, 0, 1, 0), 8)) await centralizar(ctx, mais(firme, 0, 1, 0));
+}
+
+/** Põe a muda de volta em cada lugar que ficou vazio. */
+async function replantar(ctx: Contexto, onde: readonly Planta[]): Promise<void> {
+	const vazios = await ctx.corpo.blocos(onde.flatMap((p) => [p, mais(p, 0, -1, 0)]));
+	const falta = onde.filter((_, i) => vazios[2 * i]!.ar && vazios[2 * i + 1]!.id === "farmland");
+	await aoAlcance(ctx, falta, 2.5, async (perto) => {
+		for (const p of perto) {
+			const { muda } = DE_COMER[p.id]!;
+			if (((await tenho(ctx)).get(muda) ?? 0) === 0) continue;
+			await segurar(ctx, muda);
+			await ctx.corpo.usarEm(mais(p, 0, -1, 0));
+			await ctx.respirar(60);
+		}
+		return true;
+	});
+}
+
+/** Os arbustos com baga madura que não ficam na casa de ninguém. */
+export async function bagasMaduras(ctx: Contexto, raio = 6): Promise<Planta[]> {
+	const e = await ctx.corpo.estado();
+	const vistos = (await ctx.corpo.varrer(raio, ["sweet_berry_bush"], 300)).achados
+		.filter((p) => !intocavel(ctx, e.dimensao, p) && !casaDeOutro(ctx, e.dimensao, p)).sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 100);
+	const blocos = vistos.length === 0 ? [] : await ctx.corpo.blocos(vistos);
+	return vistos.filter((_, i) => blocos[i]!.id === "sweet_berry_bush" && Number(lerEstado(blocos[i]!.estado).props.age) >= 2);
+}
+
+/** Colhe as bagas sem quebrar o arbusto, que dá outras. Fica do lado de fora: ele espeta quem anda dentro. */
+export async function colherBagas(ctx: Contexto, arbustos: readonly Planta[], quantas: number): Promise<void> {
+	const tem = async () => (await tenho(ctx)).get("sweet_berries") ?? 0;
+	const alvo = await tem() + quantas;
+	ctx.registrar(`colhendo bagas em ${texto(arbustos[0]!)}`);
+	await aoAlcance(ctx, arbustos, 2, async (perto) => {
+		const mao = espacoSemDesgaste(await ctx.corpo.inventario());
+		if (mao !== undefined) await ctx.corpo.selecionar(mao);
+		for (const p of perto) {
+			await ctx.corpo.olhar(centro(p));
+			await ctx.corpo.usarEm(p);
+			await ctx.respirar(80);
+		}
+		await ctx.respirar(500);
+		if ((await ctx.corpo.estado()).vida > 6) await apanhar(ctx, "sweet_berries", 6);
+		return await tem() < alvo;
+	});
+}
+
+/**
+ * Sem comida em lugar nenhum: planta trigo num pedaço de terra, de preferência ao lado da água, e lembra onde.
+ * Precisa da enxada e das sementes na mochila. Devolve quantos pés pegaram.
+ */
+export async function semearHorta(ctx: Contexto): Promise<number> {
+	const e = await ctx.corpo.estado();
+	const agua = await acharAgua(ctx);
+	const meio = agua && noPlano(agua, e) < 48 ? agua : mais(pes(e), 0, -1, 0);
+	const obras = protegidas(ctx, e.dimensao);
+	const volta = Array.from({ length: 81 }, (_, i) => mais(meio, i % 9 - 4, 0, Math.floor(i / 9) - 4)).filter((p) => !obras.some((c) => dentroDe(c, p, 1)));
+	const vistos = await ctx.corpo.blocos(volta.flatMap((p) => [p, mais(p, 0, 1, 0)]));
+	const serve = volta.filter((_, i) => {
+		const cima = vistos[2 * i + 1]!;
+		return (ARAVEL.has(vistos[2 * i]!.id) || vistos[2 * i]!.id === "farmland") && (cima.ar || CAPIM.includes(cima.id));
+	}).sort((a, b) => noPlano(a, meio) - noPlano(b, meio)).slice(0, Math.min(PES_DA_HORTA, (await tenho(ctx)).get(TRIGO) ?? 0));
+	const enxada = [...(await tenho(ctx)).keys()].find((i) => i.endsWith("_hoe"));
+	if (serve.length < 3 || !enxada) return 0;
+	await aoAlcance(ctx, serve.map((p) => ({ ...mais(p, 0, 1, 0), id: "wheat" })), 2.5, async (perto) => {
+		for (const [item, faz] of [[undefined, "quebrar"], [enxada, "usarEm"], [TRIGO, "usarEm"]] as const) {
+			if (item && ((await tenho(ctx)).get(item) ?? 0) === 0) continue;
+			if (item) await segurar(ctx, item);
+			const capim = item ? [] : (await ctx.corpo.blocos(perto)).filter((b) => !b.ar);
+			for (const p of item ? perto : capim) {
+				await ctx.corpo[faz](item ? mais(p, 0, -1, 0) : p);
+				await ctx.respirar(60);
+			}
+		}
+		return true;
+	});
+	const nasceu = await ctx.corpo.blocos(serve.map((p) => mais(p, 0, 1, 0)));
+	const celulas = serve.filter((_, i) => nasceu[i]!.id === "wheat");
+	if (celulas.length > 0) ctx.memoria.guardar(HORTA, { dimensao: e.dimensao, celulas, desde: Date.now() } satisfies Horta);
+	return celulas.length;
 }
 
 /** Sai e deixa a porteira fechada. */
