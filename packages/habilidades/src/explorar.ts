@@ -35,10 +35,10 @@ function buscaDe(ctx: Pick<Contexto, "memoria">, item: string, dimensao: string)
 }
 /** Depois de achar, quanto ele ainda lembra por onde passou. */
 const ACHOU_VALE_MS = 5 * 60_000;
-/** Achou: por uns minutos ele não volta aonde já olhou, porque quem quer quatro camas procura ovelha três vezes seguidas. Depois começa do zero. */
+/** Achou: por uns minutos, contados da última que achou, ele não volta aonde já olhou, porque quem quer quatro camas procura ovelha três vezes seguidas. Depois começa do zero. */
 export function acabarBusca(ctx: Pick<Contexto, "memoria">, item: string): void {
 	const b = ctx.memoria.guardado<Busca | null>(nomeDaBusca(item));
-	if (b) ctx.memoria.guardar(nomeDaBusca(item), { ...b, achou: true, desde: Math.min(b.desde, Date.now() - BUSCA_VALE_MS + ACHOU_VALE_MS) });
+	if (b) ctx.memoria.guardar(nomeDaBusca(item), { ...b, achou: true, desde: Date.now() - BUSCA_VALE_MS + ACHOU_VALE_MS });
 }
 /** Até onde vale ir por uma lembrança: quanto mais ele já olhou em volta, mais longe. */
 export const longeQueVale = (ctx: Pick<Contexto, "memoria">, item: string, dimensao: string) => 200 + 100 * (buscaDe(ctx, item, dimensao)?.olhados.length ?? 0);

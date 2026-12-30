@@ -70,7 +70,14 @@ test("achou uma ovelha e quer outra: não volta aonde já olhou; minutos depois,
 	await explorar(ctx, [], "sheep", false);
 	assert.equal(repetiu(), false);
 	const real = Date.now;
-	t.mock.method(Date, "now", () => real() + 6 * 60_000);
+	let passaram = 4;
+	t.mock.method(Date, "now", () => real() + passaram * 60_000);
+	acabarBusca(ctx, "sheep");
+	passaram = 7;
+	await explorar(ctx, [], "sheep", false);
+	assert.equal(repetiu(), false, "conta da última que achou, e não da primeira");
+	passaram = 10;
+	antes.push(...passou);
 	await explorar(ctx, [], "sheep", false);
 	assert.equal(repetiu(), true);
 	memoria.fechar();

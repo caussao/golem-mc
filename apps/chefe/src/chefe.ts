@@ -344,6 +344,13 @@ export interface OpcoesDoChefe {
  * O chefe da equipe. Não tem conta no jogo: planeja a vila, entrega uma tarefa a cada Golem livre, acompanha pela
  * porta local deles e passa adiante a de quem caiu ou travou. Tudo o que decide fica em disco antes de valer.
  */
+/** Da casa mais baixa à mais alta. Acima disto cada lote pede um barranco cortado ou um paredão de terra, e a rua é uma escada. */
+const ENCOSTA = 20;
+function subida(vila: Vila): number {
+	const ys = vila.lotes.filter((l) => l.tipo !== "rua" && l.tipo !== "buraco").map((l) => l.y);
+	return Math.max(...ys) - Math.min(...ys);
+}
+
 export class Chefe implements Central {
 	readonly donos: readonly Dono[];
 	readonly #contatos: readonly Contato[];
@@ -369,7 +376,7 @@ export class Chefe implements Central {
 	/** O que ninguém foi buscar por ser noite, e até quando não vale tirar alguém de uma obra por isso. */
 	readonly #noite = new Map<string, number>();
 	/** A melhor vila menor vista enquanto se procura terreno para a inteira. */
-	#menor: { vila: Vila; cabem: number; relevo: Relevo } | undefined;
+	#menor: { vila: Vila; cabem: number; relevo: Relevo; valor: number } | undefined;
 	/** Quem já foi chamado para a vila com /tp, e até quando não se chama de novo. */
 	readonly #trazidos = new Map<string, number>();
 	/** Quem respondeu nesta volta. */
@@ -1589,17 +1596,19 @@ export class Chefe implements Central {
 		const centro = { x: relevo.x + Math.floor(relevo.largura / 2), y: 0, z: relevo.z + Math.floor(relevo.fundo / 2) };
 		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: this.#jaCortada(centro) ?? d.madeira });
 		const quer = pedido.casas + (pedido.torres ?? 0);
-		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira.
-		if (plano.vila && plano.cabem >= quer * (pedido.perto || pedido.onde ? 0.5 : 0.8)) {
+		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira, e fora de encosta enquanto há outro para olhar.
+		const mandou = pedido.perto || pedido.onde, coube = plano.cabem >= quer * (mandou ? 0.5 : 0.8), sobe = plano.vila ? subida(plano.vila) : 0;
+		if (plano.vila && coube && (mandou || sobe <= ENCOSTA)) {
 			this.#vila = plano.vila;
 			if (plano.cabem < quer) this.#falar(`aqui cabem ${plano.cabem} das ${quer} casas e torres. Faço essas primeiro; dá para pedir mais depois.`);
 		} else {
 			// Aqui não cabe tudo. Se nenhum outro lugar servir, vale o em que coube mais.
-			if (plano.vila && plano.cabem > (this.#menor?.cabem ?? 0)) this.#menor = { vila: plano.vila, cabem: plano.cabem, relevo };
+			const valor = plano.cabem / quer - Math.max(0, sobe - ENCOSTA) / 100;
+			if (plano.vila && valor > (this.#menor?.valor ?? -Infinity)) this.#menor = { vila: plano.vila, cabem: plano.cabem, relevo, valor };
 			const outro = this.#outroTerreno(d, { ...centro, y: r.onde?.y ?? 64 });
 			if (outro) {
-				if (this.#estado.olhados!.length === 1) this.#falar("aqui não cabe a vila inteira. Vou procurar um terreno melhor por perto.");
-				this.#registrar(`${plano.motivo ?? `cabem só ${plano.cabem} de ${quer}`}; próximo terreno: (${outro.x} ${outro.z})`);
+				if (this.#estado.olhados!.length === 1) this.#falar(`${coube ? "aqui é encosta demais para uma vila" : "aqui não cabe a vila inteira"}. Vou procurar um terreno melhor por perto.`);
+				this.#registrar(`${plano.motivo ?? (coube ? `a vila subiria ${sobe} blocos` : `cabem só ${plano.cabem} de ${quer}`)}; próximo terreno: (${outro.x} ${outro.z})`);
 				return;
 			}
 			const menor = this.#menor;
@@ -1611,7 +1620,7 @@ export class Chefe implements Central {
 			}
 			this.#vila = menor.vila;
 			relevo = menor.relevo;
-			this.#falar(`o terreno daqui é apertado: em vez de ${quer} casas e torres, começo com ${menor.cabem}. Dá para pedir mais depois.`);
+			if (menor.cabem < quer) this.#falar(`o terreno daqui é apertado: em vez de ${quer} casas e torres, começo com ${menor.cabem}. Dá para pedir mais depois.`);
 		}
 		this.#menor = undefined;
 		this.#relevo = relevo;

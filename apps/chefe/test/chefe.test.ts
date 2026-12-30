@@ -343,6 +343,32 @@ test("a IA escolhe as construções; se ela não responde, ou se não cabem, sai
 	assert.deepEqual(semIA.slice(0, 4).map((p) => p?.estilo), ["campo", "cabana", "pedra", "campo"]);
 });
 
+test("cabe tudo, mas numa encosta: olha outro lugar por perto, e fica no menos inclinado", async () => {
+	/** Quantos blocos o morro sobe a cada dez, na ordem em que os lugares são olhados. */
+	const escolher = async (morros: number[]) => {
+		const m = montar(["G1"]), centros: { x: number; z: number }[] = [];
+		await m.passar(m.chefe);
+		await m.chefe.pedir(ana, "faz uma vila com 6 casas");
+		for (let i = 0; i < 60 && m.chefe.fase === "olhando"; i++) {
+			await m.passar(m.chefe);
+			const t = [...m.golems[0]!.tarefas.values()].find((x) => x.entrega.estado === "fazendo");
+			if (t?.tarefa.tipo !== "olhar") continue;
+			m.golems[0]!.acabar();
+			const { largura, colunas } = t.entrega.relevo!, morro = morros[Math.min(centros.length, morros.length - 1)]!;
+			centros.push(t.tarefa.centro);
+			// Desce na diagonal, para que a rua suba para qualquer lado que vá.
+			for (const [k, c] of colunas.entries()) c.y += Math.round(((k % largura) + Math.floor(k / largura)) * morro / 10);
+		}
+		assert.equal(m.chefe.fase, "erguendo");
+		const { centro } = m.chefe.vila!, longe = centros.map((c) => Math.hypot(c.x - centro.x, c.z - centro.z));
+		return { olhou: centros.length, ficou: longe.indexOf(Math.min(...longe)) };
+	};
+	assert.deepEqual(await escolher([0]), { olhou: 1, ficou: 0 }, "no plano fica onde está");
+	assert.deepEqual(await escolher([5, 0]), { olhou: 2, ficou: 1 });
+	const morro = await escolher([5, 5, 3, 5]);
+	assert.equal(morro.ficou, 2, "tudo é morro: o que sobe menos");
+});
+
 test("sem lugar para a vila inteira, sai a maior que coube", async () => {
 	const m = montar(["G1"]);
 	await m.passar(m.chefe);
