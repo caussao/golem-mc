@@ -206,3 +206,16 @@ test("com trigo na mão ou no baú faz pão, mesmo sem saber onde achar trigo", 
 	assert.deepEqual(p.planejar(pao, situacao({}, { ...mesaPronta, baus })).map((x) => x.tipo), ["bau", "fabricar"]);
 	assert.throws(() => p.planejar(pao, situacao({ wheat: 8 }, mesaPronta)), SemPlano);
 });
+
+test("cama pronta não se repinta: com uma marrom na mão, a branca sai de três lãs", () => {
+	const j = new Jogo([
+		...mini.receitas,
+		mesa("white_bed", 1, ["WWW", "PPP"], { W: ["white_wool"], P: tabuas }),
+		{ id: "pintar", onde: "mesa", resultado: "white_bed", quantidade: 1, largura: 2, grade: [["white_dye"], ["brown_bed"]], cabeNoInventario: true },
+		{ id: "clarear", onde: "mesa", resultado: "white_wool", quantidade: 1, largura: 2, grade: [["white_dye"], ["brown_wool"]], cabeNoInventario: true },
+		{ id: "tinta", onde: "mesa", resultado: "white_dye", quantidade: 3, largura: 1, grade: [["bone"]], cabeNoInventario: true },
+	], new Map(), new Map(NIVEIS.map((n) => [n, new Set<string>()] as const)));
+	const passos = new Planejador(j).planejar({ tipo: "ter", item: "white_bed", quantidade: 1 }, situacao({ brown_bed: 1, brown_wool: 2, white_wool: 1, oak_planks: 8, crafting_table: 1 }));
+	assert.ok(!JSON.stringify(passos).includes("bone"), JSON.stringify(passos));
+	assert.ok(JSON.stringify(passos).includes("white_wool"));
+});

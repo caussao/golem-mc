@@ -99,6 +99,10 @@ test("um morro mais alto que a leitura não vira andaime", () => {
 	const bloco = (y: number, id: string) => ({ x: 0, y, z: 0, carregado: true, id, estado: id, ar: id === "air", altura: id === "air" ? 0 : 1, dureza: 1 });
 	assert.ok(lerColuna([bloco(80, "dirt"), bloco(79, "dirt")]).y > 100);
 	assert.deepEqual(lerColuna([bloco(80, "air"), bloco(79, "oak_log"), bloco(78, "dirt")]), { y: 78, ruim: false, arvore: 1 });
+	const cerca = (y: number) => ({ ...bloco(y, "birch_fence"), altura: 1.5 }), tocha = (y: number) => ({ ...bloco(y, "torch"), altura: 0 });
+	assert.deepEqual(lerColuna([bloco(82, "air"), tocha(81), cerca(80), cerca(79), bloco(78, "dirt")]), { y: 78, ruim: true, arvore: 0, poste: true }, "poste de luz");
+	assert.equal(lerColuna([bloco(81, "air"), bloco(80, "air"), cerca(79), bloco(78, "dirt")]).poste, undefined, "cerca sem tocha é de alguém");
+	assert.equal(lerColuna([tocha(81), cerca(80), cerca(79), bloco(78, "oak_planks")]).poste, undefined, "em cima de uma casa também");
 });
 
 test("o lote enche a mochila sem passar do que cabe", () => {

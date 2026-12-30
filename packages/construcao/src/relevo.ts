@@ -2,7 +2,7 @@ import type { Pos } from "@golem/corpo";
 import type { BlocoDoProjeto, Estado, Projeto } from "./contrato.ts";
 
 /** Uma coluna do terreno. `y` é o bloco de cima do chão, sem contar árvores. `ruim`: água, lava, coisa de alguém ou fora de vista. */
-export interface ColunaDoRelevo { y: number; ruim: boolean; arvore: number; agua?: true }
+export interface ColunaDoRelevo { y: number; ruim: boolean; arvore: number; agua?: true; /** Só o que há ali é um poste de luz, e `y` é o chão dele. */ poste?: true }
 /** O chão visto de cima, coluna a coluna, x primeiro. */
 export interface Relevo { x: number; z: number; largura: number; fundo: number; colunas: ColunaDoRelevo[] }
 
@@ -12,14 +12,16 @@ export function colunaEm(r: Relevo, x: number, z: number): ColunaDoRelevo | unde
 	return c < 0 || l < 0 || c >= r.largura || l >= r.fundo ? undefined : r.colunas[l * r.largura + c];
 }
 
-/** Os dois mapas em um só. O antigo manda onde os dois veem: foi por ele que se planejou, e o que já se ergueu mudou o chão. */
-export function juntarRelevos(antes: Relevo, novo: Relevo): Relevo {
+/** Os dois mapas em um só. O antigo manda onde os dois veem: foi por ele que se planejou, e o que já se ergueu mudou o chão. Em `nossa`, os postes de luz são da vila e podem sair. */
+export function juntarRelevos(antes: Relevo, novo: Relevo, nossa?: { x: number; z: number; largura: number; fundo: number }): Relevo {
+	const daVila = (c: ColunaDoRelevo | undefined, x: number, z: number) =>
+		(c?.poste && nossa && x >= nossa.x && z >= nossa.z && x < nossa.x + nossa.largura && z < nossa.z + nossa.fundo ? { y: c.y, ruim: false, arvore: c.arvore } : c);
 	const x = Math.min(antes.x, novo.x), z = Math.min(antes.z, novo.z);
 	const largura = Math.max(antes.x + antes.largura, novo.x + novo.largura) - x, fundo = Math.max(antes.z + antes.fundo, novo.z + novo.fundo) - z;
 	const colunas = Array.from({ length: largura * fundo }, (_, i): ColunaDoRelevo => {
 		const [cx, cz] = [x + i % largura, z + Math.floor(i / largura)];
 		const a = colunaEm(antes, cx, cz);
-		return a && !a.ruim ? a : colunaEm(novo, cx, cz) ?? a ?? { y: 0, ruim: true, arvore: 0 };
+		return a && !a.ruim ? a : daVila(colunaEm(novo, cx, cz), cx, cz) ?? a ?? { y: 0, ruim: true, arvore: 0 };
 	});
 	return { x, z, largura, fundo, colunas };
 }

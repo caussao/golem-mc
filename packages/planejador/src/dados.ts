@@ -20,6 +20,9 @@ export const NIVEIS = ["wooden", "stone", "copper", "iron", "diamond", "netherit
 export type Nivel = (typeof NIVEIS)[number];
 export type Classe = "pickaxe" | "axe" | "shovel" | "hoe";
 
+/** Pintar uma cama pronta, ou lã de volta para branco, não dá nada a mais, e a tinta manda caçar esqueleto. */
+const soRepinta = (r: Receita) => (r.resultado.endsWith("_bed") || r.resultado === "white_wool") && r.grade.some((g) => g?.some((i) => i.endsWith(r.resultado.endsWith("_bed") ? "_bed" : "_wool")));
+
 /** O que o planejador sabe sobre o jogo. Vem dos dados do próprio jogo, não de uma lista nossa. */
 export class Jogo {
 	readonly receitas: readonly Receita[];
@@ -28,8 +31,8 @@ export class Jogo {
 	readonly #classe: ReadonlyMap<string, Classe>;
 	readonly #incorreto: ReadonlyMap<Nivel, ReadonlySet<string>>;
 
-	constructor(receitas: Receita[], classe: ReadonlyMap<string, Classe>, incorreto: ReadonlyMap<Nivel, ReadonlySet<string>>) {
-		this.receitas = receitas;
+	constructor(todas: Receita[], classe: ReadonlyMap<string, Classe>, incorreto: ReadonlyMap<Nivel, ReadonlySet<string>>) {
+		const receitas = this.receitas = todas.filter((r) => !soRepinta(r));
 		this.#classe = classe;
 		this.#incorreto = incorreto;
 		for (const r of receitas) {

@@ -290,3 +290,12 @@ test("rua que acaba na água não tem ponta para olhar", () => {
 	const r = relevo(60, () => 64, (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 45);
 	assert.deepEqual(pontasDaRua(planejarVila(pedido(), r), r), []);
 });
+
+test("o poste de luz da vila não segura a rua; o de outra pessoa, sim", () => {
+	const chao = relevo(20, () => 64), vazio: Relevo = { ...relevo(1, () => 64), x: -20, z: -20 };
+	chao.colunas = chao.colunas.map((c, i) => (i % chao.largura === 20 ? { ...c, ruim: true, poste: true as const } : c));
+	const nossa = { x: -20, z: -20, largura: 41, fundo: 21 };
+	const r = juntarRelevos(vazio, chao, nossa);
+	assert.deepEqual([colunaEm(r, 0, -5)!.ruim, colunaEm(r, 0, 5)!.ruim], [false, true]);
+	assert.equal(colunaEm(juntarRelevos(vazio, chao), 0, -5)!.ruim, true);
+});

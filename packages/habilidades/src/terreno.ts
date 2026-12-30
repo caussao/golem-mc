@@ -12,6 +12,9 @@ const ABAIXO = 10;
 const MAR = 62;
 const VEGETAL = /_log$|_wood$|_leaves$|_stem$|mushroom_block$|^bee_nest$|^(bamboo|sugar_cane|vine|cocoa|snow)$/;
 
+/** O poste que a luz da vila arma: duas cercas e a tocha. */
+const ALTO_DO_POSTE = 2;
+
 export type Coluna = ColunaDoRelevo;
 export type Mapa = Relevo;
 export type Terreno = Required<Pick<Obra, "projeto" | "origem" | "alicerce" | "chao">> & Pick<Obra, "volta">;
@@ -21,7 +24,11 @@ export function lerColuna(blocos: readonly Bloco[]): Coluna {
 	// De cima para baixo. Se já começa dentro do morro, o topo dele fica fora do que foi lido.
 	const [topo] = blocos;
 	if (topo?.carregado && !topo.ar && topo.altura > 0.2 && !VEGETAL.test(topo.id)) return { y: topo.y + 64, ruim: true, arvore };
-	for (const b of blocos) {
+	for (const [i, b] of blocos.entries()) {
+		if (b.carregado && b.id.endsWith("_fence") && blocos[i - 1]?.id === "torch") {
+			const chao = blocos.slice(i, i + ALTO_DO_POSTE + 1).find((c) => !c.id.endsWith("_fence"));
+			if (chao?.carregado && !chao.ar && chao.altura === 1 && !DE_ALGUEM.test(chao.id)) return { y: chao.y, ruim: true, arvore, poste: true };
+		}
 		if (!b.carregado) return { y: b.y, ruim: true, arvore };
 		if (/^(water|lava)$/.test(b.id) || b.id.endsWith("ice")) return { y: b.y, ruim: true, arvore, ...(b.id === "water" ? { agua: true } : {}) };
 		if (VEGETAL.test(b.id)) {

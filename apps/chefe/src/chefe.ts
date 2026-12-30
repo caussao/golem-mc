@@ -717,7 +717,7 @@ export class Chefe implements Central {
 		delete this.#estado.crescer;
 		if (!c || !this.#vila || !this.#relevo || this.#estado.fase === "sem-vila") return;
 		if (d.relevo) {
-			this.#relevo = juntarRelevos(this.#relevo, d.relevo);
+			this.#relevo = juntarRelevos(this.#relevo, d.relevo, areaDaVila(this.#vila));
 			this.#memoria.guardar("relevo", this.#relevo);
 			alongarRua(this.#vila, this.#relevo);
 		}
