@@ -460,7 +460,7 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 		return 0;
 	}
 	let feitas = 0;
-	let tentadas = 0;
+	let tentadas = 0, esperam = 0;
 	const mexidas = new Map<string, Pos>();
 	// De baixo para cima e, na mesma altura, por item: troca menos o que está na mão. Ao tirar, de cima para baixo.
 	const lista = [...posto.tarefas].sort((a, b) => (a.fazer === "tirar" ? b.y - a.y : a.y - b.y) || (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
@@ -478,6 +478,10 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 				continue;
 			}
 			if (!c.alcanca(aqui, t)) continue;
+			if (c.esperaOFundo(t, MAX_FALHAS)) {
+				esperam++;
+				continue;
+			}
 			// Terra e pedra saem em fila; de tantos em tantos, confere se ainda está no lugar.
 			const outra = restam.findIndex((x, n) => n > i && x.fazer !== "tirar");
 			const fila = t.fazer === "tirar" ? restam.slice(i, Math.min(i + EM_FILA, outra < 0 ? Infinity : outra)).filter((x) => c.alcanca(aqui, x)) : [];
@@ -506,7 +510,8 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 	}
 	// Parou um pouco antes do lugar e dali não alcança nada. Da próxima vez, tenta de outro posto.
 	if (tentadas === 0) {
-		contra(posto.tarefas);
+		// A terra que só espera a de baixo não tem culpa.
+		if (esperam === 0) contra(posto.tarefas);
 		c.ruins.add(c.indice(posto.pe));
 	}
 	// O servidor pode ter desfeito um bloco que o jogo daqui já mostrava.

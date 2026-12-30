@@ -54,12 +54,26 @@ async function buscarCamas(ctx: Contexto, quantas: number): Promise<void> {
 	if (faltam > 0) throw new Falha(`faltam ${faltam} camas nos baús`);
 }
 
+/** De um lado da cama ou do outro: num deles pode haver uma bancada, um baú ou outra cama. */
+async function aoLado(ctx: Contexto, pe: Pos): Promise<void> {
+	const lados = [mais(pe, 1, 0, 0), mais(pe, -1, 0, 0), mais(pe, 0, 0, 1)], vistos = await ctx.corpo.blocos(lados);
+	const livres = lados.filter((_, i) => !vistos[i]!.carregado || vistos[i]!.altura < 0.1);
+	let falhou: unknown = new Falha(`não há onde pisar ao lado de ${texto(pe)}`);
+	for (const lado of livres) try {
+		await irPara(ctx, centro(lado), { alcance: 0.6, prazo: 60 + noPlano(await ctx.corpo.estado(), pe) });
+		return await centralizar(ctx, lado);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		falhou = x;
+	}
+	throw falhou;
+}
+
 /** Sem clicar nela: de noite o clique o deitaria antes de armar as outras. */
 async function armar(ctx: Contexto, pe: Pos): Promise<void> {
-	const cama = [...(await tenho(ctx)).keys()].find(eCama), lado = mais(pe, 1, 0, 0);
+	const cama = [...(await tenho(ctx)).keys()].find(eCama);
 	if (!cama) throw new Falha("acabaram as camas da mochila");
-	await irPara(ctx, centro(lado), { alcance: 0.6, prazo: 60 + noPlano(await ctx.corpo.estado(), pe) });
-	await centralizar(ctx, lado);
+	await aoLado(ctx, pe);
 	for (const b of await ctx.corpo.blocos([pe, mais(pe, 0, 0, -1)])) if (temBloco(b) && !/chest|barrel|shulker|_bed$/.test(b.id)) await quebrar(ctx, b);
 	if (!(await colocar(ctx, pe, cama, `${cama}[facing=north]`))) return;
 	marcarMeu(ctx, pe, true);

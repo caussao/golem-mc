@@ -234,6 +234,12 @@ export class Canteiro {
 		return altura !== undefined && p.y > altura;
 	}
 
+	/** Terra por cima de um vão que ainda dá para encher: posta agora, ela o fecharia oco. */
+	esperaOFundo(t: Tarefinha, maxFalhas: number): boolean {
+		const i = this.indice(t), baixo = this.indice({ ...t, y: t.y - 1 });
+		return t.fazer === "por" && this.#alicerce.has(i) && this.#alicerce.has(baixo) && !this.#certo(baixo, "") && (this.falhas.get(baixo) ?? 0) < maxFalhas;
+	}
+
 	ehAcabamento(p: Pos): boolean { return this.#acabamento.has(this.indice(p)); }
 
 	conferir(): { total: number; certos: number; faltam: BlocoDoProjeto[]; sobram: Pos[] } {

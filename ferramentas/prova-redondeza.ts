@@ -4,7 +4,7 @@
  *
  *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 401 --so dormitorio
  *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 321 --em 200,-40 --so dormitorio,praca,casa,rua,campo --minutos 90
- *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 10 --em=-8,-8 --so praca,agua,casa,ruas      a casa mais perto da água, a de mais terra e a rua até elas
+ *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 10 --em=-8,-8 --so praca,agua,casa,ruas      a casa mais colada na água, a de mais terra e a rua até elas
  *
  * Quem mede é o mundo gravado: paredes de terra e vãos de dois blocos ou mais encostados no que se construiu, caminho andável
  * da porta até a praça, camas armadas e pontos escuros.
@@ -157,10 +157,17 @@ try {
 	} catch { /* Ali não cabe vila. */ }
 	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ vila, relevo }));
 	const terra = (l: Lote) => voltaDoLote(vila, relevo, l).length + l.alicerce!.length;
+	/** Trecho de rua por onde se passa da praça até a porta de algum dos já escolhidos. */
+	const ateAlguem = (rua: Lote) => escolhidos.some((l) => {
+		if (l.tipo === "praca" || l.tipo === "rua") return false;
+		const u = vila.eixo === "x" ? l.origem!.x + l.projeto!.entrada.x - vila.centro.x : l.origem!.z + l.projeto!.entrada.z - vila.centro.z;
+		const perto = rua.trecho!.reduce((a, b) => (Math.abs(a) < Math.abs(b) ? a : b));
+		return Math.sign(perto) === Math.sign(u) && Math.abs(perto) <= Math.abs(u) + 1;
+	});
 	/** De cada tipo pedido, o lote em que o terreno mais atrapalha. */
 	const escolhidos: Lote[] = [];
 	for (const q of values.so.split(",")) {
-		const serve = (l: Lote) => !escolhidos.includes(l) && (q === "tudo" || (q === "ruas" ? l.tipo === "rua" : q === "agua" ? l.tipo === "casa" && !l.dormitorio : q === "dormitorio" ? l.dormitorio === true : q === "campo" ? l.tipo === "plantacao" || l.tipo === "bosque" : q === "casa" ? l.tipo === "casa" && !l.dormitorio : l.tipo === q));
+		const serve = (l: Lote) => !escolhidos.includes(l) && (q === "tudo" || (q === "armazem" ? l.pedido?.modelo === "armazem" : q === "ruas" ? l.tipo === "rua" && ateAlguem(l) : q === "agua" ? l.tipo === "casa" && !l.dormitorio : q === "dormitorio" ? l.dormitorio === true : q === "campo" ? l.tipo === "plantacao" || l.tipo === "bosque" : q === "casa" ? l.tipo === "casa" && !l.dormitorio : l.tipo === q));
 		const achados = vila.lotes.filter(serve).sort((a, b) => (q === "agua" ? agua(b) - agua(a) : terra(b) - terra(a)));
 		escolhidos.push(...(q === "tudo" || q === "ruas" ? achados : achados.slice(0, 1)));
 	}

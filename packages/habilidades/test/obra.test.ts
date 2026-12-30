@@ -278,6 +278,37 @@ test("vão ao lado da casa: aterra em degraus, com terra e não com pedregulho, 
 	assert.equal([...m.mundo].filter(([c, e]) => e === "dirt" && Number(c.split(",")[1]) > 63).length, 0, "sem andaime esquecido");
 });
 
+test("terra de baixo que o jogo recusa na primeira vez não fica oca debaixo da de cima", async () => {
+	const plano = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { origem: o, projeto: p } = await escolherTerreno(plano.contexto(), cabana(), plano.eu);
+	const borda = o.x + Math.max(...p.blocos.filter((b) => b.y <= 2).map((b) => b.x));
+	const chao = (x: number, z: number) => (x > borda ? 63 - Math.max(0, Math.min(3, z - o.z + 6)) : 63);
+	const m = new MundoFalso({ x: o.x - 2.5, y: 64, z: o.z + 0.5 }, chao), ctx = m.contexto();
+	const { volta, aterro } = terraEmVolta(p, o, chao);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto: p, origem: o, alicerce: aterro, volta };
+	const cobertas = new Set(aterro.filter((a) => aterro.some((b) => b.x === a.x && b.z === a.z && b.y > a.y)).map((a) => chave({ x: o.x + a.x, y: o.y + a.y, z: o.z + a.z }))), recusadas = new Set<string>();
+	const por = ctx.corpo.colocar.bind(ctx.corpo);
+	ctx.corpo.colocar = async (c, e) => {
+		// Cercado de blocos por todos os lados, ninguém mais alcança o vão.
+		if ([[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].every(([x, y, z]) => m.estado({ x: c.x + x!, y: c.y + y!, z: c.z + z! }) !== "air")) return { aceito: false, motivo: "CANNOT_PLACE" };
+		if (!cobertas.has(chave(c)) || recusadas.has(chave(c))) return por(c, e);
+		recusadas.add(chave(c));
+		return { aceito: false, motivo: "CANNOT_PLACE" };
+	};
+	m.dar(materiais(p.blocos));
+	m.dar([["dirt", 64], ["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
+	let r = "";
+	for (let i = 0; i < 300 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async (ps) => {
+		const falta = ps.flatMap((x) => (x.tipo === "ter" && (m.itens.get(x.item) ?? 0) < x.quantidade ? [[x.item, x.quantidade - (m.itens.get(x.item) ?? 0)] as const] : []));
+		m.dar(falta);
+		return falta.length === 0 ? "pronto" : "andou";
+	} });
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	assert.ok(recusadas.size > 5);
+	const ocas = aterro.map((a) => ({ x: o.x + a.x, y: o.y + a.y, z: o.z + a.z })).filter((a) => m.estado(a) === "air");
+	assert.deepEqual(ocas, []);
+});
+
 test("a cama que alguém armou num cômodo pronto não é tirada quando se confere a obra", async () => {
 	const p = projetoDoDormitorio("oak");
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });

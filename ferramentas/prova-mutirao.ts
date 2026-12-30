@@ -1,10 +1,10 @@
 /**
  * Prova do mutirão da cama, no jogo de verdade, em sobrevivência e com monstros: o chefe de verdade e quatro Golems.
  *
- *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2]
+ *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2] [--cedo]
  *
  * Dormitório de pé, quatro camas num baú da praça, ninguém com cama armada e todos espalhados quando escurece. O chefe só liga
- * depois que eles já se fecharam no chão. Vale se a noite passar com os quatro na cama e ninguém morrer. A regra é a de uma partida: um acordado segura a noite.
+ * depois que eles já se fecharam no chão; com --cedo, liga uns dois minutos e meio antes de escurecer. Vale se a noite passar com os quatro na cama e ninguém morrer. A regra é a de uma partida: um acordado segura a noite.
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ import { Gerente } from "../apps/golem/src/gerente.ts";
 import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" }, cedo: { type: "boolean", default: false } } });
 const nomes = ["Golem", "Golem2", "Golem3", "Golem4"], ana = { nome: "Ana", uuid: uuidOffline("Ana") };
 const pasta = join(TESTE, `mutirao${values.vaga}`), quadro = join(pasta, "quadro.db");
 await rm(pasta, { recursive: true, force: true });
@@ -80,19 +80,20 @@ try {
 		// Um a uns quarenta blocos do baú, os outros longe, cada um para um lado.
 		for (const [i, [x, z]] of ([[40, 0], [-90, 0], [0, 120], [0, -150]] as const).entries()) levar(nomes[(i + vez - 1) % 4]!, bau.x + x, bau.z + z);
 		await esperar(5_000);
-		m.comando("time set 13000");
+		m.comando(`time set ${values.cedo ? 9_400 : 13_000}`);
 		// A hora eles leem de tempos em tempos, e então cada um cava o seu buraco.
-		await ate(100, async () => (await Promise.all(contatos.map((c) => c.retrato()))).every((r) => r.hora?.noite && r.fechado), 1_000);
+		await ate(100, async () => (await Promise.all(contatos.map((c) => c.retrato()))).every((r) => (values.cedo ? r.hora && r.hora.falta < 2.5 * 60_000 : r.hora?.noite && r.fechado)), 1_000);
 		const antes = await Promise.all(nomes.map(mortes)), inicio = Date.now(), s = () => Math.round((Date.now() - inicio) / 1000);
 		linha(`noite ${vez}: hora ${await hora()}, ${(await Promise.all(contatos.map(async (c) => { const r = await c.retrato(); return `${r.nome} a ${Math.round(Math.hypot(r.onde!.x - o.x, r.onde!.z - o.z))} blocos${r.fechado ? ", fechado" : ""}`; }))).join("; ")}`);
 		const chefe = new Chefe({ contatos, donos: [ana], memoria: doChefe, registrar: (x) => linha(`  [chefe] ${x}`) });
 		const deitaram = new Map<string, number>();
-		let h = await hora(), passou = false;
-		while (s() < 300 && !passou) {
+		let h = await hora(), passou = false, escureceu = !values.cedo;
+		while (s() < (values.cedo ? 450 : 300) && !passou) {
 			await chefe.passo();
 			for (const n of nomes) if (!deitaram.has(n) && await deitado(n)) { deitaram.set(n, s()); linha(`  ${n} deitou, ${s()} s, hora ${await hora()}`); }
 			h = await hora();
-			passou = h < 12_000;
+			escureceu ||= h > 12_500;
+			passou = escureceu && h < 12_000;
 			await esperar(1_000);
 		}
 		const depois = await Promise.all(nomes.map(mortes));
