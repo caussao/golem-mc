@@ -167,6 +167,7 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 		await apanhar(ctx, catar, 7);
 		return dePe();
 	};
+	let emCima = true;
 	if (base) {
 		await irPara(ctx, { ...centro(base), y: base.y }, { alcance: 1.2, prazo: 150 });
 		await quebrarAoAlcance();
@@ -179,10 +180,16 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 		// O que caiu até aqui pode ser a pilha.
 		const precisa = Math.max(...[...restam.values()].map((t) => quantoSubir(mais(base, 0, 1, 0), t) ?? 0));
 		if (precisa > 0 && await degraus(ctx, blocos) < precisa) await apanhar(ctx, undefined, 4);
-		const emCima = mais(base, 0, 1, 0);
-		if (!(await subirNoPe(ctx, emCima))) throw new Falha(`não consegui subir no pé da árvore em ${texto(base)}: estou em ${texto(await corpo.estado())}`);
+		emCima = await subirNoPe(ctx, mais(base, 0, 1, 0));
+		if (!emCima) {
+			// Largar o topo para buscar galho por galho custava quarenta segundos: tira o pé e sobe do lugar dele.
+			await quebrarSeguidos(ctx, [base], serve);
+			await irPara(ctx, { ...centro(base), y: base.y }, { alcance: 0.6, prazo: 10 });
+			const p = pes(await corpo.estado());
+			if (p.x !== base.x || p.z !== base.z || p.y !== base.y) throw new Falha(`não consegui subir no pé da árvore em ${texto(base)}: estou em ${texto(p)}`);
+		}
 	}
-	const coluna = base ? mais(base, 0, 1, 0) : pes(await corpo.estado());
+	const coluna = base ? mais(base, 0, emCima ? 1 : 0, 0) : pes(await corpo.estado());
 	/** O que ficou em cima das folhas só cai quando a folha sai de baixo. */
 	const emFolhas = async () => {
 		const altos = (await corpo.entidades(8, ["item"])).filter((x) => x.y > coluna.y + 1 && caiu(x.item?.id)).map((x) => ({ x: Math.floor(x.x), y: Math.floor(x.y - 0.2), z: Math.floor(x.z) }));

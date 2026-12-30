@@ -5,6 +5,10 @@ import { espacoNaJanela } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
 import { apanhar } from "./minerar.ts";
 import { irPara } from "./mover.ts";
+import type { Colega } from "@golem/memoria";
+import { comBando } from "./saqueadores.ts";
+import { APURO, eNoite, voltaAoPerigo } from "./sobreviver.ts";
+import { armadurado } from "./vestir.ts";
 
 export interface Jogador { nome: string; uuid: string }
 
@@ -68,15 +72,53 @@ export const LONGE_A_PE = 160;
 const ATALHO_FALHOU_MS = 60_000;
 const atalhoFalhou = new WeakMap<Corpo, number>();
 
+/** Está fugindo, há saqueadores ali, ou foi onde este acabou de morrer: chegar de repente ao lado dele é morrer também. */
+function emApuro(ctx: Contexto, c: Colega, dimensao: string): boolean {
+	const motivo = comBando(ctx, c) ? "há saqueadores por lá" : [...ctx.equipe!.alheias()].some(([k, de]) => k.startsWith(APURO) && de === c.nome) ? "está em apuros" : voltaAoPerigo(ctx, c, dimensao) ? "morri ali perto há pouco" : undefined;
+	if (motivo) ctx.registrar(`não vou de /tp até ${c.nome}: ${motivo}`);
+	return motivo !== undefined;
+}
+
 /** Antes de uma caminhada longa: se outro Golem está bem mais perto do destino, vai até ele com `/tp`. */
 export async function atalhoPeloColega(ctx: Contexto, destino: Pos): Promise<boolean> {
 	if (!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
 	const e = await ctx.corpo.estado();
 	const falta = noPlano(e, destino);
 	if (falta < LONGE_A_PE) return false;
-	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao).sort((a, b) => noPlano(a, destino) - noPlano(b, destino));
+	const nu = !(await armadurado(ctx));
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && !(nu && emApuro(ctx, c, e.dimensao))).sort((a, b) => noPlano(a, destino) - noPlano(b, destino));
 	if (!colega || noPlano(colega, destino) + LONGE_A_PE / 2 > falta) return false;
 	ctx.registrar(`${colega.nome} está a ${Math.round(noPlano(colega, destino))} blocos de onde preciso ir, e eu a ${Math.round(falta)}: vou até ele com /tp`);
+	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
+	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	return chegou;
+}
+
+/** Mais que isto no escuro e sem armadura já é uma travessia. */
+const TRAVESSIA = 12;
+const JUNTO_DA_CAMA = 6;
+/** De noite e sem armadura, atravessar o escuro até a cama é onde ele morre: se um colega já está lá, vai até ele com `/tp`. */
+export async function colegaNaCama(ctx: Contexto, cama: Pos): Promise<boolean> {
+	if (!ctx.equipe?.colegas || !podeTp(ctx) || eNoite(ctx) !== true || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
+	const e = await ctx.corpo.estado();
+	if (noPlano(e, cama) <= TRAVESSIA || await armadurado(ctx)) return false;
+	const colega = ctx.equipe.colegas().find((c) => c.dimensao === e.dimensao && noPlano(c, cama) <= JUNTO_DA_CAMA && Math.abs(c.y - cama.y) < 5 && !emApuro(ctx, c, e.dimensao));
+	if (!colega) return false;
+	ctx.registrar(`é noite e a cama está a ${Math.round(noPlano(e, cama))} blocos: ${colega.nome} já está lá, vou de /tp`);
+	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
+	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	return chegou;
+}
+
+/** Quase morto, com quem atira por perto: vai para o lado do colega mais longe de `de` que não esteja ele mesmo em apuros. */
+export async function refugioNoColega(ctx: Contexto, de: Pos, longe = 60): Promise<boolean> {
+	if (!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
+	const e = await ctx.corpo.estado();
+	const casa = ctx.memoria.guardado<Pos | null>("cama");
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && noPlano(c, de) >= longe && !emApuro(ctx, c, e.dimensao))
+		.sort((a, b) => (casa ? noPlano(a, casa) - noPlano(b, casa) : noPlano(b, de) - noPlano(a, de)));
+	if (!colega) return false;
+	ctx.registrar(`só ${e.vida.toFixed(0)} de vida e quem atira anda por aqui: vou de /tp até ${colega.nome}`);
 	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
 	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
 	return chegou;

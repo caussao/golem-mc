@@ -2,6 +2,7 @@ import type { Pos } from "@golem/corpo";
 import { type Contexto, Falha, noPlano, SemSaida, texto } from "./contexto.ts";
 import { alturaEm, irPara } from "./mover.ts";
 import { observar } from "./observar.ts";
+import { comBando } from "./saqueadores.ts";
 
 const CASA = 48;
 
@@ -85,12 +86,12 @@ async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: strin
 		return true;
 	};
 	const olhado = (p: { x: number; z: number }, raio: number) => b.olhados.some(([x, z]) => Math.hypot(x - p.x, z - p.z) < raio);
-	const [mata] = biomas.length === 0 ? [] : memoria.buscar({ tipo: "bioma", chaves: [...biomas], perto: e, limite: 1, aceitar: (l) => noPlano(l, b.de) < TETO_DA_BUSCA + 60 && !olhado(l, 56) });
+	const [mata] = biomas.length === 0 ? [] : memoria.buscar({ tipo: "bioma", chaves: [...biomas], perto: e, limite: 1, aceitar: (l) => !comBando(ctx, l) && noPlano(l, b.de) < TETO_DA_BUSCA + 60 && !olhado(l, 56) });
 	if (mata && await olhar(mata, `procurando ${item} em ${mata.chave}, em`)) return;
 	const mar = (p: { x: number; z: number }) => memoria.buscar({ tipo: "bioma", chaves: MARES, perto: { ...p, y: 64, dimensao: e.dimensao }, limite: 1, raio: 40 }).length > 0;
 	let parado = 0;
 	const voltas = VOLTAS.map(([raio, pontos]) => Array.from({ length: pontos }, (_, i) => ({ x: b.de.x + Math.cos((i * 2 * Math.PI) / pontos) * raio, z: b.de.z + Math.sin((i * 2 * Math.PI) / pontos) * raio, raio }))
-		.filter((p) => !(anotado && jaVisto(ctx, e.dimensao, p)) && !mar(p)));
+		.filter((p) => !(anotado && jaVisto(ctx, e.dimensao, p)) && !mar(p) && !comBando(ctx, { ...p, dimensao: e.dimensao })));
 	// Onde pasta uma ovelha pastam outras: quem acabou de achar olha em volta dali, em vez de cruzar a vila para fechar a volta de perto.
 	for (const volta of b.achou ? [voltas.flat()] : voltas) {
 		for (;;) {

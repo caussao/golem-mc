@@ -447,6 +447,9 @@ test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto ar
 	for (const g of m.golems) g.mais = { ...g.mais, fechado: true };
 	await m.passar(1);
 	assert.deepEqual(m.deitam(), ["G2"], m.golems.map(oque).join());
+	for (const g of m.golems) if (g.atual && g.atual.tipo !== "dormir") g.acabar();
+	await m.passar(3);
+	assert.ok(!m.golems.some((g) => g.atual?.tipo === "equipar"), "ninguém disputa com ele as camas do baú");
 	const guia = m.golems[1]!, seu = m.lugar(guia)!;
 	assert.equal(new Set(seu.armar.map(chave)).size, 4, "as quatro");
 	assert.deepEqual(seu.armar.at(-1), seu.cama, "a dele por último");
@@ -510,4 +513,30 @@ test("mutirão da cama: longe do baú, vale o colega ao lado do dormitório; e q
 	m.golems[3]!.acabar("creeper perto demais da cama");
 	await m.passar(2);
 	assert.equal(m.deitam().length, 4, "os outros ficam na cama, e ele tenta de novo");
+});
+
+test("casa a que só falta a cama já conta como de pé, com a cama por consertar; faltando mais que isso, não", async () => {
+	const erguida = async (falta: number) => {
+		// Só uma casa por erguer: nenhuma outra pede cama.
+		let uma: number | undefined;
+		const m = await comTudo(["G1", "G2"], (l) => !(l.tipo === "casa" && !l.dormitorio && l.projeto.blocos.filter((b: { estado: string }) => /_bed\b/.test(b.estado)).length === 2 && (uma ??= l.id) === l.id));
+		noite(m.golems, false);
+		m.bau.white_bed = 0;
+		const cama = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && g.atual.obra.projeto?.blocos.filter((b) => /_bed\b/.test(b.estado)).length === 2;
+		for (let i = 0; i < 12 && !m.golems.some(cama); i++) { for (const g of m.golems) if (g.atual) g.acabar(); await m.passar(m.outro); }
+		const quem = m.golems.find(cama)!, id = Number((quem.atual as { obra: { chave: string } }).obra.chave.split("/").at(-1));
+		quem.andar(10 - falta);
+		quem.acabar(E_NOITE);
+		await m.passar(m.outro);
+		return { ...m, lote: () => m.memoria.guardado<any>("vila").lotes.find((l: any) => l.id === id), vistoria: () => m.memoria.guardado<any>("chefe").vistorias?.[id] };
+	};
+	const m = await erguida(2);
+	assert.equal(m.lote().estado, "pronto");
+	assert.equal(m.vistoria().erros, 2);
+	assert.ok(m.ditos.some((d) => d.includes("só falta a cama")), m.ditos.slice(-3).join(" | "));
+	const foi = () => m.golems.some((g) => oque(g).startsWith("white_bed"));
+	for (let i = 0; i < 8 && !foi(); i++) { for (const g of m.golems) if (g.atual) g.acabar(); await m.passar(m.outro); }
+	assert.ok(foi(), "alguém busca a cama que falta");
+	const n = await erguida(3);
+	assert.notEqual(n.lote().estado, "pronto", "falta um bloco da casa");
 });

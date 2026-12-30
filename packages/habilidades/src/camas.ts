@@ -46,6 +46,22 @@ export function faltamCamas(ctx: Contexto, dimensao = "overworld"): number {
 	return Math.max(0, falta - guardado.camas - rendem(guardado.las));
 }
 
+/**
+ * Uma lã no baú e duas na mochila de quem está longe não deitam ninguém. Com três da mesma cor somando baús e mochilas, e
+ * cama por fazer, a cor que este Golem deve levar ao estoque; ou a que já está toda lá, se ele está `aoLado` dela.
+ */
+export function laParaJuntar(ctx: Contexto, dimensao: string, aoLado: boolean): string | undefined {
+	if (!ctx.equipe?.nome) return undefined;
+	const { dele, dos } = contas(ctx);
+	const guardado = somar(meusBaus(ctx, dimensao).flatMap((b) => [...itensDoBau(b)]), { camas: 0, las: {} });
+	const todos = [dele, ...dos, guardado];
+	if (todos.reduce((s, c) => s + c.camas, 0) > dos.length) return undefined;
+	const soma = (la: string) => todos.reduce((s, c) => s + (c.las[la] ?? 0), 0);
+	return [...new Set(todos.flatMap((c) => Object.keys(c.las)))]
+		.filter((la) => soma(la) >= LAS_DA_CAMA && ((dele.las[la] ?? 0) > 0 || (aoLado && (guardado.las[la] ?? 0) >= LAS_DA_CAMA)))
+		.sort((a, b) => soma(b) - soma(a))[0];
+}
+
 /** Quantos colegas continuam sem cama e sem lã para uma. */
 export const colegasSemCama = (ctx: Ctx): number => contas(ctx).dos.filter((c) => c.camas + rendem(c.las) === 0).length;
 

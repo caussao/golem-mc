@@ -218,9 +218,10 @@ export class Gerente implements Central {
 			return new Map(t?.tipo === "abastecer" || t?.tipo === "obter" ? [[t.item, t.quantidade]] : []);
 		});
 		const reflexos = new Reflexos(this.ctx, {
+			recomecar: (de) => this.#recomecarNaCama(de),
 			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
-			noiteNaTerra: () => this.#elos !== undefined && !this.#seguindo && !this.#assumido && !this.#pausado && !this.#plantado && !/^dormir(?: aqui)?$/.test(this.#atividade)
-				&& this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa.tipo !== "dormir",
+			noiteNaTerra: () => this.#elos !== undefined && !this.#seguindo && !this.#assumido && !this.#pausado && !this.#plantado
+				&& (/^dormir(?: aqui)?$/.test(this.#atividade) || this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa.tipo === "dormir" ? "cama" : true),
 		});
 		this.ctx.usarReflexo(async () => {
 			const antes = reflexos.recuos;
@@ -229,6 +230,12 @@ export class Gerente implements Central {
 			if (reflexos.recuos > antes && this.#vontade !== undefined && await indefesoNoEscuro(this.ctx)) {
 				this.ctx.registrar(`fugi no escuro: largo "${this.#vontade}" e penso de novo`);
 				this.ctx.interromper("fugiu no escuro");
+			}
+			// Voltar ao mesmo alvo seria voltar ao bando: o plano é refeito, e o que está perto dele já não serve.
+			if (reflexos.largar !== undefined) {
+				const motivo = reflexos.largar;
+				reflexos.largar = undefined;
+				if (this.#fazendo !== undefined || this.#vontade !== undefined) this.ctx.interromper(motivo);
 			}
 			return mexeu;
 		});
@@ -464,6 +471,24 @@ export class Gerente implements Central {
 		await corpo.falar("/kill");
 		await esperarAte(this.ctx, 3_000, async () => false);
 		this.#deProposito = false;
+	}
+
+	/** Quase morto, sem comida e caçado: `/kill` nele mesmo devolve a vida e a fome na cama. Só onde a morte não custa os itens. */
+	async #recomecarNaCama(de: Pos): Promise<boolean> {
+		const { comandos, corpo, memoria, registrar } = this.ctx;
+		const cama = memoria.guardado<Pos | null>("cama");
+		if (!cama || noPlano(cama, de) < 60 || !comandos?.kill || (comandos.incerto && memoria.guardado<boolean>(PERDE_TUDO) !== false)) return false;
+		if (Date.now() - this.#ultimoKill < 300_000 || memoria.guardado("renasce-fora") === texto(cama)) return false;
+		this.#ultimoKill = Date.now();
+		this.#deProposito = true;
+		registrar(`quase morto, com fome e com quem atira por perto: /kill, e recomeço na cama em ${texto(cama)}`);
+		await corpo.fechar();
+		await corpo.falar("/kill");
+		for (const fim = Date.now() + 3_000; Date.now() < fim; await new Promise((ok) => setTimeout(ok, 100))) {
+			if (((await corpo.estado().catch(() => undefined))?.vida ?? 1) <= 0) return true;
+		}
+		this.#deProposito = false;
+		return false;
 	}
 
 	/** O que um dono mandou proteger ou liberar vale para todos os Golems deste mundo. */

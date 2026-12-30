@@ -27,6 +27,7 @@ export * from "./passeios.ts";
 export * from "./protegidas.ts";
 export * from "./queda.ts";
 export * from "./vestir.ts";
+export * from "./saqueadores.ts";
 export * from "./sobreviver.ts";
 export * from "./oficina.ts";
 export * from "./subsolo.ts";

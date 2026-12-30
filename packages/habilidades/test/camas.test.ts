@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Entidade, Pos } from "@golem/corpo";
 import { Memoria, Quadro } from "@golem/memoria";
-import { camaQueDa, colegasSemCama, contarCamas, faltamCamas } from "../src/camas.ts";
+import { camaQueDa, colegasSemCama, contarCamas, faltamCamas, laParaJuntar } from "../src/camas.ts";
 import type { Contexto } from "../src/contexto.ts";
 import { Elos } from "../src/equipe.ts";
 import { cacar } from "../src/minerar.ts";
@@ -55,6 +55,35 @@ test("a lã e as camas dos colegas contam no que falta, e só três da mesma cor
 	assert.equal(faltamCamas(a!), 0, "a lã do baú é da equipe");
 	assert.equal(camaQueDa(a!, tem({ gray_wool: 3, white_wool: 2 })), "gray_bed");
 	assert.equal(camaQueDa(a!, tem({ gray_wool: 2, white_wool: 2 })), undefined);
+}));
+
+test("lã repartida: perto da noite, quem tem uma parte das três a leva ao estoque, se ainda chega antes de escurecer", () => equipe(["Ana", "Bia"], async ([a, b], trocar) => {
+	bichos(a!, []);
+	const bau = { x: 5, y: 64, z: 5 };
+	for (const c of [a!, b!]) {
+		c.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, dados: { itens: { white_wool: 1, white_bed: 1 } } });
+		c.memoria.guardar("meus", ["5,64,5"]);
+		c.memoria.guardar("estoque da equipe", [bau]);
+	}
+	const falta = (min: number) => a!.memoria.guardar("amanheceu", Date.now() - (10.5 - min) * 60_000);
+	const olhar = () => new Oportunidades(a!, { pode: () => true }).ver();
+	a!.m.dar([["white_wool", 1]]);
+	contarCamas(a!, tem({ white_wool: 1 }));
+	trocar();
+	falta(3);
+	assert.equal(await olhar(), false, "duas não fazem cama");
+	contarCamas(b!, tem({ white_wool: 1 }));
+	trocar();
+	assert.equal(laParaJuntar(a!, "overworld", false), "white_wool");
+	assert.equal(await olhar(), true);
+	falta(6);
+	assert.equal(await olhar(), false, "ainda é cedo");
+	falta(0.01);
+	assert.equal(await olhar(), false, "não chega antes da noite");
+	falta(3);
+	contarCamas(b!, tem({ white_wool: 1, white_bed: 1 }));
+	trocar();
+	assert.equal(await olhar(), false, "já há cama para as duas");
 }));
 
 test("sozinho, nada disso existe", () => {

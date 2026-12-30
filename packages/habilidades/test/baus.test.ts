@@ -7,6 +7,8 @@ import { TIPOS_DE_BAU, bagunca, type TipoDeBau, tipoDoItem } from "../src/baus.t
 import { Falha } from "../src/contexto.ts";
 import { abastecer, aliviar, arrumarBaus, avisarServico, ingredientesDe, pausarParaGuardar } from "../src/estoque.ts";
 import { abrirEspaco, maxPilha } from "../src/inventario.ts";
+import { contarCamas } from "../src/camas.ts";
+import { Oportunidades } from "../src/oportunidade.ts";
 import { guardarTudo } from "../src/passeios.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -102,6 +104,30 @@ const emOrdem = (b: readonly Monte[]) => {
 	return b.slice(0, f.length).every(Boolean) && new Set(f.map((m) => m.item)).size === f.filter((m, i) => m.item !== f[i - 1]?.item).length
 		&& [...new Set(f.map((m) => m.item))].every((i) => f.filter((m) => m.item === i && m.quantidade < maxPilha(i)).length < 2);
 };
+
+/** Nenhuma receita: a cama não sai. */
+const jogoSemReceitas = { classeDe: () => undefined, receitasDe: () => [], receitas: [] } as never;
+test("lã repartida: ele deixa as duas dele; com três no baú, pega as três e a madeira para a cama, e não dando certo devolve a lã", async () => {
+	const c = cena();
+	const bau = PRACA[2]!, reservas = new Set<string>();
+	c.por(bau, [{ item: "white_wool", quantidade: 1 }, { item: "oak_log", quantidade: 5 }]);
+	c.dar({ item: "white_wool", quantidade: 2 });
+	Object.assign(c.ctx, { jogo: jogoSemReceitas, equipe: { nome: "Ana", terras: [], colegas: () => [{ nome: "Bia", x: 0, y: 64, z: 0, dimensao: "overworld" }], pegar: (x: string) => { reservas.add(x); return true; }, soltar: (x: string) => void reservas.delete(x), soltarTodas: () => {}, alheias: () => new Map() } });
+	Object.assign(c.ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
+	c.memoria.guardar("meus", [k(bau)]);
+	c.memoria.guardar("estoque da equipe", [bau]);
+	c.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, dados: { itens: { white_wool: 1, oak_log: 5 } } });
+	c.memoria.guardar("amanheceu", Date.now() - 8 * 60_000);
+	contarCamas(c.ctx, new Map([["white_wool", 2]]));
+	const o = new Oportunidades(c.ctx, { pode: () => true });
+	assert.equal(await o.ver(), true);
+	await o.pegar();
+	assert.match(c.ctx.diario.join("\n"), /junto a white_wool da equipe/);
+	assert.deepEqual([total([...c.baus.values()].flat()).white_wool, total(c.mochila).white_wool], [3, undefined], c.ctx.diario.join("\n"));
+	assert.equal(c.tudo().oak_log, 5);
+	assert.equal(reservas.size, 0);
+	c.memoria.fechar();
+});
 
 test("cada item tem um tipo de baú, e o tipo certo", () => {
 	const certos: Record<string, TipoDeBau> = {

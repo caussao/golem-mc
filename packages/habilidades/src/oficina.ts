@@ -59,6 +59,12 @@ export function proximaPeca(tudo: ReadonlyMap<string, number>, { fome = 20, vest
 	// A picareta apressa o próprio serviço da equipe: não olha a reserva.
 	if (!boa && (tudo.get("cobblestone") ?? 0) >= CABECA && tabuas(tudo) >= cabo(tudo)) return { fazer: "stone_pickaxe" };
 	if (picaretas.length === 0 && tabuas(tudo) - cabo(tudo) >= CABECA) return { fazer: "wooden_pickaxe" };
+	// Sem arma ele foge de um esqueleto só.
+	if (picaretas.length > 0 && ![...tudo.keys()].some((i) => /_(?:sword|axe)$/.test(i))) {
+		const sobra = tabuas(tudo) - (tudo.has("crafting_table") ? 0 : 4) - (tudo.has("stick") ? 0 : 2);
+		if ((tudo.get("cobblestone") ?? 0) >= 2 && sobra >= 0) return { fazer: "stone_sword" };
+		if (sobra >= 2) return { fazer: "wooden_sword" };
+	}
 	const tem = new Map([...tudo].map(([i, n]) => [i, Math.max(0, n - (reserva?.get(i) ?? 0))] as const));
 	const n = (i: string) => tem.get(i) ?? 0;
 	const bancada = tudo.has("crafting_table") ? 0 : 4;

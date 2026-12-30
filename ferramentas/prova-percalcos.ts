@@ -5,7 +5,7 @@
  *   node ferramentas/prova-percalcos.ts --cena barranco   a tocha no fundo, três vezes seguidas
  *   node ferramentas/prova-percalcos.ts --cena caca       bichos em fila, cada vez mais longe de casa
  *   node ferramentas/prova-percalcos.ts --cena paredao    segundos por pedra, com cada picareta
- *   node ferramentas/prova-percalcos.ts --cena caverna    ferro exposto numa caverna cheia, e ferro enterrado
+ *   node ferramentas/prova-percalcos.ts --cena caverna    ferro exposto numa caverna cheia, e ferro enterrado (`--so funda`: caverna aberta, o bando no fundo)
  *   node ferramentas/prova-percalcos.ts --cena mesa       quanto custa cada volta na bancada
  *   node ferramentas/prova-percalcos.ts --cena inicio     do zero até o ferro, com o tempo de cada passo
  *   node ferramentas/prova-percalcos.ts --cena forno      junta comida para a equipe com uma fornada no fogo
@@ -247,14 +247,17 @@ try {
 			m.comando("kill @e[type=!player]");
 			// Nenhum outro ferro por perto, e um morro de pedra com a caverna no meio.
 			for (let b = -60; b < y; b += 12) for (const o of ["iron_ore", "deepslate_iron_ore"]) m.comando(`fill ${cx - 24} ${b} ${cz - 24} ${cx + 47} ${Math.min(y + 14, b + 11)} ${cz + 31} stone replace ${o}`);
-			m.comando(`fill ${cx - 8} ${y} ${cz - 14} ${cx + 34} ${y + 14} ${cz + 24} air`, `fill ${cx - 8} ${y - 3} ${cz - 14} ${cx + 34} ${y - 1} ${cz + 24} stone`,
-				`fill ${cx + 3} ${y} ${cz - 12} ${cx + 32} ${y + 11} ${cz + 22} stone`,
-				`fill ${cx + 8} ${y} ${cz - 6} ${cx + 20} ${y + 4} ${cz + 5} cave_air`, `fill ${cx + 21} ${y} ${cz - 2} ${cx + 22} ${y + 1} ${cz + 1} iron_ore`,
+			// `--so funda`: a boca é aberta e o bando está no fundo. De fora ele não o percebe, e entra.
+			const fundo = values.so === "funda" ? 17 : 0;
+			m.comando(`fill ${cx - 8} ${y} ${cz - 14} ${cx + 34 + fundo} ${y + 14} ${cz + 24} air`, `fill ${cx - 8} ${y - 3} ${cz - 14} ${cx + 34 + fundo} ${y - 1} ${cz + 24} stone`,
+				`fill ${cx + 3} ${y} ${cz - 12} ${cx + 32 + fundo} ${y + 11} ${cz + 22} stone`,
+				...(fundo > 0 ? [`fill ${cx + 3} ${y} ${cz - 2} ${cx + 8 + fundo} ${y + 3} ${cz + 2} cave_air`] : []),
+				`fill ${cx + 8 + fundo} ${y} ${cz - 6} ${cx + 20 + fundo} ${y + 4} ${cz + 5} cave_air`, `fill ${cx + 21 + fundo} ${y} ${cz - 2} ${cx + 22 + fundo} ${y + 1} ${cz + 1} iron_ore`,
 				`fill ${cx + 14} ${y} ${cz + 13} ${cx + 15} ${y + 1} ${cz + 16} iron_ore`,
 				"clear Golem", "effect clear Golem", `tp Golem ${cx}.5 ${y} ${cz}.5`, "effect give Golem instant_health 1 10", "effect give Golem saturation 1 20",
 				"give Golem stone_pickaxe 2", "give Golem cobblestone 24", "give Golem oak_log 4", "give Golem stick 4", "give Golem bread 6");
 			await esperar(3_000);
-			for (const [tipo, x, z] of [["zombie", 16, 0], ["zombie", 18, 3], ["zombie", 17, -4], ["skeleton", 19, 0], ["skeleton", 18, -2], ["spider", 15, 3], ["creeper", 14, -2]] as const) m.comando(`summon ${tipo} ${cx + x} ${y} ${cz + z}`);
+			for (const [tipo, x, z] of [["zombie", 16, 0], ["zombie", 18, 3], ["zombie", 17, -4], ["skeleton", 19, 0], ["skeleton", 18, -2], ["spider", 15, 3], ["creeper", 14, -2]] as const) m.comando(`summon ${tipo} ${cx + x + fundo} ${y} ${cz + z}`);
 			await esperar(500);
 			const ctx = novo();
 			let [vida, perdeu, menor] = [20, 0, 20];

@@ -174,3 +174,30 @@ test("sobe três de uma vez com o pulo preso, e põe de novo o bloco que o servi
 	assert.deepEqual(postos, [64, 65, 66]);
 	assert.equal(apertos, 1);
 });
+
+test("não conseguiu pôr os pés em cima do pé da árvore: tira o pé e sobe do lugar dele, em vez de largar o topo", async () => {
+	const { m, ctx, troncos } = mata([[2, 9]]);
+	m.dar([["dirt", 8]]);
+	m.barra[4] = "dirt";
+	const ARCO = [0, 0.42, 0.75, 1, 1.17, 1.24, 1.25, 1.18, 1.03, 0.8, 0.5];
+	let [passo, pulando] = [0, false];
+	const embaixo = () => ({ x: Math.floor(m.eu.x), y: Math.floor(m.eu.y), z: Math.floor(m.eu.z) });
+	const vazio = (p: Pos) => m.estado(p) === "air";
+	const { estado, ir, quebrar } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		// Nada o põe em cima do tronco: nem o navegador, nem o pulo.
+		ir: async (p: Pos, o: object) => (p.y > 64.5 && Math.floor(p.x) === 2 ? false : ir(p, o)),
+		teclas: async (t: { pular?: boolean; frente?: boolean }) => { pulando = t.pular === true && !t.frente; },
+		estado: async () => {
+			if (passo > 0 || pulando) passo = (passo + 1) % ARCO.length;
+			if (passo >= 5 && ARCO[passo]! <= 1.03 && !vazio(embaixo())) { m.eu.y++; passo = 0; }
+			return { ...await estado(), y: m.eu.y + ARCO[passo]!, noChao: passo === 0 };
+		},
+		colocar: async (p: Pos, item: string) => { m.mundo.set(chave(p), item); m.dar([[item, -1]]); return { aceito: true, motivo: "" }; },
+		quebrar: async (p: Pos) => { await quebrar(p); while (m.eu.y > 64 && vazio({ ...embaixo(), y: embaixo().y - 1 })) m.eu.y--; },
+	});
+	assert.deepEqual(await colherDoAlto(ctx, troncos, ["oak_log"], troncos[0]), []);
+	assert.equal(m.itens.get("oak_log"), 9);
+	assert.equal(m.eu.y, 64, "desceu");
+	ctx.memoria.fechar();
+});

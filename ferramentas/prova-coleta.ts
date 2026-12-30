@@ -269,6 +269,8 @@ try {
 				conferir(`bosque, volta ${volta}`, r.pronto && cresceram > 0 && velhas === 0 && await quantosSao(pesDele, saplings) + cresceuDeNovo === pesDele.length, `${r.como}; ${cresceram} árvores, em pé ${velhas}, ${cresceuDeNovo} já cresceram de novo, mudas ${await quantosSao(pesDele, saplings)} de ${pesDele.length}`);
 				const caidos = (await noChao({ x: l.min.x + 6, y: Y, z: l.min.z + 6 }, 18)).filter((x) => x.idade > 200);
 				// O que parou no alto de uma copa vizinha não conta: buscar lá em cima não compensa.
+				const naCopa = caidos.filter((x) => x.onde.y >= Y + 2 && /_sapling$/.test(x.id)).length;
+				console.log(`  mudas paradas sobre as copas ${volta}: ${naCopa}; ao todo soltas (o critério antigo era no máximo 1): ${caidos.filter((x) => /_(?:log|sapling)$/.test(x.id)).length}`);
 				// As folhas ainda caem por um minuto depois que ele sai: uma muda no chão não é esquecimento.
 				conferir(`chão do bosque ${volta}`, caidos.filter((x) => x.onde.y < Y + 2 && /_(?:log|sapling)$/.test(x.id)).length <= 2, `${contarChao(caidos)}; ${caidos.filter((x) => /_(?:log|sapling)$/.test(x.id)).map((x) => `${Math.round(x.idade / 20)} s em ${Math.floor(x.onde.x - l.min.x)} ${Math.floor(x.onde.y - Y)} ${Math.floor(x.onde.z - l.min.z)}`).join("; ")}`);
 				const cerca = obra.projeto.blocos.filter((b) => /_fence\b(?!_gate)/.test(b.estado)).map((b) => ({ x: obra.origem.x + b.x, y: obra.origem.y + b.y, z: obra.origem.z + b.z }));

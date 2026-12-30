@@ -346,3 +346,20 @@ test("preso no fundo e sem /kill, abre uma escada para cima", async () => {
 	m.memoria.fechar();
 	l.memoria.fechar();
 });
+
+test("sem picareta, tenta fazer uma antes de subir; depois de desviar de um vão, volta a mirar o destino", async () => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 20, z: 0.5 };
+	m.por("air", 0, 20, 0);
+	m.por("air", 0, 21, 0);
+	m.itens = m.itens.map((p) => (p?.item.endsWith("_pickaxe") ? undefined : p));
+	m.dar("cobblestone", 64);
+	// Lava no segundo degrau a leste: por ali não abre.
+	m.por("lava", 3, 23, 0);
+	const ctx = m.contexto(), pedidas: string[] = [];
+	ctx.jogo.receitasDe = (item) => (pedidas.push(item), []);
+	assert.equal(await subirCavando(ctx, 16, { x: 14, y: 40, z: 0 }), true, m.diario.join("; "));
+	assert.deepEqual(pedidas, ["stone_pickaxe"], "uma vez só: se não deu, não tenta a cada degrau");
+	assert.ok(m.eu.x > 8, `parou em x ${m.eu.x}`);
+	m.memoria.fechar();
+});

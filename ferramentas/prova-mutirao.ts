@@ -59,7 +59,7 @@ try {
 	// O que se mede é a noite: o dormitório sai pronto pelo console, como o plano o desenhou.
 	m.comando(`forceload add ${o.x} ${o.z} ${o.x + t.x} ${o.z + t.z}`, `fill ${o.x - 1} ${o.y} ${o.z - 1} ${o.x + t.x} ${o.y + t.y + 3} ${o.z + t.z} air`, `fill ${o.x - 1} ${o.y - 2} ${o.z - 1} ${o.x + t.x} ${o.y - 1} ${o.z + t.z} dirt`,
 		...[...l.projeto!.blocos].sort((a, b) => a.y - b.y || Number(/torch|door|bed/.test(a.estado)) - Number(/torch|door|bed/.test(b.estado))).map((b) => `setblock ${o.x + b.x} ${o.y + b.y} ${o.z + b.z} ${b.estado}`));
-	l.estado = "pronto";
+	Object.assign(l, { estado: "pronto", volta: true });
 	const camas = lugaresDeDormir(vila), bau = lugaresDoEstoque(vila, relevo).sort((a, b) => Math.hypot(b.x - o.x, b.z - o.z) - Math.hypot(a.x - o.x, a.z - o.z))[0]!;
 	linha(`dormitório em ${o.x} ${o.y} ${o.z}, com ${camas.length} lugares; baú das camas em ${bau.x} ${bau.y} ${bau.z}, a ${Math.round(Math.hypot(bau.x - o.x, bau.z - o.z))} blocos`);
 	const doChefe = new Memoria(":memory:");

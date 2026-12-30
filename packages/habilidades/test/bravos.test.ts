@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
-import type { Contexto } from "../src/contexto.ts";
+import { type Contexto, serve } from "../src/contexto.ts";
 import { abrigar, comer, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
 import { esperandoFechado, fechadoNoChao } from "../src/subsolo.ts";
 
@@ -43,7 +43,8 @@ function cena(bichos: Bicho[], bloco: (p: Pos) => string = (p) => (p.y < 64 ? "s
 			return { ...p, carregado: true, id, estado: "", ar: id === "air", altura: id === "air" ? 0 : 1, dureza: 1 } satisfies Bloco;
 		}),
 	};
-	const memoria = { guardado: () => undefined, todos: () => [] };
+	const lugares: Record<string, unknown>[] = [];
+	const memoria = { guardado: () => undefined, todos: () => lugares, lembrar: (l: Record<string, unknown>) => { lugares.push({ ...l, vistoUltimo: Date.now() }); } };
 	const ctx = { corpo, memoria, evitar: new Map<string, number>(), registrar: (t: string) => diario.push(t), respirar } as unknown as Contexto;
 	const r = new Reflexos(ctx, { noiteNaTerra: () => equipe.tem });
 	const equipe = { tem: false };
@@ -714,4 +715,171 @@ test("ferido e subindo por um túnel aberto quando percebe que é noite: fecha-s
 	assert.ok(ferido.diario.some((l) => /fecho-me aqui/.test(l)));
 	const inteiro = subindo(20);
 	assert.equal(await inteiro.agir(), false, "inteiro, segue o serviço da mina");
+});
+
+const bando = (x: number) => [0, 2, 4, 6, 8].map((z) => bicho("pillager", x, z, 24));
+
+test("cinco saqueadores a trinta blocos e sem armadura: sai antes da primeira flecha, e pede outro alvo", async () => {
+	const c = cena(bando(30), undefined, (p, e) => { Object.assign(e, { x: p.x, z: p.z }); return true; });
+	assert.equal(await c.agir(), true);
+	assert.ok(c.e.x < -10, `correu para x ${c.e.x}`);
+	assert.equal(c.e.vida, 20);
+	assert.match(c.reflexos.largar ?? "", /5 saqueadores/);
+	assert.equal(await c.agir(), false, "longe deles, volta ao serviço");
+});
+
+test("onde há um bando, nada serve de alvo por vinte minutos, nem para os outros da equipe", async () => {
+	const c = cena(bando(30));
+	await c.agir();
+	const arvore = (x: number) => ({ chave: "oak_log", x, z: 0 });
+	assert.deepEqual([serve(c.ctx, arvore(35)), serve(c.ctx, arvore(-60))], [false, true]);
+	c.bichos.length = 0;
+	await c.respirar(19 * 60_000);
+	assert.equal(serve(c.ctx, arvore(35)), false);
+	await c.respirar(2 * 60_000);
+	assert.equal(serve(c.ctx, arvore(35)), true, "passado o tempo, vale de novo");
+});
+
+test("um saqueador só, ou com a armadura inteira: não larga o serviço por isso", async () => {
+	const um = cena([bicho("pillager", 30)]);
+	assert.equal(await um.agir(), false);
+	const vestido = cena(bando(30));
+	Object.assign(vestido.corpo, { vestido: async () => ["helmet", "chestplate", "leggings", "boots"].map((x) => `iron_${x}`) });
+	assert.equal(await vestido.agir(), false);
+	assert.equal(serve(vestido.ctx, { chave: "oak_log", x: 30, z: 0 }), false, "mas a equipe fica sabendo");
+});
+
+
+/** Quase morto, faminto, com um saqueador que ele viu há pouco. */
+function cacado(atirador: Bicho[], { vida = 2, fome = 4, itens = { stone_pickaxe: 1, dirt: 20 } as Record<string, number>, colegas = [] as { nome: string; x: number }[], recomecar = async () => false } = {}) {
+	const c = cenaViva(atirador, (p) => p.y >= 64, itens);
+	c.hora(6_000);
+	Object.assign(c.e, { vida, fome });
+	const ditos: string[] = [];
+	Object.assign(c.corpo, { nomesAVista: async () => [], falar: async (t: string) => { ditos.push(t); const l = colegas.find((x) => t.endsWith(x.nome)); if (l) { Object.assign(c.e, { x: l.x }); c.bichos.push({ ...bicho("player", l.x), especie: "player" }); } } });
+	Object.assign(c.ctx, { comandos: { kill: true, tp: true }, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, terras: [], alheias: () => new Map(), colegas: () => colegas.map((l) => ({ dimensao: "overworld", y: 64, z: 0.5, ...l })) } });
+	const r = new Reflexos(c.ctx, { recomecar });
+	return { ...c, ditos, reflexos: r, agir: async () => { await c.respirar(250); return r.agir(); } };
+}
+
+test("quase morto, sem comida e com um saqueador por perto: vai de /tp para o lado de um colega longe dele", async () => {
+	const c = cacado([bicho("pillager", 30, 0.5, 24)], { colegas: [{ nome: "Golem2", x: 60 }, { nome: "Golem3", x: -200 }] });
+	await c.agir();
+	assert.deepEqual(c.ditos, ["/tp Golem3"], c.diario.join("; "));
+	assert.match(c.reflexos.largar ?? "", /pillager/);
+	const inteiro = cacado([bicho("pillager", 30, 0.5, 24)], { vida: 15, colegas: [{ nome: "Golem3", x: -200 }] });
+	await inteiro.agir();
+	assert.deepEqual(inteiro.ditos, [], "com vida de sobra, segue o que já fazia");
+	const comPao = cacado([bicho("pillager", 30, 0.5, 24)], { itens: { bread: 4, dirt: 20 }, colegas: [{ nome: "Golem3", x: -200 }] });
+	await comPao.agir().catch(() => {});
+	assert.deepEqual(comPao.ditos, [], "com pão ele se cura fechado");
+});
+
+test("sem colega: fecha-se e cava trinta blocos para longe, mesmo quase sem vida; e o saqueador que sumiu ainda conta", async () => {
+	const c = cacado([bicho("pillager", 30, 0.5, 24)]);
+	await c.agir();
+	assert.ok(Math.hypot(c.e.x - 0.5, c.e.z - 0.5) >= 30, `andou até ${c.e.x} ${c.e.z}: ${c.diario.join("; ")}`);
+	assert.ok(c.e.x < 0, "para o lado contrário");
+	assert.ok(c.e.y < 64, "por baixo da terra");
+	const sumiu = cacado([bicho("pillager", 30, 0.5, 24)], { fome: 10 });
+	Object.assign(sumiu.ctx, { comandos: { kill: true, tp: true } });
+	const { Falha } = await import("../src/contexto.ts");
+	const { blocos } = sumiu.corpo;
+	// Da primeira vez não consegue se fechar; quando tenta de novo, o saqueador já está atrás do morro.
+	Object.assign(sumiu.corpo, { blocos: async () => { throw new Falha("mundo carregando"); } });
+	await sumiu.agir().catch(() => {});
+	Object.assign(sumiu.corpo, { blocos });
+	sumiu.bichos.length = 0;
+	await sumiu.respirar(60_000);
+	await sumiu.agir();
+	assert.ok(sumiu.diario.some((l) => /cavo para longe/.test(l)), sumiu.diario.join("; "));
+});
+
+test("com a vida e a fome no fim recomeça pela cama; com fome 10, não", async () => {
+	let vezes = 0;
+	const recomecar = async () => { vezes++; return true; };
+	await assert.rejects(cacado([bicho("pillager", 30, 0.5, 24)], { recomecar }).agir(), /recomecei pela cama/);
+	await cacado([bicho("pillager", 30, 0.5, 24)], { fome: 10, recomecar }).agir();
+	await cacado([bicho("zombie", 30)], { recomecar }).agir();
+	assert.equal(vezes, 1);
+});
+
+/** De noite, dentro de uma casa de outro: paredes e teto de um bloco, a cama dele ali, e a obra não está nas anotações dele. */
+function noDormitorio(bichos: Bicho[] = [], itens: Record<string, number> = { dirt: 20 }) {
+	const dentro = (p: Pos) => p.x >= -2 && p.x <= 4 && p.z >= -2 && p.z <= 4 && p.y >= 64 && p.y <= 66;
+	const casca = (p: Pos) => !dentro(p) && p.x >= -3 && p.x <= 5 && p.z >= -3 && p.z <= 5 && p.y >= 64 && p.y <= 67;
+	const c = noite(bichos, itens, (p) => p.y >= 64 && !casca(p));
+	(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 3, y: 64, z: 3 });
+	c.amanhece(4_000);
+	return c;
+}
+
+test("dentro do dormitório, de noite: não cava, não tapa e não repete que vai entrar no chão; fica ali até clarear", async () => {
+	const c = noDormitorio([bicho("zombie", -3.5), bicho("zombie", 0.5, -3.5)]);
+	const comeco = Date.now();
+	await c.agir();
+	assert.ok(Date.now() - comeco >= 3_500, `saiu em ${Date.now() - comeco} ms`);
+	assert.deepEqual([c.cavados, c.postos], [[], []], c.diario.join("; "));
+	assert.doesNotMatch(c.diario.join("; "), /entro no chão/);
+	assert.match(c.diario.join("; "), /estou no dormitório/);
+	const longe = noDormitorio();
+	Object.assign(longe.e, { x: 30.5 });
+	await longe.agir();
+	assert.ok(longe.cavados.length > 0, "a trinta blocos da cama, entra no chão como sempre");
+});
+
+test("indo para a cama no escuro: sem ninguém à vista segue; com um monstro no caminho fecha-se ali; ao pé da cama, não", async () => {
+	const indo = async (bichos: Bicho[], x = 40.5) => {
+		const c = noite(bichos, { dirt: 20, stone_pickaxe: 1 });
+		(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 0, y: 64, z: 0 });
+		Object.assign(c.e, { x });
+		c.amanhece(6_000);
+		const r = new Reflexos(c.ctx, { noiteNaTerra: () => "cama" });
+		await c.respirar(250);
+		await r.agir();
+		return c;
+	};
+	assert.deepEqual((await indo([])).cavados, []);
+	assert.ok((await indo([bicho("zombie", 56)])).cavados.length > 0, "zumbi a quinze blocos");
+	assert.deepEqual((await indo([bicho("zombie", 25)], 5.5)).cavados, [], "a cinco da cama, chega antes");
+});
+
+test("já fechado quando mandam dormir, e sem ninguém por perto: a ordem vale, não fica preso ali", async () => {
+	const c = noite([], { dirt: 20 }, (p) => cova(p) || p.y >= 67);
+	(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 40, y: 64, z: 0 });
+	const r = new Reflexos(c.ctx, { noiteNaTerra: () => "cama" });
+	const comeco = Date.now();
+	await c.respirar(250);
+	assert.equal(await r.agir(), false);
+	assert.ok(Date.now() - comeco < 2_000);
+});
+
+test("em casa no começo da noite, com serviço lá fora: já não sai", async () => {
+	const c = noDormitorio();
+	c.hora(13_500);
+	await c.agir();
+	assert.match(c.diario.join("; "), /estou no dormitório/);
+});
+
+test("um esqueleto e nenhuma arma: não troca soco por flecha, sai da mira e fecha-se; com espada enfrenta", async () => {
+	const soco = noite([bicho("skeleton", 7)], { dirt: 30 });
+	soco.equipe.tem = false;
+	soco.hora(6_000);
+	soco.daqui(20_000, () => { soco.bichos.length = 0; });
+	await soco.agir();
+	assert.deepEqual(soco.golpes, [], soco.diario.join("; "));
+	assert.match(soco.diario.join("; "), /recuando/);
+	const picareta = noite([bicho("skeleton", 7)], { dirt: 30, stone_pickaxe: 1 });
+	picareta.equipe.tem = false;
+	picareta.hora(6_000);
+	picareta.daqui(20_000, () => { picareta.bichos.length = 0; });
+	await picareta.agir();
+	assert.deepEqual(picareta.golpes, [], "picareta não é arma");
+	const armado = cena([bicho("skeleton", 2.5)]);
+	await armado.agir();
+	assert.ok(armado.golpes.length > 0, "com espada, como sempre");
+	const zumbi = noite([bicho("zombie", 2.5)], { dirt: 30 });
+	zumbi.equipe.tem = false;
+	await zumbi.agir();
+	assert.ok(zumbi.golpes.length > 0, "um zumbi sozinho ele enfrenta na mão");
 });

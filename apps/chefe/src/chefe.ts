@@ -1152,6 +1152,11 @@ export class Chefe implements Central {
 		const antes = this.#estado.vistorias?.[l.id];
 		(this.#estado.vistorias ??= {})[l.id] = { quando: this.#agora(), erros: v.erros, amostra: v.amostra, vezes: v.erros > 0 && antes && v.erros >= antes.erros && antes.erros > 0 ? antes.vezes + 1 : 0 };
 	}
+	/** Paredes, teto e porta prontos: já se mora ali, e a cama fica como conserto. Quantos blocos dela faltam; 0 se falta outra coisa. */
+	#soFaltaACama(e: Entrega, d: EntregaDoGolem): number {
+		const l = e.tipo === "erguer" && this.#vila ? loteDe(this.#vila, e.lote!) : undefined, falta = (d.obra?.total ?? 0) - (d.obra?.certos ?? 0);
+		return l?.tipo === "casa" && !l.dormitorio && falta > 0 && falta <= l.projeto!.blocos.filter((b) => /_bed\b/.test(b.estado)).length ? falta : 0;
+	}
 	#comErro(): Lote[] { return this.#lotes().filter((l) => l.estado === "pronto" && (this.#estado.vistorias?.[l.id]?.erros ?? 0) > 0); }
 	#aConsertar(): number { return this.#comErro().reduce((s, l) => s + this.#estado.vistorias![l.id]!.erros, 0); }
 	#consertos(): string { return `${blocos(this.#aConsertar())} a consertar em: ${this.#comErro().map((l) => l.nome).join(", ")}`; }
@@ -1305,7 +1310,8 @@ export class Chefe implements Central {
 		return faltas.filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
 	}
 	#camasDasCasas(sem?: Entrega): number {
-		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length;
+		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length
+			+ this.#comErro().filter((l) => this.#estado.vistorias![l.id]!.amostra.some((a) => /falta .*_bed\b/.test(a))).length;
 	}
 	/** Todos dividem a memória dos baús, mas a novidade leva uns segundos: vale o retrato de quem sabe mais. */
 	#estoque(): Record<string, number> {
@@ -1319,7 +1325,8 @@ export class Chefe implements Central {
 		const livre = !this.#estado.entregas.some((e) => e.golem === c.id);
 		const seu = paraEquipar(r, this.#estoque(), this.#onde, { camas: outros.filter((e) => e.cama).length, ferro: outros.reduce((s, e) => s + ferroDe(e.itens ?? []), 0) }, livre, sobrando);
 		// Sem teto ainda, a cama espera na mochila ou no baú.
-		if (seu?.cama && this.#dormitorio().length === 0) seu.cama = false;
+		// No mutirão as camas do baú são do guia: outro que fosse buscar a sua deixaria uma de menos para ele.
+		if (seu?.cama && (this.#mutirao || this.#dormitorio().length === 0)) seu.cama = false;
 		return seu && (seu.cama || seu.itens.length > 0) ? seu : undefined;
 	}
 	/** É noite, ele não tem a armadura toda e ali ainda é escuro: serviço a céu aberto acaba em morte. Sem lote: a vila toda. `antes`: ou anoitece em tão pouco. */
@@ -1381,8 +1388,9 @@ export class Chefe implements Central {
 			// Fechado no chão ele cava sem que a tarefa ande: isso não é estar parado, e de noite, sem armadura, ninguém o troca. Na cama, espera escurecer.
 			if (e.tipo === "dormir" ? r.hora?.noite === false : r.fechado || this.#exposto(r)) e.mudou = this.#agora();
 			const parado = r.hora?.noite === false && this.#parado(c.id) > this.#prazos.travou / 2;
-			if (d.estado === "pronto") {
-				this.#concluir(e, d, r);
+			const semCamaDaCasa = d.estado === "falhou" ? this.#soFaltaACama(e, d) : 0;
+			if (d.estado === "pronto" || semCamaDaCasa > 0) {
+				this.#concluir(e, semCamaDaCasa > 0 ? { ...d, vistoria: { erros: semCamaDaCasa, amostra: ["falta a cama (white_bed)"] } } : d, r);
 				await soltar(e.chave);
 			} else if (e.tipo === "dormir" && this.#mutirao && d.estado === "falhou") {
 				// Com o guia lá dentro, quem não conseguiu tenta de novo enquanto houver tempo.
@@ -1498,7 +1506,7 @@ export class Chefe implements Central {
 				delete this.#estado.vistorias?.[l.id];
 				if (d.vistoria) this.#anotarVistoria(l, d.vistoria);
 				const [prontos, total] = this.#contagem();
-				this.#falar(d.vistoria?.erros ? `${l.nome} está de pé, por ${r.nome}, com ${blocos(d.vistoria.erros)} a consertar. ${prontos} de ${total}.` : `pronto: ${l.nome}, por ${r.nome}. ${prontos} de ${total}.`);
+				this.#falar(d.estado === "falhou" ? `${l.nome} já dá para morar, por ${r.nome}: só falta a cama, que alguém põe depois. ${prontos} de ${total}.` : d.vistoria?.erros ? `${l.nome} está de pé, por ${r.nome}, com ${blocos(d.vistoria.erros)} a consertar. ${prontos} de ${total}.` : `pronto: ${l.nome}, por ${r.nome}. ${prontos} de ${total}.`);
 				if (deFrente(l)) this.#motivos.add(`ficou pronto: ${l.nome}`);
 			}
 		} else if (e.tipo === "iluminar") {

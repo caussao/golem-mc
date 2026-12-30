@@ -21,6 +21,7 @@ import { contarCamas, faltamCamas } from "./camas.ts";
 import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
 import { acertouRastro, bichoLembrado, conferirBichos, seguirRastro, semRastro } from "./rastro.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
+import { comBando } from "./saqueadores.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -1000,7 +1001,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		alcance = Math.max(alcance, alcanceDeCasa(ctx, mobs[0]!, e.dimensao));
 		const vale = (p: Pos) => (aoRedor ? noPlano(p, aoRedor.onde) <= aoRedor.raio : pertoDeCasa(ctx, e, p, alcance));
 		if (falta <= 0 && !(await ctx.corpo.entidades(20)).some((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 8)) return;
-		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !comBando(ctx, { ...x, dimensao: e.dimensao }) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
 		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
 			// Bicho de alguém: não é caça, e ele estará ali na próxima vez também.
 			pular.add(presa.uuid);

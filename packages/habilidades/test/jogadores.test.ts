@@ -202,3 +202,52 @@ test("caminhada longa: vai com /tp ao colega mais perto do destino, e só se ele
 	assert.deepEqual(await ir([{ nome: "Golem2", x: 2950, dimensao: "the_nether" }]), []);
 	assert.deepEqual(await ir([{ nome: "Golem2", x: 2950 }], { kill: true, tp: false }), [], "o servidor não deixa");
 });
+
+test("não vai de /tp para o meio de um bando nem para quem está fugindo; vai ao próximo colega", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const { atalhoPeloColega } = await import("../src/jogadores.ts");
+	const { marcarBando } = await import("../src/saqueadores.ts");
+	const { Memoria } = await import("@golem/memoria");
+	const tentar = async (o: { bando?: number; foge?: string; armadura?: boolean }) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const memoria = new Memoria(":memory:");
+		const ctx = Object.assign(m.contexto(), { memoria });
+		const ditos: string[] = [];
+		const la = [{ nome: "Golem2", x: 900 }, { nome: "Golem4", x: 700 }].map((c) => ({ dimensao: "overworld", ...c, y: 64, z: 0.5 }));
+		Object.assign(ctx.corpo, {
+			vestido: async () => (o.armadura ? ["helmet", "chestplate", "leggings", "boots"].map((x) => `iron_${x}`) : []),
+			falar: async (t: string) => { ditos.push(t); }, fechar: async () => {}, parar: async () => {}, nomesAVista: async () => [], entidades: async () => [],
+		});
+		Object.assign(ctx, { comandos: { kill: true, tp: true }, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, terras: [], colegas: () => la,
+			alheias: () => new Map(o.foge ? [["apuro:x1", o.foge]] : []) } });
+		if (o.bando !== undefined) marcarBando(ctx, { x: o.bando, y: 64, z: 20, dimensao: "overworld" });
+		await atalhoPeloColega(ctx, { x: 910, y: 64, z: 0 });
+		memoria.fechar();
+		return ditos;
+	};
+	assert.deepEqual(await tentar({}), ["/tp Golem2"]);
+	assert.deepEqual(await tentar({ bando: 930 }), ["/tp Golem4"], "saqueadores ao lado do primeiro");
+	assert.deepEqual(await tentar({ foge: "Golem2" }), ["/tp Golem4"], "o primeiro está fugindo");
+	assert.deepEqual(await tentar({ bando: 930, armadura: true }), ["/tp Golem2"]);
+});
+
+test("de noite, longe da cama e sem armadura: vai de /tp até o colega que já está no dormitório; de dia, ou sem colega lá, não", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const { colegaNaCama } = await import("../src/jogadores.ts");
+	const { Memoria } = await import("@golem/memoria");
+	const tentar = async (o: { dia?: boolean; colega?: number; perto?: boolean }) => {
+		const m = new MundoFalso({ x: o.perto ? 95.5 : 60.5, y: 64, z: 0.5 });
+		const memoria = new Memoria(":memory:");
+		memoria.guardar("amanheceu", Date.now() - (o.dia ? 60_000 : 13 * 60_000));
+		const ctx = Object.assign(m.contexto(), { memoria });
+		const ditos: string[] = [];
+		Object.assign(ctx.corpo, { vestido: async () => [], falar: async (t: string) => { ditos.push(t); }, fechar: async () => {}, parar: async () => {}, nomesAVista: async () => [], entidades: async () => [] });
+		Object.assign(ctx, { comandos: { kill: true, tp: true }, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, terras: [], alheias: () => new Map(),
+			colegas: () => [{ nome: "Golem2", dimensao: "overworld", x: o.colega ?? 102, y: 64, z: 1 }] } });
+		await colegaNaCama(ctx, { x: 100, y: 64, z: 0 });
+		memoria.fechar();
+		return ditos;
+	};
+	assert.deepEqual(await tentar({}), ["/tp Golem2"]);
+	assert.deepEqual([await tentar({ dia: true }), await tentar({ colega: 140 }), await tentar({ perto: true })], [[], [], []]);
+});

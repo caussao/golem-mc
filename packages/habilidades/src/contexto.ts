@@ -3,6 +3,7 @@ import type { Memoria } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
 import { setTimeout as dormir } from "node:timers/promises";
 import type { ElosDaEquipe } from "./equipe.ts";
+import { comBando } from "./saqueadores.ts";
 
 /** A habilidade não conseguiu. O motivo é legível, para o registro e, mais tarde, para a IA. */
 export class Falha extends Error {
@@ -68,8 +69,8 @@ export const eRuim = (ctx: Contexto, id: string, p: { x: number; z: number }) =>
  */
 export const debaixoDagua = (dimensao: string, p: { y?: number; bioma?: string }) =>
 	dimensao !== "the_nether" && (p.y === undefined || (p.bioma?.includes("ocean") ?? false));
-export const serve = (ctx: Contexto, l: { chave: string; x: number; z: number; dados?: Record<string, unknown> }) =>
-	l.dados?.agua !== true && (ctx.evitar.get(chaveEvitar(l.chave, l)) ?? 0) < Date.now();
+export const serve = (ctx: Contexto, l: { chave: string; x: number; z: number; dimensao?: string; dados?: Record<string, unknown> }) =>
+	l.dados?.agua !== true && !comBando(ctx, l) && (ctx.evitar.get(chaveEvitar(l.chave, l)) ?? 0) < Date.now();
 
 export type Reflexo = () => Promise<boolean>;
 

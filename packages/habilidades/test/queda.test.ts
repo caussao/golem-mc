@@ -47,7 +47,7 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 	};
 	const corpo = {
 		estado: async () => ({ x: e.x, y: e.y, z: e.z, vida, vidaMaxima: 20, fome: 20, ar: 300, dimensao: "overworld", noChao: e.noChao, naAgua: false }) as Estado,
-		inventario: async () => [], selecionar: async () => {},
+		inventario: async () => (inimigo?.tipo === "skeleton" ? [{ espaco: 0, item: "iron_sword", quantidade: 1 }] : []), selecionar: async () => {},
 		navegacao: async () => ({ ativa: nav, estado: nav ? "" : "reached", restante: 9, distancia: 12 - e.z, movimento: passo(e.z) }),
 		parar: async () => { nav = false; }, fechar: async () => {}, vestido: async () => [], atacar: async () => false,
 		ir: async () => nav = caminho,

@@ -19,9 +19,11 @@ import { E_NOITE, indefesoNoEscuro, PERTO_NO_ESCURO, SoDeDia } from "./noite.ts"
 import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
 import { bichoLembrado } from "./rastro.ts";
+import { colegaNaCama } from "./jogadores.ts";
 import { observar } from "./observar.ts";
 import { acertarRelogio, dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
+import { comBando } from "./saqueadores.ts";
 
 const NOMES_DE_DIMENSAO: Readonly<Record<string, string>> = { overworld: "mundo normal", the_nether: "Nether", the_end: "End" };
 const nomeDaDimensao = (d: string) => NOMES_DE_DIMENSAO[d] ?? d;
@@ -292,7 +294,7 @@ export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false
 	const escuro = !(paraMim && e.fome <= 3) && await indefesoNoEscuro(ctx);
 	const ate = Math.min(raio, escuro ? PERTO_NO_ESCURO : LONGE_PARA_COMER);
 	const alcance = alcanceDeCasa(ctx, PROCURA_DE_COMIDA, e.dimensao);
-	const vale = (p: Pos) => noPlano(p, e) <= ate && (fogo ? noPlano(p, fogo.onde) <= PERTO_DO_FOGO : pertoDeCasa(ctx, e, p, alcance));
+	const vale = (p: Pos) => noPlano(p, e) <= ate && !comBando(ctx, { ...p, dimensao: e.dimensao }) && (fogo ? noPlano(p, fogo.onde) <= PERTO_DO_FOGO : pertoDeCasa(ctx, e, p, alcance));
 	const planos: PlanoDeComida[] = [];
 	for (const b of meusBaus(ctx, e.dimensao)) {
 		const longe = noPlano(b, e);
@@ -584,6 +586,7 @@ export async function dormirAgora(ctx: Contexto, { ficar = false } = {}): Promis
 	const conhecida = minha && distancia(minha, e) < 300 ? minha : naMao ? undefined : camas.find((c) => distancia(c, e) < 100);
 	let posta: Pos | undefined;
 	if (conhecida) {
+		await colegaNaCama(ctx, conhecida);
 		const base = memoria.guardado<(Pos & { dimensao: string }) | null>("base");
 		if (conhecida === minha && base && distancia(base, minha) < 5) await entrarNaToca(ctx, base);
 		else await irPara(ctx, centro(conhecida), { alcance: 2, prazo: 60 + distancia(conhecida, e) });

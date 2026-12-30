@@ -17,6 +17,9 @@ const ESPERA_LONGA_MS = 60_000;
 const ENTERRADO_ATE = 16;
 /** À noite e sem armadura, só o que está encostado, com a volta a poucos passos. */
 const RAIO_NA_NOITE = 10;
+/** Com monstro no mesmo andar, só o que está ao lado da fornalha. O da caverna lá embaixo não conta. */
+const RAIO_COM_MONSTRO = 5;
+const MESMO_ANDAR = 5;
 /** Com menos que isto para ficar pronto, sair não compensa. */
 const VALE_SAIR_MS = 12_000;
 const POR_VEZ = 8;
@@ -44,8 +47,8 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
 	const longa = fogo.faltaMs > ESPERA_LONGA_MS;
-	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : longa ? RAIO_NA_LONGA : RAIO;
-	if ((await ctx.corpo.entidades(14, ["hostile"])).some((x) => hostil(ctx.corpo, x))) return false;
+	const bravo = (await ctx.corpo.entidades(14, ["hostile"])).some((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) <= MESMO_ANDAR);
+	const raio = bravo ? RAIO_COM_MONSTRO : eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : longa ? RAIO_NA_LONGA : RAIO;
 	const minas = minasPerto(ctx, e);
 	const dentro = minas.find((t) => estaNaMina(t, e));
 	if (dentro) {

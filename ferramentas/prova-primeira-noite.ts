@@ -4,6 +4,7 @@
  *   node ferramentas/prova-primeira-noite.ts --vaga 3 --semente 401                    do zero: um Golem, nada na mochila, ergue o dormitório
  *   node ferramentas/prova-primeira-noite.ts --vaga 240 --parte dormir --semente 401   quatro Golems dormem nele, com monstros em volta
  *   node ferramentas/prova-primeira-noite.ts --vaga 290 --parte camas --semente 401   do zero: um junta as camas dos quatro, os outros buscam madeira e comida
+ *   node ferramentas/prova-primeira-noite.ts --vaga 290 --parte la                      três camas prontas, uma lã no baú e duas com quem está a 300 blocos: a quarta tem de sair antes da noite
  *   node ferramentas/prova-primeira-noite.ts --vaga 3 --parte buraco --semente 401     ergue a praça e tapa os buracos da natureza dentro da vila
  *
  * Os Golems recebem as mesmas tarefas que o chefe daria. Quem mede são o relógio, o placar de mortes e o mundo gravado pelo servidor.
@@ -24,7 +25,7 @@ import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
 const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" }, noites: { type: "string", default: "cedo,natural,cercada" } } });
-const dormir = values.parte === "dormir", equipe = dormir || values.parte === "camas";
+const dormir = values.parte === "dormir", repartida = values.parte === "la", equipe = dormir || repartida || values.parte === "camas";
 const nomes = equipe ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
 const pasta = join(TESTE, "primeira-noite");
 const nome = `${values.parte}-${values.semente}${values.em ? `-${values.em.replace(/[^\d-]+/g, "_")}` : ""}`;
@@ -97,7 +98,7 @@ try {
 		gerentes.set(n, g);
 		g.rodar().catch((x: unknown) => linha(`✖ ${n} parou: ${(x as Error).message}`));
 	}
-	if (values.parte === "camas") {
+	if (values.parte === "camas" || repartida) {
 		const p = await m.posicao("Golem"), centro = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }, inicio = Date.now();
 		const { relevo, madeira = "oak" } = (await mandar("Golem", { tipo: "olhar", texto: "olhar o terreno", centro, raio: 40 }, 120)).e as { relevo: Relevo; madeira?: string };
 		// Um baú na praça, como o dormitório deixa. Tudo o mais eles conseguem.
@@ -123,9 +124,16 @@ try {
 			});
 			return { camas, las, cada };
 		};
+		if (repartida) {
+			m.comando(...["white_bed", "white_bed", "white_bed", "white_wool", "oak_log 16"].map((i, n) => `item replace block ${bau.x} ${bau.y} ${bau.z} container.${n} with ${i}`), "give Golem3 white_wool 2", `forceload add ${bau.x + 300} ${bau.z}`);
+			await esperar(8_000);
+			m.comando(`execute positioned ${bau.x + 300} ~ ${bau.z} positioned over motion_blocking_no_leaves run tp Golem3 ~ ~1 ~`, "forceload remove all", "time set 8500");
+			for (const x of memorias) x.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, origem: "visto", dados: { itens: { white_bed: 3, white_wool: 1, oak_log: 16 } } });
+			await esperar(15_000);
+		}
 		const serve = { baus: [bau] };
 		const tarefas = [
-			{ tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve }, { tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, ...serve },
+			{ tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve }, repartida ? { tipo: "juntar", texto: "juntar 32 pedras", item: "cobblestone", quantidade: 32, ...serve } : { tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, ...serve },
 			{ tipo: "juntar", texto: "juntar comida", item: "comida", quantidade: 24, ...serve }, { tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve },
 		];
 		const fins = nomes.map(async (n, i) => linha(`  ${n}, ${tarefas[i]!.texto}: ${(await mandar(n, tarefas[i]!, Number(values.minutos) * 60)).como}`));

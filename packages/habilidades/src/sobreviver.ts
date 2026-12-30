@@ -3,12 +3,14 @@ import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
 import { colocar, RUMOS } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
-import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
+import { BLOCOS_COMUNS, comidaPronta, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
-import { FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado } from "./subsolo.ts";
+import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado } from "./subsolo.ts";
+import { refugioNoColega } from "./jogadores.ts";
+import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
 
 /** Abaixo disto a vida não volta sozinha. */
@@ -26,6 +28,26 @@ const ENTRE_DESCANSOS_MS = 3 * 60_000;
 /** Fechar o abrigo leva de 3 a 4 segundos, e um zumbi anda uns 3 blocos por segundo. */
 const FOLGA_PARA_ABRIGO = 14;
 const FOLGA_DO_ARQUEIRO = 20;
+/** Daqui ele chega à cama antes de se enterrar. */
+const QUASE_NA_CAMA = 16;
+/** Cavar pede quinze blocos de folga. */
+const MONSTRO_NO_CAMINHO = 16;
+/** Com esta vida, uma flecha ou duas acabam com ele: não anda a céu aberto perto de quem atira. */
+const QUASE_MORTO = 6;
+const ATIRADOR_PERTO = 48;
+const ATIRADOR_RECENTE_MS = 3 * 60_000;
+/** Para recomeçar pela cama só com a vida e a fome no fim: aí não há o que salvar. */
+const VIDA_DE_RECOMECAR = 4;
+const FOME_DE_RECOMECAR = 6;
+const ESPERA_PELO_ARQUEIRO_MS = 90_000;
+const TUNEL_DE_FUGA = 30;
+const TUNEL_DE_FUGA_MS = 4 * 60_000;
+/** Reserva de quem está fugindo. O nome do Golem vem com ela. */
+export const APURO = "apuro:";
+/** A besta alcança uns quinze blocos, e um bando inteiro vê a trinta: sai antes. */
+const VE_BANDO = 64;
+const SAIR_DO_BANDO = 40;
+const LONGE_DO_BANDO = 56;
 /** Batem só de perto e não escalam. O creeper fica de fora: explode embaixo da coluna. */
 const SO_NO_CHAO = new Set(["zombie", "husk", "zombie_villager", "drowned", "slime", "zombified_piglin", "piglin_brute", "vindicator"]);
 const ARQUEIROS = new Set(["skeleton", "stray", "bogged", "parched"]);
@@ -53,12 +75,26 @@ export class Reflexos {
 	#semDescansoAte = 0;
 	#avisouSemCura = -Infinity;
 	#saiuAte = 0;
+	/** Por que o serviço de agora não pode continuar onde estava. Quem o conduz lê e apaga. */
+	largar: string | undefined;
+	/** Volta à vida na cama, se lá for longe do perigo. Quem o conduz sabe se morrer custa algo neste mundo. */
+	readonly #recomecar: ((de: Pos) => Promise<boolean>) | undefined;
+	#atirador: (Pos & { tipo: string; quando: number }) | undefined;
+	#olharAtirador = 0;
+	#semSaidaAte = 0;
+	/** Até quando não volta a atravessar a noite atrás da cama. */
+	#desistiuDaCama = 0;
+	#olharBando = 0;
+	#contouBando = 0;
+	#socorro = false;
+	#socorroAte = 0;
+	readonly #chaveDoApuro = `${APURO}${Math.random().toString(36).slice(2)}`;
 	#semCavarAte = 0;
 	#morto = false;
 	/** Onde renasceu: um buraco ali seria uma armadilha para a próxima vez. */
 	#berco: Pos | undefined;
 	/** Quem decide se ele pode largar o serviço para passar a noite debaixo da terra. Sem isto, nunca. */
-	readonly #naTerra: (() => boolean) | undefined;
+	readonly #naTerra: (() => boolean | "cama") | undefined;
 	/** Onde estava na última vez que olhou em volta: daí sai para que lado vai. */
 	#passada: Pos | undefined;
 	/** Creepers atrás da parede por quem já esperou. */
@@ -66,8 +102,9 @@ export class Reflexos {
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
 	#limite = VIDA_CRITICA;
 
-	constructor(ctx: Contexto, { noiteNaTerra }: { noiteNaTerra?: () => boolean } = {}) {
+	constructor(ctx: Contexto, { noiteNaTerra, recomecar }: { noiteNaTerra?: () => boolean | "cama"; recomecar?: (de: Pos) => Promise<boolean> } = {}) {
 		this.#ctx = ctx;
+		this.#recomecar = recomecar;
 		this.#naTerra = noiteNaTerra;
 	}
 
@@ -103,6 +140,9 @@ export class Reflexos {
 			this.#saiuAte = Date.now() + 1_500;
 			if (await this.#sairDoQueMachuca(e)) return true;
 		}
+		if (await this.#quaseMorto(e)) return true;
+		if (await this.#fugirDoBando(e)) return true;
+		if (await this.#ficarEmCasa(e)) return true;
 		let inimigos = await this.#inimigos(e);
 		// Três batendo tiram a vida que falta antes de o abrigo fechar: com muitos, sai mais cedo.
 		if (this.#limite >= VIDA_CRITICA) this.#limite = inimigos.filter((x) => x.distancia <= 8).length >= 3 ? VIDA_COM_MUITOS : VIDA_CRITICA;
@@ -141,13 +181,141 @@ export class Reflexos {
 		return false;
 	}
 
+	/**
+	 * Quase morto, sem comida que o cure, e quem atira de longe foi visto há pouco: a pé ele não chega a lugar nenhum.
+	 * Recomeça pela cama, vai para o lado de um colega ou cava por baixo até longe dali.
+	 */
+	async #quaseMorto(e: Estado): Promise<boolean> {
+		const agora = Date.now();
+		if (e.vida > QUASE_MORTO || e.dimensao !== "overworld") return false;
+		const { corpo } = this.#ctx;
+		if (agora >= this.#olharAtirador) {
+			this.#olharAtirador = agora + 1_000;
+			const [visto] = (await corpo.entidades(ATIRADOR_PERTO, ["hostile"])).filter((x) => DE_LONGE.has(x.tipo) && Math.abs(x.y - e.y) < 24 && (x.vida ?? 1) > 0);
+			if (visto) this.#atirador = { x: visto.x, y: visto.y, z: visto.z, tipo: visto.tipo, quando: agora };
+		}
+		const a = this.#atirador;
+		if (!a || agora - a.quando > ATIRADOR_RECENTE_MS || noPlano(a, e) > ATIRADOR_PERTO || agora < this.#semSaidaAte) return false;
+		// Com o que comer, ou já de barriga cheia, fechado ele se cura: isso é dos outros reflexos.
+		if (e.fome >= FOME_PARA_CURAR || (await corpo.inventario()).some((p) => comidaPronta(p.item)) || await armadurado(this.#ctx)) return false;
+		await acertarRelogio(this.#ctx);
+		const fechado = await estaFechado(this.#ctx);
+		// Um deles ali dentro é briga; e de noite, já fechado, basta esperar quieto.
+		if (fechado && (eNoite(this.#ctx) === true || (await corpo.entidades(5, ["hostile"])).some((x) => dentroComEle(x, e)))) return false;
+		if (e.vida <= VIDA_DE_RECOMECAR && e.fome <= FOME_DE_RECOMECAR && await this.#recomecar?.(a)) throw new Morreu("recomecei pela cama");
+		if (await refugioNoColega(this.#ctx, a)) {
+			this.recuos++;
+			this.#atirador = undefined;
+			this.largar = `fugi de ${a.tipo} para o lado de um colega`;
+			return true;
+		}
+		// O túnel só começa com ele já fechado: até lá, quem cuida é o recuo.
+		if (!fechado) {
+			if (noPlano(a, e) < FOLGA_PARA_CAVAR || !e.noChao || protegidas(this.#ctx, e.dimensao).some((c) => dentroDe(c, e, 2))) return false;
+			await corpo.parar();
+			await corpo.fechar();
+			try {
+				await abrigar(this.#ctx);
+			} catch (x) {
+				if (!(x instanceof Falha)) throw x;
+				this.#ctx.registrar(x.message);
+				this.#semSaidaAte = Date.now() + 10_000;
+				return false;
+			}
+		}
+		this.#ctx.registrar(`só ${e.vida.toFixed(0)} de vida, nada para comer e ${a.tipo} por perto: cavo para longe antes de subir`);
+		const saiu = await corpo.estado();
+		const fim = Date.now() + TUNEL_DE_FUGA_MS;
+		const cavou = await trabalharFechado(this.#ctx, { perdas: this.#perdas, calado: true, fugirDe: a, pode: (x) => noPlano(x, saiu) >= TUNEL_DE_FUGA || Date.now() > fim });
+		const chegou = noPlano(await corpo.estado(), saiu);
+		this.#ctx.registrar(`cavei ${Math.round(chegou)} blocos para longe`);
+		if (chegou >= TUNEL_DE_FUGA) this.#atirador = undefined;
+		else if (!cavou || chegou < 4) this.#semSaidaAte = Date.now() + 15_000;
+		return true;
+	}
+
+	/** Já no dormitório, quem bate na parede do lado de fora não o tira de lá. */
+	async #ficarEmCasa(e: Estado): Promise<boolean> {
+		if (this.#naTerra?.() !== true || !(await emCasa(this.#ctx, e))) return false;
+		await acertarRelogio(this.#ctx);
+		if (eNoite(this.#ctx) !== true || await armadurado(this.#ctx) || await entrouAlguem(this.#ctx, e)) return false;
+		return noiteAdentro(this.#ctx, e, { perdas: this.#perdas });
+	}
+
+	/** Dois ou mais saqueadores à vista: conta à equipe, e sem a armadura inteira sai antes da primeira flecha. */
+	async #fugirDoBando(e: Estado): Promise<boolean> {
+		const agora = Date.now();
+		if (e.dimensao !== "overworld" || agora < this.#olharBando) return false;
+		this.#olharBando = agora + 1_000;
+		const { corpo } = this.#ctx;
+		const ver = async () => (await corpo.entidades(VE_BANDO, ["hostile"])).filter((x) => SAQUEADORES.has(x.tipo) && (x.vida ?? 1) > 0);
+		let bando = await ver();
+		if (bando.length < 2) return this.#acalmou(e, bando.length);
+		const meio = { x: bando.reduce((s, b) => s + b.x, 0) / bando.length, y: bando[0]!.y, z: bando.reduce((s, b) => s + b.z, 0) / bando.length, dimensao: e.dimensao };
+		if (!comBando(this.#ctx, meio) || agora > this.#contouBando) {
+			this.#contouBando = agora + 60_000;
+			marcarBando(this.#ctx, meio);
+		}
+		if (bando[0]!.distancia > SAIR_DO_BANDO || await armadurado(this.#ctx) || await estaFechado(this.#ctx)) return false;
+		this.recuos++;
+		this.largar = `${bando.length} saqueadores a ${Math.round(bando[0]!.distancia)} blocos`;
+		this.#ctx.registrar(`${this.largar}, e estou sem armadura: saio já daqui`);
+		this.#pedirSocorro();
+		await corpo.fechar();
+		let presos = 0;
+		for (let i = 0; i < 10; i++) {
+			const aqui = await corpo.estado();
+			if (aqui.vida <= 0) throw new Morreu("morri fugindo dos saqueadores");
+			if (await faltaAr(this.#ctx, aqui)) return this.#respirar();
+			bando = await ver();
+			if (bando.length === 0 || bando[0]!.distancia > LONGE_DO_BANDO) break;
+			await this.#afastar(aqui, bando, presos);
+			presos = noPlano(aqui, await corpo.estado()) < 2 ? presos + 1 : 0;
+			// Encurralado, correr contra a parede não adianta: os outros reflexos cuidam.
+			if (presos > 2) break;
+		}
+		this.#olharBando = Date.now() + (presos > 2 ? 8_000 : 1_000);
+		return true;
+	}
+
+	#acalmou(e: Estado, vistos: number): false {
+		if (this.#socorro && vistos === 0 && Date.now() > this.#socorroAte && e.vida > VIDA_CRITICA) {
+			this.#socorro = false;
+			this.#ctx.equipe?.soltar(this.#chaveDoApuro);
+		}
+		return false;
+	}
+
+	/** Enquanto isto está de pé, ninguém da equipe vem de /tp para o lado dele. */
+	#pedirSocorro(): void {
+		this.#socorro = true;
+		this.#socorroAte = Date.now() + 10_000;
+		this.#ctx.equipe?.pegar(this.#chaveDoApuro);
+	}
+
+	/** Indo para a cama, o primeiro monstro no caminho encerra a viagem: fecha-se ali e só tenta outra vez quando clarear. */
+	async #largarACama(e: Estado): Promise<boolean> {
+		const { corpo, memoria } = this.#ctx;
+		const cama = memoria.guardado<Pos | null>("cama");
+		if (cama && distancia(cama, e) <= QUASE_NA_CAMA) return false;
+		if (Date.now() < this.#desistiuDaCama) return true;
+		if (!(await corpo.entidades(MONSTRO_NO_CAMINHO, ["hostile"])).some((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8)) return false;
+		await acertarRelogio(this.#ctx);
+		if (eNoite(this.#ctx) !== true || await armadurado(this.#ctx)) return false;
+		this.#desistiuDaCama = Date.now() + (faltaClarear(this.#ctx) ?? 0);
+		this.#ctx.registrar("monstro no caminho e a cama ainda longe: fecho-me aqui e só tento de novo quando clarear");
+		return true;
+	}
+
 	/** De noite e sem a armadura inteira, a superfície é onde ele morre: qualquer serviço espera debaixo da terra. */
 	async #entrarNoChao(e: Estado, aVista = false): Promise<boolean> {
-		if (!this.#naTerra?.() || Date.now() < this.#semCavarAte) return false;
+		const naTerra = this.#naTerra?.();
+		if (!naTerra || Date.now() < this.#semCavarAte) return false;
+		if (naTerra === "cama" && !(await this.#largarACama(e))) return false;
 		await acertarRelogio(this.#ctx);
 		if (eNoite(this.#ctx) !== true || !e.noChao && !e.naAgua || await armadurado(this.#ctx)) return false;
 		// Com cama ao pé, a noite acaba em segundos se todos deitarem: dá esse tempo antes de sumir no chão.
-		if ((noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && await temCama(this.#ctx, e)) return false;
+		if (naTerra !== "cama" && (noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && !(await emCasa(this.#ctx, e)) && await temCama(this.#ctx, e)) return false;
 		try {
 			if (await noiteAdentro(this.#ctx, e, { perdas: this.#perdas, aVista, longeDe: this.#berco })) return true;
 		} catch (x) {
@@ -514,6 +682,7 @@ export class Reflexos {
 	async #recuar(e: Estado, inimigos: Entidade[]): Promise<boolean> {
 		this.recuos++;
 		this.#fugas++;
+		this.#pedirSocorro();
 		this.#perdas.dizer(this.#ctx);
 		this.#ctx.registrar(`recuando com ${e.vida.toFixed(0)} de vida de ${inimigos.map((i) => i.tipo).join(", ")}`);
 		const fechado = await estaFechado(this.#ctx);
@@ -566,6 +735,7 @@ export class Reflexos {
 				// Já fechado, a noite continua dali: sair para o serviço seria começar tudo de novo.
 				this.#semCavarAte = 0;
 				if (!(await recuperar(this.#ctx))) await this.#semCura();
+				else await this.#esperarOArqueiro();
 				return true;
 			} catch (x) {
 				if (!(x instanceof Falha)) throw x;
@@ -582,6 +752,17 @@ export class Reflexos {
 	}
 
 	/** Fechado, ferido e sem o que comer. Abrir só contra um, com arma e vida para ganhar; senão fica e junta material por dentro. */
+	/** Sem arma, o esqueleto lá fora é o mesmo de antes: aqui dentro faz uma espada, se der, ou espera ele ir embora. */
+	async #esperarOArqueiro(): Promise<void> {
+		const { corpo } = this.#ctx;
+		const vestido = await corpo.vestido();
+		const desarmado = async () => arqueiroNoSoco(await corpo.entidades(14, ["hostile"]), armaOuFerramenta(await corpo.inventario())?.item, vestido);
+		if (!(await desarmado())) return;
+		this.#ctx.registrar("sem arma, esqueleto não é briga: espero fechado ele ir embora");
+		const fim = Date.now() + ESPERA_PELO_ARQUEIRO_MS;
+		await trabalharFechado(this.#ctx, { perdas: this.#perdas, calado: true, pode: (_, calmoHa, armado) => armado || calmoHa > 5_000 || Date.now() > fim });
+	}
+
 	async #semCura(): Promise<void> {
 		const { corpo } = this.#ctx;
 		const e = await corpo.estado();
@@ -593,6 +774,7 @@ export class Reflexos {
 			this.#ctx.registrar(`sem comida para me curar, e lá fora só há um ${so!.tipo}: enfrento`);
 			return;
 		}
+		if (await this.#quaseMorto(e)) return;
 		this.#ctx.registrar("sem comida para me curar: fico fechado e quieto até eles irem embora");
 		await trabalharFechado(this.#ctx, { perdas: this.#perdas, pode: (agora, calmoHa) => calmoHa > 8_000 && (eNoite(this.#ctx) !== true || agora.vida > VIDA_CRITICA) });
 	}
@@ -662,6 +844,8 @@ const DEIXAR_MS = 5 * 60_000;
 async function deixarQuemMatou(ctx: Contexto): Promise<void> {
 	const e = await ctx.corpo.estado();
 	const vivos = (await ctx.corpo.entidades(14, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 6);
+	const [saqueador] = (await ctx.corpo.entidades(40, ["hostile"])).filter((x) => SAQUEADORES.has(x.tipo));
+	if (saqueador) marcarBando(ctx, { ...saqueador, dimensao: e.dimensao });
 	const ate = Date.now() + DEIXAR_MS;
 	ondeMorreu.set(ctx.corpo, { x: e.x, y: e.y, z: e.z, dimensao: e.dimensao, ate });
 	for (const x of vivos) for (const dx of [-8, 8]) for (const dz of [-8, 8]) {
@@ -693,10 +877,14 @@ function custoDaBriga(deles: readonly Entidade[], arma = "", vestido: readonly (
 	}
 	return custo * (1 - protecao);
 }
-/** Um só ele sempre pôde enfrentar. De dois em diante, só se sobrar vida no fim. */
+/** Vinte de vida no soco são catorze segundos de flechada; com a picareta, sete. Só acaba com o que já está no fim. */
+const arqueiroNoSoco = (inimigos: readonly Entidade[], arma: string | undefined, vestido: readonly (string | undefined | null)[]): boolean =>
+	!/_(?:sword|axe)$/.test(arma ?? "") && !vestido.some((v) => v != null && /_(?:chestplate|leggings)$/.test(v))
+	&& inimigos.some((x) => ARQUEIROS.has(x.tipo) && x.distancia <= 14 && (x.vida ?? 20) > 3);
+/** Um só ele pode enfrentar, menos o arqueiro sem ter arma. De dois em diante, só se sobrar vida no fim. */
 function contaFecha(e: Estado, inimigos: readonly Entidade[], arma: string | undefined, vestido: readonly (string | undefined | null)[]): boolean {
 	const perto = inimigos.filter((x) => x.distancia <= 9 && x.tipo !== "creeper");
-	return perto.length < 2 || custoDaBriga(perto, arma, vestido) < e.vida - 4;
+	return !arqueiroNoSoco(inimigos, arma, vestido) && (perto.length < 2 || custoDaBriga(perto, arma, vestido) < e.vida - 4);
 }
 
 /** Sem espada nem machado, a picareta ainda bate três vezes mais forte que a mão. */
@@ -791,7 +979,7 @@ function noBraco(e: Pos, x: Pos): boolean {
 }
 
 /** Nada inteiro entre os olhos de um e os do outro. */
-async function naMira(ctx: Contexto, de: Pos, ate: Pos): Promise<boolean> {
+export async function naMira(ctx: Contexto, de: Pos, ate: Pos): Promise<boolean> {
 	const passos = Math.ceil(distancia(de, ate) * 2);
 	const linha = Array.from({ length: Math.max(0, passos - 1) }, (_, i) => {
 		const f = (i + 1) / passos;
