@@ -146,6 +146,7 @@ export class Reflexos {
 		}
 		if (e.vida > VIDA_CRITICA && this.#limite < VIDA_CRITICA) this.#limite = VIDA_CRITICA;
 		if (await faltaAr(this.#ctx, e)) return this.#respirar();
+		if (Date.now() - this.#perdas.ferido < 1_000 && await this.#desenterrar(e)) return true;
 		if (Date.now() - this.#perdas.encostado < 1_000 && Date.now() > this.#saiuAte) {
 			this.#saiuAte = Date.now() + 1_500;
 			if (await this.#sairDoQueMachuca(e)) return true;
@@ -370,6 +371,24 @@ export class Reflexos {
 		return false;
 	}
 
+
+	/** O cascalho que caiu em cima dele o sufoca em dez segundos, e descer só o faz cair junto: abre onde está a cabeça até parar de vir. */
+	async #desenterrar(e: Estado): Promise<boolean> {
+		const { corpo } = this.#ctx, cabeca = { ...pes(e), y: Math.floor(e.y + 1.62) };
+		for (let vez = 0; vez < 8; vez++) {
+			const [b] = await corpo.blocos([cabeca]);
+			if (!b || b.ar || b.altura < 1) return vez > 0;
+			if (vez === 0) {
+				this.#ctx.registrar(`${b.id} caiu na minha cabeça: abro`);
+				await corpo.parar();
+				await corpo.fechar();
+			}
+			if (!(await quebrar(this.#ctx, cabeca))) return false;
+			// O de cima leva um instante para cair no lugar.
+			await this.#ctx.respirar(250);
+		}
+		return true;
+	}
 
 	/** Fogo, cacto, magma: parado encostado neles ele perde a vida inteira em vinte segundos. Vai para o chão seguro mais perto. */
 	async #sairDoQueMachuca(e: Estado): Promise<boolean> {

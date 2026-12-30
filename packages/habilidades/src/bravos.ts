@@ -107,6 +107,8 @@ export class Perdas {
 	#fogo = 0;
 	/** Quando a última perda veio de um bloco encostado nele: enquanto não sair dali, continua. */
 	encostado = -Infinity;
+	/** Quando perdeu vida pela última vez, seja por que for. */
+	ferido = -Infinity;
 	#conta: Conta | undefined;
 
 	/** O creeper que explodiu e o enderman que se foi já não estão lá na hora de procurar a causa. */
@@ -127,6 +129,7 @@ export class Perdas {
 		const perdeu = antes.e.vida - e.vida;
 		// Meio coração de diferença também pode ser arredondamento da cura.
 		if (perdeu >= 0.5) {
+			this.ferido = agora;
 			const causa = await this.#causa(ctx, e, antes, perdeu, agora);
 			const c = (this.#conta ??= { de: antes.e.vida, ate: e.vida, causas: new Map(), desde: agora, ultima: agora });
 			c.causas.set(causa, (c.causas.get(causa) ?? 0) + perdeu);

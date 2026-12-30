@@ -288,6 +288,20 @@ test("encostado no fogo ou no cacto, sai dali em vez de ficar até morrer", asyn
 	}
 });
 
+test("cascalho caiu na cabeça dele enquanto fabricava: abre até parar de cair", async () => {
+	// O de cima leva um instante para cair no lugar do que saiu.
+	let pilha = 3, caiu = 0;
+	const c = cena([], (p) => (p.y === 65 && Date.now() < caiu ? "air" : p.y < 64 || (p.x === 0 && p.z === 0 && p.y >= 65 && p.y < 65 + pilha) ? (p.y < 64 ? "stone" : "gravel") : "air"));
+	const abertos: string[] = [];
+	Object.assign(c.corpo, { quebrar: async (p: Pos) => { abertos.push(`${p.x},${p.y},${p.z}`); pilha--; caiu = Date.now() + 200; }, pararDeQuebrar: async () => {} });
+	c.corpo.inventario = async () => [];
+	await c.agir();
+	assert.deepEqual(abertos, [], "sem perder vida não é com ele");
+	c.e.vida -= 1;
+	assert.equal(await c.agir(), true, c.diario.join(" | "));
+	assert.deepEqual(abertos, ["0,65,0", "0,65,0", "0,65,0"]);
+});
+
 test("perder vida aos poucos sai em poucas linhas, e ganhar não sai em nenhuma", async () => {
 	const c = cena([], (p) => (p.y < 64 ? "stone" : "air"));
 	c.e.fome = 0;
