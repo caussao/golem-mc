@@ -223,8 +223,8 @@ export class Gerente implements Central {
 			noiteNaTerra: () => {
 				if (!this.#elos || this.#seguindo || this.#assumido || this.#pausado || this.#plantado) return false;
 				const t = this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa;
-				// No mutirão a noite dos quatro depende de ele chegar: o chefe só o manda quando é perto, e o tira de lá se demorar.
-				if (t?.tipo === "dormir" && t.lugar) return false;
+				// No mutirão a noite dos quatro depende de ele chegar: não se enterra no caminho, e muito ferido devolve a tarefa ao chefe.
+				if (t?.tipo === "dormir" && t.lugar) return t.lugar;
 				return t?.tipo === "dormir" || /^dormir(?: aqui)?$/.test(this.#atividade) ? "cama" : true;
 			},
 		});

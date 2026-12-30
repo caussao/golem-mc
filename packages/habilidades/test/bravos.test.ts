@@ -927,3 +927,34 @@ test("chamado para armar a cama nova, já no dormitório e com zumbi por perto: 
 	await r.agir();
 	assert.deepEqual(c.cavados, []);
 });
+
+test("quem leva as camas, com monstro no caminho: vai de /tp até o colega bem mais perto; sem ele não se enterra; muito ferido, devolve a tarefa", async () => {
+	const guiar = async ({ colega = undefined as number | undefined, camas = 4, vida = 20, longe = 56, espada = true } = {}) => {
+		const c = noite([bicho("zombie", longe)], { dirt: 20, stone_pickaxe: 1, ...(espada ? { stone_sword: 1 } : {}), ...(camas ? { white_bed: camas } : {}) });
+		(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 300, y: 64, z: 0 });
+		Object.assign(c.e, { x: 40.5, vida });
+		const ditos: string[] = [];
+		const { entidades } = c.ctx.corpo;
+		Object.assign(c.ctx, { comandos: { kill: true, tp: true }, equipe: { terras: [], pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(),
+			colegas: () => (colega === undefined ? [] : [{ nome: "Golem3", dimensao: "overworld", x: colega, y: 61, z: 0 }]) } });
+		Object.assign(c.ctx.corpo, {
+			nomesAVista: async () => [], navegacao: async () => ({ ativa: false }),
+			falar: async (t: string) => { ditos.push(t); c.e.x = colega! + 1.5; },
+			entidades: async (r: number, especies?: readonly string[]) => (especies?.[0] === "player"
+				? (colega !== undefined && Math.abs(c.e.x - colega) < 3 ? [{ uuid: "g3", tipo: "player", especie: "player", x: colega, y: 64, z: 0.5, distancia: 1.5 }] : []) : entidades.call(c.ctx.corpo, r, especies as never)),
+		});
+		c.amanhece(60_000);
+		const armar = [0, 2, 4, 6].map((x) => ({ x, y: 64, z: 0 }));
+		const r = new Reflexos(c.ctx, { noiteNaTerra: () => ({ cama: armar[0]!, armar }) });
+		await c.respirar(250);
+		const falha = await r.agir().then(() => undefined, (x: Error) => `${x.constructor.name}: ${x.message}`);
+		return { ditos, falha, cavou: c.cavados.length > 0 };
+	};
+	assert.deepEqual(await guiar({ colega: 15 }), { ditos: ["/tp Golem3"], falha: undefined, cavou: false });
+	assert.deepEqual((await guiar({ colega: 15, camas: 0 })).ditos, [], "as camas ainda estão no baú");
+	assert.deepEqual((await guiar({ colega: 30 })).ditos, [], "o colega não adianta quase nada");
+	assert.deepEqual(await guiar(), { ditos: [], falha: undefined, cavou: false }, "inteiro, segue");
+	const ferido = await guiar({ vida: 7 });
+	assert.match(ferido.falha!, /^SoDeDia: fiquei com 7 de vida e há zombie por perto, a 4\d blocos do dormitório/);
+	assert.equal((await guiar({ vida: 7, longe: 100 })).falha, undefined, "ferido, mas sozinho");
+});

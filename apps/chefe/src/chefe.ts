@@ -403,8 +403,9 @@ export class Chefe implements Central {
 	#obraDela = -Infinity;
 	#avisoDela = -Infinity;
 	#sonoDepoisDe = 0;
-	/** Todos para a cama de noite: `guia` leva as camas e arma todas; com ele lá dentro, os outros vão até ele. */
+	/** A casa por onde começar, para não refazer a conta a cada volta. */
 	#primeira: { chave: string; id: number | undefined } | undefined;
+	/** Todos para a cama de noite: `guia` leva as camas e arma todas; com ele lá dentro, os outros vão até ele. */
 	#mutirao: Mutirao | undefined;
 	/** Quantas vezes já se tentou nesta noite. */
 	#tentativas = 0;

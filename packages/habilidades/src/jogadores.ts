@@ -101,6 +101,19 @@ const JUNTO_DA_CAMA = 6;
 export const quemEstaNaCama = (ctx: Contexto, cama: Pos, dimensao: string): Colega | undefined =>
 	!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now() ? undefined
 		: ctx.equipe.colegas().find((c) => c.dimensao === dimensao && noPlano(c, cama) <= JUNTO_DA_CAMA && Math.abs(c.y - cama.y) < 5 && !emApuro(ctx, c, dimensao));
+/** Um colega bem mais perto da cama do que ele: dali falta menos chão no escuro. */
+const ADIANTADO = 40;
+export async function colegaAdiantado(ctx: Contexto, cama: Pos): Promise<boolean> {
+	if (!ctx.equipe?.colegas || eNoite(ctx) !== true || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
+	const e = await ctx.corpo.estado(), falta = noPlano(e, cama);
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && noPlano(c, cama) <= Math.min(ADIANTADO, falta / 2) && Math.abs(c.y - cama.y) < 12 && !emApuro(ctx, c, e.dimensao))
+		.sort((a, b) => noPlano(a, cama) - noPlano(b, cama));
+	if (!colega) return false;
+	ctx.registrar(`monstro no caminho da cama, e ${colega.nome} está a ${Math.round(noPlano(colega, cama))} blocos dela: vou de /tp até ele`);
+	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
+	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	return chegou;
+}
 /** De noite e sem armadura, atravessar o escuro até a cama é onde ele morre: se um colega já está lá, vai até ele com `/tp`. */
 export async function colegaNaCama(ctx: Contexto, cama: Pos): Promise<boolean> {
 	if (eNoite(ctx) !== true) return false;

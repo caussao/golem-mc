@@ -9,8 +9,9 @@ import { centralizar, irPara } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado } from "./subsolo.ts";
-import { colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
+import { colegaAdiantado, colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
 import type { LugarDeDormir } from "./mutirao.ts";
+import { SoDeDia } from "./noite.ts";
 import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
 
@@ -31,6 +32,9 @@ const FOLGA_PARA_ABRIGO = 14;
 const FOLGA_DO_ARQUEIRO = 20;
 /** Daqui ele chega à cama antes de se enterrar. */
 const QUASE_NA_CAMA = 16;
+/** Chamado para o dormitório: abaixo disto passa a vez, e abaixo disto prefere desviar a brigar. */
+const VIDA_DE_DESISTIR = 8;
+const VIDA_DE_BRIGAR = 14;
 /** Cavar pede quinze blocos de folga. */
 const MONSTRO_NO_CAMINHO = 16;
 /** Com esta vida, uma flecha ou duas acabam com ele: não anda a céu aberto perto de quem atira. */
@@ -85,6 +89,7 @@ export class Reflexos {
 	#semSaidaAte = 0;
 	/** Até quando não volta a atravessar a noite atrás da cama. */
 	#desistiuDaCama = 0;
+	#olharColega = 0;
 	#olharBando = 0;
 	#contouBando = 0;
 	#socorro = false;
@@ -295,14 +300,28 @@ export class Reflexos {
 		this.#ctx.equipe?.pegar(this.#chaveDoApuro);
 	}
 
-	/** Chamado para o dormitório, com um colega já lá e perigo por aqui: vai de `/tp` antes que outro reflexo cave ou corra. */
+	/**
+	 * Chamado para o dormitório, e com monstro no caminho: vai de `/tp` até quem está lá ou bem mais perto. Sem ninguém assim, segue,
+	 * desvia ou luta; só desiste muito ferido.
+	 */
 	async #aoDormitorio(e: Estado): Promise<boolean> {
 		const lugar = this.#naTerra?.();
 		if (typeof lugar !== "object" || distancia(lugar.cama, e) <= QUASE_NA_CAMA) return false;
-		const { corpo } = this.#ctx;
-		if (e.vida > QUASE_MORTO && !(await corpo.entidades(MONSTRO_NO_CAMINHO, ["hostile"])).some((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8)) return false;
+		const { corpo } = this.#ctx, ferido = e.vida < VIDA_DE_DESISTIR;
+		const deles = (await corpo.entidades(ferido ? MONSTRO_NO_CAMINHO * 2 : MONSTRO_NO_CAMINHO, ["hostile"])).filter((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8);
+		if (deles.length === 0) return false;
 		await acertarRelogio(this.#ctx);
-		return colegaNaCama(this.#ctx, lugar.cama);
+		if (eNoite(this.#ctx) !== true || await armadurado(this.#ctx)) return false;
+		if (Date.now() >= this.#olharColega) {
+			this.#olharColega = Date.now() + 5_000;
+			if (await colegaNaCama(this.#ctx, lugar.cama)) return true;
+			// Quem ainda vai buscar camas num baú teria de voltar por elas.
+			const naMao = (await corpo.inventario()).reduce((s, p) => s + (p.item.endsWith("_bed") ? p.quantidade : 0), 0);
+			if (naMao >= lugar.armar.length && await colegaAdiantado(this.#ctx, lugar.cama)) return true;
+		}
+		// A tarefa volta ao chefe, que manda outro; sem ela, a regra da noite o fecha no chão.
+		if (ferido) throw new SoDeDia(`fiquei com ${e.vida.toFixed(0)} de vida e há ${deles[0]!.tipo} por perto, a ${Math.round(distancia(lugar.cama, e))} blocos do dormitório: não chego lá`);
+		return false;
 	}
 
 	/** Indo para a cama, o primeiro monstro no caminho encerra a viagem: fecha-se ali e só tenta outra vez quando clarear. */
@@ -326,6 +345,8 @@ export class Reflexos {
 		const naTerra = this.#naTerra?.();
 		if (!naTerra || Date.now() < this.#semCavarAte) return false;
 		const chamado = typeof naTerra === "object" ? naTerra : undefined;
+		// De quem leva as camas depende a noite de todos: a descoberto, mas a caminho.
+		if (chamado && (!chamado.junto || chamado.armar.length > 1)) return false;
 		if ((chamado || naTerra === "cama") && !(await this.#largarACama(e, chamado))) return false;
 		await acertarRelogio(this.#ctx);
 		if (eNoite(this.#ctx) !== true || !e.noChao && !e.naAgua || await armadurado(this.#ctx)) return false;
@@ -425,7 +446,7 @@ export class Reflexos {
 		if (perto.length === 0 || perto.length < inimigos.length || e.vida <= this.#limite || !e.noChao || e.naAgua) return "briga";
 		if (!perto.every((x) => SO_NO_CHAO.has(x.tipo) || ARQUEIROS.has(x.tipo))) return "briga";
 		const n = await corpo.navegacao();
-		if (!n.ativa || n.distancia < 12 || n.movimento === "dig" || melhorArma(await corpo.inventario())) return "briga";
+		if (!n.ativa || n.distancia < 12 || n.movimento === "dig" || (melhorArma(await corpo.inventario()) && !(typeof this.#naTerra?.() === "object" && e.vida < VIDA_DE_BRIGAR))) return "briga";
 		const parado = !antes || noPlano(antes, e) < 0.4 || noPlano(antes, e) > 8;
 		if (parado && perto[0]!.distancia > 4) return "segue";
 		const rumo = parado ? Math.atan2(e.z - perto[0]!.z, e.x - perto[0]!.x) : Math.atan2(e.z - antes.z, e.x - antes.x);
