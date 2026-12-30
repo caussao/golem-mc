@@ -9,12 +9,15 @@ import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, 
 import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_RONDA, ESQUEMA_SOCORRO, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
 import { anotarUso, arquivoDeUso } from "./uso.ts";
+import { type Apontamento, comProva, type Conferido, ESQUEMA_FISCAL, ESQUEMA_VIGIA, type PedidoDeFiscal, type PedidoDeVigia, SISTEMA_FISCAL, SISTEMA_VIGIA } from "./vigia.ts";
 import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaRonda, dadosDaVisita, dadosDoChefe, dadosDoProjeto, dadosDoSocorro, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_RONDA, SISTEMA_SOCORRO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
 const maximoDeSaida = (papel: Papel, esforco: Esforco) =>
 	// Perto do que cabe em 300 s. Mais do que isso reservaria a hora inteira do teto em uma chamada só.
 	papel === "arquiteto" ? 24_000 : (papel === "triagem" ? 2000 : 4000) * (esforco === "low" ? 1 : 4);
+/** O Haiku pensa de 5 a 9 mil tokens sobre um diário, mesmo em esforço baixo: com 2000, toda olhada falhava (30/12/2026). */
+const MAXIMO_DO_VIGIA = 16_000;
 /** Espera depois da segunda falha seguida. Dobra a cada nova falha, até o máximo. */
 const PRIMEIRA_ESPERA = 15_000;
 const MAIOR_ESPERA = 5 * 60_000;
@@ -46,6 +49,8 @@ export interface OpcoesDoCerebro {
 	oficina?: Oficina;
 }
 
+const tudoDe = (p: Pick<PedidoDeVigia, "diario" | "contas" | "estado">) => [...p.diario, ...p.contas, ...p.estado];
+
 interface Pergunta {
 	papel: Papel;
 	sistema: string;
@@ -54,6 +59,8 @@ interface Pergunta {
 	vidaPropria?: boolean;
 	/** Do que se trata, em poucas palavras, para a lista de chamadas. */
 	assunto: string;
+	/** Outro máximo de saída no lugar do de sempre do papel. */
+	maximo?: number;
 	/** Confere o formato no lugar de `segue`, que só entende os esquemas deste pacote. */
 	serve?: (v: unknown) => boolean;
 }
@@ -107,6 +114,20 @@ export class CerebroClaude implements Cerebro {
 	async rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes> {
 		const r = await this.#perguntar<Ajustes>({ papel: "estrategista", sistema: SISTEMA_REVISAO, esquema: ESQUEMA_AJUSTES, dados: dadosDaRevisao(p), vidaPropria: true, assunto: `revisão (${p.motivo})` }, sinal);
 		return conferirAjustes(r, p, this.#jogo);
+	}
+
+	/** Para os testes: olha o diário de uma vila e aponta o que parece erro. Sai do modelo da triagem. */
+	async vigiar(p: PedidoDeVigia, sinal?: AbortSignal): Promise<{ erros: Apontamento[]; notas: string }> {
+		const r = await this.#perguntar<{ erros: Apontamento[]; notas: string }>({ papel: "triagem", sistema: SISTEMA_VIGIA, esquema: ESQUEMA_VIGIA, dados: JSON.stringify(p), vidaPropria: true, assunto: `vigia: ${p.vila}`, maximo: MAXIMO_DO_VIGIA }, sinal);
+		return { erros: comProva(r.erros, tudoDe(p)).slice(0, 6).map((e) => ({ ...e, golem: e.golem.replace(/[[\]]/g, "") })), notas: r.notas.slice(0, 700) };
+	}
+
+	/** Confere os apontamentos com um modelo mais cuidadoso, o do estrategista. Os que ele mesmo achou vêm no fim. */
+	async conferirVigia(p: PedidoDeFiscal, apontamentos: readonly Apontamento[], sinal?: AbortSignal): Promise<Conferido[]> {
+		const lista = apontamentos.map(({ conhecido: _, ...a }) => a);
+		const r = await this.#perguntar<{ conferidos: Pick<Conferido, "procede" | "chave" | "causa" | "regra">[]; faltou: Omit<Conferido, "procede">[] }>(
+			{ papel: "estrategista", sistema: SISTEMA_FISCAL, esquema: ESQUEMA_FISCAL, dados: JSON.stringify({ ...p, apontamentos: lista }), vidaPropria: true, assunto: `fiscal: ${p.vila}`, maximo: MAXIMO_DO_VIGIA }, sinal);
+		return [...lista.flatMap((a, i) => (r.conferidos[i] ? [{ ...a, ...r.conferidos[i] }] : [])), ...comProva(r.faltou, tudoDe(p)).slice(0, 3).map((f) => ({ ...f, procede: true }))];
 	}
 
 	async socorrer(p: PedidoDeSocorro, sinal?: AbortSignal): Promise<Socorro> {
@@ -178,7 +199,7 @@ export class CerebroClaude implements Cerebro {
 		return this.#caixa.gasto();
 	}
 
-	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false, assunto, serve = (v) => segue(esquema, v) }: Pergunta, sinal?: AbortSignal): Promise<T> {
+	async #perguntar<T>({ papel, sistema, esquema, dados, vidaPropria = false, assunto, maximo, serve = (v) => segue(esquema, v) }: Pergunta, sinal?: AbortSignal): Promise<T> {
 		if (!this.#config.ligada) throw new SemIA("desligada");
 		if (sinal?.aborted) throw new SemIA("prazo", "cancelada");
 		if (this.#agora() < this.#esperarAte) throw new SemIA("fora-do-ar", "esperando para tentar de novo");
@@ -187,7 +208,7 @@ export class CerebroClaude implements Cerebro {
 		const preco = this.#config.servico?.preco;
 		const corpo = {
 			model: modelo,
-			max_tokens: maximoDeSaida(papel, this.#config.esforco[papel]),
+			max_tokens: maximo ?? maximoDeSaida(papel, this.#config.esforco[papel]),
 			// As revisões vêm a cada 10 minutos: o cache de 5 minutos venceria antes.
 			system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral", ttl: "1h" } }],
 			messages: [{ role: "user", content: dados }],
@@ -331,7 +352,7 @@ function traduzir(erro: unknown): SemIA {
 		const detalhe = `a API respondeu ${erro.status}${erro.type ? ` ${erro.type}` : ""}`;
 		// 402 é falta de crédito; 404, modelo que a conta não pode usar.
 		if ([401, 402, 403, 404].includes(erro.status)) return new SemIA("sem-acesso", detalhe);
-		if ([408, 409, 429].includes(erro.status) || erro.status >= 500) return new SemIA("fora-do-ar", detalhe);
+		if ([408, 409, 429].includes(erro.status) || erro.status >= 500) return new SemIA("fora-do-ar", erro.apiMessage ? `${detalhe}: ${erro.apiMessage.slice(0, 160)}` : detalhe);
 		return new SemIA("resposta-invalida", `${detalhe}: ${erro.apiMessage?.slice(0, 200) ?? ""}`);
 	}
 	if (erro instanceof SyntaxError) return new SemIA("resposta-invalida", "a resposta não é JSON");
