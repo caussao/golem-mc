@@ -1,4 +1,4 @@
-import { type Bloco, CorpoEnvolto, type Entidade, type Especie, type Estado, type OpcoesIr, type Pos, type Varredura } from "@golem/corpo";
+import { type Bloco, CorpoEnvolto, type Entidade, type Especie, type Estado, type OpcoesIr, type Pilha, type Pos, type Varredura } from "@golem/corpo";
 import { Planejador, SemPlano } from "@golem/planejador";
 import { hostil } from "./bravos.ts";
 import { centro, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano } from "./contexto.ts";
@@ -26,6 +26,16 @@ export function troncosQueFaltam(tem: ReadonlyMap<string, number>): number {
 	if (temPicareta(tem)) return 0;
 	const madeira = (tem.get("cobblestone") ?? 0) >= CABECA ? 0 : CABECA;
 	return Math.max(0, Math.ceil((cabo(tem) + madeira - tabuas(tem)) / 4));
+}
+
+/** A de madeira dura um minuto cavando, e a noite tem dez: depois dela, só com pedra e cabo para outra. */
+const USOS_PARA_A_NOITE = 40;
+export function troncosParaANoite(pilhas: readonly Pilha[]): number {
+	const picaretas = pilhas.filter((p) => p.item.endsWith("_pickaxe"));
+	if (picaretas.some((p) => !/^(?:wooden|golden)_/.test(p.item) && (p.resistencia ?? 999) - (p.desgaste ?? 0) >= USOS_PARA_A_NOITE)) return 0;
+	const tem = contar(pilhas.filter((p) => !p.item.endsWith("_pickaxe")));
+	if (picaretas.some((p) => (p.resistencia ?? 999) - (p.desgaste ?? 0) > CABECA + 1)) tem.set("cobblestone", CABECA + (tem.get("cobblestone") ?? 0));
+	return troncosQueFaltam(tem);
 }
 
 /** Carne: uma fornada curta, que cada item leva dez segundos. */
@@ -181,7 +191,8 @@ export async function fazerFechado(ctx: Contexto, peca: Peca): Promise<boolean> 
 }
 
 const ARVORE_AO_LADO = 12;
-const BAU_AO_LADO = 16;
+/** Uns seis segundos de corrida: sem isto, a noite inteira cavando com a mão, ou parado. */
+const BAU_AO_LADO = 32;
 const BICHO_LONGE = 16;
 const TETO_DA_MADEIRA_MS = 25_000;
 /** Uma vez por noite: se não deu, não dá. */
@@ -190,7 +201,7 @@ const tentou = new WeakMap<object, number>();
 /** O baú ao lado que tem uma picareta, ou os troncos que faltam para ela. */
 export function picaretaDoBau(ctx: Contexto, e: Estado, faltam: number): { onde: Pos; item: string; quantos: number } | undefined {
 	const perto = meusBaus(ctx, e.dimensao).filter((l) => distancia(centro(l), e) <= BAU_AO_LADO).sort((a, b) => distancia(a, e) - distancia(b, e));
-	for (const serve of [(i: string) => i.endsWith("_pickaxe"), (i: string, n: number) => TRONCO.test(i) && n >= faltam]) for (const l of perto) {
+	for (const serve of [(i: string) => /(?<!wooden|golden)_pickaxe$/.test(i), (i: string, n: number) => TRONCO.test(i) && n >= faltam]) for (const l of perto) {
 		const [item] = [...itensDoBau(l)].find(([i, n]) => serve(i, n)) ?? [];
 		if (item) return { onde: { x: l.x, y: l.y, z: l.z }, item, quantos: item.endsWith("_pickaxe") ? 1 : faltam };
 	}
@@ -204,14 +215,14 @@ export function picaretaDoBau(ctx: Contexto, e: Estado, faltam: number): { onde:
 export async function madeiraAntesDoChao(ctx: Contexto, e: Estado): Promise<void> {
 	const { corpo } = ctx;
 	if (Date.now() - (tentou.get(corpo) ?? -Infinity) < 10 * 60_000) return;
-	const faltam = async () => troncosQueFaltam(await tenho(ctx));
+	const faltam = async () => troncosParaANoite(await corpo.inventario());
 	if (await faltam() === 0) return;
 	const calmo = async (x: Estado) => !(await corpo.entidades(BICHO_LONGE, ["hostile"])).some((b) => hostil(corpo, b) && Math.abs(b.y - x.y) < 10);
 	if (!(await calmo(e))) return;
 	const doBau = picaretaDoBau(ctx, e, await faltam());
 	if (doBau) {
 		tentou.set(corpo, Date.now());
-		ctx.registrar(`escureceu e estou sem picareta: pego antes ${doBau.quantos} ${doBau.item} no baú`);
+		ctx.registrar(`escureceu e estou sem picareta para a noite toda: pego antes ${doBau.quantos} ${doBau.item} no baú`);
 		try {
 			return await tirarDoBau(ctx, doBau.onde, doBau.item, doBau.quantos);
 		} catch (x) {
@@ -228,7 +239,7 @@ export async function madeiraAntesDoChao(ctx: Contexto, e: Estado): Promise<void
 	const arvore = alvos.slice(0, 40).filter((_, i) => copas.slice(i * 10, i * 10 + 10).some((c) => c.id.endsWith("_leaves"))).sort((a, b) => distancia(a, e) - distancia(b, e));
 	if (arvore.length === 0) return;
 	tentou.set(corpo, Date.now());
-	ctx.registrar("escureceu e estou sem picareta: corto antes a madeira de uma");
+	ctx.registrar("escureceu e estou sem picareta para a noite toda: corto antes a madeira de uma");
 	const fim = Date.now() + TETO_DA_MADEIRA_MS;
 	let vida = e.vida;
 	const seguro = async () => {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Janela, Varredura } from "@golem/corpo";
+import type { Janela, Pilha, Varredura } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
-import { madeiraAntesDoChao, nichosPara, picaretaDoBau, proximaPeca, troncosQueFaltam } from "../src/oficina.ts";
+import { madeiraAntesDoChao, nichosPara, picaretaDoBau, proximaPeca, troncosParaANoite, troncosQueFaltam } from "../src/oficina.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const m = (o: Record<string, number>) => new Map(Object.entries(o));
@@ -71,6 +71,15 @@ test("fechado e sem arma: faz a espada com a pedra que cavou, ou de madeira", ()
 	assert.equal(proximaPeca(m({ ...tem, stone_axe: 1, cobblestone: 2, stick: 1 })), undefined, "o machado já serve");
 });
 
+test("a picareta de madeira, ou a de pedra gasta, não dura a noite: leva o cabo da próxima", () => {
+	const p = (item: string, quantidade = 1, usos = 0) => ({ item, quantidade, espaco: 0, ...(usos ? { resistencia: 59, desgaste: 59 - usos } : {}) }) as Pilha;
+	assert.equal(troncosParaANoite([p("wooden_pickaxe", 1, 50)]), 2, "a pedra ela mesma tira");
+	assert.equal(troncosParaANoite([p("wooden_pickaxe", 1, 1)]), 3, "esta não tira nem três pedras");
+	assert.equal(troncosParaANoite([p("wooden_pickaxe", 1, 50), p("oak_log", 2)]), 0);
+	assert.equal(troncosParaANoite([p("stone_pickaxe", 1, 59)]), 0);
+	assert.equal(troncosParaANoite([p("stone_pickaxe", 1, 9), p("cobblestone", 71)]), 2);
+});
+
 test("sem picareta e perto da vila, pega no baú ao lado o que falta antes de se fechar no chão", async () => {
 	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const memoria = new Memoria(":memory:"), ctx = { ...w.contexto(), memoria };
@@ -82,7 +91,7 @@ test("sem picareta e perto da vila, pega no baú ao lado o que falta antes de se
 	assert.deepEqual(picaretaDoBau(ctx, e, 3), { onde: { x: 3, y: 64, z: 0 }, item: "oak_log", quantos: 3 });
 	por(9, { stone_pickaxe: 1 });
 	assert.equal(picaretaDoBau(ctx, e, 3)?.item, "stone_pickaxe", "pronta vale mais que a madeira");
-	assert.equal(picaretaDoBau(ctx, { ...e, x: -8 }, 3)?.item, "oak_log", "longe demais no escuro");
+	assert.equal(picaretaDoBau(ctx, { ...e, x: -24 }, 3)?.item, "oak_log", "longe demais no escuro");
 	const abertos: number[] = [];
 	ctx.corpo.abrir = async (p) => { abertos.push(p.x); };
 	ctx.corpo.fechar = async () => {};

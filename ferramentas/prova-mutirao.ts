@@ -90,7 +90,7 @@ try {
 		linha(`noite ${vez}: hora ${await hora()}, ${(await Promise.all(contatos.map(async (c) => { const r = await c.retrato(); return `${r.nome} a ${Math.round(Math.hypot(r.onde!.x - o.x, r.onde!.z - o.z))} blocos${r.fechado ? ", fechado" : ""}`; }))).join("; ")}`);
 		const chefe = new Chefe({ contatos, donos: [ana], memoria: doChefe, registrar: (x) => linha(`  [chefe] ${x}`) });
 		const deitaram = new Map<string, number>();
-		let h = await hora(), passou = false, escureceu = !values.cedo, posto = !values.creeper;
+		let h = await hora(), passou = false, escureceu = !values.cedo, posto = !values.creeper, preso = values.creeper;
 		if (values.creeper) m.comando("kill @e[tag=provado]");
 		while (s() < (values.cedo ? 450 : 300) && !passou) {
 			await chefe.passo();
@@ -99,9 +99,15 @@ try {
 				posto = true;
 				// No nível do piso, com espaço em volta: num barranco ele ficaria alto demais para atrapalhar.
 				const [cx, cz] = [o.x + t.x + 2, o.z + Math.floor(t.z / 2)];
-				m.comando(`fill ${cx - 1} ${o.y} ${cz - 2} ${cx + 2} ${o.y} ${cz + 2} dirt`, `fill ${cx - 1} ${o.y + 1} ${cz - 2} ${cx + 2} ${o.y + 4} ${cz + 2} air`, `summon creeper ${cx + 0.5} ${o.y + 1} ${cz + 0.5} {PersistenceRequired:1b,Tags:["provado"]}`);
+				m.comando(`fill ${cx - 1} ${o.y} ${cz - 2} ${cx + 2} ${o.y} ${cz + 2} dirt`, `fill ${cx - 1} ${o.y + 1} ${cz - 2} ${cx + 2} ${o.y + 4} ${cz + 2} air`, `summon creeper ${cx + 0.5} ${o.y + 1} ${cz + 0.5} {PersistenceRequired:1b,Tags:["provado"],attributes:[{id:"minecraft:movement_speed",base:0.0d}]}`);
 				await esperar(300);
 				linha(`  creeper do lado de fora, ${s()} s, ${(await m.perguntar("data get entity @e[tag=provado,limit=1] Pos", /has the following entity data: (.+)|No entity was found/))[0].slice(-60)}`);
+			}
+			// Solto, ele passeia para longe antes de atrapalhar: só anda quando alguém, já com um colega deitado, sai pela porta.
+			if (posto && preso && deitaram.size > 0 && (await Promise.all(nomes.map((n) => m.posicao(n)))).some((q) => Math.hypot(q.x - o.x, q.z - o.z) < 16 && (q.z < o.z + 1 || q.z > o.z + t.z - 1 || q.x < o.x || q.x > o.x + t.x))) {
+				preso = false;
+				m.comando("attribute @e[tag=provado,limit=1] minecraft:movement_speed base set 0.25");
+				linha(`  alguém saiu: o creeper anda, ${s()} s`);
 			}
 			h = await hora();
 			escureceu ||= h > 12_500;
