@@ -36,3 +36,27 @@ test("galinha que não dá para trazer: na vez seguinte ele tenta outra, em vez 
 	assert.deepEqual(ditos.filter((d) => d.startsWith("atraindo")), ["atraindo chicken de (1 64 0)", "atraindo chicken de (1 64 3)"]);
 	memoria.fechar();
 });
+
+test("galinha a 270 blocos de casa: chegando perto ele já a atrai, em vez de voltar ao cercado e recomeçar", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	w.dar([["wheat_seeds", 20]]);
+	const memoria = new Memoria(":memory:");
+	const ditos: string[] = [];
+	const ctx: Contexto = { ...w.contexto(), memoria, registrar: (t: string) => void ditos.push(t) };
+	const cerca: Cerca = { dimensao: "overworld", min: { x: 4, y: 63, z: -4 }, max: { x: 12, y: 66, z: 4 }, porteira: { x: 4, y: 64, z: 0 }, fora: { x: 3, y: 64, z: 0 }, dentro: { x: 5, y: 64, z: 0 } };
+	memoria.guardar("cercas", [cerca]);
+	const galinha = { x: 270.5, y: 64, z: 0.5 };
+	ctx.corpo.entidades = async () => {
+		const e = await w.contexto().corpo.estado(), distancia = Math.hypot(e.x - galinha.x, e.z - galinha.z);
+		return distancia < 56 ? [{ uuid: "g1", tipo: "chicken", ...galinha, distancia } as Entidade] : [];
+	};
+	ctx.corpo.varrer = async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) as never;
+	memoria.lembrar({ tipo: "mob", chave: "chicken", dimensao: "overworld", ...galinha });
+	const ir = ctx.corpo.ir.bind(ctx.corpo);
+	// Dali para casa ela não vem: basta ver que ele tentou, e que não vai de novo atrás da mesma.
+	ctx.corpo.ir = async (p, o) => p.x < 200 && (await ctx.corpo.estado()).x > 200 ? false : ir(p, o);
+	await trazer(ctx, cerca, "chicken").catch((x) => ditos.push(`parou: ${(x as Error).message}`));
+	assert.equal(ditos.filter((d) => d.startsWith("achei")).length, 1, ditos.join("\n"));
+	assert.equal(ditos.filter((d) => d.startsWith("atraindo chicken de (270 64 0)")).length, 1, ditos.join("\n"));
+	memoria.fechar();
+});

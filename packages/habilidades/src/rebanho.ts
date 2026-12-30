@@ -129,22 +129,36 @@ function naoVieram(ctx: Contexto): Map<string, number> {
 
 /** Até aqui ele enxerga os bichos todos: o que está preso já foi visto e recusado. */
 const JA_VISTO = 40;
+/** Bicho anda: o que não veio há pouco ainda está por aqui. */
+const MESMO_LUGAR = 24;
+const lugaresRecusados = new WeakMap<object, { onde: Pos; ate: number }[]>();
+const recusarLugar = (ctx: Contexto, onde: Pos): void =>
+	void lugaresRecusados.set(ctx.memoria, [...(lugaresRecusados.get(ctx.memoria) ?? []).filter((r) => r.ate > Date.now()), { onde: { x: onde.x, y: onde.y, z: onde.z }, ate: Date.now() + OUTRA_VEZ_MS }]);
+const lugarRecusado = (ctx: Contexto, p: Pos): boolean => (lugaresRecusados.get(ctx.memoria) ?? []).some((r) => r.ate > Date.now() && noPlano(r.onde, p) <= MESMO_LUGAR);
 
 /** Acha um bicho solto, faz com que o siga e entra com ele no cercado. Devolve os que ficaram lá dentro. */
 export async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entidade[]> {
 	const inicio = await ctx.corpo.estado();
 	const { dimensao } = inicio;
 	const meus = cercas(ctx, dimensao);
-	const soltos = (await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && !meus.some((c) => cercado(c, x)));
-	let alvo: Entidade | undefined;
 	const recusados = naoVieram(ctx);
-	for (const s of soltos.filter((x) => (recusados.get(x.uuid) ?? 0) < Date.now()).slice(0, 6)) if (!(await emCercado(ctx, s))) { alvo = s; break; }
+	const solto = async (): Promise<Entidade | undefined> => {
+		const soltos = (await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && !meus.some((c) => cercado(c, x)) && (recusados.get(x.uuid) ?? 0) < Date.now());
+		for (const s of soltos.slice(0, 6)) if (!(await emCercado(ctx, s))) return s;
+		return undefined;
+	};
+	let alvo = await solto();
 	if (!alvo) {
 		// Sem isto, o que já está no cercado seria "achado" sem parar.
-		const l = await procurar(ctx, [bicho], "mob", 6, (x) => noPlano(x, inicio) > JA_VISTO && !meus.some((c) => cercado(c, x)));
+		const l = await procurar(ctx, [bicho], "mob", 6, (x) => noPlano(x, inicio) > JA_VISTO && !meus.some((c) => cercado(c, x)) && !lugarRecusado(ctx, x));
 		await irPara(ctx, l, { alcance: 12 });
-		if (!(await ctx.corpo.entidades(56, ["passive"])).some((x) => x.tipo === bicho)) ctx.memoria.esgotar(l.id);
-		return [];
+		// Quem chama recomeça pelo cercado: devolver daqui o faria voltar para casa sem o bicho, e de novo, e de novo.
+		alvo = await solto();
+		if (!alvo) {
+			ctx.memoria.esgotar(l.id);
+			recusarLugar(ctx, l);
+			return [];
+		}
 	}
 	ctx.registrar(`atraindo ${bicho} de ${texto(alvo)}`);
 	await irPara(ctx, alvo, { alcance: 3, prazo: 60 });
@@ -152,6 +166,7 @@ export async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promis
 	if (!(await conduzir(ctx, alvo, mais(cerca.fora, 0.5, 0, 0.5), bicho))) {
 		// Num buraco ou ao pé de um barranco, o mais perto seria escolhido de novo para sempre.
 		recusados.set(alvo.uuid, Date.now() + OUTRA_VEZ_MS);
+		recusarLugar(ctx, alvo);
 		ctx.registrar(`${bicho} em ${texto(alvo)} não vem daqui: tento outro`);
 		return doCercado(ctx, cerca, bicho);
 	}
