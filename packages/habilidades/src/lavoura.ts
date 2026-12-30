@@ -569,6 +569,7 @@ export async function bagasMaduras(ctx: Contexto, raio = 6): Promise<Planta[]> {
 export async function colherBagas(ctx: Contexto, arbustos: readonly Planta[], quantas: number): Promise<void> {
 	const tem = async () => (await tenho(ctx)).get("sweet_berries") ?? 0;
 	const alvo = await tem() + quantas;
+	const { vida } = await ctx.corpo.estado();
 	ctx.registrar(`colhendo bagas em ${texto(arbustos[0]!)}`);
 	await aoAlcance(ctx, arbustos, 2, async (perto) => {
 		const mao = espacoSemDesgaste(await ctx.corpo.inventario());
@@ -579,9 +580,24 @@ export async function colherBagas(ctx: Contexto, arbustos: readonly Planta[], qu
 			await ctx.respirar(80);
 		}
 		await ctx.respirar(500);
-		if ((await ctx.corpo.estado()).vida > 6) await apanhar(ctx, "sweet_berries", 6);
-		return await tem() < alvo;
+		return await apanharBagas(ctx, vida) && await tem() < alvo;
 	});
+}
+
+/** Vida que ele aceita perder numa moita. Um Golem já foi de 18 a 2 andando dentro dela atrás das bagas no chão. */
+const ESPINHOS = 4;
+/** Pega as bagas caídas pisando ao lado do arbusto, nunca nele. `false`: já se espetou demais, chega. */
+async function apanharBagas(ctx: Contexto, vida: number): Promise<boolean> {
+	const espetado = async () => { const v = (await ctx.corpo.estado()).vida; return v <= 6 || v <= vida - ESPINHOS; };
+	for (const x of (await ctx.corpo.entidades(6, ["item"])).filter((x) => x.item?.id === "sweet_berries")) {
+		if (await espetado()) return false;
+		const aqui = pes(x);
+		const em = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => mais(aqui, dx!, 0, dz!));
+		const vistos = await ctx.corpo.blocos(em.flatMap((p) => [p, mais(p, 0, -1, 0)]));
+		const livre = em.find((_, i) => vistos[2 * i]!.altura === 0 && vistos[2 * i]!.id !== "sweet_berry_bush" && vistos[2 * i + 1]!.altura > 0);
+		if (livre) await pisar(ctx, livre, 4);
+	}
+	return !(await espetado());
 }
 
 /**

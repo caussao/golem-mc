@@ -335,6 +335,8 @@ export class Reflexos {
 		if (!(await corpo.entidades(MONSTRO_NO_CAMINHO, ["hostile"])).some((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8)) return false;
 		await acertarRelogio(this.#ctx);
 		if (eNoite(this.#ctx) !== true || await armadurado(this.#ctx)) return false;
+		// Um colega já deitado ao lado dela encurta a viagem, e a noite de todos só passa com este também na cama.
+		if (cama && await colegaNaCama(this.#ctx, cama)) return false;
 		this.#desistiuDaCama = Date.now() + (faltaClarear(this.#ctx) ?? 0);
 		this.#ctx.registrar("monstro no caminho e a cama ainda longe: fecho-me aqui e só tento de novo quando clarear");
 		return true;

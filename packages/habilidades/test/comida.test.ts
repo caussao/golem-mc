@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Entidade, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import type { Contexto } from "../src/contexto.ts";
-import { colherMaduras, minhaHorta, plantasMaduras, semearHorta } from "../src/lavoura.ts";
+import { bagasMaduras, colherBagas, colherMaduras, minhaHorta, plantasMaduras, semearHorta } from "../src/lavoura.ts";
 import { cacar } from "../src/minerar.ts";
 import { planoDeComida } from "../src/passeios.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -58,6 +58,29 @@ test("no meio da plantação, colhe e sai da terra arada: ali a bancada não cab
 	w.eu = { x: 5.5, y: 64, z: 2.5 };
 	await colherMaduras(ctx, await plantasMaduras(ctx), 6);
 	assert.ok(!w.estado({ x: w.eu.x, y: w.eu.y - 1, z: w.eu.z }).startsWith("farmland"), JSON.stringify(w.eu));
+});
+
+test("bagas: não pisa no arbusto para pegar o que caiu nele, e larga a moita quando se espeta", async () => {
+	const moita = Object.fromEntries([3, 4, 5, 6].flatMap((x) => [0, 1, 2].map((z) => [`${x},64,${z}`, "sweet_berry_bush[age=3]"])));
+	for (const espeta of [false, true]) {
+		const { w, ctx } = campo(moita);
+		const { ir, estado, usarEm } = ctx.corpo;
+		const pisou: string[] = [];
+		let vida = 20, colhidos = 0;
+		const caidas = new Set<string>();
+		Object.assign(ctx.corpo, {
+			estado: async () => ({ ...await estado(), vida }),
+			ir: async (p: Pos, o: never) => { const la = k({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }); if ((o as { alcance?: number }).alcance === 0.6) { pisou.push(la); caidas.clear(); w.dar([["sweet_berries", 1]]); } return ir(p, o); },
+			usarEm: async (p: Pos) => { colhidos++; if (espeta) vida -= 1; caidas.add(k(p)); await usarEm(p); },
+			entidades: async (_: number, especies: readonly string[] = []) => (especies.includes("item") ? [...caidas].map((c, i) => { const [x, y, z] = c.split(",").map(Number) as [number, number, number]; return { uuid: `b${i}`, tipo: "item", x: x + 0.5, y, z: z + 0.5, distancia: 2, item: { id: "sweet_berries", quantidade: 1 } }; }) : []),
+		});
+		const todos = await bagasMaduras(ctx);
+		assert.equal(todos.length, 12);
+		await colherBagas(ctx, todos, espeta ? 64 : 3);
+		assert.ok(pisou.every((p) => !moita[p]), `pisou em ${pisou.join(" ")}`);
+		if (espeta) assert.ok(colhidos < 12, `colheu ${colhidos}, com ${vida} de vida`);
+		else assert.ok(pisou.length > 0, "o que caiu na beira ele pega do lado");
+	}
 });
 
 test("a ordem é a do custo", async () => {
