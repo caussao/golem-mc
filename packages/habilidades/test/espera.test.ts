@@ -35,4 +35,7 @@ test("na espera da fornalha, escolhe o que falta, à vista e perto dela", async 
 	assert.equal(await escolha([bloco("coal_ore", 40)]), undefined, "longe, a fornalha pararia");
 	assert.equal(await escolha([bloco("coal_ore", 8, false)]), undefined, "enterrado");
 	assert.equal(await escolha([bloco("coal_ore", 8)], [], 5_000), undefined, "já está quase pronto");
+	assert.equal(await escolha([bloco("iron_ore", 12, false)], [["coal", 30]], 160_000), "raw_iron", "numa espera longa dá tempo de cavar até ele");
+	assert.equal(await escolha([bloco("oak_log", 28)], [], 160_000), "oak_log", "e de ir mais longe");
+	assert.equal(await escolha([bloco("oak_log", 28)]), undefined);
 });

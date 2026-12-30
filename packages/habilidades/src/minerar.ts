@@ -487,7 +487,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
 		: (cruza(obras, e, b) ? 30 : 0) + (obras.some((c) => b.y < c.min.y && dentroDe({ ...c, min: { ...c.min, y: -64 } }, b, 8)) ? 30 : 0));
-	for (const raio of arredores ? [1] : [1, 3, 7]) {
+	for (const raio of arredores ? [arredores.raio > 20 ? 2 : 1] : [1, 3, 7]) {
 		const v = await ctx.corpo.varrer(raio, blocos, raio === 7 ? 500 : 200);
 		const meus = new Set(ctx.memoria.guardado<string[]>("meus") ?? []);
 		const casas = natural ? v.pontos.filter((p) => sinalDeCasa(p.id, p.recipiente) && !meus.has(chave(p))) : [];

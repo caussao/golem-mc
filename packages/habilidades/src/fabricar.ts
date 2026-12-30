@@ -160,6 +160,13 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
 	const antes = await conta();
+	await arrumarBarra(ctx);
+	const [posto] = await ctx.corpo.blocos([onde], true);
+	if (posto?.id === item && posto.soltaItem === false) {
+		// Com a mão, a fornalha leva 17 segundos para quebrar e não solta nada. De pé, ainda serve.
+		ctx.registrar(`sem picareta: deixo ${item} de pé em ${texto(onde)}`);
+		return;
+	}
 	// Com a mochila cheia, o que solta fica no chão.
 	if (antes === 0) await abrirEspaco(ctx, 1);
 	if (!(await quebrar(ctx, onde))) return;

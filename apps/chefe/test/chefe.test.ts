@@ -28,6 +28,7 @@ class GolemDeMentira implements Contato {
 	estoque: Record<string, number> = {};
 	/** Só quem é da versão nova se equipa. */
 	tem: RetratoDaEquipe["tem"];
+	cuida = false;
 
 	constructor(nome: string) { this.id = nome; }
 	get #ativa() { return [...this.tarefas.values()].filter((t) => t.entrega.estado === "fazendo"); }
@@ -38,7 +39,7 @@ class GolemDeMentira implements Contato {
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
 			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque,
 		});
 	}
@@ -763,7 +764,7 @@ test("vila antiga sem armazém: o chefe arruma lugar para um, e ele passa na fre
 	const lotes = m.memoria.guardado<any>("vila").lotes;
 	assert.equal(lotes.filter((l: any) => l.nome === "armazém").length, 1);
 	assert.ok(lotes.filter((l: any) => l.tipo === "casa").length - antes <= 1);
-	assert.equal(m.ditos.filter((d) => /armazém.*baús/.test(d)).length, 1, m.ditos.slice(-4).join(" | "));
+	assert.equal(m.ditos.filter((d) => /armazém.*com \d+ baús/.test(d)).length, 1, m.ditos.slice(-4).join(" | "));
 });
 
 test("armadura: depois das ferramentas e da comida o ferro é para ela, e cada um a veste de uma vez só", async () => {
@@ -775,7 +776,7 @@ test("armadura: depois das ferramentas e da comida o ferro é para ela, e cada u
 	for (const g of m.golems) if (g.atual) g.acabar();
 	for (let i = 0; i < 6; i++) {
 		await m.passar(outro);
-		for (const g of m.golems) if (g.atual?.tipo === "equipar" && g.atual.camas.length > 0) { assert.deepEqual(g.atual.itens, [], "com 26 não dá a armadura toda"); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
+		for (const g of m.golems) if (g.atual?.tipo === "iluminar") g.acabar(); else if (g.atual?.tipo === "equipar" && g.atual.camas.length > 0) { assert.deepEqual(g.atual.itens, [], "com 26 não dá a armadura toda"); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
 	}
 	assert.ok(m.golems.some((g) => oque(g).startsWith("iron_ingot")), `${m.golems.map(oque).join()}: ainda falta para os dois`);
 	m.bau.iron_ingot = 27;
@@ -826,4 +827,39 @@ test("a cama que a casa em obra pede não faz a obra ir e voltar do mesmo Golem"
 	const antes = m.golems.map((g) => g.historico.length);
 	for (let i = 0; i < 10; i++) await m.passar(terceiro);
 	assert.ok(m.golems.every((g, i) => g.historico.length - antes[i]! <= 2), `${m.golems.map((g, i) => g.historico.length - antes[i]!).join()} tarefas em 10 voltas`);
+});
+
+test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo de tempos em tempos, e conta o que faz", async () => {
+	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
+	for (const g of m.golems) { g.cuida = true; g.tem = { camaNaMao: false, semFerro: [], pilhas: 35 }; if (g.atual) g.acabar(); }
+	await m.passar(m.chefe);
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 12 });
+	const vila = m.memoria.guardado<any>("vila");
+	const campo = vila.lotes.find((l: any) => l.tipo === "plantacao");
+	campo.estado = "pronto";
+	vila.lotes.find((l: any) => l.tipo === "casa" && l.nome !== "armazém").estado = "pronto";
+	m.memoria.guardar("vila", vila);
+	const outro = m.novo();
+	const luzes: any[] = [], colheitas: number[] = [];
+	for (let i = 0; i < 1400; i++) {
+		await m.passar(outro);
+		for (const g of m.golems) {
+			const t = g.atual;
+			if (t?.tipo === "equipar" && t.camas[0]) g.tem = { ...g.tem!, cama: t.camas[0] };
+			if (t?.tipo === "iluminar") { assert.deepEqual(lerTarefa(structuredClone(t)), t); luzes.push(t.luz.area); }
+			if (t?.tipo === "cuidar") { assert.deepEqual(lerTarefa(structuredClone(t)), t); assert.equal(t.obra.campo, "plantacao"); colheitas.push(m.relogio.agora); }
+			if (t && t.tipo !== "erguer") g.acabar();
+			else if (t) g.andar(0);
+		}
+	}
+	assert.equal(outro.fase, "erguendo", "as obras não acabaram");
+	assert.ok(luzes.length > 0, "clareou");
+	assert.ok(luzes.every((a) => a.largura <= 96 && a.fundo <= 96), JSON.stringify(luzes));
+	const xs = luzes.reduce((s, a) => s + a.largura * a.fundo, 0), lados = { x: Math.max(...luzes.map((a) => a.x + a.largura)) - Math.min(...luzes.map((a) => a.x)), z: Math.max(...luzes.map((a) => a.z + a.fundo)) - Math.min(...luzes.map((a) => a.z)) };
+	assert.equal(xs, lados.x * lados.z, "os pedaços cobrem a vila toda, sem repetir");
+	assert.equal(colheitas.length, 3, "em 47 minutos: logo de cara e a cada 20");
+	assert.ok(m.ditos.some((d) => /fica com: iluminar a vila.*monstro/.test(d)) && m.ditos.some((d) => /colheu e plantou/.test(d)), m.ditos.slice(0, 12).join(" | "));
+	const resumos = m.ditos.filter((d) => d.startsWith("resumo:"));
+	assert.equal(resumos.length, 4);
+	assert.match(resumos[0]!, /Ainda falta resolver: mochila cheia: G1, G2, G3, G4/);
 });

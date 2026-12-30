@@ -1,14 +1,18 @@
 import type { Pos } from "@golem/corpo";
 import { hostil } from "./bravos.ts";
-import { type Contexto, distancia, Falha } from "./contexto.ts";
+import { type Contexto, distancia, Falha, noModoJusto } from "./contexto.ts";
 import type { Fornada } from "./fornadas.ts";
 import { tenho } from "./inventario.ts";
 import { coletar } from "./minerar.ts";
 import { eNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
 
-/** Longe disto a fornalha para de esquentar, e a volta custaria mais que a espera. */
+/** Mais longe que isto, a volta custaria mais que uma espera curta. */
 const RAIO = 20;
+/** Numa espera longa dá tempo de ir mais longe e de cavar até o que está enterrado. O jogo segue esquentando a fornalha. */
+const RAIO_NA_LONGA = 32;
+const ESPERA_LONGA_MS = 60_000;
+const ENTERRADO_ATE = 16;
 /** À noite e sem armadura, só o que está encostado, com a volta a poucos passos. */
 const RAIO_NA_NOITE = 10;
 /** Com menos que isto para ficar pronto, sair não compensa. */
@@ -18,7 +22,7 @@ const POR_VEZ = 8;
 /** O que sempre volta a faltar, na ordem em que faz mais falta, e com quanto ele se dá por satisfeito. */
 const UTEIS: readonly { item: string; soma: RegExp; chega: number; blocos: readonly string[] }[] = [
 	{ item: "coal", soma: /^(char)?coal$/, chega: 24, blocos: ["coal_ore", "deepslate_coal_ore"] },
-	{ item: "raw_iron", soma: /^(raw_iron|iron_ingot)$/, chega: 24, blocos: ["iron_ore", "deepslate_iron_ore"] },
+	{ item: "raw_iron", soma: /^(raw_iron|iron_ingot)$/, chega: 48, blocos: ["iron_ore", "deepslate_iron_ore"] },
 	...["oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "cherry", "mangrove", "pale_oak"].map((m) => ({ item: `${m}_log`, soma: /_log$/, chega: 16, blocos: [`${m}_log`] })),
 	{ item: "cobblestone", soma: /^cobblestone$/, chega: 64, blocos: ["stone"] },
 ];
@@ -31,10 +35,11 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	if (fogo.faltaMs < VALE_SAIR_MS) return false;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
-	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : RAIO;
+	const longa = fogo.faltaMs > ESPERA_LONGA_MS;
+	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : longa ? RAIO_NA_LONGA : RAIO;
 	if ((await ctx.corpo.entidades(14, ["hostile"])).some((x) => hostil(ctx.corpo, x))) return false;
-	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(1, UTEIS.flatMap((u) => u.blocos), 500)];
-	const perto = visto.achados.filter((b) => b.exposto && distancia(b, fogo.onde) <= raio);
+	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(longa ? 2 : 1, UTEIS.flatMap((u) => u.blocos), 500)];
+	const perto = visto.achados.filter((b) => distancia(b, fogo.onde) <= raio && (b.exposto || (longa && !noModoJusto(ctx) && b.id.endsWith("_ore") && distancia(b, e) <= ENTERRADO_ATE)));
 	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));
 	for (const u of UTEIS) {
 		const falta = u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);

@@ -60,20 +60,25 @@ const PERTO_DO_ESTOQUE = 120;
 const NO_FUNDO = 20;
 
 /** Antes de sair para buscar algo: com a mochila pesada, deixa nos baús comuns o que não vai usar. `leva`: o que é do serviço dele. */
-export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: (item: string) => boolean): Promise<void> {
+export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: (item: string) => boolean, pesada = PESADA): Promise<"pronto" | "falta-bau"> {
 	const e = await ctx.corpo.estado();
-	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || lugares[0].y - e.y > NO_FUNDO || (await ctx.corpo.inventario()).length < PESADA) return;
+	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || lugares[0].y - e.y > NO_FUNDO || (await ctx.corpo.inventario()).length < pesada) return "pronto";
 	const fica = (i: string) => (leva(i) ? Infinity : carrego(i));
 	const sobra = async () => [...(await tenho(ctx))].some(([i, n]) => n > fica(i));
 	const antes = (await ctx.corpo.inventario()).length;
+	let falta = false;
 	for (const onde of lugares) {
 		if (!(await sobra())) break;
 		const bau = await chegarAoBau(ctx, onde);
-		if (bau === "falta-bau") break;
+		if (bau === "falta-bau") {
+			falta = true;
+			break;
+		}
 		if (bau === "pronto") await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, fica(i)])), () => false);
 	}
 	const depois = (await ctx.corpo.inventario()).length;
 	if (depois < antes) ctx.registrar(`esvaziei a mochila no estoque antes de sair: de ${antes} para ${depois} pilhas`);
+	return falta ? "falta-bau" : "pronto";
 }
 
 /** Vai até lá e descreve o chão em volta, para quem planeja sem estar no jogo. */

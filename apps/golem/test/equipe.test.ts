@@ -86,7 +86,7 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 	}, async ({ g, ver, mandar, memoria }) => {
 		const antes = await ver();
 		assert.equal(antes.livre, true);
-		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar"]);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar"]);
 		await mandar({ tarefa: erguer() });
 		await mandar({ tarefa: erguer() });
 		assert.equal((await ver()).livre, false);
@@ -224,4 +224,21 @@ test("o que é para o chefe vai para o chefe, e só isso", async () => {
 	}, { chefe: async (dono, frase) => { levados.push(frase); return `${dono.nome}: ${frase}`; } });
 	assert.deepEqual(levados, ["status", "faz uma vila com 2 casas"]);
 	assert.match(m.ditos[0]!, /Ana: status/);
+});
+
+test("cuidar da plantação da vila: serve para quem não a fez, e volta como pronta", async (t) => {
+	const cuidadas: (string | undefined)[] = [];
+	await comPorta(t, { obras: { cuidarDaLavoura: async (ctx, o) => { await ctx.respirar(20); cuidadas.push(o.nome); return "pronto"; } } }, async ({ ver, mandar, memoria }) => {
+		const base = erguer("p1", "v1/13") as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		const tarefa = { chave: "p1", texto: "cuidar: plantação", tipo: "cuidar", vila: { ...base.vila!, baus: [{ x: 5, y: 64, z: 5 }] }, obra: { ...base.obra, nome: "plantação", campo: "plantacao", projeto: projetoDoCampo({ campo: "plantacao", tamanho: "media" }) } };
+		assert.deepEqual(lerTarefa(JSON.parse(JSON.stringify(tarefa))), tarefa);
+		await mandar({ tarefa });
+		await ate("a colheita", async () => (await ver()).entregas[0]?.estado === "pronto");
+		assert.deepEqual(cuidadas, ["plantação"]);
+		assert.deepEqual(memoria.guardado("estoque da equipe"), [{ x: 5, y: 64, z: 5 }]);
+		await mandar({ soltar: "p1" });
+		await mandar({ tarefa: { ...tarefa, chave: "p2" } });
+		await ate("a segunda", async () => (await ver()).entregas[0]?.estado === "pronto");
+		assert.equal(cuidadas.length, 2);
+	});
 });

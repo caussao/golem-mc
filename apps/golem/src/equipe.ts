@@ -24,7 +24,8 @@ export type TarefaDeEquipe = {
 	chave: string;
 	texto: string;
 	/** O que já está de pé ou subindo, e o terreno inteiro da vila. */
-	vila?: { obras: Caixa[]; terras: Caixa[] };
+	/** `baus`: onde fica o estoque de todos. */
+	vila?: { obras: Caixa[]; terras: Caixa[]; baus?: Pos[] };
 } & (
 	| { tipo: "erguer"; obra: ObraDaEquipe }
 	| { tipo: "iluminar"; luz: LuzDaEquipe }
@@ -32,9 +33,11 @@ export type TarefaDeEquipe = {
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
 	| { tipo: "olhar"; centro: Pos; raio: number }
+	/** Colher, semear, cuidar dos bichos num campo já pronto. A obra vai junto: quem cuida pode não ser quem fez. */
+	| { tipo: "cuidar"; obra: ObraDaEquipe & { campo: CampoDaVila } }
 );
 /** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
-export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar"] as const;
+export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar"] as const;
 
 export interface EntregaDoGolem {
 	chave: string;
@@ -63,7 +66,7 @@ export interface RetratoDaEquipe {
 	/** O que há nos baús da equipe, até onde ele sabe. */
 	estoque: Record<string, number>;
 	/** O que falta a ele para trabalhar bem. `cama`: onde renasce, se já armou uma. */
-	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[] };
+	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[]; pilhas?: number };
 }
 
 /** O lado da equipe na porta local. */
@@ -79,6 +82,8 @@ const LONGE_DEMAIS = 220;
 
 type Registro = Omit<EntregaDoGolem, "relevo" | "madeira" | "planos" | "obra"> & { trabalho: number; obra?: number };
 const NOME = "equipe";
+/** Onde fica, na memória dele, o lugar dos baús de todos. */
+export const ESTOQUE_DA_EQUIPE = "estoque da equipe";
 const relevoDe = (chave: string) => `equipe:relevo:${chave}`;
 const GUARDADAS = 20;
 
@@ -107,6 +112,7 @@ export class TarefasDaEquipe {
 		if (t.vila) {
 			for (const c of t.vila.obras) proteger(this.#ctx, c);
 			memoria.guardar("terras", t.vila.terras);
+			if (t.vila.baus) memoria.guardar(ESTOQUE_DA_EQUIPE, t.vila.baus);
 			if (this.#elos) this.#elos.terras = t.vila.terras;
 		}
 		const entrar = (tarefa: Trabalho["tarefa"]) => this.#fila.entrar(this.#dono, t.texto, tarefa, "terminal");
@@ -119,6 +125,9 @@ export class TarefasDaEquipe {
 			const obra = this.#obras.receberLuz(this.#dono, t.luz);
 			trabalho = entrar({ tipo: "construir", pedido: obra.pedido });
 			trabalho.obra = obra.id;
+		} else if (t.tipo === "cuidar") {
+			this.#obras.receberCampo(this.#dono, t.obra);
+			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo });
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
 		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
@@ -278,12 +287,16 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 	const vila = o.vila === undefined ? undefined : objeto(o.vila, "vila");
 	const base = {
 		chave: palavra(o.chave, "chave", 64), texto: palavra(o.texto, "texto"),
-		...(vila ? { vila: { obras: lista(vila.obras, "obras da vila", 200).map(caixa), terras: lista(vila.terras, "terras", 200).map(caixa) } } : {}),
+		...(vila ? { vila: { obras: lista(vila.obras, "obras da vila", 200).map(caixa), terras: lista(vila.terras, "terras", 200).map(caixa), ...(vila.baus === undefined ? {} : { baus: lista(vila.baus, "baús da vila", 64).map((b) => lugar(b, "baú")) }) } } : {}),
 	};
 	switch (o.tipo) {
 		case "erguer": return { ...base, tipo: "erguer", obra: lerObra(o.obra) };
 		case "iluminar": return { ...base, tipo: "iluminar", luz: lerLuz(o.luz) };
-		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 32).map((b) => lugar(b, "baú")) };
+		case "cuidar": {
+			const obra = lerObra(o.obra);
+			return { ...base, tipo: "cuidar", obra: { ...obra, campo: obra.campo ?? recusar("só se cuida de um campo") } };
+		}
+		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
 		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
 		default: return recusar("não sei fazer esse tipo de tarefa");

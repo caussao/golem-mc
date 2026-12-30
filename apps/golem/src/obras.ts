@@ -178,6 +178,17 @@ export class Obras {
 		return o;
 	}
 
+	/** Um campo da vila que já está pronto, para cuidar. Quem o fez continua com o que anotou dele. */
+	receberCampo(autor: Dono, obra: ObraDaEquipe): ObraGuardada {
+		const antes = this.lista.find((o) => o.equipe === obra.chave);
+		if (antes?.terminou !== undefined && antes.fase === "pronta") return antes;
+		const o = this.receber(autor, obra);
+		o.fase = "pronta";
+		o.terminou = Date.now();
+		this.salvar(o);
+		return o;
+	}
+
 	/** A luz da vila, que se mede quando as obras já estão de pé. */
 	receberLuz(autor: Dono, { chave, y, area, poste, ...dados }: LuzDaEquipe): ObraGuardada {
 		const antes = this.lista.find((o) => o.equipe === chave);

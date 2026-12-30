@@ -1,16 +1,16 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	acertarRelogio, aliviar, alturaEm, aproveitarEspera, atalhoPeloColega, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
 	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
-import type { PedidoDeObra, Relevo, Vista } from "@golem/construcao";
+import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
 import { type Fonte, type Jogo, Planejador, type Passo, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { recadoAoChefe } from "./cliente.ts";
 import { anotar, contarODia, novosMarcos } from "./diario.ts";
-import { type PortaDaEquipe, SABE, TarefasDaEquipe } from "./equipe.ts";
+import { ESTOQUE_DA_EQUIPE, type PortaDaEquipe, SABE, TarefasDaEquipe } from "./equipe.ts";
 import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila.ts";
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
@@ -35,6 +35,9 @@ const PERTO_DA_ESTACAO = 20;
 const FOGO_LOGO_MS = 45_000;
 /** Mais longe que isto da fornalha que ele pôs no campo, ele espera: além de 64 blocos o fogo para, e haveria a volta. */
 const LONGE_DO_FOGO = 40;
+/** Com tantas das 36 pilhas, e os baús da equipe a até esta distância, ele para e guarda. */
+const QUASE_CHEIA = 30;
+const PERTO_DOS_BAUS = 70;
 /** O que o leva embora sem passar pelo planejador. */
 const VOLTA_PARA_CASA = /^(?:voltar antes da noite|dormir)$/;
 /** Andando, isto leva uns 25 segundos; morrer e renascer na cama, uns 5. */
@@ -521,7 +524,7 @@ export class Gerente implements Central {
 				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
 				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
-				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido) } } : {}),
+				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido), pilhas: (await this.ctx.corpo.inventario()).length } } : {}),
 			};
 		},
 		receber: (t) => {
@@ -908,7 +911,9 @@ export class Gerente implements Central {
 			// Relê a fila a cada volta: um pedido pode sair, ou chegar, enquanto ele olha o anterior.
 			for (let t; (t = this.fila.itens.find((x) => !vistos.has(x.id)));) {
 				vistos.add(t.id);
-				if (!this.#obras.espera(t) && await this.#trabalhar(t) !== "esperando") return;
+				if (this.#obras.espera(t)) continue;
+				if (await this.#esvaziar(t)) return;
+				if (await this.#trabalhar(t) !== "esperando") return;
 			}
 			await acertarRelogio(ctx);
 			await vestir(ctx);
@@ -1123,6 +1128,29 @@ export class Gerente implements Central {
 		} finally {
 			this.#plantado = false;
 		}
+	}
+
+	/** Mochila quase cheia e os baús da equipe por perto: deixa lá o que não é deste serviço. Devolve `true` se usou a vez. */
+	async #esvaziar(t: Trabalho): Promise<boolean> {
+		const { ctx } = this;
+		const baus = ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE);
+		if (!baus?.[0] || (this.#adiar.get("esvaziar") ?? 0) > Date.now()) return false;
+		const e = await ctx.corpo.estado();
+		if (e.dimensao !== "overworld" || noPlano(baus[0], e) > PERTO_DOS_BAUS || (await ctx.corpo.inventario()).length < QUASE_CHEIA) return false;
+		const daObra = new Set(this.#obras.achar(t.obra)?.projeto?.blocos.map((b) => itemDe(b.estado).item));
+		const { tarefa } = t;
+		const serve = (i: string) => daObra.has(i) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || ("item" in tarefa && tarefa.item === i)
+			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket/.test(i));
+		this.#atividade = "guardando nos baús da equipe";
+		// Se não couber mais nada, ou não der para chegar, o serviço não pode ficar parado por isso.
+		this.#adiar.set("esvaziar", Date.now() + 180_000);
+		try {
+			if (await aliviar(ctx, baus, serve, QUASE_CHEIA) === "falta-bau" && await this.#avancar({ tipo: "ter", item: "chest", quantidade: 1 }, "um baú para a equipe") !== "esperando") this.#adiar.delete("esvaziar");
+		} catch (x) {
+			if (!(x instanceof Falha || x instanceof SemPlano)) throw x;
+			ctx.registrar(`não esvaziei a mochila: ${x.message}`);
+		}
+		return true;
 	}
 
 	async #trabalhar(t: Trabalho): Promise<Avanco> {
