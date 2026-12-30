@@ -1,6 +1,7 @@
 import type { Bloco, Entidade, Estado, Pilha, Pos } from "@golem/corpo";
 import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from "./bravos.ts";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
+import { APAGA_A, ficaParaTras, forcaDoGolpe, passaA, PASSA_LONGE, Pavio, PAVIO_MS, rumosDeDesvio } from "./creeper.ts";
 import { colocar } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, comidaPronta, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
@@ -66,6 +67,17 @@ const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "p
 /** A bruxa e o arqueiro só atacam de mais perto que isto. */
 const LONGE_DA_MIRA = 16;
 
+/** De mais perto que isto ele cuida do creeper: correndo de encontro a ele, são menos de dois segundos até acender. */
+const VE_CREEPER = 9;
+/** Antes de cavar, qualquer um que o esteja vendo: fechar-se leva quatro segundos, e ele anda oito blocos nesse tempo. */
+const VE_CREEPER_NO_ESCURO = 14;
+/** A explosão que o pega fugindo tira uns cinco. */
+const VIDA_PARA_O_CREEPER = 12;
+/** Mais golpes que isto e ele acende no meio: no soco seriam vinte. */
+const GOLPES_NO_CREEPER = 7;
+/** Outro inimigo a menos disto acertaria quem está de olho no creeper. */
+const SO_NOS_DOIS = 10;
+
 /** O que acontece sem pensar, no meio de qualquer tarefa: respirar, lutar, recuar e comer. */
 export class Reflexos {
 	readonly #ctx: Contexto;
@@ -73,6 +85,12 @@ export class Reflexos {
 	readonly #ignorar = new Map<string, { ate: number; vida: number }>();
 	/** Creepers de que já se afastou ainda longe: atrás de uma parede, eles o fariam fugir sem parar. */
 	readonly #evitados = new Map<string, number>();
+	/** O último creeper com quem ficou frente a frente, e quanto falta para ele explodir. */
+	#visto: { uuid: string; quando: number; pavio: Pavio } | undefined;
+	/** Creepers que ele esperou e não vieram, do alto de uma pedra ou atrás de um tronco. */
+	readonly #naoVem = new Map<string, number>();
+	/** Onde estava no reflexo anterior: daí sai para que lado ele viaja. */
+	#pegada: (Pos & { quando: number }) | undefined;
 	readonly #golpes = new Golpes();
 	readonly #perdas = new Perdas();
 	/** Quantas vezes já fugiu com pouca vida. */
@@ -163,9 +181,13 @@ export class Reflexos {
 		const tunel = chegando ? await this.#creeperNoTunel(e, chegando) : "corre";
 		if (tunel === "feito") return true;
 		if (tunel === "ignora") inimigos = inimigos.filter((x) => x !== chegando);
-		const perto = inimigos.filter((x) => x.distancia <= 4.5);
+		const bomba = tunel === "ignora" ? undefined : await this.#cuidarDoCreeper(e, inimigos);
+		if (typeof bomba === "boolean") return bomba;
+		// Quem não o vê não acende. Fugir de quem está atrás do tronco só o levaria para longe do serviço.
+		const atento = bomba === "escondido" ? inimigos.filter((x) => x.tipo !== "creeper" || x.distancia < 3) : inimigos;
+		const perto = atento.filter((x) => x.distancia <= 4.5);
 		// O creeper acende a três blocos e mata de uma vez quem está sem armadura: a hora de sair é antes.
-		const vindo = inimigos.find((x) => x.tipo === "creeper" && x.distancia > 4.5 && x.distancia <= 7 && Math.abs(x.y - e.y) < 3 && (this.#evitados.get(x.uuid) ?? 0) < Date.now());
+		const vindo = atento.find((x) => x.tipo === "creeper" && x.distancia > 4.5 && x.distancia <= 7 && Math.abs(x.y - e.y) < 3 && (this.#evitados.get(x.uuid) ?? 0) < Date.now());
 		if (vindo) this.#evitados.set(vindo.uuid, Date.now() + 20_000);
 		const apanhou = this.#ultima !== undefined && Date.now() - this.#ultima.quando < 2_000 && this.#ultima.vida - e.vida > 1.5;
 		this.#ultima = { vida: e.vida, quando: Date.now() };
@@ -184,7 +206,11 @@ export class Reflexos {
 			if (creeper) return this.#afastar(e, [creeper]);
 			return this.#lutar();
 		}
-		if (await this.#entrarNoChao(e)) return true;
+		// Com um creeper chegando, os quatro segundos de cavar são os que faltam para ele explodir em cima.
+		const creeperVem = inimigos.find((x) => x.tipo === "creeper" && (this.#naoVem.get(x.uuid) ?? 0) < Date.now());
+		// Sumiu há pouco atrás de um tronco: continua vindo.
+		const seguido = creeperVem !== undefined && this.#visto?.uuid === creeperVem.uuid && Date.now() - this.#visto.quando < 5_000;
+		if (!seguido && !(creeperVem && await seVeem(this.#ctx, creeperVem, e)) && await this.#entrarNoChao(e)) return true;
 		const comFome = e.fome <= 14 || (e.vida < e.vidaMaxima - 3 && e.fome < 19);
 		if (comFome && Date.now() > this.#semComerAte && !inimigos.some((x) => x.distancia < 8)) {
 			if (await comer(this.#ctx)) return true;
@@ -642,6 +668,159 @@ export class Reflexos {
 		return "feito";
 	}
 
+	/**
+	 * Fugir dele não basta: o creeper vem atrás, e quem volta ao serviço volta de encontro a ele. Com arma, espera-o e o mata;
+	 * sem arma, no meio de uma viagem, passa ao largo e o deixa para trás. `undefined`: não é caso disto, seguem os outros reflexos.
+	 */
+	async #cuidarDoCreeper(e: Estado, inimigos: readonly Entidade[]): Promise<boolean | "escondido" | undefined> {
+		const antes = this.#pegada;
+		this.#pegada = { x: e.x, y: e.y, z: e.z, quando: Date.now() };
+		const naTerra = this.#naTerra?.();
+		const x = inimigos.find((i) => i.tipo === "creeper");
+		if (!x || x.distancia > (naTerra && eNoite(this.#ctx) === true ? VE_CREEPER_NO_ESCURO : VE_CREEPER) || (this.#naoVem.get(x.uuid) ?? 0) > Date.now()) return undefined;
+		// Um tronco entre os dois por um instante não o faz desistir: ele persegue por mais três segundos.
+		const vendo = await seVeem(this.#ctx, x, e), pavio = this.#visto?.uuid === x.uuid ? this.#visto.pavio : new Pavio();
+		const falta = pavio.ver(x.distancia, vendo, Date.now(), x);
+		if (vendo) this.#visto = { uuid: x.uuid, quando: Date.now(), pavio };
+		else if (x.distancia > 4.5 || this.#visto?.uuid !== x.uuid || Date.now() - this.#visto.quando > 3_000) return "escondido";
+		if (inimigos.some((i) => i.tipo !== "creeper" && i.distancia <= SO_NOS_DOIS)) return undefined;
+		const { corpo } = this.#ctx;
+		const n = await corpo.navegacao();
+		const andou = antes && Date.now() - antes.quando < 1_500 ? noPlano(antes, e) : 0;
+		const viaja = n.ativa && n.distancia > 6 && n.movimento !== "dig";
+		const rumo = viaja && andou > 0.5 && andou < 9 ? Math.atan2(e.z - antes!.z, e.x - antes!.x) : undefined;
+		// Correndo ele é duas vezes mais rápido: quem já ficou para trás não vale a parada.
+		if (falta === Infinity && rumo !== undefined && ficaParaTras(e, x, rumo, e.naAgua)) return false;
+		const arma = armaOuFerramenta(await corpo.inventario());
+		if (!e.naAgua && e.vida >= VIDA_PARA_O_CREEPER && Math.ceil((x.vida ?? 20) / forcaDoGolpe(arma?.item)) <= GOLPES_NO_CREEPER) return this.#baterERecuar(x, arma!, pavio);
+		// Aceso, só a distância o apaga: seguir viagem ou dar a volta agora é passar o segundo que resta ao lado dele.
+		if (falta < Infinity) return this.#fugirDoPavio(e, [x], pavio);
+		const voltas = rumo === undefined ? [] : rumosDeDesvio(e, x, rumo, e.naAgua), longe = voltas.filter((a) => passaA(e, x, a, e.naAgua) >= PASSA_LONGE - 0.5);
+		// Na água ele fica mais lento que o creeper: a volta é pelo seco, mesmo que mais comprida.
+		for (const a of (await secosPrimeiro(this.#ctx, e, longe.length > 0 ? longe : voltas.slice(0, 4))).slice(0, 4)) {
+			if (!(await corpo.ir({ x: e.x + Math.cos(a) * 11, y: e.y, z: e.z + Math.sin(a) * 11 }, { alcance: 2, cavar: false, empilhar: false, segundos: 4 }))) continue;
+			const freio = new Freio();
+			let deEncontro = false, de = x.distancia;
+			await esperarAte(this.#ctx, 1_200, async () => {
+				const [m, agora, la] = await Promise.all([corpo.navegacao(), corpo.estado(), this.#achar(x)]);
+				if (agora.vida <= 0) throw new Morreu("morri fugindo");
+				// Entre as árvores, o caminho para o lado livre às vezes começa pelo lado dele.
+				const d = la?.distancia ?? Infinity;
+				deEncontro = d < PASSA_LONGE + 1 && d < de - 0.7;
+				de = Math.max(de, Math.min(d, VE_CREEPER));
+				return !m.ativa || deEncontro || freio.ver(this.#ctx, agora, m.movimento);
+			});
+			this.#pegada = undefined;
+			if (!deEncontro) return true;
+			await corpo.parar();
+			const [agora, la] = await Promise.all([corpo.estado(), this.#achar(x)]);
+			return la ? this.#afastar(agora, [la]) : true;
+		}
+		// Uma fuga só não o despista: enquanto os dois se veem, vale a distância de agora, e não a de há vinte segundos.
+		return x.distancia <= APAGA_A ? this.#afastar(e, [x]) : undefined;
+	}
+
+	/**
+	 * Parado, de frente para ele: bate assim que o braço alcança, antes de ele acender, e recua enquanto a arma se
+	 * refaz. Se acender, corre até apagar e recomeça.
+	 */
+	async #baterERecuar(x: Entidade, arma: Pilha, pavio: Pavio): Promise<boolean> {
+		const { corpo } = this.#ctx;
+		await corpo.parar();
+		await corpo.pararDeQuebrar();
+		await corpo.fechar();
+		await segurar(this.#ctx, arma.item);
+		this.#ctx.registrar(`creeper a ${x.distancia.toFixed(0)} blocos: enfrento com ${arma.item}`);
+		const espera = esperaDoGolpe(arma.item), forca = forcaDoGolpe(arma.item);
+		const pavios = new Map([[x.uuid, pavio]]);
+		let ondeBati: Pos | undefined, ultimoGolpe = 0, golpes = 0, vida = x.vida ?? 20, maisPerto = Infinity, avancou = Date.now(), olhou = 0, vendo = true, tecla = "";
+		const teclar = async (qual: "" | "tras" | "frente" | "manso") => {
+			if (qual === tecla) return;
+			tecla = qual;
+			await corpo.teclas(qual === "" ? {} : qual === "manso" ? { frente: true, agachar: true } : { [qual]: true });
+		};
+		try {
+			for (const fim = Date.now() + 30_000; Date.now() < fim; await this.#ctx.respirar(20)) {
+				const [e, deles] = await Promise.all([corpo.estado(), corpo.entidades(16, ["hostile"])]);
+				await this.#perdas.ver(this.#ctx, e, deles);
+				if (e.vida <= 0) throw new Morreu("morri lutando");
+				const vivos = deles.filter((i) => (i.vida ?? 1) > 0 && hostil(corpo, i) && naAltura(i, e));
+				const la = vivos.find((i) => i.tipo === "creeper");
+				if (!la) {
+					this.#ctx.registrar(vida <= forca && Date.now() - ultimoGolpe < 500 ? "matei o creeper" : "o creeper não está mais aqui");
+					return true;
+				}
+				// Chegou companhia, ele se feriu ou está sem ar: os outros reflexos cuidam.
+				if (e.naAgua || e.vida < VIDA_PARA_O_CREEPER || vivos.some((i) => i.tipo !== "creeper" && i.distancia <= SO_NOS_DOIS)) return true;
+				// Cada pergunta ao jogo custa um quadro, e ele anda um palmo em cada um: ao alcance do braço, vale a resposta de há pouco.
+				if (la.distancia > APAGA_A || la.distancia < 2) vendo = true;
+				else if (Date.now() - olhou > (la.distancia < 4.5 && vendo ? 400 : 0)) {
+					olhou = Date.now();
+					vendo = await seVeem(this.#ctx, la, e);
+				}
+				const falta = Math.min(...vivos.filter((i) => i.tipo === "creeper").map((i) => {
+					const p = pavios.get(i.uuid) ?? new Pavio();
+					pavios.set(i.uuid, p);
+					return p.ver(i.distancia, i.uuid !== la.uuid || vendo, Date.now(), i);
+				}));
+				vida = la.vida ?? vida;
+				const pronto = Date.now() - ultimoGolpe >= espera, alcanca = vendo && noBraco(e, la, BRACO);
+				if (falta < Infinity && !(vida <= forca && alcanca && pronto && falta > 300)) {
+					await teclar("");
+					await this.#fugirDoPavio(e, vivos.filter((i) => i.tipo === "creeper"), pavios.get(la.uuid)!);
+					maisPerto = Infinity;
+					avancou = Date.now();
+					continue;
+				}
+				if (alcanca && pronto) {
+					if (await corpo.atacar(la.uuid)) { ultimoGolpe = Date.now(); golpes++; ondeBati = e; }
+					maisPerto = Infinity;
+					avancou = Date.now();
+				}
+				await corpo.olhar({ x: la.x, y: la.y + 1, z: la.z });
+				if (la.distancia < maisPerto - 0.4) {
+					maisPerto = la.distancia;
+					avancou = Date.now();
+				}
+				const parado = Date.now() - avancou;
+				// Ele não vem ou não apanha: não é por isso que o serviço para.
+				if (parado > 6_000 || golpes >= GOLPES_NO_CREEPER * 2) {
+					this.#naoVem.set(la.uuid, Date.now() + 8_000);
+					return true;
+				}
+				// Há algo atrás dele, e de costas não se vê o quê: sai por outro lado, antes que o tempo do pavio acabe.
+				if (ondeBati && Date.now() - ultimoGolpe > 300 && la.distancia < RECUA_A - 1) {
+					const preso = noPlano(ondeBati, e) < 0.7;
+					ondeBati = undefined;
+					if (preso) {
+						await teclar("");
+						await this.#afastar(e, [la], 0, async () => ((await this.#achar(la))?.distancia ?? Infinity) > RECUA_A);
+						maisPerto = Infinity;
+						avancou = Date.now();
+						continue;
+					}
+				}
+				// Com a arma pronta ele espera parado: recuando, seria mais rápido que o creeper e nunca o alcançaria.
+				if (la.distancia < RECUA_A && Date.now() - ultimoGolpe < espera && !(await beirada(this.#ctx, e, { x: 2 * e.x - la.x, z: 2 * e.z - la.z }))) await teclar("tras");
+				// Parou ao pé de um degrau ou atrás de um tronco: vai até ele, e o último passo é devagar, para não acendê-lo.
+				// Mas só depois do tempo do pavio: parado logo após um golpe, ele pode estar é aceso.
+				else await teclar(parado < 900 || Date.now() - ultimoGolpe < PAVIO_MS + 400 || await beirada(this.#ctx, e, la) ? "" : la.distancia > 5 ? "frente" : "manso");
+			}
+			return true;
+		} finally {
+			this.#pegada = undefined;
+			await corpo.teclas({});
+		}
+	}
+
+	/** Corre até o mais perto deles se apagar. */
+	async #fugirDoPavio(e: Estado, creepers: readonly Entidade[], pavio: Pavio): Promise<boolean> {
+		return this.#afastar(e, creepers, 0, async () => {
+			const [aqui, ali] = await Promise.all([this.#ctx.corpo.estado(), this.#achar(creepers[0]!)]);
+			return !ali || pavio.ver(ali.distancia, ali.distancia > APAGA_A || await seVeem(this.#ctx, ali, aqui)) === Infinity && ali.distancia > APAGA_A;
+		});
+	}
+
 	async #achar(x: Entidade, raio = 16): Promise<Entidade | undefined> {
 		return (await this.#ctx.corpo.entidades(raio, ["hostile"])).find((v) => v.uuid === x.uuid);
 	}
@@ -870,33 +1049,39 @@ export class Reflexos {
 		return true;
 	}
 
-	/** `pular`: quantos dos melhores rumos já não o levaram a lugar nenhum. */
-	async #afastar(e: Estado, de: readonly Pos[], pular = 0): Promise<boolean> {
+	/** `pular`: quantos dos melhores rumos já não o levaram a lugar nenhum. `basta`: já está longe que chegue. */
+	async #afastar(e: Estado, de: readonly Pos[], pular = 0, basta?: () => Promise<boolean>): Promise<boolean> {
 		const { corpo } = this.#ctx;
 		const rumos = (await secosPrimeiro(this.#ctx, e, rumosDeFuga(e, de).slice(0, 5 + pular))).slice(pular, pular + 5);
+		const [pior] = [...de].sort((p, q) => noPlano(p, e) - noPlano(q, e));
 		for (const a of rumos) {
 			const p = { x: e.x + Math.cos(a) * 20, y: e.y, z: e.z + Math.sin(a) * 20 };
 			if (!(await corpo.ir(p, { alcance: 4, cavar: false, empilhar: false, segundos: 6 }))) continue;
 			// Inteiro, um tombo custa menos que ser alcançado; com pouca vida, é o tombo que mata.
 			const freio = new Freio(Math.max(QUEDA_QUE_DOI, 2 + e.vida / 3));
 			const partiu = Date.now();
-			let preso = false;
+			let preso = false, deEncontro = false;
 			await esperarAte(this.#ctx, 5000, async () => {
 				const [n, agora] = await Promise.all([corpo.navegacao(), corpo.estado()]);
 				await this.#perdas.ver(this.#ctx, agora);
 				if (agora.vida <= 0) throw new Morreu("morri fugindo");
 				preso = n.ativa && noPlano(agora, e) < 2;
-				return !n.ativa || (preso && Date.now() - partiu > 900) || freio.ver(this.#ctx, agora, n.movimento);
+				// Da água, o caminho para longe às vezes sai pela margem em que o perigo está.
+				deEncontro = pior !== undefined && noPlano(agora, pior) < noPlano(e, pior) - 0.6;
+				return !n.ativa || deEncontro || (preso && Date.now() - partiu > 900) || await basta?.() || freio.ver(this.#ctx, agora, n.movimento);
 			});
 			await corpo.parar();
 			// Um tronco ou uma parede no caminho: parado ali ele apanha de todos. Tenta outro lado.
+			// E se o caminho passa por eles, o seguinte costuma passar também: sai correndo em linha reta.
+			if (deEncontro) break;
 			if (preso && a !== rumos.at(-1)) continue;
 			return true;
 		}
-		const rumo = await rumoSeguro(this.#ctx, e, rumos);
+		const aqui = await corpo.estado();
+		const rumo = await rumoSeguro(this.#ctx, aqui, rumos);
 		// Encurralado na beira: pular é pior que ficar.
 		if (rumo === undefined) return true;
-		await corpo.olhar({ x: e.x + Math.cos(rumo) * 8, y: e.y + 1.6, z: e.z + Math.sin(rumo) * 8 });
+		await corpo.olhar({ x: aqui.x + Math.cos(rumo) * 8, y: aqui.y + 1.6, z: aqui.z + Math.sin(rumo) * 8 });
 		await corpo.teclas({ frente: true, correr: true, pular: true });
 		try {
 			await this.#ctx.respirar(1500);
@@ -937,8 +1122,7 @@ const pedacoRuim = (p: { x: number; z: number }) => `molhado:${Math.floor(p.x / 
 
 /** Quanto de vida a briga custa, matando um de cada vez enquanto os outros batem. */
 function custoDaBriga(deles: readonly Entidade[], arma = "", vestido: readonly (string | undefined | null)[]): number {
-	const metal = /^(?:iron|diamond|netherite)_/.test(arma) ? 2 : arma.startsWith("stone_") ? 1 : 0;
-	const golpe = arma.endsWith("_sword") ? 4 + metal : arma.endsWith("_axe") ? 7 + Math.min(2, metal * 2) : arma.endsWith("_pickaxe") ? 2 + metal : arma.endsWith("_shovel") ? 2.5 + metal : 1;
+	const golpe = forcaDoGolpe(arma);
 	const protecao = vestido.reduce((s, x) => s + (x ? (/_chestplate$/.test(x) ? 6 : /_leggings$/.test(x) ? 5 : 2) * (/^(?:leather|golden|chainmail)_/.test(x) ? 0.6 : 1) : 0), 0) * 0.04;
 	let segundos = 0;
 	let custo = 0;
@@ -1043,12 +1227,16 @@ async function temSaida(ctx: Contexto, e: Estado, x: Pos): Promise<boolean> {
 const naAltura = (x: Entidade, e: Pos) => Math.abs(x.y - e.y) < (DE_LONGE.has(x.tipo) ? 10 : 5);
 
 /** A espada chega a três blocos dos olhos até o corpo do outro, e não até os pés dele. */
-function noBraco(e: Pos, x: Pos): boolean {
+function noBraco(e: Pos, x: Pos, alcance = 2.8): boolean {
 	const fora = (d: number, folga: number) => Math.max(0, Math.abs(d) - folga);
 	const olho = e.y + 1.62;
 	const dy = olho > x.y + 1.9 ? olho - x.y - 1.9 : Math.max(0, x.y - olho);
-	return Math.hypot(fora(x.x - e.x, 0.3), dy, fora(x.z - e.z, 0.3)) <= 2.8;
+	return Math.hypot(fora(x.x - e.x, 0.3), dy, fora(x.z - e.z, 0.3)) <= alcance;
 }
+/** O braço inteiro: contra o creeper cada palmo conta, porque ele acende a três blocos. */
+const BRACO = 2.98;
+/** Enquanto a arma se refaz ele recua até aqui: se o creeper acendeu sem que se visse, a esta distância a explosão já não o alcança. */
+const RECUA_A = 6.2;
 
 /** Nada inteiro entre os olhos de um e os do outro. */
 export async function naMira(ctx: Contexto, de: Pos, ate: Pos): Promise<boolean> {

@@ -139,8 +139,10 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			// Já ao lado dela também é um passo: calado, ele dormia sozinho e ninguém era chamado.
 			if (tarefa.lugar && (!t.feito || !(await prontoParaDeitar(ctx, tarefa.lugar)))) {
 				const minha = ctx.memoria.guardado<Pos | null>("cama");
-				// Para a própria cama, no escuro, até quarenta blocos a pé são perigosos.
-				if (!tarefa.lugar.junto && tarefa.lugar.armar.length === 0 && minha && distancia(minha, tarefa.lugar.cama) < 1.5 && eNoite(ctx) === true) await meios.paraCasa?.(minha, 32);
+				// Para a própria cama, no escuro, até quarenta blocos a pé são perigosos. E quem leva a cama que falta e já dorme
+				// no dormitório não atravessa cem blocos de montanha com a equipe toda à espera dele.
+				const guia = tarefa.lugar.armar.length > 0;
+				if (!tarefa.lugar.junto && minha && distancia(minha, tarefa.lugar.cama) < (guia ? 16 : 1.5) && (guia || eNoite(ctx) === true)) await meios.paraCasa?.(minha, 32);
 				await irParaACama(ctx, tarefa.lugar);
 				t.feito = 1;
 				meios.salvar();

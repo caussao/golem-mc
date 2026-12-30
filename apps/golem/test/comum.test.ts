@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tarefa } from "@golem/cerebro";
 import type { Janela } from "@golem/corpo";
-import { Falha } from "@golem/habilidades";
+import { acertarRelogio, Falha } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
@@ -329,6 +329,23 @@ test("mutirão: o guia que já está ao lado da cama conta um passo antes de dei
 	Object.assign(corpo, { hora: async () => 13_000, usarEm: async () => { clicou++; } });
 	const r = await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto" });
 	assert.deepEqual([r, clicou], ["andou", 0], c.ctx.diario.join("\n"));
+});
+
+test("mutirão: quem já dorme lá volta para a sua cama pelo atalho, com a cama que falta na mochila ou de noite; quem não dorme lá vai a pé", async () => {
+	for (const [armar, hora, minha, vale] of [
+		[[{ x: 104, y: 64, z: 0 }], 11_800, { x: 100, y: 64, z: 0 }, true], [[], 13_000, { x: 100, y: 64, z: 0 }, true],
+		[[], 11_800, { x: 100, y: 64, z: 0 }, false], [[{ x: 104, y: 64, z: 0 }], 13_000, { x: 300, y: 64, z: 0 }, false],
+	] as const) {
+		const c = cena({ tipo: "dormir", lugar: { cama: { x: 100, y: 64, z: 0 }, armar: [...armar] } });
+		c.ctx.memoria.guardar("cama", minha);
+		Object.assign(c.ctx.corpo, { hora: async () => hora });
+		await acertarRelogio(c.ctx, true);
+		let passos = 0;
+		Object.assign(c.ctx, { respirar: async () => { if (++passos > 20) throw new Falha("chega"); return false; } });
+		const pediu: (number | undefined)[] = [];
+		await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto", paraCasa: async (_, desde) => { pediu.push(desde); throw new Error("foi"); } }).catch(() => undefined);
+		assert.deepEqual(pediu, vale ? [32] : [], JSON.stringify([armar, hora, minha]));
+	}
 });
 
 test("chamado antes de escurecer, vai para o lado da cama, espera, e só deita quando já é noite", async () => {

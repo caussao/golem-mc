@@ -40,6 +40,9 @@ export class SemPlano extends Error {
 
 /** Quanto custa procurar algo sem fonte conhecida, em segundos. */
 const CUSTO_DE_PROCURAR = 400;
+/** Só existe em bioma raro. Com o mesmo preço da árvore que ele também não viu, o bambu ganhava por ser rápido de cortar, e por um graveto ele andava 200 blocos. */
+const RARO = /^(?:bamboo|(?:jungle|mangrove|cherry|pale_oak)_(?:log|sapling))$/;
+const procurar = (item: string): number => CUSTO_DE_PROCURAR * (RARO.test(item) ? 5 : 1);
 const CUSTO_MESA = 1.5;
 const CUSTO_FUNDIR = 11;
 /** Itens que cada unidade de combustível funde. Troncos ficam de fora: viram tábua antes. */
@@ -174,7 +177,7 @@ class Busca {
 
 	/** A viagem é dividida por 8: raramente se vai até um lugar por uma unidade só. */
 	#custoFonte(f: Fonte): number {
-		return f.segundos + (this.#situacao.distancia ? this.#situacao.distancia(f) ?? CUSTO_DE_PROCURAR : 30) / 8;
+		return f.segundos + (this.#situacao.distancia ? this.#situacao.distancia(f) ?? procurar(f.item) : 30) / 8;
 	}
 
 	/** Tira `n` do que está livre, produzindo o que faltar. */

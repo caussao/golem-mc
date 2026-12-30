@@ -240,6 +240,16 @@ test("lã: com quatro linhas na mão, faz dela em vez de ir atrás de ovelha", (
 	assert.deepEqual(new Planejador(jogo).planejar({ tipo: "ter", item: "white_wool", quantidade: 2 }, situacao({})).map((p) => p.tipo), ["cacar"]);
 });
 
+test("sem lembrar de árvore nenhuma, procura uma comum, e não bambu, para enxada, graveto ou baú", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
+	const jogo = await Jogo.doJar(JAR), planejar = (item: string, quantidade: number, tem = {}) => new Planejador(jogo).planejar({ tipo: "ter", item, quantidade }, situacao(tem, { distancia: () => undefined }));
+	for (const [item, tem] of [["wooden_hoe", {}], ["stone_hoe", { cobblestone: 8, crafting_table: 1 }], ["stick", {}], ["chest", { crafting_table: 1 }], ["torch", { coal: 3 }]] as const) {
+		const passos = planejar(item, 1, tem);
+		assert.ok(passos.some((p) => p.tipo === "coletar" && /_log$/.test(p.item)), item);
+		assert.ok(!passos.some((p) => p.tipo === "coletar" && /bamboo|jungle|mangrove|cherry/.test(p.item)), item);
+	}
+	assert.ok(planejar("bamboo", 3).some((p) => p.tipo === "coletar" && p.item === "bamboo"));
+});
+
 test("carne para assar, sem carvão: um tronco vira tábua; não vai atrás de bambu nem faz carvão vegetal", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
 	const jogo = await Jogo.doJar(JAR);
 	for (const oak of [20, 80, 300]) for (const n of [4, 14]) {

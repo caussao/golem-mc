@@ -2,11 +2,11 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
 	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemSaida, serve, distanciaDaFonte, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
-import { type Fonte, type Jogo, Planejador, type Passo, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
+import { type Jogo, Planejador, type Passo, type Pedido, type Politica, SemPlano, type Situacao } from "@golem/planejador";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "./central.ts";
 import { recadoAoChefe } from "./cliente.ts";
 import { anotar, contarODia, novosMarcos } from "./diario.ts";
@@ -1652,7 +1652,6 @@ export class Gerente implements Central {
 	async situacao(): Promise<Situacao> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
-		const daEquipe = terraDaEquipe(ctx, e.dimensao);
 		const t = this.fila.itens.find((x) => x.id === this.#fazendo), obra = t && this.#obras.erguendo(t) ? this.#obras.achar(t.obra) : undefined;
 		const canteiro = obra?.dimensao === e.dimensao ? obra.origem : undefined;
 		return {
@@ -1661,11 +1660,7 @@ export class Gerente implements Central {
 			estacoes: { mesa: this.#estacaoLivre("crafting_table", e), fornalha: this.#estacaoLivre("furnace", e) || this.#fogoLogo(e).length > 0 },
 			noFogo: new Map(fornadas(ctx).map((f) => [f.item, vagasNoFogo(f, e)])),
 			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + desvioAte(l, e, canteiro) / 3 })),
-			distancia: (f: Fonte) => {
-				if (COMUM.has(f.item)) return 5;
-				const [l] = ctx.memoria.buscar({ tipo: f.tipo === "mob" ? "mob" : "recurso", chaves: f.de, perto: e, limite: 1, aceitar: (x) => serve(ctx, x) && !(x.chave.endsWith("_log") && daEquipe(x)) });
-				return l && (noPlano(l, e) / 4 + Math.abs(l.y - e.y) / 1.2) / Math.max(0.2, l.confianca);
-			},
+			distancia: distanciaDaFonte(ctx, e),
 		};
 	}
 

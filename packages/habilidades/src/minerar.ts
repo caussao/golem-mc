@@ -1,4 +1,5 @@
 import type { Bloco, Entidade, Estado, Pos } from "@golem/corpo";
+import type { Fonte } from "@golem/planejador";
 import { ALCANCA_DO_CHAO, colherDoAlto, peDaArvore, quebrarSeguidos } from "./arvore.ts";
 import { anotarToco, comPressa, lugaresDaMuda, mudaDe, replantar, replantarTocos, tocos } from "./bosque.ts";
 import {
@@ -843,6 +844,17 @@ export function terraDaEquipe(ctx: Pick<Contexto, "equipe">, dimensao: string): 
 	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao);
 	const deOutros = ctx.equipe?.alheias();
 	return (p) => terras.some((c) => dentroDe(c, p, 3)) || (deOutros?.has(reservaDaArea(dimensao, p)) ?? false);
+}
+
+const EM_TODO_LUGAR = new Set(["cobblestone", "dirt"]);
+/** Segundos até a fonte mais perto de que ele se lembra. `undefined`: não sabe de nenhuma, e teria de procurar. */
+export function distanciaDaFonte(ctx: Contexto, e: Pos & { dimensao: string }): (f: Fonte) => number | undefined {
+	const daEquipe = terraDaEquipe(ctx, e.dimensao);
+	return (f) => {
+		if (EM_TODO_LUGAR.has(f.item)) return 5;
+		const [l] = ctx.memoria.buscar({ tipo: f.tipo === "mob" ? "mob" : "recurso", chaves: f.de, perto: e, limite: 1, aceitar: (x) => serve(ctx, x) && !(x.chave.endsWith("_log") && daEquipe(x)) });
+		return l && (noPlano(l, e) / 4 + Math.abs(l.y - e.y) / 1.2) / Math.max(0.2, l.confianca);
+	};
 }
 
 /** Em `todos` deixa os outros que também servem. */

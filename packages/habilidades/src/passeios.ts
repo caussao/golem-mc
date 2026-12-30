@@ -14,7 +14,7 @@ import { type Fornada, fornadas, mesmaFornalha } from "./fornadas.ts";
 import { guardarNoBau, itensDoBau, meusBaus, porBau, tirarDoBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, comidaPronta, eCrua, tenho } from "./inventario.ts";
 import { aoAlcance, bagasMaduras, CAPIM, colherBagas, colherMaduras, juntarSementes, minhaHorta, plantasMaduras, semearHorta } from "./lavoura.ts";
-import { abater, apanhar, cacar, quebrar, temBloco } from "./minerar.ts";
+import { abater, apanhar, cacar, distanciaDaFonte, quebrar, temBloco } from "./minerar.ts";
 import { E_NOITE, indefesoNoEscuro, PERTO_NO_ESCURO, SoDeDia } from "./noite.ts";
 import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
@@ -477,6 +477,7 @@ export async function guardarTudo(ctx: Contexto, fica: (item: string) => number 
 
 const conseguirBau = (ctx: Contexto) => conseguirSo(ctx, "chest", 1, "um baú");
 
+const BAU_A_MAO = 48;
 /** Consegue um item sem depender de quem distribui o trabalho. `nome`: como ele aparece no motivo, se não der. */
 export async function conseguirSo(ctx: Contexto, item: string, quantidade: number, nome: string, passos = 20): Promise<void> {
 	const planejador = new Planejador(ctx.jogo);
@@ -488,7 +489,13 @@ export async function conseguirSo(ctx: Contexto, item: string, quantidade: numbe
 		try {
 			const e = await ctx.corpo.estado();
 			const ha = (qual: string) => estacoes(ctx, e.dimensao).some((l) => l.chave === qual && distancia(l, e) < 20);
-			const [passo] = planejador.planejar({ tipo: "ter", item, quantidade }, { inventario, estacoes: { mesa: ha("crafting_table"), fornalha: ha("furnace") } });
+			// Sem as distâncias, o bambu do outro lado do mapa parecia tão perto quanto a árvore ao lado.
+			const baus = meusBaus(ctx, e.dimensao).filter((l) => noPlano(l, e) < BAU_A_MAO).map((l) => {
+				const itens = itensDoBau(l);
+				itens.delete(item);
+				return { id: `${l.x},${l.y},${l.z}`, itens, custo: 4 + noPlano(l, e) / 3 };
+			});
+			const [passo] = planejador.planejar({ tipo: "ter", item, quantidade }, { inventario, baus, distancia: distanciaDaFonte(ctx, e), estacoes: { mesa: ha("crafting_table"), fornalha: ha("furnace") } });
 			if (passo) await executarPasso(ctx, passo);
 		} catch (x) {
 			if (x instanceof SemPlano) throw new Falha(`não sei como conseguir ${nome}: ${x.message}`);
