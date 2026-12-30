@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { girar, itemDe, projetoDoCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
+import type { Lugar } from "@golem/memoria";
 import { type Campo, celulasDe, cercado, cercaDe, chave, cuidarDaLavoura, lavouraDe, mais, pocos, temFileira } from "../src/index.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -94,6 +95,22 @@ test("colhe só o que está maduro e replanta com as sementes que vieram", async
 	assert.equal(m.itens.get("wheat"), 12);
 	assert.equal(contar(m, /^wheat/), 8 + 24);
 	assert.equal(contar(m, /age=7/), 0);
+});
+
+test("terra vazia e sementes no baú da vila: leva as que cabem, e não mais", async () => {
+	const { m, campo, ctx, cuidar } = await plantar();
+	await cuidar(true);
+	const vazios = celulasDe(lavouraDe(campo)).filter((p) => temFileira(lavouraDe(campo), p)).length - 20;
+	assert.ok(vazios > 0);
+	for (const [ha, pede] of [[vazios + 30, vazios], [3, 3], [0, undefined]] as const) {
+		ctx.memoria.todos = (tipo) => (tipo === "bau" ? [{ esgotado: false, dados: { itens: { wheat_seeds: ha } } } as unknown as Lugar] : []);
+		const pedidos: string[] = [];
+		await cuidarDaLavoura(ctx, campo, { salvar: () => {}, avancar: async (ps) => {
+			pedidos.push(...ps.map((p) => `${p.item} ${p.quantidade}`));
+			return "andou";
+		} });
+		assert.deepEqual(pedidos, pede ? [`wheat_seeds ${pede}`] : [], `com ${ha} no baú`);
+	}
 });
 
 test("o navegador recusa a terra arada: ele anda reto dentro da cerca, colhe e replanta tudo", async () => {

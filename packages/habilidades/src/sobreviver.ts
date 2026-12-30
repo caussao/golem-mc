@@ -1081,10 +1081,24 @@ export class Reflexos {
 		const rumo = await rumoSeguro(this.#ctx, aqui, rumos);
 		// Encurralado na beira: pular é pior que ficar.
 		if (rumo === undefined) return true;
-		await corpo.olhar({ x: aqui.x + Math.cos(rumo) * 8, y: aqui.y + 1.6, z: aqui.z + Math.sin(rumo) * 8 });
-		await corpo.teclas({ frente: true, correr: true, pular: true });
+		const longe = { x: aqui.x + Math.cos(rumo) * 30, z: aqui.z + Math.sin(rumo) * 30 };
+		await corpo.olhar({ ...longe, y: aqui.y + 1.6 });
+		// Um pulo correndo leva uns quatro blocos, e no ar não se freia: só pula se depois dele ainda há chão.
+		const pulo = { x: Math.cos(rumo) * 4, z: Math.sin(rumo) * 4 };
+		const correr = async (e: Pos) => corpo.teclas({ frente: true, correr: true, pular: !(await beirada(this.#ctx, { x: e.x + pulo.x, y: Math.floor(e.y + 0.01), z: e.z + pulo.z }, longe)) });
+		await correr(aqui);
 		try {
-			await this.#ctx.respirar(1500);
+			// São uns dez blocos, e o que ele olhou antes de partir acaba na metade.
+			await esperarAte(this.#ctx, 1500, async () => {
+				const e = await corpo.estado();
+				if (!(await beirada(this.#ctx, { ...e, y: Math.floor(e.y + 0.01) }, longe))) {
+					await correr(e);
+					return false;
+				}
+				await corpo.teclas({ agachar: true });
+				await this.#ctx.respirar(400);
+				return true;
+			});
 		} finally {
 			await corpo.teclas({});
 		}

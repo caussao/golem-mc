@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Estado, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
+import { subirCavando } from "../src/galeria.ts";
 import { aguardarTrajeto } from "../src/mover.ts";
 import { Freio, picoDe } from "../src/queda.ts";
 import { Reflexos } from "../src/sobreviver.ts";
@@ -13,7 +14,7 @@ import { Reflexos } from "../src/sobreviver.ts";
 function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined as undefined | { tipo: string; z: number }, caminho = true, daqui = -5.5, passo = (_z: number): string => "fall" } = {}) {
 	const e = { x: 0.5, y: chao(Math.floor(daqui)), z: daqui, vy: 0, vz: 0, noChao: true };
 	let nav = !inimigo;
-	let teclas = { frente: false, agachar: false };
+	let teclas = { frente: false, agachar: false, pular: false };
 	let rumo = 1;
 	let pico = e.y;
 	let resto = 0;
@@ -25,6 +26,7 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 	const tique = () => {
 		tiques++;
 		agachado = teclas.agachar;
+		if (teclas.pular && e.noChao) Object.assign(e, { vy: 0.42, noChao: false });
 		const frente = nav ? 1 : teclas.frente ? rumo : 0;
 		e.vz += frente * (e.noChao ? 0.127 : 0.0255) * (teclas.agachar ? 0.3 : 1);
 		let z = e.z + e.vz;
@@ -53,18 +55,18 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 		ir: async () => nav = caminho,
 		entidades: async () => (inimigo && tiques < 80 ? [{ ...inimigo, uuid: "m", especie: "hostile", x: 0.5, y: e.y, distancia: Math.abs(inimigo.z - e.z), vida: 20 }] : []),
 		olhar: async (p: Pos) => { rumo = (p.z - e.z) / Math.hypot(p.x - e.x, p.z - e.z); },
-		teclas: async (t: Partial<typeof teclas>) => { teclas = { frente: t.frente ?? false, agachar: t.agachar ?? false }; },
+		teclas: async (t: Partial<typeof teclas>) => { teclas = { frente: t.frente ?? false, agachar: t.agachar ?? false, pular: t.pular ?? false }; },
 		blocos: async (ps: readonly Pos[]) => ps.map((p) => {
 			const cheio = p.y < chao(p.z);
 			return { ...p, carregado: true, id: cheio ? "stone" : "air", estado: "", ar: !cheio, altura: cheio ? 1 : 0, dureza: 1 } satisfies Bloco;
 		}),
 	};
-	const ctx = { corpo, registrar: () => {}, respirar: async (ms = 100) => {
+	const ctx = { corpo, jogo: { receitasDe: () => [] }, memoria: { guardado: () => undefined, todos: () => [] }, registrar: () => {}, respirar: async (ms = 100) => {
 		// Fora do papel, cada pedido ao jogo também leva um quadro.
 		for (resto += ms + 30; resto >= 50; resto -= 50) tique();
 		return false;
 	} } as unknown as Contexto;
-	return { ctx, e, quedas, agachado: () => agachado, andar: () => { nav = e.z < 12; }, tiques: () => tiques };
+	return { ctx, e, quedas, agachado: () => agachado, andar: () => { nav = e.z < 12; }, parar: () => { nav = false; }, tiques: () => tiques };
 }
 
 test("descendo a encosta, não junta duas quedas em uma", async () => {
@@ -104,6 +106,17 @@ test("o caminho insiste em descer um paredão: não pula nem na quinta vez, e co
 	assert.ok(freio.abismos >= 3, `contou ${freio.abismos}`);
 });
 
+test("subindo em escada com um vão depois do degrau, não passa reto por cima dele", async () => {
+	// Medido em (47 44 -189) da semente 2026: 13 blocos.
+	for (const daqui of [-0.7, -0.5, -0.35]) {
+		const m = encosta((z) => (z < 0 ? 44 : z < 1 ? 45 : 31), { daqui, caminho: false });
+		m.parar();
+		await subirCavando(m.ctx, 1, { x: 0.5, y: 60, z: 30 });
+		for (let i = 0; i < 20; i++) await m.ctx.respirar(100);
+		assert.ok(m.e.y === 45 && m.quedas.every((q) => q <= 1), `de ${daqui}: y ${m.e.y}, z ${m.e.z.toFixed(2)}, quedas ${m.quedas.join(", ")}`);
+	}
+});
+
 test("a queda que não machuca segue sem parar", async () => {
 	for (const chao of [(z: number) => 70 - Math.max(0, Math.min(6, Math.floor(z / 2))), (z: number) => (z < 0 ? 66 : 63)]) {
 		const m = encosta(chao);
@@ -117,12 +130,15 @@ test("lutando ou fugindo, não corre para fora da beira", async () => {
 	const casos = [
 		{ inimigo: { tipo: "skeleton", z: 7 }, daqui: -1.5 }, // Do outro lado do vão.
 		{ inimigo: { tipo: "creeper", z: -4 }, daqui: -1.5, caminho: false }, // Sem caminho, é na corrida.
+		{ inimigo: { tipo: "creeper", z: -11 }, daqui: -8.5, caminho: false }, // A beira está depois do que ele olhou ao partir.
+		{ inimigo: { tipo: "creeper", z: -8 }, daqui: -5.5, caminho: false },
 	];
 	for (const caso of casos) {
 		const m = encosta(abismo, caso);
 		assert.equal(await new Reflexos(m.ctx).agir(), true);
 		for (let i = 0; i < 20; i++) await m.ctx.respirar(50);
-		assert.deepEqual(m.quedas, [], caso.inimigo.tipo);
+		// Cada pulo da corrida também acaba em 1,25 de descida.
+		assert.ok(m.e.y === 66 && m.quedas.every((q) => q < 1.3), `${caso.inimigo.tipo} de ${caso.daqui}: y ${m.e.y}, z ${m.e.z.toFixed(2)}`);
 	}
 	const m = encosta((z) => (z < 0 ? 66 : z < 1 ? 63 : 60), { inimigo: { tipo: "creeper", z: -9 }, vida: 9 });
 	await new Reflexos(m.ctx).agir();

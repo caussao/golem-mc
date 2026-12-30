@@ -2,6 +2,7 @@ import { lerEstado, type Obra } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { replantarPendentes } from "./bosque.ts";
 import { andarReto, type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
+import { itensDoBau } from "./guardar.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { aliviar } from "./estoque.ts";
@@ -307,8 +308,12 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 	const trigo = () => s.semear.get(TRIGO) ?? [];
 	const vagas = trigo().length + s.crescendo + s.colher.length;
 	const faltam = Math.min(SEMENTES_PARA_COMECAR, vagas) - s.crescendo - s.colher.length;
-	if (faltam > await conta(TRIGO)) {
-		const r = await conseguir(TRIGO, faltam);
+	// Semente parada no baú não vira pão: leva as que cabem na terra vazia.
+	const { dimensao } = await ctx.corpo.estado();
+	const guardadas = ctx.memoria.todos("bau", dimensao).filter((b) => !b.esgotado).reduce((n, b) => n + (itensDoBau(b).get(TRIGO) ?? 0), 0);
+	const levar = Math.max(faltam, Math.min(trigo().length, await conta(TRIGO) + guardadas));
+	if (levar > await conta(TRIGO)) {
+		const r = await conseguir(TRIGO, levar);
 		if (r !== "pronto") return r;
 	}
 

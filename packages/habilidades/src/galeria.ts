@@ -243,9 +243,19 @@ export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Prom
 			if (!(await abrir(ctx, [mais(p, 0, 2, 0), mais(para, 0, 1, 0), para])) || !(await firmar(ctx, mais(para, 0, -1, 0)))) continue;
 			const meio = centro(para);
 			await corpo.olhar({ ...meio, y: para.y + 1.6 });
+			// Com um vão depois do degrau, o segundo pulo o levava até lá embaixo: alcançou a altura, segue agachado.
+			const vao = (await corpo.blocos([mais(para, dx, 0, dz), mais(para, dx, -1, dz)])).every((b) => !temBloco(b));
 			await corpo.teclas({ frente: true, pular: true });
 			try {
-				await esperarAte(ctx, 1500, async () => noPlano(await corpo.estado(), meio) < 0.3);
+				let emCima = false;
+				await esperarAte(ctx, vao ? 3000 : 1500, async () => {
+					const e = await corpo.estado();
+					if (vao && !emCima && e.y >= para.y - 0.1) {
+						emCima = true;
+						await corpo.teclas({ frente: true, agachar: true });
+					}
+					return noPlano(e, meio) < 0.3 && (!vao || e.noChao);
+				});
 			} finally {
 				await corpo.teclas({});
 			}
