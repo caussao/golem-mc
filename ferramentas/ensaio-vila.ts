@@ -11,7 +11,7 @@
  * Vagas de 200 em diante, de cinco em cinco. Resultado em run/teste/ensaio-<vaga>/resultado.json, atualizado a cada cinco minutos.
  */
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -32,7 +32,8 @@ const { values } = parseArgs({ options: {
 const vaga = Number(values.vaga);
 const nomes = Array.from({ length: Number(values.golems) }, (_, i) => (i === 0 ? "Golem" : `Golem${i + 1}`));
 const ia = values["config-ia"] ? JSON.parse(await readFile(values["config-ia"], "utf8")) as object : undefined;
-const pasta = join(TESTE, `ensaio-${vaga}`);
+// O chefe conhece cada Golem pelo caminho da porta dele: por um atalho, a vila retomada teria outros quatro.
+const pasta = join(existsSync(TESTE) ? realpathSync(TESTE) : TESTE, `ensaio-${vaga}`);
 const pastaDe = (quem: string) => join(pasta, quem.toLowerCase());
 const portaDoChefe = join(pastaDe("chefe"), "porta.json");
 await mkdir(pasta, { recursive: true });

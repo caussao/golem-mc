@@ -1,6 +1,6 @@
 import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
-import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho } from "@golem/habilidades";
+import { acertarRelogio, chave, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho } from "@golem/habilidades";
 import type { OndeHa } from "@golem/planejador";
 import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
@@ -77,6 +77,8 @@ export interface EntregaDoGolem {
 	planos?: Pos[];
 }
 
+export interface BauVisto { onde: string; visto: number; itens: Record<string, number> }
+
 export interface RetratoDaEquipe {
 	nome: string;
 	sabe: readonly string[];
@@ -88,6 +90,8 @@ export interface RetratoDaEquipe {
 	entregas: EntregaDoGolem[];
 	/** O que há nos baús da equipe, até onde ele sabe. */
 	estoque: Record<string, number>;
+	/** O mesmo, baú por baú, com a hora da última visita que ele conhece. Vazio: o baú saiu dali. */
+	baus?: BauVisto[];
 	/** O que falta a ele para trabalhar bem. `cama`: onde renasce, se já armou uma. `relento`: quantos baús da equipe ele sabe que estão sem teto. */
 	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[]; pilhas?: number; relento?: number };
 	corpo?: { vida: number; fome: number };
@@ -124,6 +128,8 @@ const MORTE_RECENTE = 30 * 60_000;
 /** O diário e o mapa anotam a mesma morte com pouca diferença. */
 const MESMA_MORTE = 5000;
 const FONTES_VALEM = 60_000;
+/** A notícia de um baú tirado do lugar chega a todos bem antes disto. */
+const SAIU_HA_POUCO = 120_000;
 
 type Registro = Omit<EntregaDoGolem, "relevo" | "madeira" | "planos" | "obra" | "vistoria"> & { trabalho: number; obra?: number };
 const NOME = "equipe";
@@ -275,6 +281,13 @@ export class TarefasDaEquipe {
 		const soma: Record<string, number> = {};
 		for (const b of meusBaus(this.#ctx, dimensao)) for (const [i, n] of itensDoBau(b)) soma[i] = (soma[i] ?? 0) + n;
 		return soma;
+	}
+
+	bausVistos(dimensao: string): BauVisto[] {
+		const agora = Date.now();
+		const sairam = this.#ctx.memoria.todos("bau", dimensao).filter((l) => l.esgotado && agora - l.vistoUltimo < SAIU_HA_POUCO);
+		return [...meusBaus(this.#ctx, dimensao).map((b) => ({ onde: chave(b), visto: b.vistoUltimo, itens: Object.fromEntries(itensDoBau(b)) })),
+			...sairam.map((l) => ({ onde: chave(l), visto: l.vistoUltimo, itens: {} }))];
 	}
 
 	#de(t: Trabalho): Registro | undefined {

@@ -1,7 +1,7 @@
 import { type Lote, vagasDeCama, type Vila } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { COMIDA, DE_FERRO, type DeFerro, FERRAMENTAS } from "../../golem/src/comum.ts";
-import type { RetratoDaEquipe } from "../../golem/src/equipe.ts";
+import type { BauVisto, RetratoDaEquipe } from "../../golem/src/equipe.ts";
 
 /** O que um Golem só busca para a equipe toda. */
 export interface Falta { item: string; quantidade: number }
@@ -22,6 +22,14 @@ const soma = (estoque: Readonly<Record<string, number>>, serve: (i: string) => b
 const eCama = (i: string) => i.endsWith("_bed");
 export const camasNoEstoque = (e: Readonly<Record<string, number>>): number => soma(e, eCama);
 const PRONTA = /^(?:bread|baked_potato|cooked_\w+)$/;
+/** Junta o que cada Golem sabe dos baús: de cada um vale a visita mais nova. De quem só manda a soma, a maior. */
+export function estoqueDaEquipe(retratos: readonly Pick<RetratoDaEquipe, "estoque" | "baus">[]): Record<string, number> {
+	const baus = new Map<string, BauVisto>(), todos: Record<string, number> = {};
+	for (const b of retratos.flatMap((r) => r.baus ?? [])) if (b.visto > (baus.get(b.onde)?.visto ?? -1)) baus.set(b.onde, b);
+	for (const b of baus.values()) for (const [i, n] of Object.entries(b.itens)) todos[i] = (todos[i] ?? 0) + n;
+	for (const r of retratos) if (!r.baus) for (const [i, n] of Object.entries(r.estoque)) todos[i] = Math.max(todos[i] ?? 0, n);
+	return todos;
+}
 export const comidaNoEstoque = (e: Readonly<Record<string, number>>): number => soma(e, (i) => PRONTA.test(i));
 const custoDe = (itens: readonly string[]) => itens.reduce((s, f) => s + (DE_FERRO[f as DeFerro] ?? 0), 0);
 const ferramenta = (i: string) => i in FERRAMENTAS;

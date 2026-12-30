@@ -18,7 +18,7 @@ import { nomeEmPortugues } from "../../golem/src/nomes.ts";
 import { contarCercado, CRIACOES, jaTem, semComidaParaOsBichos, servicoDoCercado } from "./criacao.ts";
 import { bruto, brutosDasObras, emToras, oQueJuntar } from "./materiais.ts";
 import { farmsProntas, juntarLugares, materiasQueFaltam, outraMadeira, planoDeFontes, soLonge, trazerJunto, viagemDeMateria } from "./origens.ts";
-import { CAMA, camasDaCasa, camasNoEstoque, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
+import { CAMA, camasDaCasa, camasNoEstoque, comidaNoEstoque, estoqueDaEquipe, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
 import { contarFeito, emMinutos, falhasRepetidas, type Feito, MAX_FEITOS, metasDaEquipe, type Problema, type Resposta, semArmadura, soDeDia } from "./ronda.ts";
 
 /** Os prazos, em ms. Os testes encurtam. */
@@ -1065,13 +1065,16 @@ export class Chefe implements Central {
 		for (const [i, { c }] of sem.entries()) camas.set(c.id, livres[i]!);
 		const naMao = (r: RetratoDaEquipe) => Object.entries(r.leva ?? {}).reduce((s, [i, n]) => s + (i.endsWith("_bed") ? n : 0), 0);
 		const semNada = sem.filter(({ r }) => naMao(r) === 0), noBau = camasNoEstoque(this.#estoque()), baus = this.#baus(), [la] = lugares;
-		const ate = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z);
+		// Do fundo da mina, 40 blocos abaixo do dormitório, ele parecia ao lado: subir custa mais do que andar.
+		const ate = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z) + 2 * Math.max(0, Math.abs(a.y - b.y) - 4);
 		const [melhor] = equipe.flatMap(({ c, r }) => {
 			const onde = r.onde!, precisa = sem.some((x) => x.c === c), doBau = Math.max(0, semNada.length - Math.max(0, naMao(r) - Number(precisa)));
 			if (doBau > noBau || (doBau > 0 && baus.length === 0)) return [];
 			const bau = doBau > 0 ? [...baus].sort((a, b) => ate(a, onde) - ate(b, onde))[0]! : undefined, resto = ate(bau ?? onde, la!);
-			const colega = resto > MUTIRAO_A_PE ? equipe.find((o) => o.c !== c && ate(o.r.onde!, la!) <= PERTO_DO_DORMITORIO && Math.abs(o.r.onde!.y - la!.y) < 4) : undefined;
-			return [{ c, r, precisa, colega, anda: (bau ? ate(bau, onde) : 0) + (colega ? PERTO_DO_DORMITORIO : resto) }];
+			// Ninguém ao lado do dormitório: serve quem está bem mais perto dele, e o resto vai a pé.
+			const [perto] = resto > MUTIRAO_A_PE ? equipe.filter((o) => o.c !== c).map((o) => ({ ...o, falta: ate(o.r.onde!, la!) })).sort((a, b) => a.falta - b.falta) : [];
+			const colega = perto && perto.falta <= Math.min(MUTIRAO_A_PE, resto / 2) ? perto : undefined;
+			return [{ c, r, precisa, colega, anda: (bau ? ate(bau, onde) : 0) + (colega ? Math.max(PERTO_DO_DORMITORIO, colega.falta) : resto) }];
 		}).sort((a, b) => Number(this.#naoChegou.has(a.c.id)) - Number(this.#naoChegou.has(b.c.id)) || a.anda - b.anda);
 		if (!melhor) return `faltam camas: ${semNada.length} sem nenhuma, e ${noBau} nos baús`;
 		if (melhor.anda > (noite && clareia < NOITE_NO_COMECO ? MUTIRAO_LONGE : MUTIRAO_LONGE * 1.5)) return `o mais perto, ${melhor.r.nome}, teria de andar ${Math.round(melhor.anda)} blocos no escuro`;
@@ -1487,11 +1490,9 @@ export class Chefe implements Central {
 		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length
 			+ this.#comErro().filter((l) => this.#estado.vistorias![l.id]!.amostra.some((a) => /falta .*_bed\b/.test(a))).length;
 	}
-	/** Todos dividem a memória dos baús, mas a novidade leva uns segundos: vale o retrato de quem sabe mais. */
+	/** Todos dividem a memória dos baús, mas a novidade leva uns segundos: de cada baú vale a visita mais nova. */
 	#estoque(): Record<string, number> {
-		const todos: Record<string, number> = {};
-		for (const c of this.#contatos) for (const [i, n] of Object.entries(this.#respondeu(c.id)?.estoque ?? {})) todos[i] = Math.max(todos[i] ?? 0, n);
-		return todos;
+		return estoqueDaEquipe(this.#contatos.flatMap((c) => this.#respondeu(c.id) ?? []));
 	}
 	#paraEquipar(c: Contato, r: RetratoDaEquipe, sobrando = this.#estado.fase === "pronta"): { itens: string[]; cama: boolean } | undefined {
 		if (!this.#prepara(r) || !this.#vila || !this.#relevo || this.#castigado(c.id, "equipar ")) return undefined;

@@ -639,6 +639,18 @@ test("mutirão da cama: longe do baú, vale o colega ao lado do dormitório; e q
 	assert.equal(m.deitam().length, 4, "os outros ficam na cama, e ele tenta de novo");
 });
 
+test("mutirão da cama: do fundo da mina, quem leva a cama vai de /tp até o colega mais perto do dormitório", async () => {
+	const m = await camasNoBau([[20, 0], [70, 0], [30, 0], [0, 90]]);
+	m.bau.white_bed = 0;
+	m.golems[2]!.mais = { ...m.golems[2]!.mais, leva: { white_bed: 4 } };
+	m.golems[2]!.tem = { ...m.golems[2]!.tem!, camaNaMao: true };
+	Object.assign(m.golems[2]!.onde, { y: m.cama.y - 39 });
+	noite(m.golems, true);
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G3"], m.golems.map(oque).join());
+	assert.equal(m.lugar(m.golems[2]!)!.junto, "G1");
+});
+
 test("mutirão da cama: quem vinha com a sua e a guardou no baú antes de deitar é mandado armar a dele", async () => {
 	const m = await camasNoBau([[60, 0], [-20, 0], [0, 50], [0, 90]]);
 	const g3 = m.golems[2]!;
