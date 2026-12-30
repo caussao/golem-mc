@@ -1048,6 +1048,35 @@ test("a vila mudou de lugar: a madeira é a de perto da praça nova, e não a qu
 	assert.equal(m.chefe.vila!.madeira, "birch");
 });
 
+test("terreno demorado: depois da madeira e da pedra vêm carvão e ferro, e quem morreu a caminho de um lugar vai olhar outro", async () => {
+	const m = montar(["A", "B", "C", "D"]);
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };
+	await m.passar(m.chefe);
+	await m.chefe.pedir(ana, "faz uma vila com 6 casas");
+	await m.passar(m.chefe);
+	const itens: (string | undefined)[] = [];
+	for (let i = 0; i < 5; i++) {
+		const a = m.golems[3]!.atual;
+		itens.push(a?.tipo === "juntar" ? a.item : a?.tipo);
+		m.golems[3]!.acabar();
+		await m.passar(m.chefe);
+	}
+	assert.deepEqual(itens, ["comida", "log", "cobblestone", "coal", "iron_ingot"]);
+	const batedor = m.golems[0]!, onde = () => (batedor.atual as Extract<TarefaDeEquipe, { tipo: "olhar" }>).centro;
+	const t = [...batedor.tarefas.values()].find((x) => x.entrega.estado === "fazendo")!;
+	batedor.acabar();
+	for (const c of t.entrega.relevo!.colunas) c.ruim = true;
+	t.entrega.planos = [{ x: 90, y: 70, z: 5 }];
+	const olha = async () => { for (let i = 0; i < 4; i++) await m.passar(m.chefe); return m.golems.find((g) => g.atual?.tipo === "olhar")!; };
+	assert.equal(await olha(), batedor);
+	assert.deepEqual(onde(), { x: 90, y: 70, z: 5 });
+	batedor.mais = { mortes: [{ quando: m.relogio.agora, como: "perto de polar_bear" }] };
+	const novo = (await olha()).atual as Extract<TarefaDeEquipe, { tipo: "olhar" }>;
+	assert.notDeepEqual(novo.centro, { x: 90, y: 70, z: 5 });
+	const fica = structuredClone(novo.centro);
+	assert.deepEqual(((await olha()).atual as typeof novo).centro, fica, "a morte antiga não o tira do lugar novo");
+});
+
 test("só falta quem olhe o terreno, e todos já juntam: um larga para olhar", async () => {
 	const m = montar(["A", "B"]);
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };

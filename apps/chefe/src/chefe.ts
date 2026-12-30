@@ -319,7 +319,7 @@ const BAUS_CHEIOS = 100;
 /** Quantos juntam material para a mesma obra grande: um na madeira, outro na pedra. */
 const MUTIRAO = 2;
 /** O que se junta enquanto alguém ainda procura o terreno: as toras são as do dormitório. */
-const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16 };
+const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16, carvao: 16, ferro: 12 };
 /** Com tantas toras já juntas de uma árvore, é dela que se faz a vila. */
 const TORAS_QUE_DECIDEM = 8;
 /** A esta distância do primeiro terreno, a árvore que ele começou a cortar já não é a de perto. */
@@ -1461,6 +1461,10 @@ export class Chefe implements Central {
 				// Um dono mandou este Golem parar. Outro pode seguir com a obra.
 				this.#devolver(e, `${r.nome} está parado`, false);
 				await soltar(e.chave);
+			} else if (e.tipo === "olhar" && this.#estado.fase === "olhando" && this.#estado.proximo && r.mortes?.some((m) => m.quando > e.quando)) {
+				// Um urso matou o mesmo batedor três vezes, sempre a caminho do mesmo lugar.
+				this.#devolver(e, `${r.nome} morreu indo para lá`);
+				await soltar(e.chave);
 			} else if (this.#agora() - e.mudou > (parado ? this.#prazos.travou / 2 : this.#prazos.travou)) {
 				// De dia, quem não sai do lugar nem faz nada andar não está esperando nada.
 				this.#devolver(e, `${r.nome} travou`);
@@ -2044,7 +2048,9 @@ export class Chefe implements Central {
 		const dois = this.#equipados().length >= EQUIPE_COM_DOIS_NA_LA && semCama >= 2;
 		const toras = { item: TORA, quantidade: ANTES_DO_PLANO.toras }, comida = { item: COMIDA, quantidade: ANTES_DO_PLANO.comida };
 		// O segundo atrás de lã sai da madeira, e não da comida.
-		const falta = this.#segundaLa(c) ?? [{ item: CAMA, quantidade: semCama }, ...(dois ? [comida, toras] : [toras, comida]), { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra }]
+		const falta = this.#segundaLa(c) ?? [{ item: CAMA, quantidade: semCama }, ...(dois ? [comida, toras] : [toras, comida]), { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra },
+			// Terreno difícil leva cinco minutos: sem isto, quem já trouxe madeira e pedra ficava parado, e a armadura começa por aqui.
+			{ item: "coal", quantidade: ANTES_DO_PLANO.carvao }, { item: LINGOTE, quantidade: ANTES_DO_PLANO.ferro }]
 			.find(({ item, quantidade }) => quantidade > 0 && ![...this.#estado.entregas, ...this.#estado.adiantado ?? []].some((e) => e.item === item) && !this.#castigado(c.id, `juntar ${item}`) && !(semArmadura(r) && this.#eNoite() === true && soDeDia(item, {})));
 		if (!falta) return undefined;
 		return { ...falta, adiantada: true, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: [], ...(falta.item === CAMA ? this.#rumoDaLa(c) : {}) } };
