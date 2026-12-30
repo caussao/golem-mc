@@ -208,12 +208,12 @@ test("não vai de /tp para o meio de um bando nem para quem está fugindo; vai a
 	const { atalhoPeloColega } = await import("../src/jogadores.ts");
 	const { marcarBando } = await import("../src/saqueadores.ts");
 	const { Memoria } = await import("@golem/memoria");
-	const tentar = async (o: { bando?: number; foge?: string; armadura?: boolean }) => {
+	const tentar = async (o: { bando?: number; foge?: string; armadura?: boolean; fundo?: number }) => {
 		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 		const memoria = new Memoria(":memory:");
 		const ctx = Object.assign(m.contexto(), { memoria });
 		const ditos: string[] = [];
-		const la = [{ nome: "Golem2", x: 900 }, { nome: "Golem4", x: 700 }].map((c) => ({ dimensao: "overworld", ...c, y: 64, z: 0.5 }));
+		const la = [{ nome: "Golem2", x: 900, y: o.fundo ?? 64 }, { nome: "Golem4", x: 700, y: 64 }].map((c) => ({ dimensao: "overworld", ...c, z: 0.5 }));
 		Object.assign(ctx.corpo, {
 			vestido: async () => (o.armadura ? ["helmet", "chestplate", "leggings", "boots"].map((x) => `iron_${x}`) : []),
 			falar: async (t: string) => { ditos.push(t); }, fechar: async () => {}, parar: async () => {}, nomesAVista: async () => [], entidades: async () => [],
@@ -229,6 +229,8 @@ test("não vai de /tp para o meio de um bando nem para quem está fugindo; vai a
 	assert.deepEqual(await tentar({ bando: 930 }), ["/tp Golem4"], "saqueadores ao lado do primeiro");
 	assert.deepEqual(await tentar({ foge: "Golem2" }), ["/tp Golem4"], "o primeiro está fugindo");
 	assert.deepEqual(await tentar({ bando: 930, armadura: true }), ["/tp Golem2"]);
+	assert.deepEqual(await tentar({ fundo: -20 }), ["/tp Golem4"], "o mais perto está no fundo da mina: a subida custa mais que a caminhada");
+	assert.deepEqual(await tentar({ fundo: 58 }), ["/tp Golem2"], "uns degraus não contam");
 });
 
 test("de noite, longe da cama e sem armadura: vai de /tp até o colega que já está no dormitório; de dia, ou sem colega lá, não", async () => {

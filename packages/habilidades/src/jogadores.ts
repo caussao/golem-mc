@@ -68,6 +68,8 @@ async function caiuJunto(ctx: Contexto, j: Jogador, saiu: Pos & { dimensao: stri
 
 /** A pé, isto leva perto de um minuto. Daqui para cima vale perguntar se há um colega mais perto. */
 export const LONGE_A_PE = 160;
+/** Do fundo de uma mina, os 37 blocos de subida até a vila levaram cinco minutos: cada um vale por vários no plano. */
+const caminhada = (de: Pos, ate: Pos): number => noPlano(de, ate) + Math.max(0, Math.abs(de.y - ate.y) - 10) * 5;
 /** Depois de um atalho que não deu certo, anda. */
 const ATALHO_FALHOU_MS = 60_000;
 const atalhoFalhou = new WeakMap<Corpo, number>();
@@ -86,8 +88,8 @@ export async function atalhoPeloColega(ctx: Contexto, destino: Pos): Promise<boo
 	const falta = noPlano(e, destino);
 	if (falta < LONGE_A_PE) return false;
 	const nu = !(await armadurado(ctx));
-	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && !(nu && emApuro(ctx, c, e.dimensao))).sort((a, b) => noPlano(a, destino) - noPlano(b, destino));
-	if (!colega || noPlano(colega, destino) + LONGE_A_PE / 2 > falta) return false;
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && !(nu && emApuro(ctx, c, e.dimensao))).sort((a, b) => caminhada(a, destino) - caminhada(b, destino));
+	if (!colega || caminhada(colega, destino) + LONGE_A_PE / 2 > falta) return false;
 	ctx.registrar(`${colega.nome} está a ${Math.round(noPlano(colega, destino))} blocos de onde preciso ir, e eu a ${Math.round(falta)}: vou até ele com /tp`);
 	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
 	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
