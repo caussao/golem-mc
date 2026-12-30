@@ -966,3 +966,33 @@ test("vila grande em chão liso sai inteira, no primeiro terreno olhado", async 
 		assert.doesNotThrow(() => lerTarefa(structuredClone(m.golems.flatMap((g) => g.historico).find((t) => t.tipo === "olhar")!)));
 	}
 });
+
+test("a mina pronta fica para quem não tem mais nada a fazer, um de cada vez e com folga entre os turnos", async () => {
+	const m = await comTudo(["G1", "G2"], () => true);
+	const vila = m.memoria.guardado<any>("vila");
+	if (!vila.lotes.some((l: any) => l.tipo === "mina")) vila.lotes.find((l: any) => l.tipo === "casa" && l.nome !== "armazém").tipo = "mina";
+	m.memoria.guardar("vila", vila);
+	for (const g of m.golems) g.cuida = true;
+	const outro = m.novo();
+	m.relogio.agora += 60 * 60_000;
+	const naMina = () => m.golems.filter((g) => g.atual?.tipo === "cuidar" && g.atual.obra.campo === "mina");
+	for (let i = 0; i < 40 && naMina().length === 0; i++) {
+		await m.passar(outro);
+		for (const g of m.golems) if (g.atual && !naMina().includes(g)) g.acabar();
+	}
+	const luz = m.golems.flatMap((g) => g.historico).some((t) => t.tipo === "iluminar");
+	assert.ok(luz, "a luz veio antes");
+	for (let i = 0; i < 12; i++) {
+		await m.passar(outro);
+		assert.equal(naMina().length, 1, m.golems.map(oque).join());
+		for (const g of m.golems) if (g.atual && !naMina().includes(g)) g.acabar();
+	}
+	assert.equal(outro.fase, "pronta", "quem está na mina não segura a entrega da vila");
+	naMina()[0]!.acabar();
+	for (let i = 0; i < 5; i++) { await m.passar(outro); for (const g of m.golems) if (g.atual && !naMina().includes(g)) g.acabar(); }
+	assert.equal(naMina().length, 0, "acabou de sair de lá");
+	assert.ok(m.ditos.some((d) => d.includes("fez um turno na mina")), m.ditos.slice(-6).join(" | "));
+	await m.passar(outro, 21 * 60_000);
+	await m.passar(outro);
+	assert.equal(naMina().length, 1, "de novo, passado o tempo");
+});

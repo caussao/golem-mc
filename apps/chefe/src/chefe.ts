@@ -117,6 +117,8 @@ const MAIS_FERRO = 90_000;
 const CUIDAR_DE_NOVO = 20 * 60_000;
 /** Os campos que pedem gente de tempos em tempos. */
 const DE_CUIDAR: ReadonlySet<string> = new Set(["plantacao", "cercado"]);
+/** A mina espera por quem não tem mais nada a fazer: um turno lá leva vinte minutos. */
+const DE_SOBRA: ReadonlySet<string> = new Set(["mina"]);
 /** De longe ele não enxerga o chão: a vila comprida se clareia em pedaços. */
 const PEDACO_DE_LUZ = 96;
 /** Tantas obras novas já fazem sombra que chegue para outra rodada de tochas. */
@@ -288,7 +290,7 @@ export class Chefe implements Central {
 		switch (t.tipo) {
 			case "erguer": return t.texto === "armazém" ? "a equipe precisa de uma sala de baús" : "";
 			case "iluminar": return "vila escura enche de monstro";
-			case "cuidar": return t.obra.campo === "cercado" ? "faz tempo que ninguém alimenta os bichos" : "já deu tempo de crescer";
+			case "cuidar": return t.obra.campo === "mina" ? "minério nunca sobra" : t.obra.campo === "cercado" ? "faz tempo que ninguém alimenta os bichos" : "já deu tempo de crescer";
 			case "equipar": return [...(t.itens.length > 0 ? [`falta a ele: ${t.itens.map((i) => nomeEmPortugues(i)).join(", ")}`] : []), ...(t.camas.length > 0 ? ["a cama vai para junto das outras"] : [])].join("; ");
 			case "juntar": {
 				const semArmadura = this.#equipados().filter((x) => x.tem?.semFerro.includes("iron_chestplate")).length;
@@ -363,9 +365,9 @@ export class Chefe implements Central {
 	}
 
 	/** O campo pronto que já está há tempo sem ninguém: trigo maduro que ninguém colhe não vira pão. */
-	#campoPara(c: Contato, r: RetratoDaEquipe): { lote: number; tarefa: SemChave } | undefined {
+	#campoPara(c: Contato, r: RetratoDaEquipe, quais = DE_CUIDAR): { lote: number; tarefa: SemChave } | undefined {
 		if (!r.sabe.includes("cuidar")) return undefined;
-		const l = this.#lotes().find((x) => DE_CUIDAR.has(x.tipo) && x.estado === "pronto" && (this.#estado.cuidados?.[x.id] ?? 0) + CUIDAR_DE_NOVO < this.#agora()
+		const l = this.#lotes().find((x) => quais.has(x.tipo) && x.estado === "pronto" && (this.#estado.cuidados?.[x.id] ?? 0) + CUIDAR_DE_NOVO < this.#agora()
 			&& !this.#estado.entregas.some((e) => e.lote === x.id) && !this.#castigado(c.id, `cuidar ${x.id}`));
 		if (!l) return undefined;
 		const { obra } = this.#obra(l);
@@ -586,7 +588,7 @@ export class Chefe implements Central {
 			if (l) {
 				l.estado = "pronto";
 				// Acabou de ser semeado: a primeira colheita ainda demora.
-				if (DE_CUIDAR.has(l.tipo)) (this.#estado.cuidados ??= {})[l.id] = this.#agora();
+				if (DE_CUIDAR.has(l.tipo) || DE_SOBRA.has(l.tipo)) (this.#estado.cuidados ??= {})[l.id] = this.#agora();
 				if (e.volta) l.volta = true;
 				delete l.soLimpar;
 				this.#salvarVila();
@@ -604,7 +606,7 @@ export class Chefe implements Central {
 		} else if (e.tipo === "cuidar") {
 			(this.#estado.cuidados ??= {})[e.lote!] = this.#agora();
 			const campo = this.#vila && loteDe(this.#vila, e.lote!);
-			this.#falar(`${r.nome} ${campo?.tipo === "cercado" ? "cuidou dos bichos" : "colheu e plantou de novo"}: ${campo?.nome}.`);
+			this.#falar(`${r.nome} ${campo?.tipo === "mina" ? "fez um turno na mina" : campo?.tipo === "cercado" ? "cuidou dos bichos" : "colheu e plantou de novo"}: ${campo?.nome}.`);
 		} else if (e.tipo === "equipar") this.#registrar(`${r.nome} está equipado`);
 		else {
 			this.#chegou.set(e.item!, this.#agora());
@@ -840,7 +842,7 @@ export class Chefe implements Central {
 		}
 		if (!this.#vila || !this.#relevo) return undefined;
 		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
-		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined);
+		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined) ?? this.#campoPara(c, r, DE_SOBRA);
 		if (fase !== "erguendo") return undefined;
 		const vila = this.#vila;
 		const darLote = (l: Lote | undefined) => l && { lote: l.id, tarefa: { ...this.#obra(l), vila: this.#cercas() } };
@@ -877,7 +879,7 @@ export class Chefe implements Central {
 		const juntar = r.sabe.includes("juntar") ? oQueJuntar(vila, casas, ha, resta) : undefined;
 		const baus = juntar ? lugaresDoEstoque(vila, this.#relevo) : [];
 		// Nada a buscar: mais um nas obras não tira material de ninguém.
-		if (!juntar || baus.length === 0 || this.#castigado(c.id, `juntar ${juntar.item}`)) return erguer;
+		if (!juntar || baus.length === 0 || this.#castigado(c.id, `juntar ${juntar.item}`)) return erguer ?? this.#campoPara(c, r, DE_SOBRA);
 		return { ...juntar, tarefa: { tipo: "juntar", texto: `juntar ${juntar.quantidade} ${nomeEmPortugues(juntar.item, juntar.quantidade)} para a vila`, ...juntar, baus, vila: this.#cercas() } };
 	}
 
