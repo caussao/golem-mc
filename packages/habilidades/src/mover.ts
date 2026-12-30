@@ -10,6 +10,7 @@ import { atalhoPeloColega, LONGE_A_PE } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 import { Freio, rumoSeguro } from "./queda.ts";
+import { semChegada } from "./chegada.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
 const TRECHO = 40;
@@ -180,14 +181,25 @@ export function pontosDePassagem(e: Pos & { dimensao: string }, destino: Pos, al
 
 /** Menos que o tempo da vigia: assim ele desiste sabendo de onde não conseguiu chegar. */
 const SEM_AVANCO_MS = 70_000;
+/** Ao alcance de um trecho só, o navegador já procura todos os desvios de uma vez: não achando, insistir rende pouco. */
+const SEM_AVANCO_PERTO_MS = 40_000;
+/** Trechos seguidos que terminaram em outro lugar sem deixá-lo mais perto. */
+const MAX_VOLTAS = 10;
+const MAX_VOLTAS_PERTO = 4;
+/** Dois pontos a menos que isto são o mesmo lugar. */
+const MESMO_LUGAR = 7;
 
 /** Um destino a que ele não chegou, e onde parou. */
 interface Beco { dimensao: string; destino: Pos; onde: Pos; quando: number }
 const becos = new WeakMap<object, Beco[]>();
 const BECO_MS = 10 * 60_000;
 const MAX_BECOS = 5;
-/** Perto, a falha é de porta ou de degrau, não do caminho. */
+/** Quase ao lado e fora de alcance, como o fundo de um barranco: dar a volta nele uma vez basta para saber. */
+const MAX_BECOS_PERTO = 2;
+/** Perto e na mesma altura, a falha é de porta ou de degrau, não do caminho. */
 const LONGE = 24;
+const OUTRA_ALTURA = 8;
+const eBeco = (onde: Pos, destino: Pos) => noPlano(onde, destino) > LONGE || Math.abs(onde.y - destino.y) > OUTRA_ALTURA;
 
 /** Depois de sair de onde estava preso, os caminhos que falharam lá de dentro voltam a valer. */
 export const esquecerBecos = (ctx: Pick<Contexto, "corpo">): void => void becos.delete(ctx.corpo);
@@ -218,7 +230,9 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 	if (ctx.equipe?.colegas && noPlano(await ctx.corpo.estado(), destino) >= LONGE_A_PE) await atalhoPeloColega(ctx, destino);
 	const e = await ctx.corpo.estado();
 	const antes = becosAte(ctx, e, destino);
-	if (antes.length >= MAX_BECOS) throw new SemSaida(`já tentei ${antes.length} caminhos até ${texto(destino)} e nenhum chega lá`);
+	if (antes.length >= (noPlano(e, destino) > LONGE ? MAX_BECOS : MAX_BECOS_PERTO)) throw new SemSaida(`já tentei ${antes.length} caminhos até ${texto(destino)} e nenhum chega lá`);
+	// Antes de dar a volta por longe: se o lugar é fechado, nenhuma volta serve.
+	if (antes.length > 0 && await fechado(ctx, e, destino, o)) throw new SemSaida(`não há por onde chegar a ${texto(destino)}`);
 	try {
 		const voltas = antes.length === 0 ? [] : desvio(e, destino, antes.length, porBaixoDaTerra(e.dimensao, [e, destino]) && await indefesoNoEscuro(ctx));
 		if (voltas.length > 0) ctx.registrar(`da outra vez não cheguei a ${texto(destino)}: contorno por ${voltas.map(texto).join(", ")}`);
@@ -232,13 +246,16 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 		if (antes.length > 0) becos.set(ctx.corpo, becos.get(ctx.corpo)!.filter((b) => !antes.includes(b)));
 	} catch (x) {
 		const onde = await ctx.corpo.estado().catch(() => e);
-		if (x instanceof SemSaida && noPlano(onde, destino) > LONGE) {
+		if (x instanceof SemSaida && eBeco(onde, destino)) {
 			const vivos = (becos.get(ctx.corpo) ?? []).filter((b) => Date.now() - b.quando < BECO_MS);
 			becos.set(ctx.corpo, [...vivos, { dimensao: onde.dimensao, destino: { ...destino }, onde: { x: onde.x, y: onde.y, z: onde.z }, quando: Date.now() }]);
 		}
 		throw x;
 	}
 }
+
+const fechado = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos, o: OpcoesIr) =>
+	semChegada(ctx, e, destino, { alcance: o.alcance ?? 2, cavar: o.cavar !== false, empilhar: o.empilhar !== false }, protegidas(ctx, e.dimensao));
 
 async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }): Promise<void> {
 	const freio = new Freio();
@@ -258,6 +275,12 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 	let obras: ReturnType<typeof protegidas> | undefined;
 	/** Onde um pulo não subiu da última vez. */
 	let degrau: Pos | undefined;
+	/** Aonde os trechos já o levaram desde que chegou mais perto. Voltar a um deles é andar em círculos. */
+	let vistos: Pos[] = [];
+	let voltas = 0;
+	let conferiu = false;
+	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
+	let direto = false;
 	for (;;) {
 		const e = await assentar(ctx);
 		const falta = distancia(e, destino);
@@ -265,10 +288,17 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 		if (falta < melhor - 3) {
 			melhor = falta;
 			falhas = 0;
+			voltas = 0;
+			vistos = [];
 			avancou = Date.now();
 		}
+		const perto = noPlano(e, destino) <= TRECHO;
+		if (!conferiu && perto && falhas + voltas > 0) {
+			conferiu = true;
+			if (await fechado(ctx, e, destino, o)) throw new SemSaida(`não há por onde chegar a ${texto(destino)}`);
+		}
 		// Vai e volta sem se aproximar: cada trecho dá certo, e o caminho inteiro não.
-		if (Date.now() - avancou > SEM_AVANCO_MS) throw new SemSaida(`andando em círculos perto de ${texto(e)}, sem chegar a ${texto(destino)}`);
+		if (Date.now() - avancou > (perto && !direto ? SEM_AVANCO_PERTO_MS : SEM_AVANCO_MS) || voltas >= (perto ? MAX_VOLTAS_PERTO : MAX_VOLTAS)) throw new SemSaida(`andando em círculos perto de ${texto(e)}, sem chegar a ${texto(destino)}`);
 		if (Date.now() > fim) throw new SemSaida(`demorou demais para chegar a ${texto(destino)}`);
 		if (falhas >= 6) throw new SemSaida(`sem caminho de ${texto(e)} até ${texto(destino)}`);
 
@@ -298,9 +328,12 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 		await arrumarBarra(ctx);
 		await freio.preparar(ctx);
 		let partiu = false;
+		direto = false;
 		// De uma mina para outra à noite, o contorno pela superfície é onde os monstros o acham.
 		const porBaixo = porBaixoDaTerra(e.dimensao, [e, destino]) && await indefesoNoEscuro(ctx);
 		for (const c of pontosDePassagem(e, destino, alcance, falhas, porBaixo)) {
+			const eDestino = distancia(c.p, destino) < 0.01;
+			if (!eDestino && vistos.some((v) => distancia(v, c.p) < MESMO_LUGAR)) continue;
 			// O mesmo limite de quem confere se chegou: com outro, ele pularia o próprio destino a um passo dele.
 			if (distancia(e, c.p) <= c.alcance + (c.alcance < 1 ? 0.3 : 0.8)) continue;
 			// Perto de uma construção ele contorna ou usa a porta: não abre buraco na parede de ninguém.
@@ -308,6 +341,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 			const deDono = inteira && cruza(obras.filter((x) => x.dono), e, c.p);
 			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), ...(deDono ? { empilhar: false } : {}), alcance: c.alcance, segundos: 60 })) {
 				partiu = true;
+				direto = eDestino;
 				break;
 			}
 			await ctx.respirar(10);
@@ -320,6 +354,13 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 		}
 		const motivo = await aguardarTrajeto(ctx, 60, { espiar: true, freio });
 		await freio.soltar(ctx);
+		if (!direto && (motivo === "reached" || motivo === "preso")) {
+			const { x, y, z } = await ctx.corpo.estado();
+			if (distancia({ x, y, z }, destino) > melhor - 3) {
+				voltas++;
+				vistos.push({ x: e.x, y: e.y, z: e.z }, { x, y, z });
+			}
+		}
 		if (motivo === "reflexo") await ctx.corpo.parar();
 		else if (motivo === "oportunidade") {
 			const antes = Date.now();

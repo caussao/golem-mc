@@ -161,7 +161,7 @@ export class MundoFalso {
 		const chao = this.estado(p).split("[")[0]!;
 		const cima = { ...p, y: p.y + 1 };
 		if (this.estado(cima) !== "air" || !this.itens.get(item)) return;
-		if (item.endsWith("_hoe") && /^(dirt|grass_block)$/.test(chao)) this.mundo.set(k(p), "farmland[moisture=0]");
+		if (item.endsWith("_hoe") && /^(dirt|grass_block)$/.test(chao) && (!this.escudo || this.#agachado)) this.mundo.set(k(p), "farmland[moisture=0]");
 		const planta = ({ wheat_seeds: "wheat", carrot: "carrots", potato: "potatoes", beetroot_seeds: "beetroots" } as Record<string, string>)[item];
 		if (planta && chao === "farmland") {
 			this.dar([[item, -1]]);
@@ -228,8 +228,8 @@ export class MundoFalso {
 			},
 		};
 		return {
-			corpo: corpo as Corpo, jogo: { classeDe: () => undefined } as never, evitar: new Map(), procura: { item: "", vezes: 0 }, diario,
-			memoria: { guardado: (n: string) => this.#guardado.get(n), guardar: (n: string, v: unknown) => void this.#guardado.set(n, v) } as never,
+			corpo: corpo as Corpo, jogo: { classeDe: () => undefined, receitasDe: () => [] } as never, evitar: new Map(), procura: { item: "", vezes: 0 }, diario,
+			memoria: { guardado: (n: string) => this.#guardado.get(n), guardar: (n: string, v: unknown) => void this.#guardado.set(n, v), todos: () => [] } as never,
 			registrar: (t) => void diario.push(t),
 			respirar: async () => false,
 		};

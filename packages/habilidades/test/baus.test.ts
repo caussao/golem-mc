@@ -1,0 +1,289 @@
+/** O estoque da equipe com janelas de verdade: espaços, cursor e pilhas que não passam de 64. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Janela, Pos } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import { TIPOS_DE_BAU, bagunca, type TipoDeBau, tipoDoItem } from "../src/baus.ts";
+import { Falha } from "../src/contexto.ts";
+import { abastecer, aliviar, arrumarBaus, avisarServico, ingredientesDe, pausarParaGuardar } from "../src/estoque.ts";
+import { abrirEspaco, maxPilha } from "../src/inventario.ts";
+import { guardarTudo } from "../src/passeios.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+type Monte = { item: string; quantidade: number } | undefined;
+const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
+const total = (ms: readonly Monte[]) => {
+	const r: Record<string, number> = {};
+	for (const m of ms) if (m) r[m.item] = (r[m.item] ?? 0) + m.quantidade;
+	return r;
+};
+const PRACA: readonly Pos[] = [-3, -1, 1, 3, 5, 7, 9, 11].map((x) => ({ x, y: 64, z: 6 }));
+const pilhas = (item: string, n: number): Monte[] => Array.from({ length: Math.ceil(n / maxPilha(item)) }, (_, i) => ({ item, quantidade: Math.min(maxPilha(item), n - i * maxPilha(item)) }));
+
+/** Dois com o mesmo `mundo` e os mesmos `baus` são dois Golems na mesma vila. */
+function cena(baus = new Map<string, Monte[]>(), mundo?: Map<string, string>, eu: Pos = { x: 2.5, y: 64, z: 0.5 }) {
+	const w = new MundoFalso(eu, () => 63, mundo);
+	const memoria = new Memoria(":memory:");
+	const ctx = { ...w.contexto(), memoria, jogo: { classeDe: () => undefined, receitasDe: () => [] } as never };
+	const mochila: Monte[] = Array.from({ length: 36 }, () => undefined);
+	let aberto: Monte[] | undefined;
+	let mao: Monte;
+	let naMao = 0;
+	const caidos: (Pos & { uuid: string; item: { id: string; quantidade: number } })[] = [];
+	const por = (onde: Pos, conteudo: Monte[] = []) => {
+		w.mundo.set(k(onde), "chest");
+		baus.set(k(onde), Array.from({ length: 27 }, (_, i) => conteudo[i] && { ...conteudo[i] }));
+	};
+	const dar = (...ms: Monte[]) => { for (const m of ms) mochila[mochila.findIndex((x) => !x)] = m && { ...m }; };
+	/** Na janela: primeiro o baú, depois a mochila e a barra. */
+	const lugar = (s: number): [Monte[], number] => {
+		const n = aberto?.length ?? 0;
+		return s < n ? [aberto!, s] : [mochila, s - n < 27 ? s - n + 9 : s - n - 27];
+	};
+	const inventario = async () => mochila.flatMap((m, espaco) => (m ? [{ espaco, ...m }] : []));
+	const janela = async () => ({ aberta: aberto !== undefined, tipo: "generic_9x3", tamanho: aberto?.length ?? 0, itens: (aberto ?? []).flatMap((m, espaco) => (m ? [{ espaco, ...m }] : [])) }) as Janela;
+	const ir = ctx.corpo.ir;
+	Object.assign(ctx.corpo, {
+		inventario, janela, vestido: async () => [],
+		abrir: async (p: Pos) => { aberto = baus.get(k(p)); },
+		fechar: async () => { if (mao) dar(mao); mao = undefined; aberto = undefined; },
+		clicar: async (s: number, modo: string, botao = 0) => {
+			const [l, i] = lugar(s);
+			if (modo === "mover") {
+				const m = l[i];
+				if (!m) return janela();
+				const para = l === mochila ? aberto! : mochila;
+				for (const x of para) if (x?.item === m.item && x.quantidade < maxPilha(m.item)) { const n = Math.min(m.quantidade, maxPilha(m.item) - x.quantidade); x.quantidade += n; m.quantidade -= n; }
+				const vago = para.findIndex((x) => !x);
+				if (m.quantidade > 0 && vago >= 0) { para[vago] = { ...m }; m.quantidade = 0; }
+				if (m.quantidade === 0) l[i] = undefined;
+			} else if (mao && (!l[i] || l[i].item === mao.item)) {
+				const n = Math.min(botao === 1 ? 1 : mao.quantidade, maxPilha(mao.item) - (l[i]?.quantidade ?? 0));
+				l[i] = { item: mao.item, quantidade: (l[i]?.quantidade ?? 0) + n };
+				mao = mao.quantidade > n ? { ...mao, quantidade: mao.quantidade - n } : undefined;
+			} else [mao, l[i]] = [l[i], mao];
+			return janela();
+		},
+		selecionar: async (s: number) => { naMao = s; },
+		trocar: async (a: number, b: number) => { [mochila[a], mochila[b]] = [mochila[b], mochila[a]]; },
+		largar: async (s: number) => { mochila[s] = undefined; },
+		teclas: async (t: { frente?: boolean }) => { if (t.frente) w.eu = { x: Math.floor(w.mira.x) + 0.5, y: w.eu.y, z: Math.floor(w.mira.z) + 0.5 }; },
+		colocar: async (p: Pos, estado: string) => {
+			const m = mochila[naMao];
+			if (m?.item !== estado || w.estado(p) !== "air") return { aceito: false, motivo: "" };
+			if (--m.quantidade === 0) mochila[naMao] = undefined;
+			if (estado === "chest") por(p);
+			else w.mundo.set(k(p), estado);
+			return { aceito: true, motivo: "" };
+		},
+		ir: async (p: Pos, o: object) => {
+			const r = await ir(p, o);
+			for (const c of [...caidos]) {
+				if (Math.hypot(c.x - w.eu.x, c.z - w.eu.z) > 1.5 || mochila.every(Boolean)) continue;
+				caidos.splice(caidos.indexOf(c), 1);
+				dar({ item: c.item.id, quantidade: c.item.quantidade });
+			}
+			return r;
+		},
+		entidades: async (raio: number) => caidos.map((c) => ({ ...c, tipo: "item", especie: "item", distancia: Math.hypot(c.x - w.eu.x, c.z - w.eu.z) })).filter((c) => c.distancia <= raio),
+	});
+	/** Que tipos há em cada baú, no mundo e não na memória. */
+	const tipos = () => [...baus.values()].map((b) => [...new Set(b.flatMap((m) => (m ? [tipoDoItem(m.item)] : [])))]);
+	const tudo = () => total([...mochila, ...[...baus.values()].flat(), mao, ...caidos.map((c) => ({ item: c.item.id, quantidade: c.item.quantidade }))]);
+	return { w, ctx, memoria, mochila, baus, caidos, por, dar, tipos, tudo };
+}
+const MISTURA: Monte[] = [
+	...pilhas("oak_log", 100), ...pilhas("cobblestone", 200), ...pilhas("sand", 70), ...pilhas("iron_ingot", 20), ...pilhas("bread", 40), ...pilhas("wheat_seeds", 30), ...pilhas("bone", 9),
+	...pilhas("dirt", 64), ...pilhas("oak_planks", 90), ...pilhas("stone_axe", 4),
+];
+/** As pilhas do mesmo item estão juntas, e no máximo uma pela metade. */
+const emOrdem = (b: readonly Monte[]) => {
+	const f = b.filter((m) => m !== undefined);
+	return b.slice(0, f.length).every(Boolean) && new Set(f.map((m) => m.item)).size === f.filter((m, i) => m.item !== f[i - 1]?.item).length
+		&& [...new Set(f.map((m) => m.item))].every((i) => f.filter((m) => m.item === i && m.quantidade < maxPilha(i)).length < 2);
+};
+
+test("cada item tem um tipo de baú, e o tipo certo", () => {
+	const certos: Record<string, TipoDeBau> = {
+		oak_log: "madeiras", stick: "madeiras", oak_sapling: "sementes e mudas", oak_leaves: "sementes e mudas", cobblestone: "pedras", red_sandstone: "pedras", sand: "terra e areia", dirt: "terra e areia",
+		clay_ball: "terra e areia", raw_iron: "minérios e metais", coal: "minérios e metais", iron_ingot: "minérios e metais", deepslate_iron_ore: "minérios e metais", iron_pickaxe: "ferramentas e armaduras",
+		stone_axe: "ferramentas e armaduras", water_bucket: "ferramentas e armaduras", beef: "comida", bread: "comida", wheat: "comida", wheat_seeds: "sementes e mudas", bone: "restos de bichos",
+		white_wool: "restos de bichos", rotten_flesh: "restos de bichos", white_bed: "diversos", torch: "diversos", furnace: "pedras", cobbled_deepslate: "pedras",
+	};
+	for (const [item, tipo] of Object.entries(certos)) assert.equal(tipoDoItem(item), tipo, item);
+	assert.equal(TIPOS_DE_BAU.length, 9);
+});
+
+test("mochila misturada: cada baú fica com um tipo só, em ordem, e nada se perde", async () => {
+	const c = cena();
+	for (const p of PRACA) c.por(p);
+	c.dar(...MISTURA);
+	const antes = c.tudo();
+	await aliviar(c.ctx, PRACA, () => false, 1);
+	assert.ok(c.tipos().every((t) => t.length <= 1), JSON.stringify(c.tipos()));
+	assert.equal(new Set(c.tipos().flat()).size, 8);
+	assert.ok([...c.baus.values()].every(emOrdem), JSON.stringify([...c.baus]));
+	assert.deepEqual(c.tudo(), antes);
+	// Das quatro iguais, duas de uso; e o que ele sempre leva.
+	assert.deepEqual([total(c.mochila).stone_axe, total(c.mochila).cobblestone, total(c.mochila).oak_log], [2, 32, undefined]);
+	c.memoria.fechar();
+});
+
+test("entrega para a equipe vai ao baú do tipo, mesmo que outro esteja antes na fila; cheio, abre outro ao lado", async () => {
+	const c = cena();
+	c.por(PRACA[0]!, pilhas("bread", 100));
+	c.por(PRACA[1]!, [...pilhas("oak_log", 26 * 64), { item: "oak_log", quantidade: 60 }]);
+	c.por(PRACA[2]!, pilhas("dirt", 64));
+	c.por(PRACA[3]!);
+	c.dar(...pilhas("oak_log", 80));
+	assert.equal(await abastecer(c.ctx, "oak_log", 80, PRACA.slice(0, 4)), "pronto");
+	assert.deepEqual(c.tipos(), [["comida"], ["madeiras"], ["terra e areia"], ["madeiras"]]);
+	assert.deepEqual([total(c.baus.get(k(PRACA[1]!))!).oak_log, total(c.baus.get(k(PRACA[3]!))!).oak_log], [27 * 64, 26 * 64 + 60 + 80 - 27 * 64]);
+	c.memoria.fechar();
+});
+
+test("nenhum baú abre: desiste depois de três, em vez de esperar um por um a fila toda", async () => {
+	const c = cena();
+	for (const p of PRACA) c.por(p);
+	c.dar(...pilhas("cobblestone", 64));
+	let vezes = 0;
+	c.ctx.corpo.abrir = async () => { vezes++; throw new Falha("não abriu"); };
+	await assert.rejects(abastecer(c.ctx, "cobblestone", 64, PRACA), /não há lugar/);
+	assert.ok(vezes <= 9, `tentou ${vezes} vezes`);
+});
+
+test("sem baú do tipo: pede um se há madeira para ele; sem madeira, usa o que está de pé em vez de largar no chão", async () => {
+	const c = cena();
+	c.por(PRACA[0]!, pilhas("bread", 64));
+	c.dar(...pilhas("cobblestone", 128), ...pilhas("oak_planks", 10));
+	assert.equal(await abastecer(c.ctx, "cobblestone", 128, PRACA.slice(0, 2)), "falta-bau");
+	c.dar({ item: "chest", quantidade: 1 });
+	assert.equal(await abastecer(c.ctx, "cobblestone", 128, PRACA.slice(0, 2)), "pronto");
+	assert.equal(c.w.estado(PRACA[1]!), "chest");
+	assert.equal(total(c.baus.get(k(PRACA[1]!))!).cobblestone, 128);
+	const semMadeira = cena();
+	semMadeira.por(PRACA[0]!, pilhas("bread", 64));
+	semMadeira.dar(...pilhas("cobblestone", 128));
+	assert.equal(await abastecer(semMadeira.ctx, "cobblestone", 128, PRACA.slice(0, 2)), "pronto");
+	assert.equal(total(semMadeira.baus.get(k(PRACA[0]!))!).cobblestone, 128);
+	for (const x of [c, semMadeira]) x.memoria.fechar();
+});
+
+test("baús bagunçados: arruma tudo, junta as pilhas e recolhe o que está no chão em volta", async () => {
+	const c = cena();
+	const bagunca3 = [0, 1, 2].map((n) => MISTURA.map((m, i) => (i % 3 === n ? m : undefined)));
+	PRACA.forEach((p, i) => c.por(p, [...(bagunca3[i] ?? []), ...(bagunca3[(i + 1) % 3] ?? [])]));
+	c.caidos.push(...[0, 1, 2].map((i) => ({ x: 1.5 + i * 3, y: 64, z: 4.5, uuid: `c${i}`, item: { id: ["feather", "cobblestone", "oak_log"][i]!, quantidade: 5 } })));
+	const antes = c.tudo();
+	for (let i = 0, r = "andou"; r !== "pronto"; i++) {
+		assert.ok(i < 10, c.ctx.diario.join("\n"));
+		r = await arrumarBaus(c.ctx, PRACA);
+	}
+	assert.ok(c.tipos().every((t) => t.length <= 1), `${JSON.stringify(c.tipos())}\n${c.ctx.diario.join("\n")}`);
+	assert.ok([...c.baus.values()].every(emOrdem));
+	assert.deepEqual(c.caidos, []);
+	assert.deepEqual(c.tudo(), antes);
+	assert.equal(bagunca(c.ctx, PRACA), 0);
+	// Arrumado, uma segunda volta não mexe em nada.
+	const fotografia = JSON.stringify([...c.baus]);
+	assert.equal(await arrumarBaus(c.ctx, PRACA), "pronto");
+	assert.equal(JSON.stringify([...c.baus]), fotografia);
+	c.memoria.fechar();
+});
+
+test("o que outro pôs há um segundo vale mais que a memória: ele abre, vê que é de outro tipo e procura outro baú", async () => {
+	const a = cena();
+	for (const p of PRACA) a.por(p);
+	const b = cena(a.baus, a.w.mundo);
+	a.dar(...pilhas("oak_log", 64));
+	b.dar(...pilhas("cobblestone", 128));
+	await abastecer(a.ctx, "oak_log", 64, PRACA);
+	// A memória do segundo ainda diz que todos estão vazios.
+	await abastecer(b.ctx, "cobblestone", 128, PRACA);
+	assert.ok(a.tipos().every((t) => t.length <= 1), JSON.stringify(a.tipos()));
+	for (const x of [a, b]) x.memoria.fechar();
+});
+
+test("o armazém fica pronto: o que chega vai para os baús dele, que vêm antes na lista", async () => {
+	const c = cena();
+	const praca = PRACA.slice(0, 2);
+	const armazem = [30, 32].map((x) => ({ x, y: 64, z: 6 }));
+	c.por(praca[0]!);
+	c.dar(...pilhas("oak_log", 64));
+	await abastecer(c.ctx, "oak_log", 64, praca);
+	for (const p of armazem) c.por(p);
+	c.dar(...pilhas("oak_log", 128));
+	await abastecer(c.ctx, "oak_log", 128, [...armazem, ...praca]);
+	assert.deepEqual([praca[0]!, armazem[0]!].map((p) => total(c.baus.get(k(p))!).oak_log), [64, 128]);
+	c.memoria.fechar();
+});
+
+test("mochila quase cheia no meio de uma coleta: guarda, fica com o que o serviço usa e volta aonde estava", async () => {
+	const c = cena(undefined, undefined, { x: 40.5, y: 64, z: 0.5 });
+	for (const p of PRACA) c.por(p);
+	c.dar(...pilhas("birch_log", 64 * 5), ...pilhas("granite", 64 * 12), ...pilhas("string", 64 * 6), ...pilhas("dirt", 64 * 7), { item: "iron_axe", quantidade: 1 });
+	c.caidos.push({ x: 41.5, y: 64, z: 1.5, uuid: "x", item: { id: "birch_log", quantidade: 3 } });
+	const servico = { lugares: PRACA, leva: (i: string) => i === "birch_log", voltar: true };
+	assert.equal(await pausarParaGuardar(c.ctx, servico), "guardou");
+	assert.equal(total(c.mochila).birch_log, 323, "a madeira do serviço, com a que tinha ficado no chão");
+	assert.deepEqual([total(c.mochila).granite, total(c.mochila).string, total(c.mochila).iron_axe], [undefined, undefined, 1]);
+	assert.ok(Math.hypot(c.w.eu.x - 40.5, c.w.eu.z - 0.5) <= 4, JSON.stringify(c.w.eu));
+	assert.ok(c.tipos().every((t) => t.length <= 1));
+	// Por poucas pilhas, ou cheia só do que ele veio buscar, não vale a viagem.
+	c.dar(...pilhas("birch_log", 64 * 22), ...pilhas("granite", 64 * 2));
+	const onde = { ...c.w.eu };
+	assert.equal(await pausarParaGuardar(c.ctx, servico), "nada");
+	assert.deepEqual(c.w.eu, onde);
+	c.memoria.fechar();
+});
+
+test("mochila cheia longe da vila: põe um baú ali mesmo; sem madeira, só o lixo sai", async () => {
+	const cheia = [...pilhas("granite", 64 * 10), ...pilhas("raw_gold", 64 * 6), ...pilhas("leather", 64 * 9), ...pilhas("rotten_flesh", 64 * 6)];
+	const longe = { x: 400.5, y: 64, z: 0.5 };
+	const c = cena(undefined, undefined, longe);
+	c.dar(...cheia, ...pilhas("oak_log", 128), { item: "chest", quantidade: 1 });
+	const antes = c.tudo();
+	assert.equal(await pausarParaGuardar(c.ctx, { lugares: PRACA, leva: (i) => i === "oak_log", voltar: true }), "guardou");
+	assert.equal(c.baus.size, 1);
+	assert.ok(c.mochila.filter(Boolean).length < 12, String(c.mochila.filter(Boolean).length));
+	assert.deepEqual({ ...c.tudo(), chest: 1 }, antes, "nada foi jogado fora");
+	const sem = cena(undefined, undefined, longe);
+	sem.dar(...cheia, ...pilhas("leather", 64 * 3));
+	assert.equal(await pausarParaGuardar(sem.ctx, { lugares: PRACA, leva: () => false, voltar: true }), "nada");
+	await abrirEspaco(sem.ctx, 3);
+	const fica = total(sem.mochila);
+	assert.deepEqual([fica.leather, fica.raw_gold], [64 * 12, 64 * 6], "o que presta fica");
+	assert.ok((fica.rotten_flesh ?? 0) < 64 * 6);
+	for (const x of [c, sem]) x.memoria.fechar();
+});
+
+test("mochila que enche no meio da coleta, com baú perto: guarda em vez de jogar fora", async () => {
+	const c = cena();
+	for (const p of PRACA) c.por(p);
+	c.dar(...pilhas("bone", 64 * 5), ...pilhas("string", 64 * 9), ...pilhas("granite", 64 * 9), ...pilhas("oak_log", 64 * 11));
+	const antes = c.tudo();
+	avisarServico(c.ctx, { lugares: PRACA, leva: () => false, voltar: true });
+	await abrirEspaco(c.ctx, 4, ["oak_log"]);
+	assert.deepEqual(c.tudo(), antes, "nada foi para o chão");
+	assert.equal(total(c.mochila).oak_log, 64 * 11);
+	assert.ok(c.mochila.filter(Boolean).length <= 12);
+	c.memoria.fechar();
+});
+
+test("quem joga sozinho também separa: dois baús, cada um com o que mais tem", async () => {
+	const c = cena();
+	c.por(PRACA[0]!, pilhas("cobblestone", 64 * 3));
+	c.por(PRACA[1]!, pilhas("oak_log", 64 * 3));
+	c.memoria.guardar("meus", PRACA.slice(0, 2).map(k));
+	for (const p of PRACA.slice(0, 2)) c.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...p, dados: { itens: total(c.baus.get(k(p))!) } });
+	c.dar(...pilhas("oak_log", 100), ...pilhas("cobblestone", 100));
+	await guardarTudo(c.ctx, () => 0);
+	assert.deepEqual(c.tipos(), [["pedras"], ["madeiras"]]);
+	c.memoria.fechar();
+});
+
+test("os ingredientes do que ele foi fazer contam até a matéria-prima", () => {
+	const receitas: Record<string, string[][]> = { iron_pickaxe: [["iron_ingot"], ["stick"]], stick: [["oak_planks", "birch_planks"]], oak_planks: [["oak_log"]], iron_ingot: [["raw_iron"]] };
+	const jogo = { receitasDe: (i: string) => (receitas[i] ? [{ grade: receitas[i] }] : []) } as never;
+	assert.deepEqual([...ingredientesDe(jogo, "iron_pickaxe")].sort(), ["birch_planks", "iron_ingot", "oak_log", "oak_planks", "raw_iron", "stick"]);
+});

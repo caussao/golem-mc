@@ -1,8 +1,8 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, aliviar, alturaEm, aproveitarEspera, atalhoPeloColega, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
@@ -26,6 +26,7 @@ import { comACorDaFrase } from "./cores.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
 
 const POLITICA: Politica = { reserva: new Map([["stone_pickaxe", 1], ["torch", 8]]) };
+const LEVA_DE_EQUIPE = 48;
 /** Pedra e terra existem em todo lugar; não vale a pena registrar cada uma. */
 const COMUM = new Set(["cobblestone", "dirt"]);
 const MAX_FALHAS = 6;
@@ -35,12 +36,6 @@ const PERTO_DA_ESTACAO = 20;
 const FOGO_LOGO_MS = 45_000;
 /** Mais longe que isto da fornalha que ele pôs no campo, ele espera: além de 64 blocos o fogo para, e haveria a volta. */
 const LONGE_DO_FOGO = 40;
-/** Com tantas das 36 pilhas, e os baús da equipe a até esta distância, ele para e guarda. */
-const QUASE_CHEIA = 30;
-const PERTO_DOS_BAUS = 70;
-/** Lotada, nem a bancada tem onde pôr o que faz: vale voltar de mais longe. */
-const LOTADA = 34;
-const LONGE_DOS_BAUS = 110;
 /** O que o leva embora sem passar pelo planejador. */
 const VOLTA_PARA_CASA = /^(?:voltar antes da noite|dormir)$/;
 /** Andando, isto leva uns 25 segundos; morrer e renascer na cama, uns 5. */
@@ -527,6 +522,7 @@ export class Gerente implements Central {
 				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
 				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
+				...(e ? await this.#tarefas.sinais(e).catch(() => ({})) : {}),
 				entregas: this.#tarefas.entregas(), estoque: e ? this.#tarefas.estoque(e.dimensao) : {}, ...(itens && vestido ? { tem: { ...(cama ? { cama } : {}), camaNaMao: camaNaMao(itens) !== undefined, semFerro: semFerro(itens, vestido), pilhas: (await this.ctx.corpo.inventario()).length } } : {}),
 			};
 		},
@@ -1133,25 +1129,30 @@ export class Gerente implements Central {
 		}
 	}
 
-	/** Mochila quase cheia e os baús da equipe por perto: deixa lá o que não é deste serviço. Devolve `true` se usou a vez. */
+	/** Mochila quase cheia: guarda o que não é deste serviço e volta aonde estava. Devolve `true` se usou a vez. */
 	async #esvaziar(t: Trabalho): Promise<boolean> {
 		const { ctx } = this;
-		const baus = ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE);
-		if (!baus?.[0] || (this.#adiar.get("esvaziar") ?? 0) > Date.now()) return false;
-		const e = await ctx.corpo.estado();
-		const pilhas = (await ctx.corpo.inventario()).length;
-		if (e.dimensao !== "overworld" || pilhas < QUASE_CHEIA || noPlano(baus[0], e) > (pilhas >= LOTADA ? LONGE_DOS_BAUS : PERTO_DOS_BAUS)) return false;
 		const daObra = new Set(this.#obras.achar(t.obra)?.projeto?.blocos.map((b) => itemDe(b.estado).item));
 		const { tarefa } = t;
-		const serve = (i: string) => daObra.has(i) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || ("item" in tarefa && tarefa.item === i)
-			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket/.test(i));
-		this.#atividade = "guardando nos baús da equipe";
-		// Se não couber mais nada, ou não der para chegar, o serviço não pode ficar parado por isso.
-		this.#adiar.set("esvaziar", Date.now() + 180_000);
+		const item = "item" in tarefa ? tarefa.item : undefined;
+		const daReceita = new Set((item ? [item] : tarefa.tipo === "equipar" ? [...tarefa.itens, "white_bed"] : []).flatMap((i) => [...ingredientesDe(ctx.jogo, i)]));
+		const leva = (i: string) => daObra.has(i) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || item === i
+			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket/.test(i))
+			|| (daReceita.has(i) && 64);
+		const servico = { lugares: ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE) ?? [], leva, voltar: /^(?:obter|abastecer|cacar|explorar)$/.test(tarefa.tipo), aoIr: () => { this.#atividade = "guardando nos baús"; } };
+		avisarServico(ctx, servico);
+		if ((this.#adiar.get("esvaziar") ?? 0) > Date.now()) return false;
+		// Se nem isto dá para ler, quem conta o erro é o serviço.
+		if ((await ctx.corpo.inventario().catch(() => [])).length < QUASE_CHEIA) return false;
 		try {
-			if (await aliviar(ctx, baus, serve, QUASE_CHEIA) === "falta-bau" && await this.#avancar({ tipo: "ter", item: "chest", quantidade: 1 }, "um baú para a equipe") !== "esperando") this.#adiar.delete("esvaziar");
+			const r = await pausarParaGuardar(ctx, servico);
+			if (r === "nada") return false;
+			// Se não couber mais nada, ou não der para chegar, o serviço não pode ficar parado por isso.
+			this.#adiar.set("esvaziar", Date.now() + 180_000);
+			if (r === "falta-bau" && await this.#avancar({ tipo: "ter", item: "chest", quantidade: 1 }, "um baú para a equipe") !== "esperando") this.#adiar.delete("esvaziar");
 		} catch (x) {
 			if (!(x instanceof Falha || x instanceof SemPlano)) throw x;
+			this.#adiar.set("esvaziar", Date.now() + 180_000);
 			ctx.registrar(`não esvaziei a mochila: ${x.message}`);
 		}
 		return true;
@@ -1465,11 +1466,13 @@ export class Gerente implements Central {
 		const passo = eNoite(this.ctx) && !(await armadurado(this.ctx)) ? passoDaNoite(seguros, tem) : seguros[0];
 		if (!passo) return fogo.length > 0 || possiveis.length > 0 ? "esperando" : "pronto";
 		// Na equipe sempre há outra coisa a fazer até o sol nascer.
-		if (this.fila.itens.find((t) => t.id === this.#fazendo)?.equipe !== undefined && await cacaDeDia(this.ctx, passo, FOME_NO_FIM)) throw new SoDeDia(E_NOITE);
+		const emEquipe = this.fila.itens.find((t) => t.id === this.#fazendo)?.equipe !== undefined;
+		if (emEquipe && await cacaDeDia(this.ctx, passo, FOME_NO_FIM)) throw new SoDeDia(E_NOITE);
 		this.#atividade = `${nome}: ${descrever(passo)}`;
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
-		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.max(passo.quantidade, minimo(passo.item)) } : passo;
+		// Na equipe, em levas: entre uma e outra ele vê o que um colega já deixou nos baús.
+		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.min(Math.max(passo.quantidade, minimo(passo.item)), emEquipe ? LEVA_DE_EQUIPE : Infinity) } : passo;
 		if (await this.ctx.oportunidades?.ver()) {
 			await this.ctx.oportunidades?.pegar();
 			// O que pegou conta: o passo foi calculado antes, e o pedido pode já estar cumprido.

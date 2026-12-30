@@ -1,55 +1,145 @@
 import type { Relevo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { centro, chave, type Contexto, distancia, Falha, texto } from "./contexto.ts";
-import { guardarNoBau, meusBaus, porBau } from "./guardar.ts";
-import { eCrua, tenho } from "./inventario.ts";
-import { irPara } from "./mover.ts";
-import { ficaComigo } from "./passeios.ts";
+import { type BauVisto, combinarTipos, escolherBau, type ForaDoLugar, foraDoLugar, pilhasDe, type TipoDeBau, tipoDoItem, verBaus } from "./baus.ts";
+import { centro, type Contexto, distancia, esperarAte, Falha, noPlano, texto } from "./contexto.ts";
+import { deixarNoBau, porBau, tirarParaArrumar } from "./guardar.ts";
+import { aoEncher, cabeNaMochila, eCrua, forca, maxPilha, tenho } from "./inventario.ts";
+import { aguardarTrajeto, irPara } from "./mover.ts";
+import { indefesoNoEscuro, naSuperficie, PERTO_NO_ESCURO } from "./noite.ts";
+import { ficaComigo, guardarTudo } from "./passeios.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { lerRelevo } from "./terreno.ts";
+import { vestir } from "./vestir.ts";
 
-const CHEIO = 26;
+/** O que fica com ele de cada ferramenta: uma em uso e outra para quando ela quebrar. */
+const COTA: Readonly<Record<string, number>> = { pickaxe: 2, axe: 2, shovel: 2, sword: 1, hoe: 1 };
+const FERRAMENTA = /_(pickaxe|axe|shovel|sword|hoe)$/;
+const ARMADURA = /_(?:helmet|chestplate|leggings|boots)$/;
 /** Quanto de cada coisa ele leva consigo ao sair do estoque: o do dia a dia, o que ainda vai ao fogo, e com que acender. */
-export const carrego = (i: string) => (eCrua(i) || i.startsWith("raw_") ? Infinity : i === "coal" || i === "charcoal" ? 16 : /^(crafting_table|furnace|chest)$/.test(i) ? 1 : ficaComigo(i));
+export const carrego = (i: string): number => (eCrua(i) || i.startsWith("raw_") ? maxPilha(i) : i === "coal" || i === "charcoal" ? 16 : /^(crafting_table|furnace|chest)$|^(?:water_)?bucket$/.test(i) ? 1 : ficaComigo(i));
+
+/** O mesmo, olhando o que ele tem: das ferramentas repetidas, só as melhores; armadura, só a que veste. */
+function deUso(itens: ReadonlyMap<string, number>): (item: string) => number {
+	const cota = { ...COTA };
+	const ficam = new Map<string, number>();
+	for (const [i, n] of [...itens].sort((a, b) => forca(b[0]) - forca(a[0]))) {
+		const classe = FERRAMENTA.exec(i)?.[1];
+		if (!classe) continue;
+		ficam.set(i, Math.min(n, cota[classe]!));
+		cota[classe]! -= ficam.get(i)!;
+	}
+	return (i) => ficam.get(i) ?? (ARMADURA.test(i) ? 0 : carrego(i));
+}
+
+/** Vai para perto dos baús, de onde dá para ver quais estão de pé. */
+async function aproximar(ctx: Contexto, lugares: readonly Pos[]): Promise<void> {
+	const e = await ctx.corpo.estado();
+	const [perto] = [...lugares].sort((a, b) => distancia(a, e) - distancia(b, e));
+	if (perto && distancia(e, perto) > 20) await irPara(ctx, centro(perto), { alcance: 3, prazo: 90 + distancia(e, perto) });
+}
+
+const verAgora = async (ctx: Contexto, lugares: readonly Pos[]) => verBaus(ctx, (await ctx.corpo.estado()).dimensao, lugares, await ctx.corpo.blocos(lugares));
+
+const DESISTE = 3;
+
+/** Dá para fazer um baú com o que ele leva, sem sair daqui. */
+const daParaUmBau = (itens: ReadonlyMap<string, number>) => [...itens].reduce((s, [i, n]) => s + (i.endsWith("_planks") ? n : /_(?:log|stem|wood|hyphae)$/.test(i) ? n * 4 : 0), 0) >= 8;
 
 /**
- * Leva `quantidade` do item para o estoque comum, nos lugares combinados. Quem chega primeiro põe o baú.
- * `falta-bau`: nenhum está de pé e ele não tem um para pôr.
+ * Leva o que passa de `fica` aos baús da equipe, cada coisa ao baú do seu tipo, do mais perto ao mais longe.
+ * `falta-bau`: é hora de um baú novo, e ele não tem um. `cheio`: nenhum serve mais. `criar`: pode pedir baú novo.
+ */
+export async function guardarPorTipo(ctx: Contexto, lugares: readonly Pos[], fica: (item: string) => number, criar = true): Promise<"pronto" | "falta-bau" | "cheio"> {
+	const sobra = async () => [...(await tenho(ctx))].filter(([i, n]) => n > fica(i)).map(([i, n]): [string, number] => [i, n - fica(i)]);
+	const fora = new Set<string>();
+	let seguidas = 0;
+	if ((await sobra()).length === 0) return "pronto";
+	await aproximar(ctx, lugares);
+	for (let volta = 0; volta < 60; volta++) {
+		const levar = await sobra();
+		if (levar.length === 0) return "pronto";
+		const itens = await tenho(ctx);
+		const baus = (await verAgora(ctx, lugares)).filter((b) => !fora.has(b.chave));
+		const novo = (itens.get("chest") ?? 0) > 0;
+		const dePe = baus.filter((b) => b.dePe);
+		const destinos = new Map<BauVisto, [TipoDeBau, Map<string, number>]>();
+		let falta = false;
+		for (const tipo of new Set(levar.map(([i]) => tipoDoItem(i)))) {
+			const destes = new Map(levar.filter(([i]) => tipoDoItem(i) === tipo));
+			let bau = escolherBau(tipo, destes, baus);
+			if (bau && !bau.dePe && !novo) {
+				// Sem baú nem madeira à mão, um baú de outra coisa ainda é melhor que o chão.
+				const outro = criar && daParaUmBau(itens) ? undefined : escolherBau(tipo, destes, dePe);
+				if (!outro || (!criar && outro.tipo && outro.tipo !== tipo && outro.tipo !== "diversos")) falta ||= criar;
+				bau = outro;
+			}
+			// Dois tipos no mesmo baú: um de cada vez, que o primeiro pode mudar o que cabe.
+			if (bau && !destinos.has(bau)) destinos.set(bau, [tipo, destes]);
+		}
+		const e = await ctx.corpo.estado();
+		const [vez] = [...destinos].sort((a, b) => distancia(a[0].onde, e) - distancia(b[0].onde, e));
+		if (!vez) return falta ? "falta-bau" : "cheio";
+		const [bau, [tipo, destes]] = vez;
+		const tinha = [...itens.values()].reduce((s, n) => s + n, 0);
+		try {
+			if (!bau.dePe) {
+				await irPara(ctx, centro(bau.onde), { alcance: 3 });
+				await porBau(ctx, bau.onde, tipo);
+				ctx.registrar(`pus um baú para ${tipo} em ${texto(bau.onde)}`);
+			}
+			const deixou = await deixarNoBau(ctx, bau.onde, tipo, destes, bau.tipo !== undefined && bau.tipo !== tipo);
+			// Nada saiu da mochila: insistir neste baú não adianta.
+			if (deixou && [...(await tenho(ctx)).values()].reduce((s, n) => s + n, 0) >= tinha) fora.add(bau.chave);
+			seguidas = 0;
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(`o baú em ${texto(bau.onde)} fica para depois: ${x.message}`);
+			fora.add(bau.chave);
+			// Cada um que não abre custa segundos, e a fila tem dezenas: se nenhum abre, o problema não é o baú.
+			if (++seguidas >= DESISTE) return "cheio";
+		}
+	}
+	return "cheio";
+}
+
+/** Recolhe o que está caído em volta dos baús, enquanto couber. Devolve se pegou algo. */
+async function recolherDoChao(ctx: Contexto): Promise<boolean> {
+	const soma = async () => [...(await tenho(ctx)).values()].reduce((s, n) => s + n, 0);
+	const antes = await soma();
+	const tentados = new Set<string>();
+	for (let vez = 0; vez < 24; vez++) {
+		const e = await ctx.corpo.estado();
+		const pilhas = await ctx.corpo.inventario();
+		const [c] = (await ctx.corpo.entidades(NO_CHAO, ["item"])).filter((x) => Math.abs(x.y - e.y) <= 3 && !tentados.has(x.uuid) && x.item && cabeNaMochila(pilhas, x.item.id)).sort((a, b) => a.distancia - b.distancia);
+		if (!c) break;
+		tentados.add(c.uuid);
+		// Só andando: por um item ele não cava o chão nem a parede do armazém.
+		if (c.distancia > 1.1 && !(await ctx.corpo.ir({ x: c.x, y: c.y + 0.2, z: c.z }, { alcance: 0.6, segundos: 15, cavar: false, empilhar: false }))) continue;
+		if (c.distancia > 1.1) await aguardarTrajeto(ctx, 15);
+		await esperarAte(ctx, 700, async () => !(await ctx.corpo.entidades(NO_CHAO, ["item"])).some((x) => x.uuid === c.uuid));
+	}
+	const pegou = await soma() - antes;
+	if (pegou > 0) ctx.registrar(`recolhi ${pegou} itens caídos no chão`);
+	return pegou > 0;
+}
+const NO_CHAO = 9;
+
+/**
+ * Leva `quantidade` do item para o estoque comum, ao baú do tipo dele. Quem chega primeiro põe o baú.
+ * `falta-bau`: ele não tem um para pôr.
  */
 export async function abastecer(ctx: Contexto, item: string, quantidade: number, lugares: readonly Pos[]): Promise<"pronto" | "falta-bau"> {
 	const tem = (await tenho(ctx)).get(item) ?? 0;
 	/** Quanto fica com ele depois de entregar. */
 	const fica = Math.max(0, tem - quantidade);
-	for (const onde of lugares) {
-		const bau = await chegarAoBau(ctx, onde);
-		if (bau === "falta-bau") return bau;
-		if (bau === "nao-serve") continue;
-		await guardarNoBau(ctx, onde, new Map([[item, fica]]), (i) => i !== item);
-		// Já que o baú está aberto para ele, deixa também o que só pesa: outro da equipe usa.
-		await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, i === item ? Infinity : carrego(i)])), () => false);
-		const sobrou = ((await tenho(ctx)).get(item) ?? 0) - fica;
-		if (sobrou <= 0) {
-			ctx.registrar(`deixei ${Math.min(tem, quantidade)} ${item} no estoque, em ${texto(onde)}`);
-			return "pronto";
-		}
-	}
-	throw new Falha("não há lugar no estoque comum");
-}
-
-/** Vai até este lugar do estoque e, se ainda não há baú, põe o que leva. */
-async function chegarAoBau(ctx: Contexto, onde: Pos): Promise<"pronto" | "falta-bau" | "nao-serve"> {
-	const e = await ctx.corpo.estado();
-	if (distancia(e, onde) > 20) await irPara(ctx, centro(onde), { alcance: 3, prazo: 90 + distancia(e, onde) });
-	const [b] = await ctx.corpo.blocos([onde]);
-	if (!b?.carregado) return "nao-serve";
-	if (!/chest|barrel/.test(b.id)) {
-		if (!b.ar && b.altura > 0.2) return "nao-serve";
-		if (!(await tenho(ctx)).get("chest")) return "falta-bau";
-		await irPara(ctx, centro(onde), { alcance: 3 });
-		await porBau(ctx, onde);
-	}
-	const conhecido = meusBaus(ctx, e.dimensao).find((l) => chave(l) === chave(onde));
-	return Object.values((conhecido?.dados.itens ?? {}) as Record<string, number>).reduce((s, n) => s + Math.ceil(n / 64), 0) > CHEIO ? "nao-serve" : "pronto";
+	const r = await guardarPorTipo(ctx, lugares, (i) => (i === item ? fica : Infinity));
+	if (r === "falta-bau") return r;
+	if (r === "cheio") throw new Falha("não há lugar no estoque comum");
+	ctx.registrar(`deixei ${Math.min(tem, quantidade)} ${item} no estoque, em ${texto(await ctx.corpo.estado())}`);
+	// Já que está ali, deixa também o que só pesa: outro da equipe usa. Só nos baús que já existem.
+	const uso = deUso(await tenho(ctx));
+	await guardarPorTipo(ctx, lugares, (i) => (i === item ? Infinity : uso(i)), false);
+	return "pronto";
 }
 
 /** Com tantas pilhas na mochila, o que ele for buscar já não cabe direito. */
@@ -59,26 +149,184 @@ const PERTO_DO_ESTOQUE = 120;
 /** Tão abaixo dos baús, ele já está na mina: subir só para isso custa a viagem toda. */
 const NO_FUNDO = 20;
 
+/** O que é do serviço de agora: `true`, tudo; um número, até tantos. */
+export type Leva = (item: string) => boolean | number;
+const comLeva = (leva: Leva, uso: (item: string) => number) => (i: string) => {
+	const l = leva(i);
+	return l === true ? Infinity : Math.max(l === false ? 0 : l, uso(i));
+};
+
 /** Antes de sair para buscar algo: com a mochila pesada, deixa nos baús comuns o que não vai usar. `leva`: o que é do serviço dele. */
-export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: (item: string) => boolean, pesada = PESADA): Promise<"pronto" | "falta-bau"> {
+export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: Leva, pesada = PESADA): Promise<"pronto" | "falta-bau"> {
 	const e = await ctx.corpo.estado();
-	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || lugares[0].y - e.y > NO_FUNDO || (await ctx.corpo.inventario()).length < pesada) return "pronto";
-	const fica = (i: string) => (leva(i) ? Infinity : carrego(i));
-	const sobra = async () => [...(await tenho(ctx))].some(([i, n]) => n > fica(i));
 	const antes = (await ctx.corpo.inventario()).length;
-	let falta = false;
-	for (const onde of lugares) {
-		if (!(await sobra())) break;
-		const bau = await chegarAoBau(ctx, onde);
-		if (bau === "falta-bau") {
-			falta = true;
-			break;
-		}
-		if (bau === "pronto") await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, fica(i)])), () => false);
-	}
+	const [perto] = [...lugares].sort((a, b) => distancia(a, e) - distancia(b, e));
+	if (!perto || distancia(e, perto) > PERTO_DO_ESTOQUE || perto.y - e.y > NO_FUNDO || antes < pesada) return "pronto";
+	// A armadura que sobrar depois disto é de outro.
+	await vestir(ctx);
+	const fica = comLeva(leva, deUso(await tenho(ctx)));
+	let r = await guardarPorTipo(ctx, lugares, fica);
+	// Com a mochila leve, cabe o que ficou no chão por falta de espaço.
+	for (let vez = 0; r === "pronto" && vez < 3 && await recolherDoChao(ctx); vez++) r = await guardarPorTipo(ctx, lugares, fica);
 	const depois = (await ctx.corpo.inventario()).length;
-	if (depois < antes) ctx.registrar(`esvaziei a mochila no estoque antes de sair: de ${antes} para ${depois} pilhas`);
-	return falta ? "falta-bau" : "pronto";
+	if (depois < antes) ctx.registrar(`esvaziei a mochila no estoque: de ${antes} para ${depois} pilhas`);
+	return r === "falta-bau" ? r : "pronto";
+}
+
+/** Daqui em diante vale parar para guardar, se os baús estão perto. */
+export const QUASE_CHEIA = 30;
+/** Daqui em diante o que ele colher vai ficar no chão. */
+const LOTADA = 33;
+const VOLTA_CURTA = 70;
+const VOLTA_LONGA = 110;
+/** Longe da vila, um baú dele a esta distância ainda serve; sem nenhum, põe outro. */
+const AQUI_PERTO = 48;
+const ENTRE_PAUSAS_MS = 180_000;
+
+export interface EmServico {
+	/** Os baús da equipe. Vazio para quem joga sozinho. */
+	lugares: readonly Pos[];
+	leva: Leva;
+	/** Está juntando algo por ali: depois de guardar, volta ao ponto em que parou. */
+	voltar: boolean;
+	/** Avisa que ele largou o serviço para ir guardar. */
+	aoIr?: () => void;
+}
+
+/** Quantas pilhas a mochila perde se só ficar isto. */
+const pilhasASoltar = (itens: ReadonlyMap<string, number>, fica: (item: string) => number) => [...itens].reduce((s, [i, n]) => s + Math.max(0, pilhasDe(i, n) - pilhasDe(i, Math.min(n, fica(i)))), 0);
+
+/**
+ * No meio de um serviço, com a mochila quase cheia: guarda o que não é dele e volta aonde estava. Por poucas pilhas não vale a viagem.
+ * Com os baús da equipe longe, usa um seu ali perto ou põe um.
+ */
+export async function pausarParaGuardar(ctx: Contexto, s: EmServico): Promise<"nada" | "guardou" | "falta-bau"> {
+	const pilhas = (await ctx.corpo.inventario()).length;
+	if (pilhas < QUASE_CHEIA) return "nada";
+	const e = await ctx.corpo.estado();
+	const itens = await tenho(ctx);
+	const fica = comLeva((i) => ctx.separado?.has(i) || s.leva(i), deUso(itens));
+	if (pilhasASoltar(itens, fica) < (pilhas >= LOTADA ? 3 : 6)) return "nada";
+	const [perto] = e.dimensao === "overworld" ? [...s.lugares].sort((a, b) => noPlano(a, e) - noPlano(b, e)) : [];
+	const ate = await indefesoNoEscuro(ctx) ? PERTO_NO_ESCURO : pilhas >= LOTADA ? VOLTA_LONGA : VOLTA_CURTA;
+	const nosDaEquipe = perto !== undefined && noPlano(perto, e) <= ate && perto.y - e.y <= NO_FUNDO;
+	const aqui = pilhas >= LOTADA && ((itens.get("chest") ?? 0) > 0 || daParaUmBau(itens)) && !protegidas(ctx, e.dimensao).some((c) => dentroDe(c, e, 3));
+	if (!nosDaEquipe && !aqui) return "nada";
+	s.aoIr?.();
+	let r: "pronto" | "falta-bau" = "pronto";
+	if (nosDaEquipe) r = await aliviar(ctx, s.lugares, fica, 1);
+	else {
+		await guardarTudo(ctx, fica, AQUI_PERTO).catch(async (x: unknown) => {
+			// O baú encheu, mas a mochila já respira.
+			if (!(x instanceof Falha) || (await ctx.corpo.inventario()).length >= QUASE_CHEIA) throw x;
+		});
+	}
+	if (s.voltar && distancia(await ctx.corpo.estado(), e) > 8) {
+		await irPara(ctx, e, { alcance: 3, prazo: 60 + distancia(await ctx.corpo.estado(), e) }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
+	}
+	// O que não coube antes ainda está ali.
+	await recolherDoChao(ctx);
+	return r === "falta-bau" ? r : "guardou";
+}
+
+/** Deixa dito o que este serviço usa: se a mochila encher no meio de uma coleta, ele guarda em vez de jogar fora. */
+export function avisarServico(ctx: Contexto, s: EmServico): void {
+	const vale = Date.now() + 15 * 60_000;
+	let proxima = proximaPausa.get(ctx.memoria) ?? 0;
+	aoEncher.set(ctx.memoria, async (poupar) => {
+		const agora = Date.now();
+		if (agora > vale || agora < proxima || !naSuperficie(await ctx.corpo.estado())) return;
+		// Antes de começar: fazer o baú também abre espaço, e chamaria isto de novo.
+		proxima = agora + ENTRE_PAUSAS_MS;
+		proximaPausa.set(ctx.memoria, proxima);
+		await pausarParaGuardar(ctx, { ...s, voltar: true, leva: (i) => poupar.includes(i) || s.leva(i) }).catch((x: unknown) => {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(`não esvaziei a mochila: ${x.message}`);
+		});
+	});
+}
+const proximaPausa = new WeakMap<object, number>();
+
+/** Tudo o que entra na receita de um item, até a matéria-prima: guardar isto no meio do serviço seria buscar de novo em seguida. */
+export function ingredientesDe(jogo: Contexto["jogo"], item: string): Set<string> {
+	const todos = new Set<string>();
+	for (let borda = [item], fundo = 0; borda.length > 0 && fundo < 5; fundo++) {
+		borda = borda.flatMap((i) => jogo.receitasDe(i)).flatMap((r) => r.grade.flatMap((g) => g ?? [])).filter((i) => i !== item && !todos.has(i) && todos.add(i));
+	}
+	return todos;
+}
+
+/** Um baú que ninguém abriu há tanto tempo pode ter sido mexido por um jogador. */
+const VISTO_HA_POUCO_MS = 10 * 60_000;
+const ARRUMAR = "arrumar os baús";
+
+/**
+ * Para quem não tem coisa melhor a fazer: guarda o que carrega, recolhe o que está no chão em volta e leva cada coisa ao baú do seu tipo.
+ * `andou`: ainda falta, chame de novo. `falta-bau`: precisa de um baú na mochila para continuar.
+ */
+export async function arrumarBaus(ctx: Contexto, lugares: readonly Pos[], viagens = 6): Promise<"pronto" | "andou" | "falta-bau"> {
+	if (!lugares[0]) throw new Falha("não sei onde ficam os baús da equipe");
+	if (ctx.equipe && !ctx.equipe.pegar(ARRUMAR)) {
+		ctx.registrar(`${ctx.equipe.alheias().get(ARRUMAR) ?? "outro Golem"} já está arrumando os baús`);
+		return "pronto";
+	}
+	try {
+		await aproximar(ctx, lugares);
+		if (await aliviar(ctx, lugares, () => false, 1) === "falta-bau") return "falta-bau";
+		// Os baús podem ficar espalhados: olha o chão em volta de cada grupo deles.
+		const olhados: Pos[] = [];
+		const vistos = new Set<string>();
+		let antes = Infinity;
+		for (let viagem = 0; viagem < viagens;) {
+			const baus = await verAgora(ctx, lugares);
+			const e = await ctx.corpo.estado();
+			const porVer = baus.filter((b) => b.dePe && !vistos.has(b.chave) && (b.visto < Date.now() - VISTO_HA_POUCO_MS || !b.emOrdem)).sort((a, b) => distancia(a.onde, e) - distancia(b.onde, e))[0];
+			if (porVer) {
+				vistos.add(porVer.chave);
+				await tirarParaArrumar(ctx, porVer.onde, new Map()).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`não olhei o baú em ${texto(porVer.onde)}: ${x.message}`); });
+				continue;
+			}
+			const canto = baus.find((b) => b.dePe && !olhados.some((o) => distancia(o, b.onde) < NO_CHAO - 2));
+			if (canto) {
+				olhados.push(canto.onde);
+				if (distancia(e, canto.onde) > 4) await irPara(ctx, centro(canto.onde), { alcance: 3, prazo: 60 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
+				if (await recolherDoChao(ctx)) await aliviar(ctx, lugares, () => false, 1);
+				continue;
+			}
+			// Todos vistos: a divisão se decide uma vez, com tudo à vista.
+			combinarTipos(ctx, e.dimensao, baus);
+			const fora = foraDoLugar(baus);
+			const pilhas = fora.reduce((s, f) => s + f.pilhas, 0);
+			if (pilhas === 0) return "pronto";
+			if (pilhas >= antes) {
+				ctx.registrar(`ficam ${pilhas} pilhas fora do lugar: não há baú para elas`);
+				return "pronto";
+			}
+			antes = pilhas;
+			const itens = await tenho(ctx);
+			if (fora.some((f) => !f.para.dePe) && !itens.get("chest")) return "falta-bau";
+			const espaco = 36 - (await ctx.corpo.inventario()).length - 2;
+			if (espaco < 3) throw new Falha("a mochila está cheia: não dá para arrumar os baús");
+			const cada = new Map<BauVisto, ForaDoLugar[]>();
+			for (const f of fora) cada.set(f.de, [...(cada.get(f.de) ?? []), f]);
+			const total = (fs: ForaDoLugar[]) => fs.reduce((s, f) => s + f.pilhas, 0);
+			const [de, dele] = [...cada].sort((a, b) => total(b[1]) - total(a[1]))[0]!;
+			const tirar = new Map<string, number>();
+			let cabem = espaco;
+			for (const [i, n] of dele.flatMap((f) => [...f.itens])) {
+				if (cabem <= 0) break;
+				tirar.set(i, Math.min(n, cabem * maxPilha(i)));
+				cabem -= pilhasDe(i, tirar.get(i)!);
+			}
+			ctx.registrar(`arrumando o baú de ${de.tipo} em ${texto(de.onde)}: tiro ${espaco - cabem} pilhas que não são dele`);
+			await tirarParaArrumar(ctx, de.onde, tirar, de.tipo);
+			await guardarPorTipo(ctx, lugares, (i) => (tirar.has(i) ? itens.get(i) ?? 0 : Infinity));
+			viagem++;
+		}
+		return "andou";
+	} finally {
+		ctx.equipe?.soltar(ARRUMAR);
+	}
 }
 
 /** Vai até lá e descreve o chão em volta, para quem planeja sem estar no jogo. */

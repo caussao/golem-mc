@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import { confere, type Lote, type Projeto } from "@golem/construcao";
 import type { Corpo } from "@golem/corpo";
-import { avancarObra, type Contexto, cuidarDaLavoura, cuidarDoBosque, Elos, type MeiosDaObra } from "@golem/habilidades";
+import { avancarObra, type Contexto, cuidarDaLavoura, cuidarDoBosque, Elos, Falha, type MeiosDaObra } from "@golem/habilidades";
 import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
@@ -53,7 +53,9 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 		const vazio: Record<string, unknown> = {
 			ouvir: [], entidades: [], vestido: [], varrer: { dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }, janela: { aberta: false, tipo: "", tamanho: 0, itens: [] },
 		};
-		const corpo = new Proxy(base, { get: (alvo, n: string) => alvo[n as keyof Corpo] ?? (async () => vazio[n]) });
+		// Baú de papel não abre: dizer logo, em vez de esperar a janela de cada um dos trinta.
+		const abrir = async () => { throw new Falha("baú de papel"); };
+		const corpo = new Proxy(base, { get: (alvo, n: string) => (n === "abrir" ? abrir : alvo[n as keyof Corpo] ?? (async () => vazio[n])) });
 		const memoria = new Memoria(join(pasta, `${nome}.db`));
 		const quadro = new Quadro(join(pasta, "equipe.db"), nome, Date.now, VIDA);
 		// O relógio do jogo não interessa aqui; as interrupções, sim.
@@ -130,7 +132,8 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 
 	await ate("a vila", () => chefe.fase === "pronta", 240_000);
 	const lotes = chefe.vila!.lotes.filter((l) => l.projeto);
-	assert.equal(lotes.filter((l) => l.tipo === "casa").length, 6, "as 4, a pedida e o armazém");
+	assert.equal(lotes.filter((l) => l.tipo === "casa" && !l.dormitorio).length, 6, "as 4, a pedida e o armazém");
+	assert.equal(lotes.filter((l) => l.dormitorio).length, 1);
 	const mudas = [...comum.values()].filter((v) => v.endsWith("_sapling")).length;
 	assert.equal(mudas, 4, "o bosque plantado");
 	for (const l of lotes) assert.deepEqual(l.projeto!.blocos.filter((b) => !certo(l, b)), [], `${l.nome} está inteira`);

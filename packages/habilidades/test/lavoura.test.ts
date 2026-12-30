@@ -40,6 +40,21 @@ test("cada poço molha a terra toda em volta", () => {
 	}
 });
 
+test("de escudo ele ara agachado; terra que não ara dá erro, em vez de uma volta sem fim", async () => {
+	const { m, ctx, cuidar } = await plantar();
+	m.escudo = true;
+	await cuidar(true);
+	assert.equal(contar(m, /^farmland/), 80);
+	assert.ok(contar(m, /^wheat/) >= 16);
+
+	const outro = await plantar();
+	const { usarEm } = outro.ctx.corpo;
+	outro.ctx.corpo.usarEm = async (p) => { if (!outro.m.barra[outro.m.mao]?.endsWith("_hoe")) await usarEm(p); };
+	await assert.rejects(outro.cuidar(true), /não consigo arar a plantação/);
+	assert.equal(contar(outro.m, /^wheat/), 0);
+	assert.ok(ctx.diario.every((t) => !t.includes("não araram")));
+});
+
 for (const giro of [0, 1]) test(`ara, põe água, semeia fileiras alternadas e sai fechando a porteira (giro ${giro})`, async () => {
 	const { m, campo, cuidar } = await plantar(giro);
 	await cuidar(true);
@@ -89,4 +104,23 @@ test("consertar a cerca não arranca o trigo nem tapa o poço", async () => {
 	assert.equal(await avancarObra(ctx, campo, { avancar: async () => "pronto", salvar: () => {} }), "pronto");
 	assert.equal(contar(m, /^wheat/), antes);
 	assert.equal(m.estado(pocos(lavouraDe(campo))[0]!), "oak_slab[type=top,waterlogged=true]");
+});
+
+test("na equipe, o trigo vira pão e a colheita não fica na mochila; sem serviço, nem abre a porteira", async () => {
+	const { m, campo, ctx, cuidar } = await plantar();
+	await cuidar(true);
+	ctx.memoria.guardar("estoque da equipe", [{ x: 5, y: 64, z: -400 }]);
+	m.dar([["wheat", 24], ["crafting_table", 1]]);
+	const pedidos: string[] = [];
+	const meios = { salvar: () => {}, avancar: async (ps: readonly { tipo: string; item: string; quantidade: number }[]) => {
+		for (const p of ps) pedidos.push(`${p.tipo} ${p.quantidade} ${p.item}`);
+		m.dar([["wheat", -18], ["bread", 6]]);
+		return "andou" as const;
+	} };
+	const antes = m.postos;
+	assert.equal(await cuidarDaLavoura(ctx, campo, meios), "andou");
+	assert.deepEqual(pedidos, ["fazer 6 bread"], "sobram seis trigos para os bichos");
+	assert.equal(await cuidarDaLavoura(ctx, campo, meios), "pronto");
+	assert.equal(pedidos.length, 1);
+	assert.equal(m.postos, antes, "nada a colher: não entrou");
 });

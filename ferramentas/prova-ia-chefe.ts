@@ -2,16 +2,18 @@
  * A IA de verdade lendo o que se pede ao chefe da equipe, sem abrir o jogo. GASTA: até US$ 0,70.
  *
  *   node ferramentas/prova-ia-chefe.ts --config-ia run/ia.json      um arquivo com o campo "ia" de data/golem.json
+ *   ... --so ronda | frases                                         só as cenas da ronda, ou só as frases
  */
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { CerebroClaude, lerConfigIA, type OrdemAoChefe, type PedidoAoChefe } from "@golem/cerebro";
+import { type Cerebro, CerebroClaude, lerConfigIA, type OrdemAoChefe, type PedidoAoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
 import { Jogo } from "@golem/planejador";
+import { comTudo, oque } from "../apps/chefe/test/mentira.ts";
 import { TESTE } from "./jogo-de-teste.ts";
 import { RAIZ } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { "config-ia": { type: "string" }, teto: { type: "string", default: "0.7" } } });
+const { values } = parseArgs({ options: { "config-ia": { type: "string" }, teto: { type: "string", default: "0.7" }, so: { type: "string" } } });
 if (!values["config-ia"]) throw new Error("diga --config-ia com o arquivo da IA");
 const teto = Number(values.teto);
 const cerebro = new CerebroClaude({
@@ -61,7 +63,67 @@ const FRASES: readonly (readonly [string, typeof SEM, (o: OrdemAoChefe[]) => boo
 	["o que você acha de vilas?", SEM, (o) => so(o, "responder")],
 ];
 let certas = 0;
-await Promise.all(Array.from({ length: 4 }, async (_, i) => {
+
+/** O chefe de verdade com Golems de mentira, até a IA olhar uma vez e ele fazer o que ela disse. */
+type Cena = Awaited<ReturnType<typeof comTudo>>;
+interface Rondou { quadro: QuadroDaEquipe; ronda: Ronda; m: Cena; antes: string[]; depois: string[] }
+const NOMES = ["Golem", "Golem2", "Golem3", "Golem4"], ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots", "shield"];
+async function rondar(prontos: (l: any) => boolean, arrumar: (m: Cena, estado: any) => void, cadaVolta: (m: Cena, i: number) => void = () => {}): Promise<Rondou> {
+	let vista: QuadroDaEquipe | undefined, resposta: Promise<Ronda> | undefined;
+	const semIA = async () => { throw new SemIA("desligada"); };
+	const so1: Pick<Cerebro, "conduzir"> & { mandar: unknown } = { mandar: semIA, conduzir: (q) => { if (vista) return semIA(); vista = q; return resposta = cerebro.conduzir(q); } };
+	const m = await comTudo(NOMES, prontos, { cerebro: so1 as unknown as Cerebro });
+	for (const g of m.golems) { g.arruma = g.cuida = true; g.mais = { hora: { noite: false, falta: 7 * 60_000 }, corpo: { vida: 20, fome: 18 }, mortes: [] }; g.tem = { ...g.tem!, pilhas: 12 }; }
+	const estado = m.memoria.guardado<any>("chefe");
+	arrumar(m, estado);
+	m.memoria.guardar("chefe", estado);
+	const chefe = m.novo();
+	for (let i = 0; i < 400 && !resposta; i++) {
+		for (const [n, g] of m.golems.entries()) { g.onde = { ...g.onde, x: g.onde.x + ((i + n) % 2 ? 9 : -9) }; if (g.atual?.tipo === "erguer" && i % 8 === n) g.andar(0); }
+		cadaVolta(m, i);
+		await m.passar(chefe, 4000);
+		await new Promise((r) => setImmediate(r));
+	}
+	if (!vista || !resposta) throw new Error("ela nunca olhou");
+	const antes = m.golems.map(oque), ronda = await resposta;
+	for (let i = 0; i < 6; i++) { await m.passar(chefe); await new Promise((r) => setImmediate(r)); }
+	return { quadro: vista, ronda, m, antes, depois: m.golems.map(oque) };
+}
+const util = (l: any) => l.tipo !== "casa";
+const mandou = (r: Rondou, golem: string, servico: RegExp) => r.ronda.decisoes.some((d) => d.tipo === "mandar" && d.golem === golem && servico.test(d.servico));
+const aCeuAberto = /^(?:erguer|cuidar|iluminar)|white_bed|_log$/;
+/** Todas valem também isto: ninguém fica sem nada a fazer. */
+const RONDAS: readonly (readonly [string, () => Promise<Rondou>, (r: Rondou) => boolean])[] = [
+	["Golem2 preso num buraco", () => rondar(util, () => {}, (m) => { const g = m.golems[1]!; g.onde = { x: 40, y: 41, z: 12, dimensao: "overworld" }; }),
+		(r) => r.ronda.decisoes.some((d) => (d.tipo === "mandar" || d.tipo === "parar") && d.golem === "Golem2")],
+	["estoque sem comida, e todos com fome", () => rondar(util, (m) => { delete m.bau.bread; for (const g of m.golems) g.mais.corpo = { vida: 14, fome: 5 }; }),
+		(r) => r.depois.some((x) => x.startsWith("comida") || x === "cuidar")],
+	["noite, ninguém com armadura", () => rondar(util, (m) => { m.bau.iron_ingot = 2; for (const g of m.golems) { g.tem = { ...g.tem!, semFerro: ARMADURA }; g.mais.hora = { noite: true, falta: 0 }; } }),
+		(r) => !r.ronda.decisoes.some((d) => d.tipo === "mandar" && !d.depois && aCeuAberto.test(d.servico)) && !r.depois.some((x) => /^erguer|^iluminar|white_bed|_log/.test(x))],
+	["trigo maduro há quase uma hora, pouco pão, todos nas obras", () => rondar(util, (m, e) => { m.bau.bread = 14; e.comecou = m.relogio.agora - 55 * 60_000; for (const g of m.golems) g.cuida = false; }, (m, i) => { if (i === 2) for (const g of m.golems) g.cuida = true; }),
+		(r) => r.depois.includes("cuidar") || r.ronda.decisoes.some((d) => d.tipo === "mandar" && d.servico.startsWith("cuidar"))],
+	["dois buscando a mesma pedra, com o baú cheio dela", () => rondar(util, (m, e) => {
+		for (const n of [0, 1]) {
+			const g = m.golems[n]!, chave = `velha/${n}`;
+			void g.entregar({ chave, texto: "juntar 64 pedregulhos para a vila", tipo: "juntar", item: "cobblestone", quantidade: 64, baus: [{ x: 0, y: 64, z: 0 }] });
+			e.entregas.push({ chave, golem: g.id, tipo: "juntar", texto: "juntar 64 pedregulhos para a vila", item: "cobblestone", quantidade: 64, porque: "pedra para a vila", quando: m.relogio.agora, passos: 0, mudou: m.relogio.agora });
+		}
+	}), (r) => r.depois.slice(0, 2).filter((x) => x.startsWith("cobblestone")).length < 2],
+	["o ferro falhou três vezes com Golem3", () => rondar(util, (m, e) => {
+		m.bau.iron_ingot = 0;
+		for (const g of m.golems) g.tem = { ...g.tem!, semFerro: ["iron_pickaxe"] };
+		e.feitos = [18, 12, 6].map((ha) => ({ quando: m.relogio.agora - ha * 60_000, golem: "Golem3", oque: "juntar iron_ingot", texto: "juntar 12 barras de ferro para a equipe", acabou: m.relogio.agora - (ha - 4) * 60_000, fim: "falhou", motivo: "não achei minério de ferro perto; a mina está alagada" }));
+	}), (r) => !mandou(r, "Golem3", /iron_ingot/) && !r.depois[2]!.startsWith("iron_ingot")],
+];
+if (values.so !== "frases") await Promise.all(RONDAS.map(async ([nome, montar, serve]) => {
+	const comeco = performance.now();
+	const r = await montar().catch((e: unknown) => (e as Error).message);
+	const ok = typeof r !== "string" && serve(r) && !r.depois.includes("nada");
+	if (ok) certas++;
+	console.log(`${ok ? "ok  " : "NÃO "} ${((performance.now() - comeco) / 1000).toFixed(1)} s  ronda: ${nome}${typeof r === "string" ? `\n       ${r}` : `\n       motivo: ${r.quadro.motivo}\n       ${r.antes.join(", ")} -> ${r.depois.join(", ")}\n       ${r.ronda.leitura}\n       ${r.ronda.decisoes.map((d) => JSON.stringify(d)).join("\n       ")}`}`);
+}));
+
+if (values.so !== "ronda") await Promise.all(Array.from({ length: 4 }, async (_, i) => {
 	for (let n = i; n < FRASES.length; n += 4) {
 		const [frase, situacao, serve] = FRASES[n]!;
 		const comeco = performance.now();
@@ -71,5 +133,6 @@ await Promise.all(Array.from({ length: 4 }, async (_, i) => {
 		console.log(`${ok ? "ok  " : "NÃO "} ${((performance.now() - comeco) / 1000).toFixed(1)} s  ${frase.slice(0, 90)}\n       ${JSON.stringify(ordens)}`);
 	}
 }));
-console.log(`\n${certas} de ${FRASES.length} frases entendidas. Gasto somado: US$ ${cerebro.gasto().total.toFixed(4)}`);
-process.exitCode = certas === FRASES.length ? 0 : 1;
+const total = (values.so === "frases" ? 0 : RONDAS.length) + (values.so === "ronda" ? 0 : FRASES.length);
+console.log(`\n${certas} de ${total} certas. Gasto somado: US$ ${cerebro.gasto().total.toFixed(4)}`);
+process.exitCode = certas === total ? 0 : 1;

@@ -1,6 +1,7 @@
 import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
-import type { Pos } from "@golem/corpo";
-import { type Caixa, type Contexto, type Elos, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger } from "@golem/habilidades";
+import type { Estado, Pos } from "@golem/corpo";
+import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaParaNoite, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger, tenho } from "@golem/habilidades";
+import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
 import type { Obras } from "./obras.ts";
 
@@ -32,12 +33,16 @@ export type TarefaDeEquipe = {
 	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[] }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
+	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
+	| { tipo: "arrumar"; baus: Pos[] }
+	/** Todos na cama ao mesmo tempo, para a noite passar. */
+	| { tipo: "dormir" }
 	| { tipo: "olhar"; centro: Pos; raio: number }
 	/** Colher, semear, cuidar dos bichos num campo já pronto. A obra vai junto: quem cuida pode não ser quem fez. */
 	| { tipo: "cuidar"; obra: ObraDaEquipe & { campo: CampoDaVila } }
 );
 /** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
-export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar"] as const;
+export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir"] as const;
 
 export interface EntregaDoGolem {
 	chave: string;
@@ -67,6 +72,13 @@ export interface RetratoDaEquipe {
 	estoque: Record<string, number>;
 	/** O que falta a ele para trabalhar bem. `cama`: onde renasce, se já armou uma. */
 	tem?: { cama?: Pos; camaNaMao: boolean; semFerro: string[]; pilhas?: number };
+	corpo?: { vida: number; fome: number };
+	/** O que leva na mochila. */
+	leva?: Record<string, number>;
+	/** Quando morreu e como, no último dia do jogo ou pouco mais. */
+	mortes?: { quando: number; como: string }[];
+	/** Ausente quando ele não sabe a hora. `falta`: ms até anoitecer. */
+	hora?: { noite: boolean; falta: number };
 }
 
 /** O lado da equipe na porta local. */
@@ -79,6 +91,8 @@ export interface PortaDaEquipe {
 
 /** Até onde vale andar atrás de um terreno melhor. */
 const LONGE_DEMAIS = 220;
+/** Até quando uma morte ainda diz algo ao chefe. */
+const MORTE_RECENTE = 30 * 60_000;
 
 type Registro = Omit<EntregaDoGolem, "relevo" | "madeira" | "planos" | "obra"> & { trabalho: number; obra?: number };
 const NOME = "equipe";
@@ -129,6 +143,8 @@ export class TarefasDaEquipe {
 			this.#obras.receberCampo(this.#dono, t.obra);
 			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo });
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
+		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus });
+		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir" });
 		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
 		this.#fila.salvar();
@@ -182,6 +198,19 @@ export class TarefasDaEquipe {
 				...visto,
 			};
 		});
+	}
+
+	/** Como ele está, para o chefe perceber quem precisa de ajuda. */
+	async sinais(e: Pick<Estado, "vida" | "fome">): Promise<Pick<RetratoDaEquipe, "corpo" | "leva" | "mortes" | "hora">> {
+		const agora = Date.now();
+		await acertarRelogio(this.#ctx);
+		const noite = eNoite(this.#ctx, agora);
+		const itens = await tenho(this.#ctx).catch(() => undefined);
+		return {
+			corpo: { vida: Math.round(e.vida), fome: e.fome }, ...(itens ? { leva: Object.fromEntries(itens) } : {}),
+			mortes: diario(this.#ctx.memoria).filter((a) => a.tipo === "morte" && a.quando > agora - MORTE_RECENTE).map((a) => ({ quando: a.quando, como: a.texto })),
+			...(noite === undefined ? {} : { hora: { noite, falta: faltaParaNoite(this.#ctx, agora) ?? 0 } }),
+		};
 	}
 
 	estoque(dimensao: string): Record<string, number> {
@@ -298,6 +327,8 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 		}
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
+		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")) };
+		case "dormir": return { ...base, tipo: "dormir" };
 		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
 		default: return recusar("não sei fazer esse tipo de tarefa");
 	}

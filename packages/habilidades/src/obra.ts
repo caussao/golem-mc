@@ -3,7 +3,8 @@ import type { Pilha, Pos } from "@golem/corpo";
 import type { Pedido } from "@golem/planejador";
 import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
-import { arrumarBarra, BLOCOS_COMUNS, segurar, separarAndaime, tenho } from "./inventario.ts";
+import { lembrarTochasDificeis } from "./area.ts";
+import { arrumarBarra, BLOCOS_COMUNS, segurar, semLevantarEscudo, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
 import { aguardarTrajeto, centralizar, irPara, soltarNaEscada } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
@@ -298,6 +299,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			}
 			// O que resta não deu certo de jeito nenhum.
 			if (faltam.length > 0) ctx.registrar(`ficaram por fazer: ${faltam.slice(0, 5).map((b) => `${b.estado} em ${texto(noMundo(obra, b))}`).join("; ")}`);
+			// Do poste conta o pé: é ali que a próxima medição não deve insistir.
+			if (luz) lembrarTochasDificeis(ctx, obra.dimensao, faltam.filter((b) => !faltam.some((o) => o.x === b.x && o.z === b.z && o.y < b.y)).map((b) => noMundo(obra, b)));
 			canteiros.delete(ficha);
 			ctx.separado = undefined;
 			// Uma tocha que não deu para pôr muda de lugar quando a área for olhada de novo.
@@ -472,18 +475,11 @@ async function ajeitar(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pi
 		return b !== undefined && confere(t.estado, b.estado);
 	};
 	if (await pronto()) return true;
-	// Com escudo na outra mão, o jogo só descasca a tora agachado: de pé, o clique levanta o escudo.
-	const escudo = t.item !== "" && (await ctx.corpo.vestido()).includes("shield");
-	try {
-		if (escudo) {
-			await ctx.corpo.teclas({ agachar: true });
-			await ctx.respirar(100);
-		}
+	const clicar = async () => {
 		await ctx.corpo.usarEm(t);
-		return await esperarAte(ctx, 600, pronto);
-	} finally {
-		if (escudo) await ctx.corpo.teclas({});
-	}
+		return esperarAte(ctx, 600, pronto);
+	};
+	return t.item === "" ? clicar() : semLevantarEscudo(ctx, clicar);
 }
 
 /** Desce do andaime, anda e, se for o caso, sobe em outro. */

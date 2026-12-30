@@ -1,14 +1,15 @@
 import type { Bloco, Janela, Pilha, Pos } from "@golem/corpo";
-import type { Passo, Receita } from "@golem/planejador";
+import { COMIDAS, type Passo, type Receita } from "@golem/planejador";
 import {
 	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, SemSaida, texto,
 } from "./contexto.ts";
 import { reservaDaEstacao } from "./equipe.ts";
 import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
-import { abrirEspaco, arrumarBarra, segurar, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, BARRA, cabeNaMochila, maxPilha, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
+import { vestir } from "./vestir.ts";
 
 type Estacao = "crafting_table" | "furnace";
 const JANELA: Readonly<Record<Estacao, string>> = { crafting_table: "crafting", furnace: "furnace" };
@@ -169,6 +170,7 @@ export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<
 	}
 	// Com a mochila cheia, o que solta fica no chão.
 	if (antes === 0) await abrirEspaco(ctx, 1);
+	if (!cabeNaMochila(await ctx.corpo.inventario(), item)) await abrirVaga(ctx, item, []).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
 	if (!(await quebrar(ctx, onde))) return;
 	marcarMeu(ctx, onde, false);
 	const { dimensao } = await ctx.corpo.estado();
@@ -192,27 +194,87 @@ export function espacoNaJanela(j: Pick<Janela, "aberta" | "tipo" | "tamanho">, e
 const mesmoItem = (pilhas: readonly Pilha[], item: string) =>
 	pilhas.filter((p) => p.item === item).sort((a, b) => b.quantidade - a.quantidade);
 
+/** O resultado terá onde ficar, contando as pilhas que a própria receita esvazia? */
+export function cabeOResultado(pilhas: readonly Pilha[], receita: Pick<Receita, "resultado" | "quantidade">, escolha: readonly (string | null)[], vezes: number): boolean {
+	const gasto = new Map<string, number>();
+	for (const i of escolha) if (i) gasto.set(i, (gasto.get(i) ?? 0) + vezes);
+	let livres = 36 - pilhas.length;
+	for (const [item, n] of gasto) {
+		let falta = n;
+		// Na mesma ordem em que ele as pega.
+		for (const p of mesmoItem(pilhas, item)) if ((falta -= p.quantidade) >= 0) livres++;
+	}
+	const maximo = maxPilha(receita.resultado);
+	const sobra = pilhas.filter((p) => p.item === receita.resultado).reduce((s, p) => s + Math.max(0, maximo - p.quantidade), 0);
+	return livres * maximo + sobra >= vezes * receita.quantidade;
+}
+
+/** Ferramenta, armadura, metal, pedra preciosa, cama, balde: isto não se larga por falta de lugar. */
+const VALE = /iron|gold|diamond|emerald|netherite|lapis|redstone|quartz|amethyst|ender|blaze|enchanted|potion|_bed$|bucket|^(?:shield|bow|crossbow|trident|shears|saddle|name_tag|flint_and_steel|chest|furnace|crafting_table)$|_(?:pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots)$/;
+const DE_USO = /^(?:torch|coal|charcoal|wheat)$/;
+const DE_CONSTRUIR = /_(?:log|stem|wood|planks|stairs|slab|fence|door|trapdoor|wool)$|stone|glass|dirt|brick/;
+
+/** O que faz menos falta, quando nada na mochila é lixo. */
+function menosFaz(ctx: Contexto, pilhas: readonly Pilha[], poupar: readonly string[]): Pilha | undefined {
+	const nota = (p: Pilha) => (ctx.separado?.has(p.item) ? 3 : DE_USO.test(p.item) ? 2 : DE_CONSTRUIR.test(p.item) ? 1 : 0);
+	return pilhas.filter((p) => !poupar.includes(p.item) && !VALE.test(p.item) && !(p.item in COMIDAS) && p.espaco !== BARRA.blocos).sort((a, b) => nota(a) - nota(b) || a.quantidade - b.quantidade)[0];
+}
+
+/** Abre um lugar para `item` numa mochila cheia só do que serve: veste a armadura que carrega e, se não bastar, larga o que faz menos falta. Dos baús, `abrirEspaco` já cuidou. */
+async function abrirVaga(ctx: Contexto, item: string, poupar: readonly string[]): Promise<void> {
+	const cheia = async () => !cabeNaMochila(await ctx.corpo.inventario(), item);
+	await ctx.corpo.fechar();
+	if (await vestir(ctx) && !(await cheia())) return;
+	const larga = menosFaz(ctx, await ctx.corpo.inventario(), [...poupar, item]);
+	if (!larga) throw new Falha(`a mochila está cheia: não coube ${item}`);
+	ctx.registrar(`mochila cheia do que serve: deixo ${larga.quantidade} ${larga.item} para caber ${item}`);
+	await ctx.corpo.largar(larga.espaco);
+	await esperarAte(ctx, 1000, async () => !(await cheia()));
+}
+
 export async function fabricar(ctx: Contexto, p: Extract<Passo, { tipo: "fabricar" }>): Promise<void> {
 	const { receita } = p;
-	const antes = (await tenho(ctx)).get(receita.resultado) ?? 0;
-	const estacao = p.mesa ? await abrirEstacao(ctx, "crafting_table") : undefined;
-	if (!estacao) await ctx.corpo.fechar();
+	const quantos = async () => (await tenho(ctx)).get(receita.resultado) ?? 0;
+	const alvo = await quantos() + p.vezes * receita.quantidade;
+	const usa = p.escolha.filter((i) => i !== null);
+	let estacao: { onde: Pos; pus: boolean } | undefined;
+	const abrir = async () => {
+		if (!p.mesa) return ctx.corpo.fechar();
+		// Um golpe ou outro reflexo fecha a janela; na grade da mochila a receita sairia torta.
+		if ((await ctx.corpo.janela()).tipo === JANELA.crafting_table) return;
+		const { onde, pus } = await abrirEstacao(ctx, "crafting_table");
+		estacao = { onde, pus: pus || (estacao?.pus === true && mesmaFornalha(estacao.onde, onde)) };
+	};
+	let motivo: Falha | undefined;
 	try {
-		for (let restam = p.vezes; restam > 0; ) {
-			const vezes = Math.min(restam, 64, Math.max(1, Math.floor(64 / receita.quantidade)));
-			await montarGrade(ctx, receita, p.escolha, vezes);
-			restam -= vezes;
+		// O que importa é o que chegou à mochila: uma leva que se perde é refeita daqui mesmo.
+		for (let perdidas = 0, tem = await quantos(); tem < alvo && perdidas < 3; ) {
+			const vezes = Math.min(Math.ceil((alvo - tem) / receita.quantidade), 64, Math.max(1, Math.floor(64 / receita.quantidade)));
+			await abrir();
+			// A bancada posta já deixou um lugar.
+			if (!cabeOResultado(await ctx.corpo.inventario(), receita, p.escolha, vezes)) {
+				await abrirVaga(ctx, receita.resultado, usa);
+				await abrir();
+			}
+			motivo = await montarGrade(ctx, receita, p.escolha, vezes).then(() => undefined, (x: unknown) => { if (x instanceof Falha) return x; throw x; });
+			const espero = tem + vezes * receita.quantidade;
+			if (!(await esperarAte(ctx, 1500, async () => (tem = await quantos()) >= espero))) perdidas++;
 		}
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		motivo = x;
 	} finally {
 		await ctx.corpo.fechar();
 	}
-	const feito = await esperarAte(ctx, 1500, async () => ((await tenho(ctx)).get(receita.resultado) ?? 0) >= antes + p.vezes * receita.quantidade);
 	// Bancada é barata e leve: vai junto, a menos que já estivesse ali.
 	if (estacao?.pus) await recolher(ctx, estacao.onde, "crafting_table");
-	if (!feito) throw new Falha((await ctx.corpo.inventario()).length >= 36 ? `a mochila está cheia: não coube ${receita.resultado}` : `a bancada não entregou ${receita.resultado}`);
+	if (await quantos() < alvo) throw motivo ?? new Falha((await ctx.corpo.inventario()).length >= 36 ? `a mochila está cheia: não coube ${receita.resultado}` : `a bancada não entregou ${receita.resultado}`);
 	ctx.registrar(`fiz ${p.vezes * receita.quantidade} ${receita.resultado}`);
 	await arrumarBarra(ctx);
 }
+
+/** Quanto se espera pela resposta de um servidor lento. */
+const RESPOSTA_MS = 3000;
 
 /** Distribui os itens na grade como um jogador faria, o que dispensa ter a receita desbloqueada. */
 async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string | null)[], vezes: number): Promise<void> {
@@ -220,6 +282,14 @@ async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string 
 	const j = await c.janela();
 	const colunas = j.aberta ? 3 : 2;
 	const lugar = (i: number) => 1 + Math.floor(i / r.largura) * colunas + (i % r.largura);
+	const naGrade = async () => (await c.janela()).itens.filter((s) => s.espaco <= colunas * colunas);
+	/** O que ficou na grade volta para a mochila. */
+	const esvaziar = async () => { for (const s of await naGrade()) if (s.espaco >= 1) await c.clicar(s.espaco, "mover"); };
+	const vazia = async () => (await naGrade()).length === 0;
+	if (!(await vazia())) {
+		await esvaziar();
+		await esperarAte(ctx, RESPOSTA_MS, vazia);
+	}
 	const porItem = new Map<string, number[]>();
 	escolha.forEach((item, i) => { if (item) porItem.set(item, [...(porItem.get(item) ?? []), lugar(i)]); });
 
@@ -227,7 +297,10 @@ async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string 
 		const falta = new Map(lugares.map((l) => [l, vezes]));
 		while (falta.size > 0) {
 			const pilha = mesmoItem(await c.inventario(), item)[0];
-			if (!pilha) throw new Falha(`faltou ${item} para ${r.id}`);
+			if (!pilha) {
+				await esvaziar();
+				throw new Falha(`faltou ${item} para ${r.id}`);
+			}
 			const origem = espacoNaJanela(j, pilha.espaco);
 			await c.clicar(origem, "pegar");
 			let naMao = pilha.quantidade;
@@ -251,11 +324,14 @@ async function montarGrade(ctx: Contexto, r: Receita, escolha: readonly (string 
 			await ctx.respirar(10);
 		}
 	}
-	const pronto = await esperarAte(ctx, 1500, async () => (await c.janela()).itens.some((s) => s.espaco === 0 && s.item === r.resultado));
+	const pronto = await esperarAte(ctx, 1500, async () => (await naGrade()).some((s) => s.espaco === 0 && s.item === r.resultado));
 	if (pronto) await c.clicar(0, "mover");
 	await ctx.respirar(100);
-	// Sobra na grade volta para o inventário; em caso de erro, nada se perde.
-	for (const s of (await c.janela()).itens) if (s.espaco >= 1 && s.espaco <= colunas * colunas) await c.clicar(s.espaco, "mover");
+	// O jogo dele desconta uma vez só e espera o servidor fazer o resto. Mexer antes disso é mexer em item que já não
+	// está lá: a leva seguinte pegaria da mochila tábuas que o servidor já gastou.
+	if (pronto) await esperarAte(ctx, RESPOSTA_MS, vazia);
+	// Em caso de erro, nada se perde.
+	await esvaziar();
 	if (!pronto) throw new Falha(`a receita ${r.id} não foi aceita`);
 }
 

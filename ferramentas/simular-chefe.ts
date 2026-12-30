@@ -74,6 +74,7 @@ interface Mundo {
 	/** O meio da vila. */
 	casa: Pos | undefined;
 	noite(): boolean;
+	ateANoite(): number;
 	/** Por obra: os blocos já no lugar, e o que cada um gasta. */
 	certos: Map<string, number>;
 	gastos: Map<string, [string, number][]>;
@@ -117,9 +118,10 @@ class GolemSimulado implements Contato {
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return {
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar"], livre: !this.#ativo, pausado: false, atividade: this.#ativo?.tarefa.texto ?? "à toa", onde: { ...this.#onde },
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar"], livre: !this.#ativo, pausado: false, atividade: this.#ativo?.tarefa.texto ?? "à toa", onde: { ...this.#onde },
 			entregas: [...this.#servicos.values()].map((s) => structuredClone(s.entrega)), estoque: { ...this.#m.bau },
 			tem: { ...(this.cama ? { cama: { ...this.cama } } : {}), camaNaMao: false, semFerro: FERRO.filter((f) => this.semFerro.has(f)), pilhas: Math.floor(this.#pilhas) },
+			hora: { noite: this.#m.noite(), falta: this.#m.ateANoite() },
 		};
 	}
 
@@ -136,7 +138,7 @@ class GolemSimulado implements Contato {
 			falta = total - ja;
 		} else {
 			const minutos = t.tipo === "juntar" ? 2 + t.quantidade * ({ [COMIDA]: 0.3, iron_ingot: 0.35, white_bed: 2 }[t.item] ?? 0.06)
-				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: 7, cuidar: 4, olhar: 0.8 }[t.tipo];
+				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: 7, cuidar: 4, olhar: 0.8, arrumar: 1.5, dormir: 0.7 }[t.tipo];
 			falta = minutos * (0.7 + acaso() * 0.8);
 			if (t.tipo === "juntar") falta *= Math.max(0.1, 1 - (this.#leva.get(t.item) ?? 0) / t.quantidade);
 		}
@@ -265,6 +267,7 @@ class GolemSimulado implements Contato {
 				if (t.obra.campo === "plantacao") por("bread", 10);
 				else por("cooked_chicken", 3);
 				break;
+			case "arrumar": this.#guardar(); break;
 			case "olhar":
 				Object.assign(entrega, { relevo: terreno({ x: Math.floor(t.centro.x), y: 64, z: Math.floor(t.centro.z) }, t.raio), madeira: "oak" });
 				break;
@@ -301,7 +304,7 @@ class GolemSimulado implements Contato {
 export async function simular(cena: Cena): Promise<Medidas> {
 	const acaso = sorte(cena.semente * 1000 + cena.golems * 37 + cena.casas);
 	const inicio = 1_800_000_000_000;
-	const m: Mundo = { agora: inicio, bau: {}, acaso, casa: undefined, certos: new Map(), gastos: new Map(), noite: () => (m.agora - inicio) % DIA > 0.55 * DIA };
+	const m: Mundo = { agora: inicio, bau: {}, acaso, casa: undefined, certos: new Map(), gastos: new Map(), noite: () => (m.agora - inicio) % DIA > 0.55 * DIA, ateANoite: () => Math.max(0, 0.55 * DIA - (m.agora - inicio) % DIA) };
 	const golems = Array.from({ length: cena.golems }, (_, i) => new GolemSimulado(`Golem${i + 1}`, m));
 	const memoria = new Memoria(":memory:");
 	const ana = { nome: "Ana", uuid: "a" };
@@ -367,7 +370,7 @@ export async function simular(cena: Cena): Promise<Medidas> {
 			const e = entregas.find((x) => x.golem === g.id);
 			const antes = comecou.get(g.id), oque = e && `${e.tipo} ${e.lote ?? e.item ?? e.parte ?? ""}`;
 			if (antes?.oque !== oque) {
-				const largou = antes && oque && m.agora - antes.quando < 3 * MIN && !/^(?:equipar|olhar)/.test(antes.oque) && !(antes.oque.startsWith("juntar") && m.noite())
+				const largou = antes && oque && m.agora - antes.quando < 3 * MIN && !/^(?:equipar|olhar|arrumar)/.test(antes.oque) && !(antes.oque.startsWith("juntar") && m.noite())
 					&& lotes.find((x) => `erguer ${x.id}` === antes.oque)?.estado !== "pronto";
 				if (largou) { r.vaiEVem++; nota(`${g.id}: ${antes.oque} durou ${((m.agora - antes.quando) / 1000).toFixed(0)} s, depois ${oque}`); }
 				if (oque) comecou.set(g.id, { quando: m.agora, oque }); else comecou.delete(g.id);

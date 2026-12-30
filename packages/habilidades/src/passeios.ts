@@ -2,11 +2,14 @@ import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import type { Lugar, Tipo } from "@golem/memoria";
 import { COMIDAS, type Pedido, Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, distancia, esperarAte, evitarLugar, Falha, Interrompida, SemSaida, mais, noPlano, pes, serve, texto } from "./contexto.ts";
+import { guardarPorTipo } from "./estoque.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
 import { buscarFornada, irAoSeco, colocar, marcarMeu, planosPerto, recolher, reservadoNaBase, RUMOS } from "./fabricar.ts";
+import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
 import { noMeuCercado } from "./cercas.ts";
-import { fornadas } from "./fornadas.ts";
+import { aproveitarEspera } from "./espera.ts";
+import { type Fornada, fornadas, mesmaFornalha } from "./fornadas.ts";
 import { guardarNoBau, itensDoBau, meusBaus, porBau, tirarDoBau } from "./guardar.ts";
 import { abrirEspaco, arrumarBarra, comidaPronta, eCrua, tenho } from "./inventario.ts";
 import { aoAlcance, bagasMaduras, CAPIM, colherBagas, colherMaduras, juntarSementes, minhaHorta, plantasMaduras, semearHorta } from "./lavoura.ts";
@@ -14,6 +17,7 @@ import { abater, apanhar, cacar, quebrar, temBloco } from "./minerar.ts";
 import { E_NOITE, indefesoNoEscuro, PERTO_NO_ESCURO, SoDeDia } from "./noite.ts";
 import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
+import { bichoLembrado } from "./rastro.ts";
 import { observar } from "./observar.ts";
 import { acertarRelogio, dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
@@ -230,6 +234,15 @@ const BUSCAS_DE_COMIDA = 3;
 const TRIGO_DOS_BICHOS = 6;
 /** Um arbusto dá duas ou três bagas, e um pão vale mais que duas: só compensa o que está perto. */
 const BAGAS_POR_VEZ = 16;
+/** Faltando mais que isto para a fornada, ele junta outra coisa em vez de esperar ao lado dela. */
+const DEMORA_MS = 10_000;
+/** Com comida no fogo ele não passa disto: mais longe a fornalha para, e a volta come o que se ganhou. */
+const PERTO_DO_FOGO = 40;
+/** Sem fome, ele só acende o fogo com tantas carnes na mão, se houver mais por perto: assar uma por vez é uma viagem por refeição. */
+const VALE_ACENDER = 4;
+const PERTO_PARA_JUNTAR = 100;
+/** O que não rendeu durante uma espera, para não tentar de novo a cada volta. */
+const adiadosNaEspera = new WeakMap<object, Map<string, number>>();
 
 /** O próximo passo para conseguir comida. `custo` é em blocos de caminhada, contando o trabalho de preparar. */
 export type PlanoDeComida = { como: string; custo: number } & ({ pedido: Pedido } | { acao: (ctx: Contexto) => Promise<void> });
@@ -244,27 +257,45 @@ export interface OpcoesDeComida {
 
 /**
  * De onde tirar comida agora, do mais barato ao mais caro: o que já tem na mochila, os baús dele, bicho, planta madura
- * da equipe ou de uma vila, baga e melancia. Sem nada disso, procura um pouco; por fim semeia uma horta e diz o que falta.
+ * da equipe ou de uma vila, baga e melancia. O que está no fogo conta como já juntado. Sem nada disso, procura um pouco; por fim semeia uma horta e diz o que falta.
  */
 export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false, raio = LONGE_PARA_COMER }: OpcoesDeComida = {}): Promise<PlanoDeComida> {
 	const { corpo, memoria } = ctx;
 	const e = await corpo.estado();
 	const itens = await tenho(ctx);
 	const n = (i: string) => itens.get(i) ?? 0;
-	const fazer = (item: string, mais: number, como: string, custo: number): PlanoDeComida => ({ como, custo, pedido: { tipo: "ter", item, quantidade: n(item) + Math.min(mais, quanto) } });
+	// Quem executa o pedido conta também com o que está no fogo: sem somá-lo aqui, o pedido já nasceria cumprido.
+	const noFogo = (item: string) => (paraMim ? 0 : fornadas(ctx).reduce((s, f) => s + (f.item === item ? f.quantidade : 0), 0));
+	const fazer = (item: string, mais: number, como: string, custo: number): PlanoDeComida => ({ como, custo, pedido: { tipo: "ter", item, quantidade: n(item) + noFogo(item) + Math.min(mais, quanto) } });
 	if (n("wheat") >= 3) return fazer("bread", Math.floor(n("wheat") / 3), "fazer pão com o trigo que tenho", 0);
 	const [crua] = [...itens.keys()].filter((i) => `cooked_${i}` in COMIDAS && n(i) > 0).sort((a, b) => n(b) - n(a));
-	if (crua) return fazer(`cooked_${crua}`, n(crua), `assar ${crua}`, 0);
+	const assando = fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64 && comidaPronta(f.item)).sort((a, b) => a.faltaMs - b.faltaMs);
+	const [fogo] = assando;
+	// Com outra coisa no fogo e nenhuma fornalha livre, a carne crua espera a vez.
+	const cabe = !fogo || assando.some((f) => f.item === `cooked_${crua}`) || n("furnace") > 0
+		|| estacoes(ctx, e.dimensao).some((l) => l.chave === "furnace" && distancia(l, e) < 20 && !fornadas(ctx).some((f) => mesmaFornalha(f.onde, l)));
+	const assar = crua && cabe && fazer(`cooked_${crua}`, n(crua), `assar ${n(crua)} ${crua}`, 0);
+	const cruas = [...itens].reduce((s, [i, q]) => s + (`cooked_${i}` in COMIDAS ? q : 0), 0);
+	const juntarMais = !paraMim && cruas < Math.min(quanto, VALE_ACENDER);
+	if (assar && !juntarMais) return assar;
 	if (n("potato") > 0) return fazer("baked_potato", n("potato"), "assar batata", 0);
-	const fogo = fornadas(ctx).find((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64 && comidaPronta(f.item));
-	if (fogo) return { como: `buscar ${fogo.quantidade} ${fogo.item} no fogo`, custo: 0, acao: (c) => buscarFornada(c, fogo) };
+	if (fogo && (paraMim || fogo.faltaMs <= DEMORA_MS)) return { como: `buscar ${fogo.quantidade} ${fogo.item} no fogo`, custo: 0, acao: (c) => buscarFornada(c, fogo) };
+	const enquantoAssa = (f: Fornada): PlanoDeComida => ({ como: `faltam ${Math.ceil(f.faltaMs / 1000)} s para ${f.quantidade} ${f.item}: aproveitar enquanto assa`, custo: 0, acao: async (c) => {
+		const adiar = adiadosNaEspera.get(c.memoria) ?? new Map<string, number>();
+		adiadosNaEspera.set(c.memoria, adiar);
+		if (!(await aproveitarEspera(c, f, adiar))) await buscarFornada(c, f);
+	} });
+	quanto -= cruas + assando.reduce((s, f) => s + f.quantidade, 0);
+	if (fogo && quanto <= 0) return assar || enquantoAssa(fogo);
 
 	const escuro = !(paraMim && e.fome <= 3) && await indefesoNoEscuro(ctx);
 	const ate = Math.min(raio, escuro ? PERTO_NO_ESCURO : LONGE_PARA_COMER);
+	const alcance = alcanceDeCasa(ctx, PROCURA_DE_COMIDA, e.dimensao);
+	const vale = (p: Pos) => noPlano(p, e) <= ate && (fogo ? noPlano(p, fogo.onde) <= PERTO_DO_FOGO : pertoDeCasa(ctx, e, p, alcance));
 	const planos: PlanoDeComida[] = [];
 	for (const b of meusBaus(ctx, e.dimensao)) {
 		const longe = noPlano(b, e);
-		if (longe > Math.min(ate, 150)) continue;
+		if (longe > Math.min(ate, 150) || (fogo && !vale(b))) continue;
 		const la = itensDoBau(b);
 		const tirar = (item: string, q: number) => planos.push({ como: `tirar ${q} ${item} do baú`, custo: longe, acao: (c) => tirarDoBau(c, b, item, q) });
 		const [pronta] = paraMim ? [...la].filter(([i, q]) => q > 0 && comidaPronta(i)).sort((x, y) => COMIDAS[y[0]]! * y[1] - COMIDAS[x[0]]! * x[1]) : [];
@@ -275,35 +306,43 @@ export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false
 		if (carne) tirar(carne[0], Math.min(carne[1], quanto));
 	}
 	const caca = (tipo: string, custo: number, onde: Pos) => planos.push({ como: `caçar ${tipo} em ${texto(onde)}`, custo,
-		...(paraMim ? { acao: (c: Contexto) => cacar(c, CARNES[tipo]!, 2, [tipo]) } : { pedido: { tipo: "ter" as const, item: `cooked_${CARNES[tipo]!}`, quantidade: n(`cooked_${CARNES[tipo]!}`) + quanto } }) });
-	const vivos = (await corpo.entidades(Math.min(56, ate), ["passive"])).filter((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
+		...(paraMim ? { acao: (c: Contexto) => cacar(c, CARNES[tipo]!, 2, [tipo], { paraMim }) }
+			: fogo ? { acao: async (c: Contexto) => {
+				const antes = (await tenho(c)).get(CARNES[tipo]!) ?? 0;
+				await cacar(c, CARNES[tipo]!, quanto, [tipo], { aoRedor: { onde: fogo.onde, raio: PERTO_DO_FOGO } });
+				// Não alcançou nenhum: na próxima volta, outra coisa rende mais.
+				if (((await tenho(c)).get(CARNES[tipo]!) ?? 0) === antes) evitarLugar(c, tipo, onde);
+			} } : { pedido: { tipo: "ter" as const, item: `cooked_${CARNES[tipo]!}`, quantidade: n(`cooked_${CARNES[tipo]!}`) + noFogo(`cooked_${CARNES[tipo]!}`) + n(CARNES[tipo]!) + quanto } }) });
+	const vivos = (await corpo.entidades(Math.min(56, ate), ["passive"])).filter((x) => x.tipo in CARNES && Math.abs(x.y - e.y) < 20 && (paraMim || vale(x)) && !(fogo && !serve(ctx, { chave: x.tipo, x: x.x, z: x.z })) && !intocavel(ctx, e.dimensao, x) && !noMeuCercado(ctx, e.dimensao, x));
 	for (const x of vivos.slice(0, 4)) {
 		if (await emCercado(ctx, x)) continue;
 		caca(x.tipo, x.distancia + 15, x);
 		break;
 	}
-	const [lembrado] = memoria.buscar({ tipo: "mob", chaves: Object.keys(CARNES), perto: e, limite: 1,
-		aceitar: (l) => noPlano(l, e) > 40 && noPlano(l, e) <= ate && serve(ctx, l) && !intocavel(ctx, e.dimensao, l) && !noMeuCercado(ctx, e.dimensao, l) });
-	if (lembrado && lembrado.confianca > 0.1) caca(lembrado.chave, noPlano(lembrado, e) + 40, lembrado);
+	// Com o fogo aceso, só o que está à vista: bicho lembrado pode já não estar lá.
+	const lembrado = fogo ? undefined : bichoLembrado(ctx, CARNES.cow!, Object.keys(CARNES), e, (l) => vale(l) && !noMeuCercado(ctx, e.dimensao, l));
+	if (lembrado) caca(lembrado.chave, noPlano(lembrado, e) + 40, lembrado);
 	const chunks = Math.max(1, Math.min(6, Math.ceil(ate / 16)));
-	const maduras = (await plantasMaduras(ctx, chunks)).filter((p) => noPlano(p, e) <= ate);
+	const maduras = (await plantasMaduras(ctx, chunks)).filter(vale);
 	for (const id of ["wheat", "carrots", "potatoes"]) {
 		const pes = maduras.filter((p) => p.id === id);
 		if (pes.length + (id === "wheat" ? n("wheat") : 2) < 3) continue;
 		planos.push({ como: `colher ${pes.length} ${id} em ${texto(pes[0]!)}`, custo: distancia(pes[0]!, e) + (id === "wheat" ? 5 : id === "potatoes" ? 10 : 0),
 			acao: async (c) => { if (await colherMaduras(c, pes, id === "wheat" ? quanto * 3 : quanto) === 0) throw new Falha(`não cheguei à plantação em ${texto(pes[0]!)}`); } });
 	}
-	const bagas = (await bagasMaduras(ctx, chunks)).filter((p) => noPlano(p, e) <= ate && serve(ctx, { chave: "sweet_berry_bush", ...p }));
+	const bagas = (await bagasMaduras(ctx, chunks)).filter((p) => vale(p) && serve(ctx, { chave: "sweet_berry_bush", ...p }));
 	if (bagas[0]) planos.push({ como: `colher bagas em ${texto(bagas[0])}`, custo: distancia(bagas[0], e) + 25, acao: async (c) => {
 		const antes = (await tenho(c)).get("sweet_berries") ?? 0;
 		await colherBagas(c, bagas, BAGAS_POR_VEZ);
 		// Sem trazer nada, outro lugar serve melhor da próxima vez.
 		if (((await tenho(c)).get("sweet_berries") ?? 0) === antes) evitarLugar(c, "sweet_berry_bush", bagas[0]!);
 	} });
-	const [melancia] = memoria.buscar({ tipo: "recurso", chaves: ["melon"], perto: e, limite: 1, aceitar: (l) => noPlano(l, e) <= ate && serve(ctx, l) && !intocavel(ctx, e.dimensao, l) });
+	const [melancia] = memoria.buscar({ tipo: "recurso", chaves: ["melon"], perto: e, limite: 1, aceitar: (l) => vale(l) && serve(ctx, l) && !intocavel(ctx, e.dimensao, l) });
 	if (melancia) planos.push({ ...fazer("melon_slice", quanto, `colher melancia em ${texto(melancia)}`, noPlano(melancia, e) + 20) });
 	const [melhor] = planos.sort((a, b) => a.custo - b.custo);
+	if (assar && !(melhor && melhor.custo <= PERTO_PARA_JUNTAR)) return assar;
 	if (melhor) return melhor;
+	if (fogo) return enquantoAssa(fogo);
 	if (escuro) return { como: "esperar o dia", custo: Infinity, acao: async () => { throw new SoDeDia(E_NOITE); } };
 	if (raio < LONGE_PARA_COMER) return { como: "desistir", custo: Infinity, acao: async () => { throw new Falha(`não há nada de comer a ${raio} blocos daqui`); } };
 	const vezes = ctx.procura.item === PROCURA_DE_COMIDA ? ctx.procura.vezes : 0;
@@ -317,7 +356,7 @@ export async function planoDeComida(ctx: Contexto, { quanto = 8, paraMim = false
 	if (vezes < BUSCAS_DE_COMIDA) {
 		return { como: "procurar comida", custo: Infinity, acao: async (c) => {
 			c.procura = { item: PROCURA_DE_COMIDA, vezes: vezes + 1 };
-			await explorar(c);
+			await explorar(c, [], PROCURA_DE_COMIDA, false);
 		} };
 	}
 	return { como: "o último recurso", custo: Infinity, acao: async (c) => { if (!paraMim || !(await macaDasFolhas(c))) await semComida(c); } };
@@ -392,26 +431,27 @@ const EQUIPAMENTO = /_(pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|b
 export const ficaComigo = (item: string) => (EQUIPAMENTO.test(item) ? Infinity : item in COMIDAS && !eCrua(item) ? 16 : COMIGO[item] ?? 0);
 export const sobras = (itens: ReadonlyMap<string, number>, fica: (item: string) => number = ficaComigo) => [...itens].filter(([i, n]) => n > fica(i)).map(([i]) => i);
 
-/** Guarda no baú dele mais perto o que não precisa carregar. Cheio, passa ao próximo; sem nenhum, põe um novo. */
-export async function guardarTudo(ctx: Contexto, fica: (item: string) => number = ficaComigo): Promise<void> {
-	const cheios = new Set<string>();
-	const guardar = async (onde: Pos) => {
-		const itens = await tenho(ctx);
-		await guardarNoBau(ctx, onde, new Map([...itens.keys()].map((i) => [i, fica(i)])), () => false);
-		cheios.add(chave(onde));
-		return sobras(await tenho(ctx), fica).length === 0;
-	};
+/** Onde o app guarda o lugar dos baús comuns da vila. */
+const ESTOQUE = "estoque da equipe";
+/** Baús dele a esta distância um do outro são do mesmo depósito: dividem os tipos entre si. */
+const MESMO_DEPOSITO = 16;
+
+/** Guarda o que não precisa carregar, cada coisa no baú do seu tipo: nos da equipe, se estão a `raio`; senão, nos dele mais perto. Sem nenhum, põe um novo. */
+export async function guardarTudo(ctx: Contexto, fica: (item: string) => number = ficaComigo, raio = 200): Promise<void> {
 	if (sobras(await tenho(ctx), fica).length === 0) throw new Falha("não tenho nada para guardar: só o que uso no dia a dia");
-	for (let i = 0; i < 4; i++) {
+	const tentados = new Set<string>();
+	for (let i = 0; i < 8; i++) {
 		const e = await ctx.corpo.estado();
-		const [bau] = meusBaus(ctx, e.dimensao).filter((b) => !cheios.has(chave(b)) && noPlano(b, e) < 200).sort((a, b) => distancia(a, e) - distancia(b, e));
-		if (!bau) break;
-		try {
-			if (await guardar(bau)) return;
-		} catch (x) {
-			ctx.registrar(soFalha(x).message);
-			cheios.add(chave(bau));
-		}
+		const perto = (ps: readonly Pos[]) => ps.filter((p) => !tentados.has(chave(p)) && noPlano(p, e) < raio).sort((a, b) => distancia(a, e) - distancia(b, e));
+		const daEquipe = e.dimensao === "overworld" ? ctx.memoria.guardado<Pos[]>(ESTOQUE) ?? [] : [];
+		const meus = perto(meusBaus(ctx, e.dimensao).filter((b) => !daEquipe.some((p) => chave(p) === chave(b))));
+		// Os da equipe vão na ordem combinada: é por ela que todos escolhem o mesmo baú.
+		const grupo = perto(daEquipe).length > 0 ? daEquipe : meus.filter((b) => noPlano(b, meus[0]!) <= MESMO_DEPOSITO).sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
+		if (grupo.length === 0) break;
+		const r = await guardarPorTipo(ctx, grupo, fica).catch((x) => { ctx.registrar(soFalha(x).message); return "cheio" as const; });
+		if (r === "pronto") return;
+		if (r === "falta-bau") await conseguirBau(ctx);
+		else for (const p of grupo) tentados.add(chave(p));
 	}
 	await conseguirBau(ctx);
 	const onde = await lugarParaBau(ctx).catch(async (x) => {
@@ -420,7 +460,8 @@ export async function guardarTudo(ctx: Contexto, fica: (item: string) => number 
 	});
 	await porBau(ctx, onde);
 	ctx.registrar(`pus um baú em ${texto(onde)}`);
-	if (!(await guardar(onde))) throw new Falha("o baú encheu e ainda sobrou coisa para guardar");
+	await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, fica(i)])), () => false);
+	if (sobras(await tenho(ctx), fica).length > 0) throw new Falha("o baú encheu e ainda sobrou coisa para guardar");
 }
 
 const conseguirBau = (ctx: Contexto) => conseguirSo(ctx, "chest", 1, "um baú");

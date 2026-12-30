@@ -6,22 +6,26 @@ import { centro, chave, type Contexto, distancia, Falha, mais, noPlano, olhos, t
 import { explorar } from "./explorar.ts";
 import { colocar } from "./fabricar.ts";
 import { arrumarBarra, espacoSemDesgaste, tenho } from "./inventario.ts";
-import { type Campo, lavouraDe, sairDoCampo } from "./lavoura.ts";
-import { ALCANCE, apanhar, conhecerVeio, quebrar } from "./minerar.ts";
-import { irPara } from "./mover.ts";
+import { type Campo, CAPIM, entregarColheita, lavouraDe, sairDoCampo } from "./lavoura.ts";
+import { ALCANCE, apanhar, conhecerVeio, quebrar, valeApanhar } from "./minerar.ts";
+import { aguardarTrajeto, irPara } from "./mover.ts";
 import type { MeiosDaObra } from "./obra.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 
-/** As que crescem de uma muda só. As outras pedem quatro juntas, ou água. */
+/** As que crescem de uma muda só. */
 const DE_UMA_MUDA = ["oak", "birch", "spruce", "jungle", "acacia", "cherry"];
+/** Estas só crescem com quatro mudas juntas, num quadrado. */
+const DE_QUATRO = ["dark_oak", "pale_oak"];
 /** Uma muda leva de 10 a 30 minutos para virar árvore. */
 const VOLTAR_MS = 9 * 60_000;
 /** Galho mais longe que isto do pé já é da árvore vizinha. */
 const COPA = 3.5;
 /** Uma folha em cada vinte solta uma muda. */
 const FOLHAS_POR_MUDA = 20;
+/** Até onde vai a copa de uma árvore que já não tem tronco. */
+const COPA_INTEIRA = 6;
 
-export const mudaDe = (madeira: string) => `${madeira}_sapling`;
+export const mudaDe = (madeira: string) => (madeira === "mangrove" ? "mangrove_propagule" : `${madeira}_sapling`);
 const ehMuda = (id: string) => id.endsWith("_sapling");
 const ehTronco = (id: string) => /_(log|stem)$/.test(id);
 
@@ -56,22 +60,24 @@ async function desfolhar(ctx: Contexto, folhas: readonly Pos[], muda: string, qu
 	await apanhar(ctx, muda, 6);
 }
 
-/** Tira `quantidade` mudas a mais das folhas das árvores do mundo. */
-export async function juntarMudas(ctx: Contexto, muda: string, quantidade: number): Promise<void> {
+/** Tira `quantidade` mudas a mais das folhas das árvores do mundo. Com `copa`, só das que sobraram em volta daquele pé, sem sair à procura. */
+export async function juntarMudas(ctx: Contexto, muda: string, quantidade: number, copa?: { pe: Pos; folhas: number }): Promise<void> {
 	const folha = muda.replace(/_sapling$/, "_leaves");
 	const conta = async () => (await tenho(ctx)).get(muda) ?? 0;
 	const alvo = await conta() + quantidade;
 	const pular = new Set<string>();
-	ctx.registrar(`tirando ${quantidade} ${muda} das folhas`);
+	let tiradas = 0;
+	if (!copa) ctx.registrar(`tirando ${quantidade} ${muda} das folhas`);
 	for (let vazias = 0; await conta() < alvo;) {
 		const e = await ctx.corpo.estado();
 		const obras = protegidas(ctx, e.dimensao);
 		// Só as que se alcança do chão: as do alto da copa custariam uma subida cada.
-		const folhas = (await ctx.corpo.varrer(3, [folha], 800)).achados.filter((p) => p.y - e.y < 6 && p.y - e.y > -8 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1)))
+		const folhas = (await ctx.corpo.varrer(copa ? 1 : 3, [folha], 800)).achados.filter((p) => p.y - e.y < 6 && p.y - e.y > -8 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1) && !(copa && dentroDe(c, copa.pe, 1))) && (!copa || noPlano(p, copa.pe) < COPA_INTEIRA))
 			.sort((a, b) => distancia(a, e) - distancia(b, e));
-		if (folhas.length < 6) {
+		if (copa && (folhas.length === 0 || tiradas >= copa.folhas)) return;
+		if (folhas.length < 6 && !copa) {
 			if (++vazias > 10) throw new Falha(`não achei folhas para tirar ${muda}`);
-			await explorar(ctx);
+			await explorar(ctx, [], muda, false);
 			if (vazias % 3 === 0) return;
 			continue;
 		}
@@ -88,6 +94,7 @@ export async function juntarMudas(ctx: Contexto, muda: string, quantidade: numbe
 		const daqui = olhos(await ctx.corpo.estado());
 		const alcanca = folhas.filter((f) => distancia(daqui, centro(f)) <= ALCANCE).slice(0, FOLHAS_POR_MUDA);
 		await desfolhar(ctx, alcanca, muda, alvo);
+		tiradas += alcanca.length;
 		for (const f of alcanca.length > 0 ? alcanca : [perto]) pular.add(chave(f));
 	}
 }
@@ -98,16 +105,18 @@ async function chegarAoPe(ctx: Contexto, pe: Pos): Promise<boolean> {
 	const lados = [mais(pe, 1, 0, 0), mais(pe, -1, 0, 0), mais(pe, 0, 0, 1), mais(pe, 0, 0, -1)].sort((a, b) => noPlano(a, e) - noPlano(b, e));
 	for (let vez = 0; vez < 4; vez++) {
 		if (noPlano(await ctx.corpo.estado(), centro(pe)) < 1.8) return true;
-		for (const l of lados.slice(0, 2)) if (await pisar(ctx, l, 10)) return true;
+		for (const l of vez === 0 ? lados.slice(0, 2) : lados) if (await pisar(ctx, l, 10)) return true;
 		const aqui = await ctx.corpo.estado();
 		const p = { x: Math.floor(aqui.x), y: pe.y, z: Math.floor(aqui.z) };
 		const volta: Pos[] = [];
 		for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (const y of [0, 1]) volta.push(mais(p, x, y, z));
 		const folhas = (await ctx.corpo.blocos(volta)).filter((b) => b.id.endsWith("_leaves") && distancia(olhos(aqui), centro(b)) <= ALCANCE);
-		if (folhas.length === 0) return false;
+		if (folhas.length === 0) break;
 		for (const f of folhas.sort((a, b) => noPlano(a, pe) - noPlano(b, pe)).slice(0, 8)) await quebrar(ctx, f);
 	}
-	return false;
+	// Entre copas baixas o caminho fecha de novo a cada folha tirada: aqui dentro só há folha para cavar.
+	if (await ctx.corpo.ir(centro(pe), { alcance: 2, empilhar: false, segundos: 20 })) await aguardarTrajeto(ctx, 20);
+	return noPlano(await ctx.corpo.estado(), centro(pe)) < 3;
 }
 
 /** Corta uma árvore inteira, sem tocar na vizinha. */
@@ -141,19 +150,34 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 	};
 	const total = async () => (await tem()).reduce((soma, [, n]) => soma + n, 0);
 	// Com árvore para cortar, as mudas saem das folhas dela.
-	if (s.cortar.length === 0 && s.plantar.length > await total() && (comecar || s.crescendo < pes.length / 2)) {
+	if (s.cortar.length === 0 && s.plantar.length > await total()) {
 		const muda = (await tem())[0]?.[0] ?? mudaDe(DE_UMA_MUDA.includes(daCerca) ? daCerca : "oak");
 		const outras = await total() - ((await tenho(ctx)).get(muda) ?? 0);
-		const r = await meios.avancar([{ tipo: "ter", item: muda, quantidade: s.plantar.length - outras }]);
-		if (r !== "pronto") return r;
+		try {
+			const r = await meios.avancar([{ tipo: "ter", item: muda, quantidade: s.plantar.length - outras }]);
+			if (r !== "pronto") return r;
+		} catch (x) {
+			if (!(x instanceof Falha) || comecar) throw x;
+			// O que já tem vai para a terra; as vagas que sobrarem ficam para a próxima volta.
+			ctx.registrar(x.message);
+		}
 	}
 	if (s.cortar.length + s.plantar.length > 0) {
 		if (!cercado(cerca, await ctx.corpo.estado())) await passarPorteira(ctx, cerca, "entrar");
 		else await fecharPorteira(ctx, cerca);
 		try {
+			let cortadas = 0;
 			for (const pe of s.cortar) {
 				const muda = pe.id.replace(/_(log|stem)$/, "_sapling");
-				await cortar(ctx, pe, pes.filter((p) => chave(p) !== chave(pe)));
+				try {
+					await cortar(ctx, pe, pes.filter((p) => chave(p) !== chave(pe)));
+				} catch (x) {
+					if (!(x instanceof Falha)) throw x;
+					// Uma árvore difícil não faz largar as outras oito.
+					ctx.registrar(x.message);
+					continue;
+				}
+				cortadas++;
 				const volta: Pos[] = [];
 				for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (let y = 0; y <= 5; y++) volta.push(mais(pe, x, y, z));
 				const folhas = (await ctx.corpo.blocos(volta)).filter((b) => b.id.endsWith("_leaves"));
@@ -161,8 +185,13 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 				await desfolhar(ctx, folhas, muda, 2);
 				if (!(await plantar(ctx, pe, await tem()))) ctx.registrar(`fiquei sem muda para replantar em ${texto(pe)}`);
 			}
-			if (s.cortar.length > 0) ctx.registrar(`cortei ${s.cortar.length} árvores do bosque`);
+			if (s.cortar.length > 0) {
+				ctx.registrar(`cortei ${cortadas} de ${s.cortar.length} árvores do bosque`);
+				// Folha que caiu enquanto ele cortava as outras também deu muda.
+				await apanhar(ctx, valeApanhar, 14);
+			}
 			for (const pe of (await olhar()).plantar) {
+				if (await total() === 0 && s.cortar.length > 0) await juntarMudas(ctx, s.cortar[0]!.id.replace(/_(log|stem)$/, "_sapling"), 1, { pe, folhas: FOLHAS_POR_MUDA * 2 });
 				const mudas = await tem();
 				if (mudas.length === 0) break;
 				await plantar(ctx, pe, mudas);
@@ -176,30 +205,100 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 	meios.salvar();
 	if (comecar && s.plantar.length > 0) return "andou";
 	await sairDoCampo(ctx, cerca);
-	return "pronto";
+	// As mudas vão junto: quem cuidar da próxima vez as acha no baú.
+	return entregarColheita(ctx, meios);
+}
+
+/** Onde havia uma árvore que ele cortou por madeira e ainda falta pôr outra. */
+interface Toco { dimensao: string; madeira: string; pes: Pos[]; desde: number; tentou?: number }
+const TOCOS = "tocos";
+/** Depois disto o lugar já mudou, ou ele já está longe demais para voltar. */
+const VALIDADE_DO_TOCO = 60 * 60_000;
+/** Dali ele ainda volta; mais longe, resolve antes de ir. */
+const PERTO_DO_TOCO = 24;
+const PLANTAVEL = /^(?:dirt|grass_block|podzol|coarse_dirt|rooted_dirt|mycelium|moss_block|pale_moss_block|mud|muddy_mangrove_roots)$/;
+
+const tocos = (ctx: Contexto): Toco[] => (ctx.memoria.guardado<Toco[]>(TOCOS) ?? []).filter((t) => Date.now() - t.desde < VALIDADE_DO_TOCO);
+
+/** Os lugares onde a árvore de `tronco` volta a ser plantada: o pé dela ou, nas que só crescem de quatro mudas, o quadrado todo. */
+export function lugaresDaMuda(pe: Pos, tronco: string, troncos: readonly Pos[]): Pos[] {
+	const madeira = tronco.replace(/_log$/, "");
+	if (!DE_QUATRO.includes(madeira)) return [pe];
+	const ha = new Set(troncos.map(chave));
+	for (const [x, z] of [[0, 0], [-1, 0], [0, -1], [-1, -1]] as const) {
+		const quadra = [mais(pe, x, 0, z), mais(pe, x + 1, 0, z), mais(pe, x, 0, z + 1), mais(pe, x + 1, 0, z + 1)];
+		if (quadra.every((p) => ha.has(chave(p)))) return quadra;
+	}
+	return [];
+}
+
+/** Lembra que ali falta uma muda. As folhas levam um ou dois minutos para cair, e é delas que ela vem. */
+export function anotarToco(ctx: Contexto, dimensao: string, tronco: string, pes: readonly Pos[]): void {
+	const madeira = tronco.replace(/_log$/, "");
+	if (pes.length === 0 || !(DE_UMA_MUDA.includes(madeira) || DE_QUATRO.includes(madeira) || madeira === "mangrove")) return;
+	const novos = pes.map(({ x, y, z }) => ({ x, y, z }));
+	ctx.memoria.guardar(TOCOS, [...tocos(ctx).filter((t) => chave(t.pes[0]!) !== chave(novos[0]!)), { dimensao, madeira, pes: novos, desde: Date.now() }].slice(-16));
 }
 
 /**
- * Põe uma muda no lugar da árvore que ele cortou por madeira, para a mata não acabar. Só com muda da mesma árvore na
- * mochila ou caída ali. Quem limpa terreno para uma obra não passa por aqui.
+ * Planta de novo onde ele cortou árvores por madeira, para a mata não acabar. `proximo`: aonde ele vai agora; se é ali
+ * perto, só usa a muda que já tem ou que já caiu, e o resto fica para a volta. Sem isso, tira das folhas a que faltar.
  */
-export async function replantar(ctx: Contexto, pe: Pos, tronco: string): Promise<boolean> {
-	const madeira = tronco.replace(/_(?:log|wood)$/, "");
-	if (!DE_UMA_MUDA.includes(madeira) || noPlano(await ctx.corpo.estado(), pe) > 24) return false;
-	const muda = mudaDe(madeira);
-	const [lugar, chao] = await ctx.corpo.blocos([pe, mais(pe, 0, -1, 0)]);
-	if (!lugar?.ar || !/^(?:dirt|grass_block|podzol|coarse_dirt|rooted_dirt|mycelium|moss_block|mud)$/.test(chao!.id)) return false;
-	await apanhar(ctx, muda, 7);
-	const tem = (await tenho(ctx)).get(muda) ?? 0;
-	if (tem === 0) return false;
+export async function replantarTocos(ctx: Contexto, proximo?: Pos): Promise<void> {
+	for (let vez = 0; vez < 16; vez++) {
+		const e = await ctx.corpo.estado();
+		const vale = (t: Toco) => t.dimensao === e.dimensao && noPlano(t.pes[0]!, e) <= PERTO_DO_TOCO * 1.5;
+		const insiste = (t: Toco) => !proximo || noPlano(t.pes[0]!, proximo) > PERTO_DO_TOCO;
+		const vistos = tentados.get(ctx.memoria) ?? new Map<string, number>();
+		tentados.set(ctx.memoria, vistos);
+		// Passando perto de novo em seguida, não olha o mesmo lugar a cada árvore.
+		const [t] = tocos(ctx).filter((x) => vale(x) && (insiste(x) || (vistos.get(chave(x.pes[0]!)) ?? 0) + 20_000 < Date.now())).sort((a, b) => noPlano(a.pes[0]!, e) - noPlano(b.pes[0]!, e));
+		if (!t) return;
+		vistos.set(chave(t.pes[0]!), Date.now());
+		const fim = await replantar(ctx, t, insiste(t));
+		const resto = tocos(ctx).filter((x) => chave(x.pes[0]!) !== chave(t.pes[0]!));
+		if (fim === "sem-muda" && (t.tentou ?? 0) < 2) resto.push({ ...t, tentou: (t.tentou ?? 0) + Number(insiste(t)) });
+		ctx.memoria.guardar(TOCOS, resto);
+		if (fim === "sem-muda" && insiste(t)) {
+			ctx.registrar(`fiquei sem muda de ${t.madeira} para replantar em ${texto(t.pes[0]!)}`);
+			if (!proximo) return;
+		}
+	}
+}
+/** Quando ele olhou cada toco pela última vez. */
+const tentados = new WeakMap<object, Map<string, number>>();
+
+async function replantar(ctx: Contexto, t: Toco, insiste: boolean): Promise<"feito" | "sem-muda" | "nao-serve"> {
+	const muda = mudaDe(t.madeira);
+	const conta = async () => (await tenho(ctx)).get(muda) ?? 0;
+	const vagas = async () => {
+		const vistos = await ctx.corpo.blocos(t.pes.flatMap((p) => [p, mais(p, 0, -1, 0)]));
+		if (vistos.some((b) => !b.carregado)) return undefined;
+		const obras = [...protegidas(ctx, t.dimensao), ...(ctx.equipe?.terras ?? [])];
+		// Tem de caber em todos: duas ou três mudas de carvalho-escuro nunca crescem.
+		const serve = t.pes.every((p, i) => (vistos[2 * i]!.ar || ehMuda(vistos[2 * i]!.id) || CAPIM.includes(vistos[2 * i]!.id)) && PLANTAVEL.test(vistos[2 * i + 1]!.id) && !obras.some((c) => dentroDe(c, p, 1)));
+		return serve ? t.pes.filter((_, i) => !ehMuda(vistos[2 * i]!.id)) : undefined;
+	};
 	try {
-		if (!(await plantar(ctx, pe, [[muda, tem]]))) return false;
+		const faltam = await vagas();
+		if (!faltam) return "nao-serve";
+		if (faltam.length === 0) return "feito";
+		const caidas = async () => (await ctx.corpo.entidades(PERTO_DO_TOCO, ["item"])).filter((x) => x.item?.id === muda && noPlano(x, t.pes[0]!) < COPA_INTEIRA + 2);
+		const ali = await caidas();
+		if (await conta() + ali.length < faltam.length && !insiste) return "sem-muda";
+		if (noPlano(await ctx.corpo.estado(), t.pes[0]!) > 4) await irPara(ctx, centro(t.pes[0]!), { alcance: 3, prazo: 40 });
+		await apanhar(ctx, muda, COPA_INTEIRA + 2);
+		const preciso = faltam.length - await conta();
+		if (preciso > 0 && insiste) await juntarMudas(ctx, muda, preciso, { pe: t.pes[0]!, folhas: preciso * FOLHAS_POR_MUDA * 2 });
+		if (await conta() < faltam.length) return "sem-muda";
+		for (const p of faltam) if (!(await plantar(ctx, p, [[muda, 1]]))) return "sem-muda";
 	} catch (x) {
 		if (!(x instanceof Falha)) throw x;
-		return false;
+		ctx.registrar(x.message);
+		return "sem-muda";
 	}
-	ctx.registrar(`replantei ${muda} em ${texto(pe)}`);
-	return true;
+	ctx.registrar(`replantei ${muda} em ${texto(t.pes[0]!)}`);
+	return "feito";
 }
 
 async function plantar(ctx: Contexto, pe: Pos, mudas: readonly (readonly [string, number])[]): Promise<boolean> {

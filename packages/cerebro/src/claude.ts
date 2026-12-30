@@ -3,13 +3,13 @@ import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, va
 import { type Acertar, Caixa } from "./caixa.ts";
 import { fetchCompativel, lerChave } from "./compativel.ts";
 import { fetchDoPlano } from "./plano.ts";
-import { blocosProibidos, type Conhecido, conferirAjustes, conferirChefe, conferirOrdens } from "./conferir.ts";
+import { blocosProibidos, type Conhecido, conferirAjustes, conferirChefe, conferirOrdens, conferirRonda } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
-import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, type PedidoAoChefe, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, SemIA } from "./contrato.ts";
-import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
+import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, type PedidoAoChefe, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, type QuadroDaEquipe, type Ronda, SemIA } from "./contrato.ts";
+import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_RONDA, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
 import { anotarUso, arquivoDeUso } from "./uso.ts";
-import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaVisita, dadosDoChefe, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_TRIAGEM } from "./prompts.ts";
+import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaRonda, dadosDaVisita, dadosDoChefe, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_RONDA, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
 const maximoDeSaida = (papel: Papel, esforco: Esforco) =>
@@ -20,6 +20,8 @@ const PRIMEIRA_ESPERA = 15_000;
 const MAIOR_ESPERA = 5 * 60_000;
 /** Quantas vezes o Arquiteto pode consertar uma planta que não passou na conferência. */
 const MAX_CORRECOES = 2;
+/** Até que parte do teto da hora o chefe pode gastar sozinho. */
+const PARTE_DA_RONDA = 0.6;
 const VISTAS: readonly (readonly [Vista, string])[] = [["nordeste", "Vista do canto nordeste:"], ["sudoeste", "Vista do canto sudoeste:"], ["planta", "Planta baixa, com o norte em cima:"]];
 
 /** O que transforma e confere uma planta. Trocável nos testes. */
@@ -91,6 +93,14 @@ export class CerebroClaude implements Cerebro {
 	async mandar(p: PedidoAoChefe, sinal?: AbortSignal): Promise<OrdemAoChefe[]> {
 		const r = await this.#perguntar<{ ordens: OrdemAoChefe[] }>({ papel: "triagem", sistema: SISTEMA_CHEFE, esquema: ESQUEMA_CHEFE, dados: dadosDoChefe(p), assunto: p.frase }, sinal);
 		return conferirChefe(r.ordens, p.golems.map((g) => g.nome), p.frase, this.#jogo);
+	}
+
+	async conduzir(q: QuadroDaEquipe, sinal?: AbortSignal): Promise<Ronda> {
+		const { hora, tetos } = this.#caixa.gasto();
+		// O resto da hora é para o que os donos disserem.
+		if (hora > tetos.hora * PARTE_DA_RONDA) throw new SemIA("teto", "guardo o que resta desta hora para os donos");
+		const r = await this.#perguntar<Ronda>({ papel: "estrategista", sistema: SISTEMA_RONDA, esquema: ESQUEMA_RONDA, dados: dadosDaRonda(q), vidaPropria: true, assunto: `ronda (${q.motivo})` }, sinal);
+		return conferirRonda(r, q, this.#jogo);
 	}
 
 	async rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes> {

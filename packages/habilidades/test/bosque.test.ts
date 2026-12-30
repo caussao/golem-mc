@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { projetoDoCampo } from "@golem/construcao";
-import { type Campo, cercado, cercaDe, chave, cuidarDoBosque, mais, pesDoBosque } from "../src/index.ts";
+import type { Pos } from "@golem/corpo";
+import { anotarToco, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantarTocos } from "../src/index.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -50,4 +51,46 @@ test("corta só a árvore que cresceu, inteira, e replanta no lugar dela", async
 	assert.equal(m.estado(a), "birch_sapling");
 	assert.equal(m.estado(b), "birch_sapling");
 	assert.equal(m.estado(c), "birch_sapling");
+});
+
+test("carvalho-escuro volta como nasceu: quatro mudas no quadrado dos quatro troncos", () => {
+	const pe = { x: 4, y: 64, z: 7 };
+	const troncos = [[3, 6], [4, 6], [3, 7], [4, 7]].flatMap(([x, z]) => [64, 65, 66].map((y) => ({ x: x!, y, z: z! })));
+	assert.deepEqual(lugaresDaMuda(pe, "dark_oak_log", troncos).map(chave).sort(), ["3,64,6", "3,64,7", "4,64,6", "4,64,7"]);
+	assert.deepEqual(lugaresDaMuda(pe, "dark_oak_log", [pe]), [], "sozinha ela nunca cresce");
+	assert.deepEqual(lugaresDaMuda(pe, "oak_log", troncos), [pe]);
+});
+
+test("cortou por madeira e não caiu muda: tira das folhas que sobraram e replanta", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const pe = { x: 4, y: 64, z: 0 };
+	const folhas = Array.from({ length: 27 }, (_, i) => ({ x: 3 + i % 3, y: 66 + Math.floor(i / 9), z: -1 + Math.floor(i / 3) % 3 }));
+	for (const f of folhas) m.mundo.set(chave(f), "oak_leaves");
+	let tiradas = 0;
+	const { quebrar } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: folhas.filter((f) => m.estado(f) === "oak_leaves").map((f) => ({ ...f, id: "oak_leaves", exposto: true })) }),
+		quebrar: async (p: Pos) => { await quebrar(p); if (++tiradas === 5) m.dar([["oak_sapling", 1]]); },
+	});
+	anotarToco(ctx, "overworld", "oak_log", [pe]);
+	// A próxima árvore é ali do lado: ainda há tempo de a muda cair.
+	await replantarTocos(ctx, { x: 10, y: 64, z: 0 });
+	assert.equal(tiradas, 0);
+	await replantarTocos(ctx);
+	assert.equal(m.estado(pe), "oak_sapling", ctx.diario.join("\n"));
+	assert.deepEqual(ctx.memoria.guardado("tocos"), []);
+});
+
+test("uma árvore do bosque a que ele não chega não faz largar as outras", async () => {
+	const { m, campo, ctx, cuidar } = await fazerBosque();
+	await cuidar(true);
+	const [a, b] = pesDoBosque(campo) as [Pos, Pos];
+	for (const p of [a, b]) for (let y = 0; y < 5; y++) m.mundo.set(chave(mais(p, 0, y, 0)), "birch_log[axis=y]");
+	const { ir } = ctx.corpo;
+	ctx.corpo.ir = async (p, o) => (Math.hypot(p.x - a.x - 0.5, p.z - a.z - 0.5) < 1.6 ? false : ir(p, o));
+	m.eu = { x: b.x + 1.5, y: 64, z: b.z + 0.5 };
+	m.dar([["birch_sapling", 1]]);
+	await cuidar(false);
+	assert.equal(m.estado(b), "birch_sapling", ctx.diario.join("\n"));
 });

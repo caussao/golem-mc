@@ -1,3 +1,4 @@
+export * from "./baus.ts";
 export * from "./bosque.ts";
 export * from "./canteiro.ts";
 export * from "./cercas.ts";

@@ -4,6 +4,7 @@ import type { Entidade, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import type { Contexto } from "../src/contexto.ts";
 import { colherMaduras, minhaHorta, plantasMaduras, semearHorta } from "../src/lavoura.ts";
+import { cacar } from "../src/minerar.ts";
 import { planoDeComida } from "../src/passeios.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -93,6 +94,76 @@ test("o que já está no fogo vem antes de sair à procura de mais", async () =>
 	assert.equal(await como(ctx), "buscar 2 cooked_mutton no fogo");
 	fogo(90);
 	assert.equal(await como(ctx), "procurar comida", "de longe, a fornalha está parada");
+});
+
+/** Oito frangos no fogo, a três passos, e um minuto e tanto pela frente. */
+const NO_FOGO = { onde: { x: 3, y: 64, z: 3 }, dimensao: "overworld", item: "cooked_chicken", quantidade: 8, faltaMs: 80_000, pus: true, falhas: 0 };
+
+test("com a fornada demorando, junta o que falta ali em volta em vez de esperar ao lado dela", async () => {
+	const { ctx, memoria } = campo({}, [{ tipo: "cow", x: 30 }]);
+	memoria.guardar("fornadas", [NO_FOGO]);
+	assert.match(await como(ctx, { quanto: 8 }), /^faltam 80 s para 8 cooked_chicken: aproveitar/, "o que está no fogo já conta como juntado");
+	assert.match(await como(ctx, { quanto: 12 }), /^caçar cow/);
+	assert.equal(await como(ctx, { quanto: 12, paraMim: true }), "buscar 8 cooked_chicken no fogo", "com fome, o que está mais perto de ficar pronto");
+	memoria.guardar("fornadas", [{ ...NO_FOGO, faltaMs: 0 }]);
+	assert.equal(await como(ctx, { quanto: 12 }), "buscar 8 cooked_chicken no fogo", "pronta, ela vem primeiro");
+});
+
+test("com comida no fogo não se afasta: bicho longe da fornalha fica para depois", async () => {
+	const { w, ctx, memoria } = campo(horta(46), [{ tipo: "cow", x: 50 }, { tipo: "villager", x: 46 }]);
+	w.eu = { x: 10.5, y: 64, z: 0.5 };
+	memoria.guardar("fornadas", [NO_FOGO]);
+	assert.match(await como(ctx, { quanto: 12 }), /^faltam 80 s/);
+	memoria.guardar("fornadas", []);
+	assert.match(await como(ctx, { quanto: 12 }), /^colher|^caçar/);
+});
+
+test("a carne crua que ele tem na mão soma com a do fogo: o pedido não nasce cumprido", async () => {
+	const { ctx, memoria } = campo({}, [], { chicken: 4 });
+	memoria.guardar("fornadas", [NO_FOGO]);
+	assert.deepEqual((await planoDeComida(ctx) as { pedido: unknown }).pedido, { tipo: "ter", item: "cooked_chicken", quantidade: 12 });
+	const outra = campo({}, [], { beef: 6 });
+	outra.memoria.guardar("fornadas", [NO_FOGO]);
+	assert.match(await como(outra.ctx), /^faltam 80 s/, "fornalha ocupada com outra carne: aproveita a espera");
+	outra.memoria.guardar("fornadas", [{ ...NO_FOGO, faltaMs: 5_000 }]);
+	assert.equal(await como(outra.ctx), "buscar 8 cooked_chicken no fogo");
+	outra.w.dar([["furnace", 1]]);
+	assert.equal(await como(outra.ctx), "assar 6 beef", "com outra fornalha, acende as duas");
+});
+
+test("um frango só: sem fome, junta mais antes de acender o fogo; com fome, ou sem outro por perto, assa", async () => {
+	const com = campo({}, [{ tipo: "chicken", x: 20 }], { chicken: 1 });
+	assert.match(await como(com.ctx), /^caçar chicken/);
+	assert.equal(await como(com.ctx, { paraMim: true }), "assar 1 chicken");
+	assert.equal(await como(campo({}, [{ tipo: "chicken", x: 20 }], { chicken: 4 }).ctx), "assar 4 chicken");
+	assert.equal(await como(campo({}, [], { chicken: 1 }).ctx), "assar 1 chicken");
+});
+
+test("rastro que deu em nada duas vezes: a comida vem da horta, e não de uma terceira lembrança", async () => {
+	const { ctx, memoria } = campo(horta(230), [{ tipo: "villager", x: 225 }]);
+	const { entidades } = ctx.corpo;
+	ctx.corpo.entidades = async (r, q) => (await entidades(r, q)).filter((x) => x.tipo === "villager" || r >= x.distancia);
+	for (const x of [60, 120, -60, -120]) memoria.lembrar({ tipo: "mob", chave: "chicken", dimensao: "overworld", x, y: 64, z: 0 });
+	assert.match(await como(ctx), /^caçar chicken/);
+	await cacar(ctx, "chicken", 8, ["chicken"]);
+	assert.match(await como(ctx), /^colher 6 wheat/);
+});
+
+test("a distância que vale é a de casa: longe dela não vai mais longe ainda, a não ser com fome e o bicho à vista", async () => {
+	const vaca = (x: number, eu = 180) => {
+		const c = campo({}, [{ tipo: "cow", x }], { wooden_hoe: 1 });
+		c.w.eu = { x: eu, y: 64, z: 0.5 };
+		return c;
+	};
+	const comCasa = (c: ReturnType<typeof campo>) => { c.memoria.guardar("estoque da equipe", [{ x: 0, y: 64, z: 0 }]); return c.ctx; };
+	assert.match(await como(vaca(220).ctx), /^caçar cow/, "sem casa, tanto faz");
+	assert.equal(await como(comCasa(vaca(220))), "procurar comida");
+	assert.match(await como(comCasa(vaca(190))), /^caçar cow/);
+	assert.match(await como(comCasa(vaca(220)), { paraMim: true }), /^caçar cow/);
+	assert.match(await como(comCasa(vaca(270, 300))), /^caçar cow/, "já fora, no caminho de volta serve");
+	const lembrada = vaca(9_999);
+	lembrada.memoria.lembrar({ tipo: "mob", chave: "cow", dimensao: "overworld", x: 330, y: 64, z: 0 });
+	assert.equal(await como(comCasa(lembrada)), "procurar comida");
 });
 
 test("com sementes à mão, semeia ali mesmo antes de sair à procura", async () => {

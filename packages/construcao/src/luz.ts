@@ -78,6 +78,8 @@ export interface PedidoDeLuz {
 	area: Caixa2;
 	/** Ali não se põe nada, nem se cobra que fique claro: é de outra pessoa. */
 	fora?: (p: Pos) => boolean;
+	/** Ali já se tentou pôr uma tocha e não deu: o ponto continua contando como escuro, e outro lugar tem de clareá-lo. */
+	evitar?: (p: Pos) => boolean;
 	/** Com a madeira, a tocha vai no alto de um poste de cerca onde houver espaço. */
 	poste?: string | undefined;
 }
@@ -200,7 +202,7 @@ export function planejarLuz(c: Cena, pedido: PedidoDeLuz): PlanoDeLuz {
 	const lugar = (i: number): Lugar | undefined => {
 		if (lugares.has(i)) return lugares.get(i);
 		let l: Lugar | undefined;
-		if (i >= camada && i < celulas.length - camada && chega[i] && celulas[i]! & VAGO && celulas[i - camada]! & APOIA && !pedido.fora?.(c.posicao(i))) {
+		if (i >= camada && i < celulas.length - camada && chega[i] && celulas[i]! & VAGO && celulas[i - camada]! & APOIA && !pedido.fora?.(c.posicao(i)) && !pedido.evitar?.(c.posicao(i))) {
 			let porta = false;
 			vizinhos(c, i, (j) => { if (celulas[j]! & PORTA) porta = true; });
 			if (!porta) {

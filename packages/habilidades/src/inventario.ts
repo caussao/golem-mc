@@ -7,10 +7,11 @@ export const BARRA = { espada: 0, picareta: 1, machado: 2, pa: 3, blocos: 4, com
 
 /** Blocos baratos, que o navegador sabe empilhar sob os pés. */
 export const BLOCOS_COMUNS = ["cobblestone", "dirt", "cobbled_deepslate", "andesite", "diorite", "granite", "tuff", "netherrack"];
+/** Do que nunca serve ao que ainda pode servir: sai nesta ordem. Areia e argila por último, que viram vidro e tijolo. */
 const LIXO = [
-	"rotten_flesh", "poisonous_potato", "spider_eye", "andesite", "diorite", "granite", "tuff", "gravel", "flint", "sand", "snowball",
-	"kelp", "seagrass", "dandelion", "poppy", "egg", "ink_sac", "pointed_dripstone", "short_grass", "moss_block", "clay_ball", "feather",
-	"pink_petals", "wildflowers", "leaf_litter", "cornflower", "azure_bluet", "oxeye_daisy",
+	"rotten_flesh", "poisonous_potato", "spider_eye", "short_grass", "leaf_litter", "seagrass", "kelp", "pink_petals", "wildflowers", "dandelion", "poppy",
+	"cornflower", "azure_bluet", "oxeye_daisy", "pointed_dripstone", "snowball", "tuff", "diorite", "granite", "andesite", "moss_block", "ink_sac", "gravel",
+	"egg", "feather", "flint", "clay_ball", "sand",
 ];
 /** Pode ter uso: só sai se nem sem o lixo houver lugar. */
 const QUASE_LIXO = ["snow_block", "bone", "string", "arrow", "leather", "raw_copper", "gunpowder"];
@@ -20,7 +21,7 @@ const aposentada = (p: Pilha, pilhas: readonly Pilha[]) => {
 	return tipo !== undefined && pilhas.some((x) => x !== p && x.item.endsWith(tipo) && forca(x.item) > forca(p.item));
 };
 
-const forca = (item: string) => {
+export const forca = (item: string) => {
 	const nivel = NIVEIS.findIndex((n) => item.startsWith(`${n}_`));
 	return nivel < 0 ? (item.startsWith("golden_") ? 0.5 : -1) : nivel + 1;
 };
@@ -122,6 +123,18 @@ export async function segurar(ctx: Contexto, item: string): Promise<number> {
 	return destino;
 }
 
+/** Com escudo na outra mão, o jogo só ara a terra e só descasca a tora agachado: de pé, o clique levanta o escudo e nada acontece. */
+export async function semLevantarEscudo<T>(ctx: Contexto, fazer: () => Promise<T>): Promise<T> {
+	if (!(await ctx.corpo.vestido()).includes("shield")) return fazer();
+	try {
+		await ctx.corpo.teclas({ agachar: true });
+		await ctx.respirar(100);
+		return await fazer();
+	} finally {
+		await ctx.corpo.teclas({});
+	}
+}
+
 /** Vira para o lado mais aberto: o que bate numa parede cai aos pés dele, e volta sozinho para a mochila. */
 async function mirarNoAberto(ctx: Contexto): Promise<void> {
 	const e = await ctx.corpo.estado();
@@ -150,8 +163,13 @@ async function longeDosItens(ctx: Contexto): Promise<boolean> {
 	return false;
 }
 
+/** O que fazer antes de jogar algo fora no meio de um serviço, por Golem (pela memória dele): guardar num baú vale mais. */
+export const aoEncher = new WeakMap<object, (poupar: readonly string[]) => Promise<void>>();
+
 /** Joga fora o que não serve quando o inventário está enchendo. */
 export async function abrirEspaco(ctx: Contexto, livres = 4, poupar: readonly string[] = []): Promise<void> {
+	const guardar = ctx.memoria && aoEncher.get(ctx.memoria);
+	if (guardar && 36 - (await ctx.corpo.inventario()).length < livres) await guardar(poupar);
 	const vagos = async () => 36 - (await ctx.corpo.inventario()).length;
 	const basta = Math.min(livres, 2);
 	const cheia = await vagos() < basta;
@@ -174,6 +192,8 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	const total = contar(pilhas);
 	const serve = (p: Pilha) => ctx.separado?.has(p.item) === true || poupar.includes(p.item);
 	const sobra = pilhas.filter((p) => !serve(p) && (LIXO.includes(p.item) || aposentada(p, pilhas) || p.item.endsWith("_leaves") || (p.item.endsWith("_sapling") && pilhas.find((q) => q.item === p.item) !== p)));
+	const ordem = (p: Pilha) => { const i = LIXO.indexOf(p.item); return i < 0 ? 0 : i; };
+	sobra.sort((a, b) => ordem(a) - ordem(b));
 	// Uma pilha de sementes basta para qualquer plantação.
 	sobra.push(...pilhas.filter((p) => p.item === "wheat_seeds").slice(1));
 	for (const item of BLOCOS_COMUNS) {
@@ -211,10 +231,12 @@ async function soltarSobras(ctx: Contexto, livres: number, poupar: readonly stri
 	return pilhas.length < tinha;
 }
 
-const SO_UM = /_(?:pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots|bed|boat|minecart)$|^(?:bow|crossbow|shield|shears|fishing_rod|flint_and_steel|trident|mace|spyglass|elytra|\w+_bucket)$/;
-const DE_16 = /^(?:egg|\w+_egg|snowball|ender_pearl|bucket|honey_bottle|\w+_sign|\w+_banner)$/;
+const SO_UM = /_(?:pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots|bed|boat|minecart)$|^(?:bow|crossbow|shield|shears|fishing_rod|flint_and_steel|trident|mace|spyglass|elytra|\w+_bucket|saddle|cake|\w*potion|enchanted_book|totem_of_undying|music_disc_\w+|\w+_(?:stew|soup|horse_armor))$/;
+const DE_16 = /^(?:egg|armor_stand|written_book|\w+_egg|snowball|ender_pearl|bucket|honey_bottle|\w+_sign|\w+_banner)$/;
+/** Quantos deste cabem num espaço só. */
+export const maxPilha = (item: string): number => (SO_UM.test(item) ? 1 : DE_16.test(item) ? 16 : 64);
 /** Se um destes, caído no chão, ainda entra na mochila: num espaço vazio ou numa pilha que não encheu. */
 export const cabeNaMochila = (pilhas: readonly Pilha[], item: string): boolean =>
-	pilhas.filter((p) => p.espaco < 36).length < 36 || (!SO_UM.test(item) && pilhas.some((p) => p.item === item && p.quantidade < (DE_16.test(item) ? 16 : 64)));
+	pilhas.filter((p) => p.espaco < 36).length < 36 || pilhas.some((p) => p.item === item && p.quantidade < maxPilha(item));
 
 export const tenho = async (ctx: Contexto) => contar(await ctx.corpo.inventario());

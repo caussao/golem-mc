@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto, terraEmVolta } from "@golem/construcao";
+import { completar, gerar, girar, materiais, type Obra, plantaDoEstilo, type Projeto, projetoDoDormitorio, terraEmVolta, vagasDeCama } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { Canteiro, type Tarefinha } from "../src/canteiro.ts";
@@ -214,7 +214,7 @@ test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore 
 	m.mundo.set(la(...bau), "chest");
 	m.mundo.set(la(...tronco), "oak_log[axis=y]");
 	m.mundo.set(la(...agua), "water");
-	const volta = terraEmVolta(p, o, (x, z) => o.y + alto(x - o.x, z - o.z));
+	const { volta } = terraEmVolta(p, o, (x, z) => o.y + alto(x - o.x, z - o.z));
 	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...terreno, volta };
 	m.dar(materiais(p.blocos));
 	m.dar([["dirt", 32], ["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
@@ -242,6 +242,54 @@ test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore 
 	assert.equal(await fazer(), "pronto");
 	assert.equal(m.estado({ x: o.x + limpa[0], y: o.y + 1, z: o.z + limpa[2] }), "air");
 	assert.equal(m.estado({ x: o.x + beiral.x, y: o.y + beiral.y - 1, z: o.z + beiral.z }), "air");
+});
+
+test("vão ao lado da casa: aterra em degraus, com terra e não com pedregulho, e a terra fica quando o andaime sai", async () => {
+	// O chão cai dois blocos logo depois da parede do lado de maior x.
+	const plano = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { origem: o, projeto: p } = await escolherTerreno(plano.contexto(), cabana(), plano.eu);
+	const borda = o.x + Math.max(...p.blocos.filter((b) => b.y <= 2).map((b) => b.x));
+	// Por uma ponta dá para sair do buraco a pé.
+	const chao = (x: number, z: number) => (x > borda ? 63 - Math.max(0, Math.min(2, z - o.z + 6)) : 63);
+	const m = new MundoFalso({ x: o.x - 2.5, y: 64, z: o.z + 0.5 }, chao);
+	const ctx = m.contexto();
+	const { volta, aterro } = terraEmVolta(p, o, chao);
+	assert.ok(aterro.length > 0 && volta.length === 0);
+	const alto = new Map(aterro.map((a) => [`${o.x + a.x},${o.z + a.z}`, o.y + a.y]));
+	const alturas: number[] = [];
+	for (let z = o.z - 4; z < o.z + p.tamanho.z + 4; z++) for (let x = o.x - 4; x < o.x + p.tamanho.x + 4; x++) alturas.push(Math.max(chao(x, z), alto.get(`${x},${z}`) ?? 0));
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto: p, origem: o, alicerce: aterro, volta, chao: { x: o.x - 4, z: o.z - 4, largura: p.tamanho.x + 8, alturas } };
+	m.dar(materiais(p.blocos));
+	m.dar([["dirt", 64], ["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
+	let r = "";
+	const pedidos: string[] = [];
+	for (let i = 0; i < 200 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async (ps) => {
+		const falta = ps.flatMap((x) => (x.tipo === "ter" && (m.itens.get(x.item) ?? 0) < x.quantidade ? [[x.item, x.quantidade - (m.itens.get(x.item) ?? 0)] as const] : []));
+		pedidos.push(...falta.map(([i]) => i));
+		m.dar(falta);
+		return falta.length === 0 ? "pronto" : "andou";
+	} });
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	for (const a of aterro) assert.match(m.estado({ x: o.x + a.x, y: o.y + a.y, z: o.z + a.z }), /^(dirt|grass_block)/, `${a.x},${a.y},${a.z}`);
+	assert.ok(!pedidos.includes("cobblestone") || p.blocos.some((b) => b.estado === "cobblestone"));
+	const topo = (x: number, z: number) => { for (let y = 63; ; y--) if (m.estado({ x, y, z }) !== "air") return y; };
+	const meio = o.z + (p.tamanho.z >> 1);
+	assert.deepEqual([1, 2, 3, 4, 5].map((d) => topo(borda + d, meio)), [63, 63, 62, 61, 61]);
+	assert.equal([...m.mundo].filter(([c, e]) => e === "dirt" && Number(c.split(",")[1]) > 63).length, 0, "sem andaime esquecido");
+});
+
+test("a cama que alguém armou num cômodo pronto não é tirada quando se confere a obra", async () => {
+	const p = projetoDoDormitorio("oak");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { r, obra, ctx } = await erguer(m, p);
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	assert.equal(obra.certos, obra.total);
+	const [vaga] = vagasDeCama(obra.projeto!);
+	const la = { x: obra.origem!.x + vaga!.x, y: obra.origem!.y + 1, z: obra.origem!.z + vaga!.z };
+	m.mundo.set(chave(la), "white_bed[facing=north,part=foot]");
+	m.mundo.set(chave({ ...la, z: la.z - 1 }), "white_bed[facing=north,part=head]");
+	for (let i = 0; i < 5; i++) await avancarObra(ctx, obra, { salvar: () => {}, avancar: async () => "pronto" });
+	assert.match(m.estado(la), /white_bed/);
 });
 
 test("com escudo na outra mão, agacha para descascar a tora", async () => {

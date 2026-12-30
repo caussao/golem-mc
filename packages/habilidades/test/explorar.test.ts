@@ -27,3 +27,44 @@ test("atrás de madeira, procura primeiro na mata certa que ainda não visitou",
 	assert.match(ditos[1]!, /^explorando/);
 	memoria.fechar();
 });
+
+/** Um Golem que chega na hora aonde manda; devolve por onde passou. */
+function andarilho(memoria: Memoria) {
+	const passou: { x: number; z: number }[] = [];
+	const e = { x: 0.5, y: 64, z: 0.5, dimensao: "overworld", noChao: true, vida: 20, naAgua: false };
+	const ctx = {
+		memoria, registrar: () => {}, respirar: async () => false, comandos: {}, evitar: new Map(),
+		corpo: {
+			estado: async () => ({ ...e }), ir: async (p: { x: number; z: number }, o: { alcance?: number }) => { if ((o.alcance ?? 0) >= 0) { e.x = p.x; e.z = p.z; } return true; },
+			navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }), parar: async () => {}, blocos: async (ps: object[]) => ps.map((p) => ({ ...p, id: "air", ar: true, altura: 0, carregado: true })),
+			varrer: async () => { passou.push({ x: e.x, z: e.z }); return { dimensao: "overworld", raio: 6, pedacos: [{ cx: Math.floor(e.x / 16), cz: Math.floor(e.z / 16), y: 64, contagem: {} }], pontos: [], achados: [] }; }, entidades: async () => [], inventario: async () => [],
+		},
+	} as unknown as Contexto;
+	return { ctx, passou };
+}
+
+test("procurando ovelha, dá voltas cada vez maiores em torno de casa e desiste no teto, em vez de seguir reto", async () => {
+	const memoria = new Memoria(":memory:");
+	const { ctx, passou } = andarilho(memoria);
+	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
+	memoria.guardar("rumo", 0);
+	let motivo = "";
+	for (let i = 0; i < 60 && !motivo; i++) await explorar(ctx, [], "sheep", false).catch((x: Error) => { motivo = x.message; });
+	const longe = passou.slice(1).map((p) => Math.round(Math.hypot(p.x - 10, p.z - 10)));
+	assert.match(motivo, /^procurei sheep em volta de \(10 64 10\), até 300 blocos, e não achei/);
+	assert.ok(Math.max(...longe) <= 330, longe.join());
+	assert.deepEqual(longe.map((d) => Math.round(d / 100)), [...longe.map((d) => Math.round(d / 100))].sort(), "primeiro a volta de perto");
+	const lados = new Set(passou.filter((p) => Math.hypot(p.x - 10, p.z - 10) > 50).slice(0, 6).map((p) => `${Math.sign(Math.round(p.x - 10))},${Math.sign(Math.round(p.z - 10))}`));
+	assert.ok(lados.size >= 5, "todos os lados da vila");
+	memoria.fechar();
+});
+
+test("minério e árvore: não volta aonde ele ou um colega já passou os olhos", async () => {
+	const memoria = new Memoria(":memory:");
+	const { ctx, passou } = andarilho(memoria);
+	// Um colega andou pelo leste inteiro.
+	for (let x = 0; x <= 8; x++) for (let z = -8; z <= 8; z++) memoria.lembrar({ tipo: "bioma", chave: "plains", dimensao: "overworld", x: x * 64 + 8, y: 70, z: z * 64 + 8, celula: `${x},${z}` });
+	for (let i = 0; i < 3; i++) await explorar(ctx, [], "oak_log");
+	assert.ok(passou.length >= 3 && passou.every((p) => p.x < 40), JSON.stringify(passou));
+	memoria.fechar();
+});

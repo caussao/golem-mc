@@ -28,9 +28,11 @@ export type Tarefa =
 	| { tipo: "dormir" }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
 	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
-	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
+	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. */
+	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[] }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
 	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[] }
+	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
 	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 
 /** Tudo o que uma frase pode virar, venha do código (`lerOrdem`) ou da IA (`entender`). */
@@ -107,6 +109,72 @@ export interface PedidoAoChefe {
 	conversa?: readonly string[];
 }
 
+/** Um Golem na ronda do chefe. Os tempos são em minutos. */
+export interface GolemNoQuadro {
+	nome: string;
+	fazendo: string;
+	/** O id do serviço que o chefe deu a ele. Sem isto, está à toa ou num pedido de um dono. */
+	servico?: string;
+	ha?: number;
+	/** Desde a última vez que algo andou. */
+	sem_avanco?: number;
+	onde?: string;
+	vida?: number;
+	fome?: number;
+	/** De 36 pilhas. */
+	mochila?: number;
+	leva?: Readonly<Record<string, number>>;
+	/** Ferramentas e armadura de ferro que ele não tem. */
+	falta?: readonly string[];
+	cama?: string;
+	mortes?: string;
+	/** Serviços que ele não pode pegar agora, e por quê. */
+	nao_pode?: readonly string[];
+}
+
+/** Tudo o que o chefe sabe, já resumido, para a IA dizer o que mudar. */
+export interface QuadroDaEquipe {
+	/** O que fez o chefe olhar agora. */
+	motivo: string;
+	hora: string;
+	vila: string;
+	/** Do mais urgente ao menos. `falta` vazia: já está feito. */
+	metas: readonly { meta: string; falta: string }[];
+	/** O que o código já viu de errado. */
+	problemas: readonly string[];
+	golems: readonly GolemNoQuadro[];
+	estoque: Readonly<Record<string, number>>;
+	lotes: readonly string[];
+	/** O que dá para mandar fazer agora. */
+	servicos: readonly { id: string; oque: string }[];
+	/** As últimas entregas e no que deram, da mais antiga para a mais nova. */
+	decisoes: readonly string[];
+	pedidos: readonly string[];
+	/** O que ela mesma pediu para lembrar. */
+	anotacoes: readonly string[];
+	conversa: readonly string[];
+}
+
+/** O que a IA pode mudar numa ronda. O código confere tudo de novo na hora de fazer. */
+export type DecisaoDoChefe =
+	/** `servico`: um id de `servicos`, ou `juntar` com qualquer item. `depois`: só quando ele acabar o que faz. */
+	| { tipo: "mandar"; golem: string; servico: string; quantidade?: number; depois?: boolean; motivo: string }
+	/** Larga o que não rende. O chefe dá outra coisa a ele. */
+	| { tipo: "parar"; golem: string; motivo: string }
+	| { tipo: "primeiro"; lotes: number[]; motivo: string }
+	/** Alguém junta isto para os baús da equipe assim que der. */
+	| { tipo: "estocar"; item: string; quantidade: number; motivo: string }
+	/** Uma obra útil a mais no plano. */
+	| { tipo: "acrescentar"; pedido: PedidoDeObra; motivo: string }
+	| { tipo: "clarear"; motivo: string }
+	/** Para os donos, no chat. */
+	| { tipo: "avisar"; texto: string }
+	/** Para ela mesma, na próxima ronda. */
+	| { tipo: "anotar"; texto: string };
+
+/** `leitura`: o que ela entendeu da situação, em poucas palavras. */
+export interface Ronda { leitura: string; decisoes: DecisaoDoChefe[] }
+
 /** `conversa`: as últimas mensagens antes desta, da mais antiga para a mais nova. */
 export interface PedidoDeFala { de: string; frase: string; situacao: Situacao; conversa?: readonly string[] }
 
@@ -170,6 +238,8 @@ export interface Cerebro {
 	entender(p: PedidoDeFala, sinal?: AbortSignal): Promise<Ordem[]>;
 	/** O mesmo, para o chefe da equipe: ele planeja vilas e manda nos Golems. Rejeita com `SemIA`. */
 	mandar(p: PedidoAoChefe, sinal?: AbortSignal): Promise<OrdemAoChefe[]>;
+	/** O chefe mostra como está tudo, e ela diz o que mudar. Gasta do teto da vida própria. Rejeita com `SemIA`. */
+	conduzir(q: QuadroDaEquipe, sinal?: AbortSignal): Promise<Ronda>;
 	/** Revisão em segundo plano. Gasta do teto da vida própria. Rejeita com `SemIA`. */
 	rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes>;
 	/** Desenha uma obra. A planta volta já conferida: gera blocos e passa em `validar`. Demora minutos. Rejeita com `SemIA`. */

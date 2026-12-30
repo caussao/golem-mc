@@ -219,3 +219,10 @@ test("cama pronta não se repinta: com uma marrom na mão, a branca sai de três
 	assert.ok(!JSON.stringify(passos).includes("bone"), JSON.stringify(passos));
 	assert.ok(JSON.stringify(passos).includes("white_wool"));
 });
+
+test("lã: com quatro linhas na mão, faz dela em vez de ir atrás de ovelha", () => {
+	const jogo = new Jogo([mesa("white_wool", 1, ["SS", "SS"], { S: ["string"] })], new Map(), new Map());
+	const passos = new Planejador(jogo).planejar({ tipo: "ter", item: "white_wool", quantidade: 2 }, situacao({ string: 8 }));
+	assert.deepEqual(passos.map((p) => p.tipo), ["fabricar"]);
+	assert.deepEqual(new Planejador(jogo).planejar({ tipo: "ter", item: "white_wool", quantidade: 2 }, situacao({})).map((p) => p.tipo), ["cacar"]);
+});

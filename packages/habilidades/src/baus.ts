@@ -1,0 +1,151 @@
+import type { Pos } from "@golem/corpo";
+import type { Lugar } from "@golem/memoria";
+import { COMIDAS } from "@golem/planejador";
+import { chave, type Contexto, distancia } from "./contexto.ts";
+import { maxPilha } from "./inventario.ts";
+
+/** Cada baú da equipe guarda um destes. */
+export const TIPOS_DE_BAU = [
+	"madeiras", "pedras", "terra e areia", "minérios e metais", "ferramentas e armaduras", "comida", "sementes e mudas", "restos de bichos", "diversos",
+] as const;
+export type TipoDeBau = (typeof TIPOS_DE_BAU)[number];
+
+const ARVORES = "oak|spruce|birch|jungle|acacia|dark_oak|pale_oak|mangrove|cherry|crimson|warped|bamboo";
+/** A primeira que servir. A ordem importa: `oak_sapling` é muda antes de ser madeira. */
+const REGRAS: readonly (readonly [TipoDeBau, RegExp])[] = [
+	["restos de bichos", /^(?:rotten_flesh|poisonous_potato|spider_eye|fermented_spider_eye|bone|string|leather|feather|gunpowder|ender_pearl|slime_ball|magma_cream|ink_sac|glow_ink_sac|rabbit_hide|rabbit_foot|honeycomb|phantom_membrane|blaze_rod|blaze_powder|breeze_rod|ghast_tear|prismarine_\w+|\w+_scute|cobweb|resin_clump|\w+_wool)$/],
+	["ferramentas e armaduras", /_(?:pickaxe|axe|shovel|sword|hoe|spear|helmet|chestplate|leggings|boots|horse_armor)$|^(?:shield|bow|crossbow|trident|mace|\w*arrow|shears|flint_and_steel|fishing_rod|brush|spyglass|compass|clock|lead|name_tag|saddle|elytra)$|(?:^|_)bucket$/],
+	["sementes e mudas", /_(?:seeds|sapling|propagule|leaves|tulip|fungus|roots|sprouts|pod|bluet|orchid|daisy)$|^(?:bone_meal|sugar_cane|bamboo|cactus|kelp|seagrass|vine|lily_pad|nether_wart|short_grass|tall_grass|fern|large_fern|bush|dead_bush|dandelion|poppy|allium|cornflower|lily_of_the_valley|sunflower|lilac|rose_bush|peony|torchflower|pink_petals|wildflowers|leaf_litter|azalea|flowering_azalea|glow_lichen|pointed_dripstone)$/],
+	["comida", /^(?:wheat|sugar|egg|\w+_egg|pumpkin|melon|cake|honey_bottle|cocoa_beans|brown_mushroom|red_mushroom|beetroot|dried_kelp|hay_block|golden_apple|enchanted_golden_apple|glow_berries|\w+_stew|\w+_soup|tropical_fish|pufferfish)$|^cooked_/],
+	["minérios e metais", /^raw_|_(?:ingot|nugget|ore|scrap)$|^(?:coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris)$|^(?:iron|gold|diamond|emerald|lapis|redstone|coal|netherite|copper)_block$/],
+	["terra e areia", /^(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|mud|packed_mud|sand|red_sand|gravel|clay|clay_ball|flint|snow|snowball|snow_block|ice|packed_ice|blue_ice|moss_block|moss_carpet|soul_sand|soul_soil|\w+_concrete_powder)$/],
+	["madeiras", new RegExp(`^(?:stripped_)?(?:${ARVORES})_|^(?:stick|ladder|crafting_table|chest|trapped_chest|barrel|bowl|bookshelf|composter|lectern|loom|beehive|campfire)$`)],
+	["pedras", /stone|deepslate|granite|diorite|andesite|tuff|calcite|basalt|brick|terracotta|concrete$|quartz_|glass|netherrack|obsidian|purpur|furnace$|^smoker$/],
+];
+export const tipoDoItem = (item: string): TipoDeBau => (item in COMIDAS ? "comida" : REGRAS.find(([, r]) => r.test(item))?.[0] ?? "diversos");
+
+export const pilhasDe = (item: string, n: number) => Math.ceil(n / maxPilha(item));
+type Itens = ReadonlyMap<string, number>;
+/** Quantas pilhas de cada tipo, da maior para a menor. */
+export function pilhasPorTipo(itens: Itens): [TipoDeBau, number][] {
+	const soma = new Map<TipoDeBau, number>();
+	for (const [i, n] of itens) if (n > 0) soma.set(tipoDoItem(i), (soma.get(tipoDoItem(i)) ?? 0) + pilhasDe(i, n));
+	return [...soma].sort((a, b) => b[1] - a[1] || TIPOS_DE_BAU.indexOf(a[0]) - TIPOS_DE_BAU.indexOf(b[0]));
+}
+
+/** Um lugar do estoque comum: com baú de pé, ou só o chão combinado para um. */
+export interface BauVisto {
+	onde: Pos;
+	chave: string;
+	dePe: boolean;
+	/** Sem baú, mas dá para pôr um. */
+	vago: boolean;
+	/** Ausente: ainda não guarda nada, ou ninguém o abriu. */
+	tipo?: TipoDeBau;
+	itens: Itens;
+	livres: number;
+	/** As pilhas do mesmo item estão lado a lado. */
+	emOrdem: boolean;
+	/** Quando alguém da equipe o abriu pela última vez. Zero: nunca. */
+	visto: number;
+}
+
+export const EH_BAU = /^(?!ender_)(?:\w+_)?chest$|^barrel$|shulker_box$/;
+
+/** O que se sabe dos baús nestes lugares, na mesma ordem. `blocos`: o que há lá agora; sem isto, vale a memória. */
+export function verBaus(ctx: Pick<Contexto, "memoria">, dimensao: string, lugares: readonly Pos[], blocos?: readonly { carregado: boolean; id: string; ar: boolean; altura: number }[]): BauVisto[] {
+	const lembrados = new Map<string, Lugar>(ctx.memoria.todos("bau", dimensao).map((l) => [chave(l), l]));
+	const baus = lugares.map((p, i): BauVisto => {
+		const onde = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+		const l = lembrados.get(chave(onde));
+		const b = blocos?.[i];
+		const dePe = b?.carregado ? EH_BAU.test(b.id) : l !== undefined;
+		const dados = (dePe ? l?.dados ?? {} : {}) as { itens?: Record<string, number>; livres?: number; tipo?: TipoDeBau; emOrdem?: boolean };
+		const itens = new Map(Object.entries(dados.itens ?? {}).filter(([, n]) => n > 0));
+		return {
+			onde, chave: chave(onde), dePe, itens, ...(dados.tipo ? { tipo: dados.tipo } : {}),
+			vago: !dePe && (b ? b.carregado && !/water|lava/.test(b.id) && (b.ar || b.altura <= 0.2) : true),
+			livres: dados.livres ?? Math.max(0, 27 - [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0)),
+			// Só quem o abriu com estas regras anota `livres`: o que veio de antes conta como nunca visto.
+			emOrdem: dados.emOrdem ?? itens.size === 0, visto: dados.livres === undefined ? 0 : l!.vistoUltimo,
+		};
+	});
+	dividir(baus);
+	return baus;
+}
+
+/**
+ * Dá um tipo aos baús de antes, cheios de tudo. Do tipo de que mais há ao de que menos há, cada um fica com o baú onde mais está;
+ * se faltarem baús, o último é o de diversos. O que sobrar de baú segue a maioria do que tem dentro.
+ */
+function dividir(baus: BauVisto[]): void {
+	const semTipo = () => baus.filter((b) => b.dePe && !b.tipo && b.itens.size > 0);
+	if (semTipo().length === 0) return;
+	const cada = new Map(baus.map((b) => [b, new Map(pilhasPorTipo(b.itens))]));
+	const soma = (t: TipoDeBau) => baus.reduce((s, b) => s + (cada.get(b)!.get(t) ?? 0), 0);
+	const tem = new Set(baus.map((b) => b.tipo));
+	const faltam = TIPOS_DE_BAU.filter((t) => !tem.has(t) && soma(t) > 0).sort((x, y) => soma(y) - soma(x));
+	const outros = baus.filter((b) => b.vago || (b.dePe && !b.tipo && b.itens.size === 0)).length;
+	while (faltam.length > 0) {
+		const livres = semTipo();
+		if (livres.length === 0) break;
+		const ultimo = livres.length + outros === 1 && faltam.length > 1 && !tem.has("diversos");
+		const tipo = ultimo ? "diversos" : faltam.shift()!;
+		if (ultimo) faltam.length = 0;
+		livres.reduce((m, b) => ((cada.get(b)!.get(tipo) ?? 0) > (cada.get(m)!.get(tipo) ?? 0) ? b : m)).tipo = tipo;
+	}
+	for (const b of semTipo()) b.tipo = pilhasPorTipo(b.itens)[0]![0];
+}
+
+/** Grava os tipos que `verBaus` deduziu: daqui em diante valem para todos, mesmo com o conteúdo mudando. */
+export function combinarTipos(ctx: Pick<Contexto, "memoria">, dimensao: string, baus: readonly BauVisto[]): void {
+	const lembrados = new Map(ctx.memoria.todos("bau", dimensao).map((l) => [chave(l), l]));
+	for (const b of baus) {
+		const l = lembrados.get(b.chave);
+		if (l && b.tipo && !l.dados.tipo) ctx.memoria.lembrar({ tipo: "bau", chave: l.chave, dimensao, ...b.onde, dados: { ...l.dados, tipo: b.tipo } });
+	}
+}
+
+const cabe = (b: BauVisto, item: string) => b.livres > 0 || (b.itens.get(item) ?? 0) % maxPilha(item) !== 0;
+/** Baús mais longe que isto um do outro são de depósitos diferentes. */
+const OUTRO_DEPOSITO = 12;
+
+/**
+ * Para onde vão estes itens, todos do mesmo tipo: o baú do tipo; cheio, outro ao lado dele; sem mais nenhum, o de diversos, e
+ * por último o fim da fila. `dePe: false` na resposta: falta pôr o baú. Quem pergunta depois, com os mesmos baús, ouve o mesmo.
+ */
+export function escolherBau(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
+	const serve = (b: BauVisto) => b.dePe && [...itens.keys()].some((i) => cabe(b, i));
+	const dele = baus.filter((b) => b.dePe && b.tipo === tipo);
+	const semDono = baus.filter((b) => b.dePe && !b.tipo);
+	const comVaga = dele.find(serve);
+	// O armazém ficou pronto: os baús dele vêm antes na lista, e o tipo se muda da praça para lá.
+	const mudar = comVaga && semDono[0] && baus.indexOf(semDono[0]) < baus.indexOf(dele[0]!) && distancia(semDono[0].onde, comVaga.onde) > OUTRO_DEPOSITO;
+	if (comVaga) return mudar ? semDono[0] : comVaga;
+	const ultimo = dele.at(-1);
+	const aoLado = (l: readonly BauVisto[]) => (ultimo ? [...l].sort((a, b) => distancia(a.onde, ultimo.onde) - distancia(b.onde, ultimo.onde)) : l)[0];
+	const livre = aoLado(semDono);
+	if (livre) return livre;
+	const diversos = baus.find((b) => b.tipo === "diversos" && serve(b));
+	// Uma pilha só não paga um baú novo.
+	const poucos = !ultimo && [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0) <= 1;
+	return (poucos ? diversos : undefined) ?? aoLado(baus.filter((b) => b.vago)) ?? diversos ?? baus.findLast(serve);
+}
+
+export interface ForaDoLugar { de: BauVisto; tipo: TipoDeBau; itens: Itens; pilhas: number; para: BauVisto }
+/** O que está num baú de outro tipo e tem lugar melhor. */
+export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
+	return baus.filter((b) => b.dePe).flatMap((de) => pilhasPorTipo(de.itens).flatMap(([tipo, pilhas]): ForaDoLugar[] => {
+		if (tipo === de.tipo) return [];
+		const itens = new Map([...de.itens].filter(([i]) => tipoDoItem(i) === tipo));
+		const para = escolherBau(tipo, itens, baus.filter((b) => b !== de));
+		const melhora = para && (!para.tipo || para.tipo === tipo || (para.tipo === "diversos" && de.tipo !== "diversos"));
+		return !melhora || (de.tipo === "diversos" && pilhas <= 1 && !para.dePe) ? [] : [{ de, tipo, itens, pilhas, para }];
+	}));
+}
+
+/** Quantas pilhas estão no baú errado, pelo que a equipe lembra, mais os baús com pilhas espalhadas. Zero: não há o que arrumar. */
+export function bagunca(ctx: Pick<Contexto, "memoria">, lugares: readonly Pos[], dimensao = "overworld"): number {
+	const baus = verBaus(ctx, dimensao, lugares);
+	return foraDoLugar(baus).reduce((s, f) => s + f.pilhas, 0) + baus.filter((b) => !b.emOrdem).length;
+}

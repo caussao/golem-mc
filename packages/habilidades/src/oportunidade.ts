@@ -5,7 +5,7 @@ import { itensDoBau, meusBaus } from "./guardar.ts";
 import { COMIDAS } from "@golem/planejador";
 import { hostil } from "./bravos.ts";
 import { tenho } from "./inventario.ts";
-import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar } from "./minerar.ts";
+import { abater, ALCANCE, apanhar, conhecerVeio, quebrar, seguroQuebrar, valeApanhar } from "./minerar.ts";
 import { irPara } from "./mover.ts";
 import { emCercado, estaComNome } from "./passeios.ts";
 import { intocavel } from "./protegidas.ts";
@@ -44,7 +44,10 @@ const DESCANSO_MS = 6_000;
 /** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
 const ESQUECE_MS = 10 * 60_000;
 
-type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade };
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade };
+/** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
+const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
+const PERTO_DO_CAIDO = 9;
 
 /**
  * Pega o que está de graça no caminho: a esmeralda na parede da caverna, o ferro a três passos, a vaca ali na frente.
@@ -91,6 +94,11 @@ export class Oportunidades {
 			this.#achado = { bloco: b };
 			return true;
 		}
+		const caido = pilhas.length < 28 ? await this.#caido(e) : undefined;
+		if (caido) {
+			this.#achado = { caido };
+			return true;
+		}
 		const bichos = vivos.filter((x) => x.tipo in BICHOS && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
 		if (bichos.length === 0) return false;
 		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
@@ -112,9 +120,10 @@ export class Oportunidades {
 		if (!a || this.#ocupado) return;
 		this.#ocupado = true;
 		let descanso = 0;
-		this.#ignorar.set("bloco" in a ? chave(a.bloco) : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
 		try {
-			if ("bloco" in a) await this.#veio(a.bloco);
+			if ("caido" in a) await this.#apanhar(a.caido);
+			else if ("bloco" in a) await this.#veio(a.bloco);
 			else await this.#bicho(a.bicho);
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
@@ -124,6 +133,23 @@ export class Oportunidades {
 			this.#ocupado = false;
 			this.#proxima = Date.now() + descanso;
 		}
+	}
+
+	/** O que um colega deixou cair ou uma árvore soltou depois que ele saiu. O que está com alguém ao lado é de quem está ali. */
+	async #caido(e: Pos & { dimensao: string }): Promise<Entidade | undefined> {
+		const ctx = this.#ctx;
+		const [itens, gente] = await Promise.all([ctx.corpo.entidades(PERTO_DO_CAIDO, ["item"]), ctx.corpo.entidades(24, ["player"])]);
+		if (itens.some((x) => DE_QUEM_MORREU.test(x.item?.id ?? ""))) return undefined;
+		return itens.find((x) => x.item && valeApanhar(x.item.id) && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid) && !gente.some((g) => distancia(g, x) < 6) && !intocavel(ctx, e.dimensao, x));
+	}
+
+	async #apanhar(x: Entidade): Promise<void> {
+		const ctx = this.#ctx;
+		ctx.registrar(`no caminho: ${x.item!.quantidade} ${x.item!.id} no chão, em ${texto(x)}`);
+		if (x.distancia > 6) await irPara(ctx, x, { alcance: 2, prazo: 15 });
+		await apanhar(ctx, valeApanhar, 6);
+		// O que não deu para pegar não chama de novo.
+		for (const y of await ctx.corpo.entidades(PERTO_DO_CAIDO, ["item"])) this.#ignorar.set(y.uuid, Date.now() + ESQUECE_MS);
 	}
 
 	#novo(c: string): boolean {

@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, tenho, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, SoDeDia, tenho, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -13,6 +13,10 @@ export const FERRAMENTAS = { iron_pickaxe: 3, iron_axe: 3, iron_shovel: 1 } as c
 export const PROTECAO = { iron_chestplate: 8, iron_leggings: 7, iron_helmet: 5, iron_boots: 4, iron_sword: 2, shield: 1 } as const;
 export const DE_FERRO = { ...FERRAMENTAS, ...PROTECAO } as const;
 export type DeFerro = keyof typeof DE_FERRO;
+/** Da equipe, o que fica com ele quando entrega: o próprio almoço e a própria cama. */
+const MEU = { comida: 8, cama: 1 };
+/** Com menos do que isto, a viagem até os baús não compensa. */
+const POUCA_COMIDA = 4;
 /** De quantas em quantas ele caça e assa. */
 const FORNADA = 8;
 
@@ -30,7 +34,7 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 	const itens = await tenho(ctx);
 	const tem = contar(itens, serve);
 	if (!t.entregando) {
-		t.meta ??= quantidade + tem;
+		t.meta ??= quantidade + Math.min(tem, item === COMIDA ? MEU.comida : MEU.cama);
 		meios.salvar();
 		if (tem < t.meta) {
 			const buscar = async (): Promise<Avanco> => {
@@ -45,9 +49,10 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 				return "andou";
 			};
 			const r = await buscar().catch(async (x: unknown) => {
-				// Metade nos baús serve a alguém hoje; na mochila dele, a ninguém.
+				// Nos baús, uma cama ou um almoço serve a alguém hoje; na mochila dele, a ninguém. De noite, só se for bastante: a volta é longa.
 				const juntou = contar(await tenho(ctx), serve) - (t.meta! - quantidade);
-				if (!(x instanceof Falha || x instanceof SemPlano) || juntou * 2 < quantidade) throw x;
+				const basta = x instanceof SoDeDia ? quantidade / 2 : item === COMIDA ? Math.min(POUCA_COMIDA, quantidade) : 1;
+				if (!(x instanceof Falha || x instanceof SemPlano) || juntou < basta) throw x;
 				ctx.registrar(`entrego ${juntou} de ${quantidade} ${item}: ${x.message}`);
 				t.entregando = true;
 				t.feito = 0;

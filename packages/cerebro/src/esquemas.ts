@@ -114,6 +114,26 @@ export const ESQUEMA_CHEFE = objeto({ ordens: lista({
 		caso("responder", { texto: texto("Até 200 caracteres, em português simples") }),
 	],
 }, "Na sequência em que devem valer") });
+const motivo = texto("Por quê, em uma frase curta que um dono entenda");
+const golem = texto("Nome do Golem, como em golems");
+export const ESQUEMA_RONDA = objeto({
+	leitura: texto("O que está acontecendo e o que mais atrasa a equipe agora, em até três frases"),
+	decisoes: lista({
+		anyOf: [
+			caso("mandar", {
+				golem, servico: texto("Um id de servicos, ou juntar e um item do Minecraft em inglês, como juntar coal"), quantidade: inteiro("Só com juntar: quantos trazer, até 64"),
+				depois: { type: "boolean", description: "true: só quando ele acabar o que está fazendo" }, motivo,
+			}, ["quantidade", "depois"]),
+			caso("parar", { golem, motivo }),
+			caso("primeiro", { lotes: lista(lote, "Do primeiro ao último"), motivo }),
+			caso("estocar", { item: texto("Id do Minecraft em inglês; comida é comida"), quantidade: inteiro("Quantos a mais, até 128"), motivo }),
+			caso("acrescentar", { pedido: objeto({ campo: opcao(CAMPOS, "Ausente só no armazém"), bicho: opcao(CRIAVEIS, "Só com campo cercado"), modelo: opcao(["armazem"], "Para guardar mais coisas") }, ["campo", "bicho", "modelo"]), motivo }),
+			caso("clarear", { motivo }),
+			caso("avisar", { texto: texto("Para os donos: até 200 caracteres, em português simples") }),
+			caso("anotar", { texto: texto("O que vale lembrar nas próximas rondas, até 160 caracteres") }),
+		],
+	}, "Vazia se está tudo no rumo certo"),
+});
 export const ESQUEMA_AJUSTES = objeto({
 	pesos: lista(objeto({ necessidade: texto("Um dos nomes recebidos"), fator: { type: "number", description: "De 0.5 a 1.5" } }), "Vazia se nada muda"),
 	metas: lista(objeto({ item, quantidade: inteiro("De 0 a 256. 0 desfaz a meta") }), "Vazia se nada muda"),

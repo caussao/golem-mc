@@ -3,12 +3,13 @@ import type { Bloco, Pos } from "@golem/corpo";
 import { type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
+import { aliviar } from "./estoque.ts";
 import { explorar } from "./explorar.ts";
-import { arrumarBarra, espacoSemDesgaste, segurar, tenho } from "./inventario.ts";
+import { arrumarBarra, espacoSemDesgaste, segurar, semLevantarEscudo, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar } from "./minerar.ts";
 import { centralizar, irPara } from "./mover.ts";
 import type { MeiosDaObra } from "./obra.ts";
-import { dentroDe, intocavel, protegidas } from "./protegidas.ts";
+import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
 
 type Avanco = "pronto" | "andou" | "esperando";
 
@@ -183,7 +184,7 @@ export async function encherBalde(ctx: Contexto): Promise<void> {
 			const [bioma] = ctx.memoria.buscar({ tipo: "bioma", chaves: ["river", "swamp", "beach", "ocean", "deep_ocean", "lukewarm_ocean", "cold_ocean", "mangrove_swamp"], perto: e, limite: 1 });
 			const alvo = molhado?.dimensao === e.dimensao && noPlano(molhado, e) > 24 ? molhado : bioma && noPlano(bioma, e) > 24 ? bioma : undefined;
 			if (alvo) await irPara(ctx, alvo, { alcance: 14, prazo: 60 + noPlano(alvo, e) }).catch((x) => { if (!(x instanceof Falha)) throw x; });
-			if (!alvo || noPlano(await ctx.corpo.estado(), alvo) > 24) await explorar(ctx);
+			if (!alvo || noPlano(await ctx.corpo.estado(), alvo) > 24) await explorar(ctx, ["river", "swamp", "beach"], "water", false);
 			continue;
 		}
 		ctx.registrar(`enchendo o balde em ${texto(agua)}`);
@@ -233,7 +234,7 @@ export async function juntarSementes(ctx: Contexto, quantidade: number): Promise
 		const capim = (await ctx.corpo.varrer(4, CAPIM, 500)).achados.filter((p) => Math.abs(p.y - e.y) < 14 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1)));
 		if (capim.length === 0) {
 			if (++vazias > 10) throw new Falha("não achei capim para tirar sementes");
-			await explorar(ctx);
+			await explorar(ctx, ["plains", "savanna", "meadow"], TRIGO, false);
 			// Volta ao planejador de vez em quando: uma vila ou plantação no caminho pode mudar o plano.
 			if (vazias % 3 === 0) return;
 			continue;
@@ -307,6 +308,15 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 		if (r !== "pronto") return r;
 	}
 
+	const tem = await tenho(ctx);
+	const servico = s.molhar.length + s.tampar.length + s.limpar.length + s.colher.length + s.arar.length > 0 || [...s.semear.keys()].some((i) => (tem.get(i) ?? 0) > 0);
+	// Sem nada a fazer lá dentro, não pisa na terra nem abre a porteira à toa.
+	if (!servico && !cercado(cerca, await ctx.corpo.estado())) {
+		if (comecar && s.crescendo < Math.min(SEMENTES_PARA_COMECAR, vagas) * 0.8) return "andou";
+		o.proxima = Date.now() + VOLTAR_MS;
+		meiosDaObra.salvar();
+		return entregarColheita(ctx, meiosDaObra);
+	}
 	if (!cercado(cerca, await ctx.corpo.estado())) await passarPorteira(ctx, cerca, "entrar");
 	else await fecharPorteira(ctx, cerca);
 	try {
@@ -340,18 +350,26 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 				const enxada = [...(await tenho(ctx)).keys()].find((i) => i.endsWith("_hoe"));
 				if (!enxada) return false;
 				await segurar(ctx, enxada);
-				for (const p of perto) {
-					await ctx.corpo.usarEm(p);
-					await ctx.respirar(20);
-				}
+				await semLevantarEscudo(ctx, async () => {
+					for (const p of perto) {
+						await ctx.corpo.usarEm(p);
+						await ctx.respirar(20);
+					}
+				});
 				return true;
 			});
 			s = await olharTerra(ctx, l);
 		}
+		if (s.arar.length > 0) {
+			ctx.registrar(`${s.arar.length} terras não araram, a primeira em ${texto(s.arar[0]!)}`);
+			if (s.arar.length === celulasDe(l).length) throw new Falha(`não consigo arar a plantação em ${texto(l.min)}`);
+		}
 		for (let volta = 0; volta < 2; volta++) {
 			let semeou = false;
-			for (const [semente, onde] of s.semear) {
-				if (await conta(semente) === 0) continue;
+			const grama = new Set(s.arar.map(chave));
+			for (const [semente, todas] of s.semear) {
+				const onde = todas.filter((p) => !grama.has(chave(p)));
+				if (onde.length === 0 || await conta(semente) === 0) continue;
 				semeou = true;
 				await percorrer(ctx, l, onde, async (perto) => {
 					if (await conta(semente) === 0) return false;
@@ -374,6 +392,48 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 	meiosDaObra.salvar();
 	if (comecar && (s.molhar.length > 0 || s.crescendo < Math.min(SEMENTES_PARA_COMECAR, vagas) * 0.8)) return "andou";
 	await sairDoCampo(ctx, cerca);
+	return entregarColheita(ctx, meiosDaObra);
+}
+
+/** Onde o app guarda o lugar dos baús comuns da vila. */
+const ESTOQUE = "estoque da equipe";
+/** Trigo que fica para os bichos do cercado. */
+const TRIGO_DOS_BICHOS = 6;
+const BANCADA_PERTO = 64;
+/** Pães de uma vez: cabem numa pilha. */
+const PAES_POR_VEZ = 32;
+
+/** O que o campo deu é de todos: faz pão do trigo e leva tudo aos baús da vila. Quem joga sozinho fica com a colheita. */
+export async function entregarColheita(ctx: Contexto, meios: MeiosDaObra): Promise<Avanco> {
+	const baus = ctx.memoria.guardado<Pos[]>(ESTOQUE) ?? [];
+	if (baus.length === 0) return "pronto";
+	const tem = await tenho(ctx);
+	const trigo = tem.get("wheat") ?? 0;
+	const e = await ctx.corpo.estado();
+	// Sem bancada por perto nem madeira para uma, o trigo vai como está: outro faz o pão.
+	const daPao = tem.has("crafting_table") || [...tem].some(([i, n]) => i.endsWith("_log") || (i.endsWith("_planks") && n >= 4))
+		|| estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && noPlano(l, e) < BANCADA_PERTO);
+	try {
+		if (trigo >= TRIGO_DOS_BICHOS + 3 && daPao) {
+			const mesa = estacoes(ctx, e.dimensao).filter((l) => l.chave === "crafting_table").sort((a, b) => noPlano(a, e) - noPlano(b, e))[0];
+			// Só conta como bancada a que está ali do lado; levar o trigo até ela é mais barato que fazer outra.
+			if (mesa && !tem.has("crafting_table") && noPlano(mesa, e) < BANCADA_PERTO && noPlano(mesa, e) > 8) await irPara(ctx, mesa, { alcance: 3, prazo: 40 });
+			const r = await meios.avancar([{ tipo: "fazer", item: "bread", quantidade: Math.min(PAES_POR_VEZ, Math.floor((trigo - TRIGO_DOS_BICHOS) / 3)) }]);
+			if (r !== "pronto") return r;
+		}
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		ctx.registrar(`o pão fica para depois: ${x.message}`);
+	}
+	try {
+		const r = await aliviar(ctx, baus, (i) => i.endsWith("_hoe"), 1);
+		if (r === "falta-bau" && await meios.avancar([{ tipo: "ter", item: "chest", quantidade: 1 }]) !== "pronto") return "andou";
+		if (r === "falta-bau") await aliviar(ctx, baus, (i) => i.endsWith("_hoe"), 1);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		// O campo está em dia: a entrega não o faz recomeçar.
+		ctx.registrar(`a colheita fica comigo por enquanto: ${x.message}`);
+	}
 	return "pronto";
 }
 
@@ -541,10 +601,13 @@ export async function semearHorta(ctx: Contexto): Promise<number> {
 			if (item && ((await tenho(ctx)).get(item) ?? 0) === 0) continue;
 			if (item) await segurar(ctx, item);
 			const capim = item ? [] : (await ctx.corpo.blocos(perto)).filter((b) => !b.ar);
-			for (const p of item ? perto : capim) {
-				await ctx.corpo[faz](item ? mais(p, 0, -1, 0) : p);
-				await ctx.respirar(60);
-			}
+			const passar = async () => {
+				for (const p of item ? perto : capim) {
+					await ctx.corpo[faz](item ? mais(p, 0, -1, 0) : p);
+					await ctx.respirar(60);
+				}
+			};
+			await (item === enxada ? semLevantarEscudo(ctx, passar) : passar());
 		}
 		return true;
 	});

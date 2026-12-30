@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { semChegada } from "../src/chegada.ts";
 import { SemSaida } from "../src/contexto.ts";
 import { desvio, irPara, lembrarSuperficie, pontosDePassagem, soltarNaEscada } from "../src/mover.ts";
 import { proteger } from "../src/protegidas.ts";
@@ -125,4 +126,60 @@ test("no degrau ao lado do lugar, dá o passo que falta em vez de sair para cont
 	ctx.corpo.teclas = async (q) => { if (q.frente) w.eu = { x: mira.x, y: 64, z: mira.z }; };
 	await irPara(ctx, { x: 0.5, y: 64, z: 0.5 }, { alcance: 0.6 });
 	assert.deepEqual([w.eu, pedidos], [{ x: 0.5, y: 64, z: 0.5 }, []]);
+});
+
+/** Um poço de 3 por 3 e 20 de fundo, dentro do que não se cava. O navegador anda aonde dá, mas até o fundo não acha caminho. */
+function poco() {
+	const w = new MundoFalso({ x: 20.5, y: 64, z: 0.5 }, (x, z) => (Math.abs(x) <= 1 && Math.abs(z) <= 1 ? 43 : 63));
+	const ctx = w.contexto();
+	proteger(ctx, { dimensao: "overworld", min: { x: -14, y: 20, z: -14 }, max: { x: 14, y: 70, z: 14 } });
+	const { ir } = ctx.corpo;
+	const pedidos: number[] = [];
+	ctx.corpo.ir = async (p, o) => {
+		pedidos.push(p.y);
+		return p.y >= 62 && ir({ ...p, y: 64 }, { ...o, cavar: false });
+	};
+	return { w, ctx, pedidos };
+}
+
+test("fundo de um poço que não se cava: desiste logo, e a tentativa seguinte nem sai do lugar", async (t) => {
+	// Cada consulta ao navegador gasta um segundo do relógio, como no jogo.
+	let agora = 1_000_000;
+	t.mock.method(Date, "now", () => agora);
+	const { w, ctx, pedidos } = poco();
+	const { ir } = ctx.corpo;
+	ctx.corpo.ir = async (p, o) => { agora += 1_000; return ir(p, o); };
+	ctx.respirar = async (ms = 0) => { agora += ms; return false; };
+	const tempos: number[] = [];
+	for (let vez = 0; vez < 3; vez++) {
+		w.eu = { x: 20.5, y: 64, z: 0.5 };
+		const antes = agora;
+		await assert.rejects(irPara(ctx, { x: 0.5, y: 44.5, z: 0.5 }, { alcance: 3 }), SemSaida);
+		tempos.push((agora - antes) / 1000);
+	}
+	assert.ok(tempos[0]! < 20, `a primeira levou ${tempos[0]} s`);
+	const foram = pedidos.length;
+	w.eu = { x: 21.5, y: 64, z: 2.5 };
+	await assert.rejects(irPara(ctx, { x: 0.5, y: 44.5, z: 0.5 }, { alcance: 3 }), SemSaida);
+	assert.equal(pedidos.length, foram, "a repetição não anda");
+	assert.ok(tempos[1]! < 3 && tempos[2]! < 3, tempos.join(", "));
+});
+
+test("só é fechado o lugar de onde não se sai: escada de mão, rampa, ou poder cavar já bastam", async () => {
+	const como = { alcance: 3, cavar: true, empilhar: true };
+	const [de, fundo] = [{ x: 20.5, y: 64, z: 0.5 }, { x: 0.5, y: 44.5, z: 0.5 }];
+	const obras = [{ dimensao: "overworld", min: { x: -14, y: 20, z: -14 }, max: { x: 14, y: 70, z: 14 } }];
+	assert.equal(await semChegada(poco().ctx, de, fundo, como, obras), true);
+	assert.equal(await semChegada(poco().ctx, de, fundo, como, []), false, "cavando se chega");
+	assert.equal(await semChegada(poco().ctx, de, fundo, { ...como, cavar: false }, []), true);
+	const escada = poco();
+	for (let y = 44; y <= 63; y++) escada.w.mundo.set(`1,${y},0`, "ladder[facing=west]");
+	assert.equal(await semChegada(escada.ctx, de, fundo, como, obras), false, "com escada");
+	const rampa = new MundoFalso(de, (x, z) => (Math.abs(z) <= 1 && x >= -1 && x < 20 ? Math.min(63, 43 + Math.max(0, x)) : 63));
+	assert.equal(await semChegada(rampa.contexto(), de, fundo, como, obras), false, "pela rampa");
+	// Sem saber como é o mundo ali, não se afirma nada.
+	const longe = poco();
+	const { blocos } = longe.ctx.corpo;
+	longe.ctx.corpo.blocos = async (ps) => (await blocos(ps)).map((b) => ({ ...b, carregado: false }));
+	assert.equal(await semChegada(longe.ctx, de, fundo, como, obras), false);
 });

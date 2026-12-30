@@ -40,6 +40,21 @@ function* caixa(min: Pos, tam: Pos, passo = 1): Generator<Pos> {
 	for (let z = 0; z < tam.z; z += passo) for (let x = 0; x < tam.x; x += passo) for (let y = tam.y - 1; y >= 0; y--) yield { x: min.x + x, y: min.y + y, z: min.z + z };
 }
 
+interface TochaDificil extends Pos { dimensao: string; quando: number }
+const DIFICEIS = "tochas-dificeis";
+/** Depois disso vale tentar de novo: o terreno muda, e às vezes o que impedia era um monstro. */
+const ESQUECE_MS = 2 * 60 * 60_000;
+/** Ao lado de um lugar a que não se chega, também não se chega. */
+const AO_LADO = 2;
+const dificeisDe = (ctx: Pick<Contexto, "memoria">) => (ctx.memoria.guardado<TochaDificil[]>(DIFICEIS) ?? []).filter((t) => Date.now() - t.quando < ESQUECE_MS);
+
+/** Não conseguiu pôr tocha nestes lugares: na próxima medição ele escolhe outros. */
+export function lembrarTochasDificeis(ctx: Pick<Contexto, "memoria">, dimensao: string, onde: readonly Pos[]): void {
+	if (onde.length === 0) return;
+	const quando = Date.now();
+	ctx.memoria.guardar(DIFICEIS, [...dificeisDe(ctx), ...onde.map(({ x, y, z }) => ({ x, y, z, dimensao, quando }))].slice(-300));
+}
+
 export type AreaPreparada = Terreno & { recado: string };
 export interface LuzPreparada {
 	/** Ausente quando já está tudo claro, ou quando não há onde pôr mais nenhuma tocha. */
@@ -77,7 +92,9 @@ export async function prepararLuz(ctx: Contexto, area: Caixa2, y: number, poste?
 	const alheias = caixas.filter((c) => c.dono);
 	const minhas = caixas.filter((c) => !c.dono);
 	const fora = (p: Pos) => alheias.some((c) => dentroDe(c, p)) && !minhas.some((c) => dentroDe(c, p));
-	const plano = planejarLuz(cena, { area, fora, poste });
+	const dificeis = dificeisDe(ctx).filter((t) => t.dimensao === dimensao);
+	const evitar = (p: Pos) => dificeis.some((t) => Math.max(Math.abs(t.x - p.x), Math.abs(t.y - p.y), Math.abs(t.z - p.z)) <= AO_LADO);
+	const plano = planejarLuz(cena, { area, fora, poste, evitar });
 	const conta = { tochas: plano.tochas, escuros: plano.escuros.length, semJeito: plano.semJeito.length };
 	ctx.registrar(`luz: ${conta.escuros} pontos escuros em ${area.largura}×${area.fundo}; ${conta.tochas} tochas${conta.semJeito ? `, e ${conta.semJeito} pontos sem jeito` : ""}`);
 	if (plano.blocos.length === 0) return conta;

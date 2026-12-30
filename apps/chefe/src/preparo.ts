@@ -1,3 +1,4 @@
+import { vagasDeCama, type Vila } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { COMIDA, DE_FERRO, type DeFerro, FERRAMENTAS } from "../../golem/src/comum.ts";
 import type { RetratoDaEquipe } from "../../golem/src/equipe.ts";
@@ -9,15 +10,19 @@ export const CAMA = "white_bed";
 export const LINGOTE = "iron_ingot";
 /** Por Golem: o que traz quem vai buscar, e com menos de quanto no estoque alguém vai. */
 const COMIDA_POR_GOLEM = 8;
-const COMIDA_POUCA = 3;
+export const COMIDA_POUCA = 3;
 const MAIOR_VIAGEM = 32;
+/** Só o que chega ao baú serve a alguém: em viagens menores, as primeiras ferramentas e o primeiro almoço saem logo. */
+const COMIDA_POR_VIAGEM = 16;
+const FERRO_DE_FERRAMENTA = 12;
 /** A mina fica longe: ninguém desce por um ferro só. O que sobrar conserta a próxima ferramenta. */
-const FERRO_POR_VIAGEM = 16;
+const FERRO_DE_ARMADURA = 16;
 
 const soma = (estoque: Readonly<Record<string, number>>, serve: (i: string) => boolean) => Object.entries(estoque).reduce((s, [i, n]) => s + (serve(i) ? n : 0), 0);
 const eCama = (i: string) => i.endsWith("_bed");
 export const camasNoEstoque = (e: Readonly<Record<string, number>>): number => soma(e, eCama);
 const PRONTA = /^(?:bread|baked_potato|cooked_\w+)$/;
+export const comidaNoEstoque = (e: Readonly<Record<string, number>>): number => soma(e, (i) => PRONTA.test(i));
 const custoDe = (itens: readonly string[]) => itens.reduce((s, f) => s + (DE_FERRO[f as DeFerro] ?? 0), 0);
 const ferramenta = (i: string) => i in FERRAMENTAS;
 /** `junto`: é ali que a equipe dorme. `perto`: dá para ir lá desarmar a cama e trazer. */
@@ -34,22 +39,28 @@ const temUma = (r: RetratoDaEquipe, onde: Onde) => Boolean(r.tem?.camaNaMao || (
 export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readonly<Record<string, number>>, vindo: Readonly<Record<string, number>>, onde: Onde, pedidos: readonly Falta[] = [], casas = 0): Falta[] {
 	const camas = equipe.filter((r) => semCama(r, onde) && !temUma(r, onde)).length + casas - camasNoEstoque(estoque) - (vindo[CAMA] ?? 0);
 	const ha = (estoque[LINGOTE] ?? 0) + (vindo[LINGOTE] ?? 0);
-	const ferro = custoDe(equipe.flatMap((r) => (r.tem?.semFerro ?? []).filter(ferramenta))) - ha;
+	const ferro = custoDe(equipe.flatMap((r) => (r.tem?.semFerro ?? []).filter(ferramenta))) - ha, jaVem = (vindo[LINGOTE] ?? 0) > 0;
 	const armadura = custoDe(equipe.flatMap((r) => r.tem?.semFerro ?? [])) - ha;
-	const comida = soma(estoque, (i) => PRONTA.test(i)) + (vindo[COMIDA] ?? 0);
-	const viagem = (n: number) => (n > 0 ? Math.max(FERRO_POR_VIAGEM, n) : 0);
+	const comida = comidaNoEstoque(estoque) + (vindo[COMIDA] ?? 0);
 	const daEquipe = [
-		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: viagem(ferro) },
-		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? COMIDA_POR_GOLEM * equipe.length - comida : 0 },
-		{ item: LINGOTE, quantidade: ferro > 0 ? 0 : viagem(armadura) },
+		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? FERRO_DE_FERRAMENTA : 0 },
+		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? Math.min(COMIDA_POR_VIAGEM, COMIDA_POR_GOLEM * equipe.length - comida) : 0 },
+		// Um segundo atrás de ferro, só depois de alguém cuidar da comida.
+		{ item: LINGOTE, quantidade: ferro > 0 ? (jaVem ? FERRO_DE_FERRAMENTA : 0) : armadura > 0 ? FERRO_DE_ARMADURA : 0 },
 	];
 	// O que um dono pediu para a equipe vem antes do que o chefe acha.
 	const dosDonos = pedidos.map((p) => ({ ...p, quantidade: p.quantidade - (vindo[p.item] ?? 0) }));
 	return [...dosDonos, ...daEquipe.filter((f) => !dosDonos.some((p) => p.item === f.item))].filter((f) => f.quantidade > 0).map((f) => ({ ...f, quantidade: Math.min(MAIOR_VIAGEM, f.quantidade) }));
 }
 
-/** O que já há no estoque para este Golem pegar: as ferramentas que o ferro dá e uma cama. `livres`: o que não está prometido a outro. */
-export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number }): { itens: string[]; cama: boolean } | undefined {
+/** Quem está à toa já veste parte da armadura, se ela gasta pelo menos isto de ferro: o ferro no baú não protege ninguém. */
+const PARTE_DA_ARMADURA = 12;
+
+/**
+ * O que já há no estoque para este Golem pegar: as ferramentas que o ferro dá e uma cama. `prometido`: o que já é de outro.
+ * `livre`: não está no meio de nada.
+ */
+export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number }, livre = false): { itens: string[]; cama: boolean } | undefined {
 	if (!r.tem) return undefined;
 	let ferro = (estoque[LINGOTE] ?? 0) - prometido.ferro;
 	const itens = r.tem.semFerro.filter(ferramenta).filter((f) => {
@@ -61,11 +72,32 @@ export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string,
 	});
 	// A armadura sai de uma vez só: a cada peça ele largaria a obra de novo.
 	const protecao = r.tem.semFerro.filter((f) => f in DE_FERRO && !ferramenta(f));
-	if (protecao.length > 0 && custoDe(protecao.filter((f) => !((estoque[f] ?? 0) > 0))) <= ferro) itens.push(...protecao);
+	const dos = (pecas: readonly string[]) => custoDe(pecas.filter((f) => !((estoque[f] ?? 0) > 0)));
+	if (protecao.length > 0 && dos(protecao) <= ferro) itens.push(...protecao);
+	else if (livre) {
+		let resta = ferro;
+		const parte = protecao.filter((f) => {
+			const n = dos([f]);
+			if (n > resta) return false;
+			resta -= n;
+			return true;
+		});
+		if (parte.some((f) => dos([f]) === 0) || dos(parte) >= PARTE_DA_ARMADURA) itens.push(...parte);
+	}
 	const cama = semCama(r, onde) && (temUma(r, onde) || camasNoEstoque(estoque) - prometido.camas > 0);
 	return itens.length > 0 || cama ? { itens, cama } : undefined;
 }
 export const ferroDe = custoDe;
+
+/**
+ * Onde a equipe dorme: debaixo de teto, no dormitório ou, em vila sem um, nas casas prontas.
+ * Vazio: ainda não há abrigo, e cada um guarda a cama na mochila. Armada no mato, ele renasce no meio dos monstros.
+ */
+export function lugaresDeDormir(vila: Vila): Pos[] {
+	const dormitorios = vila.lotes.filter((l) => l.dormitorio);
+	const abrigos = dormitorios.length > 0 ? dormitorios : vila.lotes.filter((l) => l.tipo === "casa" && l.pedido?.modelo !== "armazem");
+	return abrigos.filter((l) => l.estado === "pronto" && l.projeto && l.origem).flatMap((l) => vagasDeCama(l.projeto!).map((p) => ({ x: l.origem!.x + p.x, y: l.origem!.y + p.y, z: l.origem!.z + p.z })));
+}
 
 /** Quantos erguem ao mesmo tempo. O resto junta material: três obras sem madeira andam menos que uma com ela. */
 export const maximoErguendo = (golems: number, preparando: boolean): number => Math.max(1, preparando ? Math.floor(golems / 2) : Math.ceil(golems * 0.6));

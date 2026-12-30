@@ -139,13 +139,15 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 	const { projeto: p, origem } = melhor;
 	const alicerce: Pos[] = [];
 	for (const b of p.blocos) if (b.y === 0) for (let y = origem.y - 1; y > em(origem.x + b.x, origem.z + b.z)!.y; y--) alicerce.push({ x: b.x, y: y - origem.y, z: b.z });
-	const chao = { x: origem.x - MARGEM, z: origem.z - MARGEM, largura: p.tamanho.x + 2 * MARGEM, alturas: [] as number[] };
-	for (let z = 0; z < p.tamanho.z + 2 * MARGEM; z++) for (let x = 0; x < chao.largura; x++) chao.alturas.push(em(chao.x + x, chao.z + z)?.y ?? origem.y + 64);
-	const volta = terraEmVolta(p, origem, (x, z) => {
+	const { volta, aterro } = terraEmVolta(p, origem, (x, z) => {
 		const c = em(x, z);
 		return !c || c.ruim || proibido(x, z) ? undefined : c.y;
 	});
-	return { projeto: p, origem, alicerce, chao, volta };
+	const cheio = new Map<string, number>();
+	for (const a of aterro) cheio.set(`${origem.x + a.x},${origem.z + a.z}`, origem.y + a.y);
+	const chao = { x: origem.x - MARGEM, z: origem.z - MARGEM, largura: p.tamanho.x + 2 * MARGEM, alturas: [] as number[] };
+	for (let z = chao.z; z < chao.z + p.tamanho.z + 2 * MARGEM; z++) for (let x = chao.x; x < chao.x + chao.largura; x++) chao.alturas.push(cheio.get(`${x},${z}`) ?? em(x, z)?.y ?? origem.y + 64);
+	return { projeto: p, origem, alicerce: [...alicerce, ...aterro], chao, volta };
 }
 
 /** O chão em volta de `c`, coluna a coluna. */

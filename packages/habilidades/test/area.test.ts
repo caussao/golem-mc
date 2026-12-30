@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Cena, escurosEm, type Obra, obraDeLuz, type PedidoDeObra } from "@golem/construcao";
-import { avancarObra, escolherTerreno, Falha, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
+import type { Pos } from "@golem/corpo";
+import { avancarObra, escolherTerreno, Falha, lembrarTochasDificeis, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -40,6 +41,25 @@ test("ilumina um campo torto: mede, põe as tochas e, medindo de novo, não sobr
 	const c = new Cena({ x: -24, y: 58, z: -24 }, { x: 49, y: 20, z: 49 });
 	for (let i = 0; i < c.celulas.length; i++) c.por(c.posicao(i), m.estado(c.posicao(i)));
 	assert.deepEqual(escurosEm(c, { area }), []);
+});
+
+test("tocha que não deu para pôr muda de lugar na medição seguinte, e o que nenhuma alcança não se tenta de novo", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	const area = { x: -10, z: -10, largura: 21, fundo: 21 };
+	const pes = (l: Awaited<ReturnType<typeof prepararLuz>>) => l.obra!.projeto.blocos.map((b) => ({ x: b.x + l.obra!.origem.x, y: b.y + l.obra!.origem.y, z: b.z + l.obra!.origem.z }));
+	const antes = await prepararLuz(ctx, area, 64);
+	lembrarTochasDificeis(ctx, "overworld", pes(antes));
+	const depois = await prepararLuz(ctx, area, 64);
+	assert.deepEqual([depois.escuros, depois.semJeito], [antes.escuros, 0], "outro lugar clareia os mesmos pontos");
+	for (const a of pes(antes)) for (const d of pes(depois)) assert.ok(Math.max(Math.abs(a.x - d.x), Math.abs(a.z - d.z)) > 2, "não insiste ao lado do que falhou");
+	// Tudo em volta já foi tentado.
+	const chao: Pos[] = [];
+	for (let x = -24; x <= 24; x++) for (let z = -24; z <= 24; z++) chao.push({ x, y: 64, z });
+	const outro = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }).contexto();
+	lembrarTochasDificeis(outro, "overworld", chao.filter((p) => p.x % 4 === 0 && p.z % 4 === 0));
+	const nada = await prepararLuz(outro, area, 64);
+	assert.deepEqual([nada.obra, nada.semJeito], [undefined, nada.escuros], "nenhuma tocha é pedida à toa");
 });
 
 test("a área que um dono protegeu não ganha tocha", async () => {

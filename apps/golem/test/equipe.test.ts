@@ -86,7 +86,7 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 	}, async ({ g, ver, mandar, memoria }) => {
 		const antes = await ver();
 		assert.equal(antes.livre, true);
-		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar"]);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir"]);
 		await mandar({ tarefa: erguer() });
 		await mandar({ tarefa: erguer() });
 		assert.equal((await ver()).livre, false);
@@ -192,6 +192,13 @@ test("olha o terreno em volta e devolve a quem planeja", async () => {
 	});
 });
 
+test("arrumar os baús e dormir também são tarefas da equipe", () => {
+	const arrumar = { chave: "v/a1", texto: "arrumar os baús", tipo: "arrumar", baus: [{ x: 1, y: 64, z: 2 }] };
+	assert.deepEqual(lerTarefa(structuredClone(arrumar)), arrumar);
+	assert.deepEqual(lerTarefa({ chave: "v/d1", texto: "dormir", tipo: "dormir", sobra: 1 }), { chave: "v/d1", texto: "dormir", tipo: "dormir" });
+	assert.throws(() => lerTarefa({ ...arrumar, baus: "todos" }), /baús/);
+});
+
 test("a porta da equipe exige o segredo, e só ela aceita pedido grande", async (t) => {
 	await comPorta(t, { obras: { avancarObra: async (ctx) => { await ctx.respirar(100); return "andou"; } } }, async ({ arquivo, mandar }) => {
 		const { readFile } = await import("node:fs/promises");
@@ -252,7 +259,7 @@ test("mochila quase cheia: antes de seguir o serviço ele vai aos baús da equip
 			// Andar leva tempo: dá para ver o que ele foi fazer.
 			m.trocar.ir = () => dormir(100, false);
 			await g.equipe.receber(lerTarefa({ chave: "j1", texto: "juntar carvão", tipo: "juntar", item: "coal", quantidade: 3, baus: [{ x: longe, y: 64, z: 0 }] }));
-			for (let i = 0; i < 40 && !guardando; i++, await dormir(15)) guardando = (await g.equipe.retrato()).atividade === "guardando nos baús da equipe";
+			for (let i = 0; i < 40 && !guardando; i++, await dormir(15)) guardando = (await g.equipe.retrato()).atividade === "guardando nos baús";
 		});
 		return guardando;
 	};

@@ -1,6 +1,6 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
-import { abastecer, aliviar, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar } from "./comum.ts";
@@ -29,6 +29,7 @@ export function descreverTarefa(t: Tarefa): string {
 			return `construir ${comArtigo(nomeDaObra(t.pedido)).replace(/^o /, "um ").replace(/^a /, "uma ")}${t.pedido.tamanho ? ` ${{ pequena: "pequena", media: "média", grande: "grande" }[t.pedido.tamanho]}` : ""}${t.pedido.lugar ? { agua: " na beira da água", alto: " no alto de um morro" }[t.pedido.lugar] : ""}${t.onde ? ` em ${t.onde}` : ""}`;
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 		case "abastecer": return `juntar ${t.quantidade} ${t.item === COMIDA ? "comidas" : t.item === "white_bed" ? (t.quantidade === 1 ? "cama" : "camas") : n(t.item, t.quantidade)} para a equipe`;
+		case "arrumar": return "arrumar os baús da equipe";
 		case "equipar": return "me equipar";
 		case "olhar": return "olhar o terreno";
 	}
@@ -128,7 +129,8 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			}
 			if (tarefa.item === COMIDA || tarefa.item === "white_bed") return abastecerDaFamilia(ctx, t, tarefa.item, tarefa.quantidade, tarefa.baus, meios);
 			if (!t.entregando) {
-				t.meta ??= tarefa.quantidade + ((await tenho(ctx)).get(tarefa.item) ?? 0);
+				// O que sobrou de uma viagem que ficou pela metade conta: só não vai o que ele leva sempre.
+				t.meta ??= tarefa.quantidade + Math.min((await tenho(ctx)).get(tarefa.item) ?? 0, carrego(tarefa.item));
 				meios.salvar();
 				const r = await meios.juntar({ tipo: "ter", item: tarefa.item, quantidade: t.meta }).catch(async (x) => {
 					// Não acha o resto, mas já tem boa parte: entrega. Na mochila dele, o próximo começaria do zero.
@@ -144,6 +146,12 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			// Se morreu no caminho, entrega o que ainda tiver.
 			if (await abastecer(ctx, tarefa.item, tarefa.quantidade, tarefa.baus) === "pronto") return "pronto";
 			const r = await meios.juntar({ tipo: "ter", item: "chest", quantidade: 1 });
+			return r === "pronto" ? "andou" : r;
+		}
+		case "arrumar": {
+			const arrumou = await arrumarBaus(ctx, tarefa.baus);
+			if (arrumou !== "falta-bau") return arrumou;
+			const r = await meios.avancar({ tipo: "ter", item: "chest", quantidade: 1 });
 			return r === "pronto" ? "andou" : r;
 		}
 		case "equipar": return equipar(ctx, tarefa.itens, tarefa.camas, meios);

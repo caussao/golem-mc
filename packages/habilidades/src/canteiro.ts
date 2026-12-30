@@ -112,26 +112,37 @@ export class Canteiro {
 		const { origem: o, projeto: { tamanho: t, blocos, vazios } } = this.#obra;
 		const j = parte ?? { x: 0, z: 0, largura: t.x, fundo: t.z };
 		const minha = (p: Pos) => p.x >= j.x && p.z >= j.z && p.x < j.x + j.largura && p.z < j.z + j.fundo;
-		this.min = { x: o.x + j.x - MARGEM, y: o.y - ABAIXO, z: o.z + j.z - MARGEM };
-		this.tam = { x: j.largura + 2 * MARGEM, y: t.y + ABAIXO + ACIMA, z: j.fundo + 2 * MARGEM };
+		/** A terra em volta é do pedaço que está encostado nela. */
+		const encostada = (p: Pos) => minha({ x: Math.min(Math.max(p.x, 0), t.x - 1), y: p.y, z: Math.min(Math.max(p.z, 0), t.z - 1) });
+		const [volta, alicerce] = [(obra.volta ?? []).filter(encostada), (obra.alicerce ?? []).filter(encostada)];
+		// A encosta pode ir além da margem: enxerga-se até ela, com lugar para ficar de pé.
+		const de = { x: j.x - MARGEM, y: -ABAIXO, z: j.z - MARGEM }, ate = { x: j.x + j.largura + MARGEM, y: t.y + ACIMA, z: j.z + j.fundo + MARGEM };
+		for (const p of [...volta, ...alicerce]) for (const e of ["x", "y", "z"] as const) {
+			de[e] = Math.min(de[e], p[e] - 1);
+			ate[e] = Math.max(ate[e], p[e] + (e === "y" ? ACIMA : 2));
+		}
+		this.min = { x: o.x + de.x, y: o.y + de.y, z: o.z + de.z };
+		this.tam = { x: ate.x - de.x, y: ate.y - de.y, z: ate.z - de.z };
 		this.#mundo = new Array(this.tam.x * this.tam.y * this.tam.z);
 		const i = (p: Pos) => this.indice({ x: o.x + p.x, y: o.y + p.y, z: o.z + p.z });
 		// O vão diante da porta pode ficar fora do projeto.
 		for (const v of vazios) if (this.dentro({ x: o.x + v.x, y: o.y + v.y, z: o.z + v.z }) && (!parte || minha(v))) this.#quer.set(i(v), null);
-		for (const b of [...blocos, ...obra.alicerce ?? []]) if (!minha(b) && this.dentro({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z })) this.#deOutra.add(i(b));
+		for (const b of [...blocos.filter((x) => !minha(x)), ...(obra.alicerce ?? []).filter((x) => !encostada(x))]) if (this.dentro({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z })) this.#deOutra.add(i(b));
 		for (const b of blocos) {
 			if (!minha(b)) continue;
 			this.#quer.set(i(b), b.estado);
 			this.#blocos.push(b);
 		}
-		for (const v of obra.volta ?? []) {
+		for (const v of volta) {
 			const p = { x: o.x + v.x, y: o.y + v.y, z: o.z + v.z };
 			if (!this.dentro(p) || this.#quer.has(this.indice(p)) || this.#deOutra.has(this.indice(p))) continue;
 			this.#quer.set(this.indice(p), null);
 			this.#volta.add(this.indice(p));
 		}
-		for (const a of (obra.alicerce ?? []).filter(minha)) {
-			this.#quer.set(i(a), "cobblestone");
+		// Debaixo do piso ninguém vê: vai pedregulho. O que tapa vão em volta é terra, e com o tempo vira grama.
+		const comPiso = new Set(blocos.filter((b) => b.y <= 2).map((b) => b.x * 4096 + b.z));
+		for (const a of alicerce) {
+			this.#quer.set(i(a), comPiso.has(a.x * 4096 + a.z) ? "cobblestone" : "dirt");
 			this.#alicerce.add(i(a));
 		}
 	}
@@ -183,8 +194,9 @@ export class Canteiro {
 		if (!b) return false;
 		if (this.#volta.has(i) && !b.ar && !this.#sai(b)) return true;
 		// Num bosque de pé, a árvore é a colheita.
-		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
-		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9;
+		// Cama armada num cômodo é de quem dorme ali.
+		if (quer === null) return b.ar || PLANTADO.test(b.id) || (this.limpo && b.id.endsWith("_bed")) || (this.limpo && this.#obra.projeto.nome === "bosque" && /_(log|leaves)$/.test(b.id));
+		if (this.#alicerce.has(i)) return !b.ar && b.altura >= 0.9 && !b.id.endsWith("_leaves");
 		return !b.ar && confere(quer, b.estado);
 	}
 
@@ -211,7 +223,7 @@ export class Canteiro {
 		if (this.#deOutra.has(i)) return false;
 		const quer = this.#quer.get(i);
 		if (quer !== undefined) return !this.#certo(i, quer);
-		const altura = chao.alturas[(p.z - chao.z) * chao.largura + (p.x - chao.x)];
+		const altura = p.x < chao.x || p.x >= chao.x + chao.largura ? undefined : chao.alturas[(p.z - chao.z) * chao.largura + (p.x - chao.x)];
 		return altura !== undefined && p.y > altura;
 	}
 

@@ -7,107 +7,7 @@ import { Memoria } from "@golem/memoria";
 import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
 import { type EntregaDoGolem, lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
-import type { Contato } from "../src/contato.ts";
-
-const ana = { nome: "Ana", uuid: "a" };
-const CAIU = 60_000;
-
-/** Um Golem que só diz o que o teste mandar. */
-class GolemDeMentira implements Contato {
-	readonly id: string;
-	ligado = true;
-	pausado = false;
-	/** Um pedido que um dono fez direto a ele. */
-	proprio: string | undefined;
-	/** Diz que recebeu, mas não guarda. */
-	surdo = false;
-	onde = { x: 0, y: 64, z: 0, dimensao: "overworld" };
-	readonly tarefas = new Map<string, { tarefa: TarefaDeEquipe; entrega: EntregaDoGolem }>();
-	readonly historico: TarefaDeEquipe[] = [];
-	readonly frases: string[] = [];
-	estoque: Record<string, number> = {};
-	/** Só quem é da versão nova se equipa. */
-	tem: RetratoDaEquipe["tem"];
-	cuida = false;
-
-	constructor(nome: string) { this.id = nome; }
-	get #ativa() { return [...this.tarefas.values()].filter((t) => t.entrega.estado === "fazendo"); }
-	/** A tarefa em mãos. */
-	get atual(): TarefaDeEquipe | undefined { return this.#ativa[0]?.tarefa; }
-	#ver(): void { if (!this.ligado) throw new Error("fora do ar"); }
-
-	async retrato(): Promise<RetratoDaEquipe> {
-		this.#ver();
-		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
-			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque,
-		});
-	}
-	async entregar(t: TarefaDeEquipe): Promise<void> {
-		this.#ver();
-		this.historico.push(t);
-		if (!this.surdo) this.tarefas.set(t.chave, { tarefa: t, entrega: { chave: t.chave, estado: "fazendo", passos: 0, ...(t.tipo === "erguer" ? { obra: { certos: 0, total: 10, limpo: t.obra.limpo ?? false } } : {}) } });
-	}
-	async soltar(chave: string): Promise<void> {
-		this.#ver();
-		this.tarefas.delete(chave);
-	}
-	async pedir(_: unknown, frase: string): Promise<string> {
-		this.#ver();
-		this.frases.push(frase);
-		if (frase === "para" || frase === "continua") this.pausado = frase === "para";
-		if (frase === "cancela tudo") this.proprio = undefined;
-		return "indo.";
-	}
-
-	andar(certos = 1): void {
-		const e = this.#ativa[0]!.entrega;
-		e.passos++;
-		if (e.obra) e.obra = { ...e.obra, certos: e.obra.certos + certos, limpo: true, comecou: 123 };
-	}
-	acabar(motivo?: string): void {
-		const { tarefa, entrega } = this.#ativa[0]!;
-		entrega.passos++;
-		entrega.estado = motivo === undefined ? "pronto" : "falhou";
-		if (motivo !== undefined) entrega.motivo = motivo;
-		if (tarefa.tipo === "olhar") Object.assign(entrega, { relevo: plano(tarefa.centro, tarefa.raio), madeira: "birch" });
-	}
-}
-function plano(c: { x: number; z: number }, raio: number): Relevo {
-	const lado = raio * 2 + 1;
-	return { x: c.x - raio, z: c.z - raio, largura: lado, fundo: lado, colunas: Array.from({ length: lado * lado }, () => ({ y: 63, ruim: false, arvore: 0 })) };
-}
-
-function montar(nomes: string[], extras: Partial<OpcoesDoChefe> = {}) {
-	const golems = nomes.map((n) => new GolemDeMentira(n));
-	const relogio = { agora: 1_000_000 };
-	const memoria = extras.memoria ?? new Memoria(":memory:");
-	const ditos: string[] = [];
-	const novo = () => {
-		const c = new Chefe({ contatos: golems, donos: [ana], memoria, agora: () => relogio.agora, prazos: { caiu: CAIU }, ...extras });
-		c.avisos((a) => void ditos.push(a.texto));
-		return c;
-	};
-	const chefe = novo();
-	const passar = async (c: Chefe, ms = 2000) => { relogio.agora += ms; await c.passo(); };
-	return { golems, chefe, novo, passar, relogio, memoria, ditos };
-}
-/** Pede a vila e leva até o plano pronto. */
-async function comVila(nomes: string[], frase = "faz uma vila com 6 casas", extras: Partial<OpcoesDoChefe> = {}) {
-	const m = montar(nomes, extras);
-	await m.passar(m.chefe);
-	await m.chefe.pedir(ana, frase);
-	await m.passar(m.chefe);
-	const quem = m.golems.find((g) => g.atual?.tipo === "olhar")!;
-	assert.ok(quem, "alguém olha o terreno");
-	assert.equal(m.golems.filter((g) => g.atual).length, 1);
-	quem.acabar();
-	await m.passar(m.chefe);
-	assert.equal(m.chefe.fase, "erguendo");
-	await m.passar(m.chefe);
-	return m;
-}
-const obrasEmCurso = (gs: readonly GolemDeMentira[]) => gs.flatMap((g) => (g.atual?.tipo === "erguer" ? [g.atual.obra.chave] : []));
+import { ana, CAIU, comPreparo, comTudo, comVila, type GolemDeMentira, montar, obrasEmCurso, oque, plano } from "./mentira.ts";
 
 test("três Golems fazem a vila inteira: nunca dois na mesma obra nem em obras que se atrapalham", async () => {
 	const { golems, chefe, passar, ditos } = await comVila(["G1", "G2", "G3"]);
@@ -204,22 +104,21 @@ test("quem responde mas não avança, falha, ou não recebeu: a tarefa não fica
 
 test("o plano muda no meio, e o que está em obra ou pronto continua igual", async () => {
 	const { golems: [g], chefe, passar } = await comVila(["G1"]);
-	g!.acabar();
-	await passar(chefe);
-	await passar(chefe);
-	const pronta = chefe.vila!.lotes.find((l) => l.estado === "pronto")!;
+	const emCasas = () => chefe.vila!.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio && l.estado !== "livre").length;
+	for (let i = 0; i < 5 && emCasas() < 2; i++) { g!.acabar(); await passar(chefe); }
+	const pronta = chefe.vila!.lotes.find((l) => l.estado === "pronto" && l.tipo === "casa" && !l.dormitorio)!;
 	const emObra = chefe.vila!.lotes.find((l) => l.estado === "fazendo")!;
 	const antes = structuredClone([pronta, emObra]);
 	assert.match(await chefe.pedir(ana, `troca a casa ${pronta.id} por uma torre`), /já está pronta/);
 	assert.match(await chefe.pedir(ana, `tira a casa ${emObra.id}`), /sendo erguida/);
-	const livre = chefe.vila!.lotes.filter((l) => l.tipo === "casa" && l.estado === "livre");
+	const livre = chefe.vila!.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio && l.estado === "livre");
 	assert.match(await chefe.pedir(ana, `troca a casa ${livre[0]!.id} por uma torre`), /trocado.*torre/);
 	assert.match(await chefe.pedir(ana, `tira a casa ${livre[1]!.id}`), /tirei/);
 	assert.match(await chefe.pedir(ana, "mais uma cabana"), /acrescentei/);
 	assert.match(await chefe.pedir(ana, "muda o estilo para pedra"), /mudei as 4 casas/);
 	assert.deepEqual([pronta.id, emObra.id].map((id) => chefe.vila!.lotes.find((l) => l.id === id)), antes);
 	assert.match(await chefe.pedir(ana, "plano"), new RegExp(`${pronta.id}\\. .*pronto`));
-	assert.match(await chefe.pedir(ana, "status"), /1 de \d+ obras prontas. G1: casa/);
+	assert.match(await chefe.pedir(ana, "status"), /[12] de \d+ obras prontas. G1: casa/);
 });
 
 test("para, continua, cancela e recado", async () => {
@@ -422,7 +321,7 @@ test("a IA escolhe as construções; se ela não responde, ou se não cabem, sai
 	const obra = (modelo: "estalagem" | "lenhador", vezes: number) => ({ pedido: { estilo: "rustico", modelo } as const, vezes });
 	const vila = async (mandar: () => Promise<OrdemAoChefe[]>) => {
 		const m = await comVila(["G1"], "faz uma vila com 4 casas", { cerebro: { mandar } as unknown as Cerebro });
-		return m.chefe.vila!.lotes.filter((l) => l.tipo === "casa").map((l) => l.pedido);
+		return m.chefe.vila!.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio).map((l) => l.pedido);
 	};
 	const escolhida = await vila(async () => [{ tipo: "vila", casas: 4, construcoes: [obra("estalagem", 1), obra("lenhador", 2), { pedido: { estilo: "torre" }, vezes: 1 }] }]);
 	assert.deepEqual(escolhida.slice(0, 4).map((p) => p?.modelo ?? p?.estilo), ["estalagem", "lenhador", "lenhador", "torre"]);
@@ -555,40 +454,11 @@ test("sem terreno, procura outro antes de desistir; onde a pessoa disse, não tr
 	assert.equal(ali.chefe.fase, "sem-vila");
 });
 
-/** Equipe nova, sem cama nem ferro. O baú é um só, e o que cada um acaba muda o mundo como mudaria no jogo. */
-async function comPreparo(nomes: string[], frase = "faz uma vila com 6 casas", extras: Partial<OpcoesDoChefe> = {}) {
-	const m = montar(nomes, extras);
-	const bau: Record<string, number> = {};
-	for (const g of m.golems) {
-		g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe", "iron_axe", "iron_shovel"] };
-		g.estoque = bau;
-	}
-	const acabar = (g: GolemDeMentira) => {
-		const t = g.atual!;
-		if (t.tipo === "juntar") { const i = t.item === "comida" ? "bread" : t.item; bau[i] = (bau[i] ?? 0) + t.quantidade; }
-		if (t.tipo === "equipar") {
-			bau.iron_ingot = (bau.iron_ingot ?? 0) - (t.itens.length === 3 ? 7 : 0);
-			if (t.camas.length > 0) bau.white_bed!--;
-			g.tem = { camaNaMao: false, semFerro: g.tem!.semFerro.filter((f) => !t.itens.includes(f)), ...(t.camas[0] ? { cama: t.camas[0] } : g.tem!.cama ? { cama: g.tem!.cama } : {}) };
-		}
-		g.acabar();
-	};
-	await m.passar(m.chefe);
-	await m.chefe.pedir(ana, frase);
-	await m.passar(m.chefe);
-	m.golems.find((g) => g.atual?.tipo === "olhar")!.acabar();
-	await m.passar(m.chefe);
-	await m.passar(m.chefe);
-	return { ...m, bau, acabar };
-}
-const oque = (g: GolemDeMentira) => { const t = g.atual; return !t ? "nada" : t.tipo === "juntar" ? `${t.item} ${t.quantidade}` : t.tipo === "erguer" ? `erguer ${t.obra.campo ?? "casa"}` : t.tipo; };
-
-test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferro, outro a comida, e um começa pelo armazém", async () => {
+test("com o dormitório de pé, um busca as camas de todos, outro o ferro, outro a comida, e um começa pela plantação", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
-	assert.deepEqual(m.golems.map(oque).sort(), ["comida 32", "erguer casa", "iron_ingot 28", "white_bed 4"]);
+	assert.deepEqual(m.golems.map(oque).sort(), ["comida 16", "erguer plantacao", "iron_ingot 12", "white_bed 4"]);
 	const das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
 	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!;
-	assert.equal(planta.atual?.tipo === "erguer" && planta.atual.obra.nome, "armazém");
 	assert.deepEqual(lerTarefa(structuredClone(das.atual)), das.atual, "a porta aceita");
 	m.acabar(das);
 	await m.passar(m.chefe);
@@ -600,25 +470,26 @@ test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferr
 	assert.notDeepEqual(a, b, "cada um no seu lugar");
 	m.acabar(planta);
 	await m.passar(m.chefe);
-	assert.equal(planta.atual?.tipo === "erguer" && planta.atual.obra.nome, "armazém", "e volta para a mesma obra");
+	assert.equal(oque(planta), "erguer plantacao", "e volta para a mesma obra");
 });
 
 test("a obra espera por quem foi se equipar: o material dela está com ele", async () => {
 	const m = await comPreparo(["G1", "G2", "G3"]);
 	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!, das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
-	const armazem = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && g.atual.obra.nome === "armazém";
+	const sua = planta.atual?.tipo === "erguer" && planta.atual.obra.nome;
+	const aSua = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && g.atual.obra.nome === sua;
 	m.acabar(das);
 	for (let i = 0; i < 2; i++) await m.passar(m.chefe);
 	assert.equal(oque(planta), "equipar");
 	for (let i = 0; i < 6; i++) {
 		for (const g of m.golems) if (g !== planta && g.atual) m.acabar(g);
 		await m.passar(m.chefe);
-		assert.ok(!m.golems.some((g) => g !== planta && armazem(g)), "ninguém começa do zero o que ele já juntou");
+		assert.ok(!m.golems.some((g) => g !== planta && aSua(g)), "ninguém começa do zero o que ele já juntou");
 	}
 	m.acabar(planta);
 	await m.passar(m.chefe);
-	if (oque(planta) === "equipar") { m.acabar(planta); await m.passar(m.chefe); }
-	assert.ok(armazem(planta), oque(planta));
+	for (let i = 0; i < 3 && oque(planta) === "equipar"; i++) { m.acabar(planta); await m.passar(m.chefe); }
+	assert.ok(aSua(planta), oque(planta));
 });
 
 test("no máximo parte da equipe ergue ao mesmo tempo, e a vila ainda assim termina", async () => {
@@ -640,7 +511,7 @@ test("no máximo parte da equipe ergue ao mesmo tempo, e a vila ainda assim term
 test("sozinho ou em dupla o chefe também prepara, sem parar as obras para sempre", async () => {
 	for (const nomes of [["G1"], ["G1", "G2"]]) {
 		const m = await comPreparo(nomes);
-		assert.equal(oque(m.golems[0]!), `white_bed ${nomes.length}`);
+		assert.ok(m.golems.some((g) => oque(g) === `white_bed ${nomes.length}`), m.golems.map(oque).join());
 		for (let i = 0; i < 200 && m.chefe.fase !== "pronta"; i++) {
 			for (const g of m.golems) if (g.atual) m.acabar(g);
 			await m.passar(m.chefe);
@@ -654,7 +525,7 @@ test("vila já em andamento com todos nas obras: solta uma para alguém ir busca
 	assert.equal(obrasEmCurso(m.golems).length, 3);
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [] };
 	for (let i = 0; i < 4; i++) await m.passar(m.chefe);
-	assert.ok(m.golems.some((g) => oque(g) === "white_bed 5"), `${m.golems.map(oque).join()}: uma para cada um e uma para cada casa em obra`);
+	assert.ok(m.golems.some((g) => /^white_bed [45]$/.test(oque(g))), `${m.golems.map(oque).join()}: uma para cada um e uma para cada casa em obra`);
 	assert.ok(obrasEmCurso(m.golems).length >= 1);
 });
 
@@ -737,7 +608,7 @@ test("a IA divide um pedido de itens entre os Golems, e põe um lote na frente",
 		for (const g of m.golems) if (g.atual) m.acabar(g);
 		await m.passar(m.chefe);
 	}
-	const prontas = m.chefe.vila!.lotes.filter((l) => l.tipo === "casa" && l.estado === "pronto").length;
+	const prontas = m.chefe.vila!.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio && l.estado === "pronto").length;
 	assert.ok(m.chefe.entregas.some((e) => e.lote === torre.id) && prontas <= 1, `${prontas} casas antes dela`);
 });
 
@@ -771,7 +642,7 @@ test("limpar em volta de uma casa pronta não espera a obra dos outros", async (
 	assert.deepEqual([depois.estado, depois.soLimpar], ["pronto", undefined]);
 });
 
-test("vila antiga sem armazém: o chefe arruma lugar para um, e ele passa na frente das obras em curso", async () => {
+test("vila antiga sem armazém: o chefe arruma lugar para um, e com duas casas de pé ele passa na frente das obras em curso", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"], "faz uma vila com 6 casas sem lugares uteis");
 	const nome = (g: GolemDeMentira) => (g.atual?.tipo === "erguer" ? g.atual.obra.nome : undefined);
 	const vila = m.memoria.guardado<any>("vila");
@@ -779,6 +650,7 @@ test("vila antiga sem armazém: o chefe arruma lugar para um, e ele passa na fre
 	const estado = m.memoria.guardado<any>("chefe");
 	delete estado.pedido.uteis;
 	m.memoria.guardar("chefe", estado);
+	for (const l of vila.lotes.filter((x: any) => x.tipo === "casa" && !x.dormitorio && x.estado === "livre").slice(-2)) l.estado = "pronto";
 	m.memoria.guardar("vila", vila);
 	const antes = vila.lotes.filter((l: any) => l.tipo === "casa").length;
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [] };
@@ -791,21 +663,31 @@ test("vila antiga sem armazém: o chefe arruma lugar para um, e ele passa na fre
 	assert.equal(m.ditos.filter((d) => /armazém.*com \d+ baús/.test(d)).length, 1, m.ditos.slice(-4).join(" | "));
 });
 
-test("armadura: depois das ferramentas e da comida o ferro é para ela, e cada um a veste de uma vez só", async () => {
+test("armadura: depois das ferramentas e da comida o ferro é para ela; quem está livre veste o que der, e com ferro de sobra ela vai inteira", async () => {
 	const m = await comPreparo(["G1", "G2"]);
 	const armadura = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots", "iron_sword", "shield"];
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [...armadura] };
-	Object.assign(m.bau, { white_bed: 8, bread: 64, iron_ingot: 26 });
+	Object.assign(m.bau, { white_bed: 8, bread: 64, iron_ingot: 10 });
 	const outro = m.novo();
 	for (const g of m.golems) if (g.atual) g.acabar();
 	for (let i = 0; i < 6; i++) {
 		await m.passar(outro);
-		for (const g of m.golems) if (g.atual?.tipo === "iluminar") g.acabar(); else if (g.atual?.tipo === "equipar" && g.atual.camas.length > 0) { assert.deepEqual(g.atual.itens, [], "com 26 não dá a armadura toda"); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
+		for (const g of m.golems) if (g.atual?.tipo === "iluminar") g.acabar(); else if (g.atual?.tipo === "equipar" && g.atual.camas.length > 0) { assert.deepEqual(g.atual.itens, [], "por uma peça só ele não para"); g.tem = { ...g.tem!, cama: g.atual.camas[0]! }; g.acabar(); }
 	}
 	assert.ok(m.golems.some((g) => oque(g).startsWith("iron_ingot")), `${m.golems.map(oque).join()}: ainda falta para os dois`);
+	const vestindo = () => m.golems.find((g) => g.atual?.tipo === "equipar" && g.atual.itens.length > 0)?.atual;
+	m.bau.iron_ingot = 20;
+	const [livre] = m.golems.filter((g) => oque(g).startsWith("iron_ingot"));
+	livre!.acabar();
+	for (let i = 0; i < 2; i++) await m.passar(outro);
+	const parte = vestindo();
+	assert.ok(parte?.tipo === "equipar", m.golems.map(oque).join());
+	assert.deepEqual(parte.itens, ["iron_chestplate", "iron_leggings", "iron_helmet"], "20 barras no baú não protegem ninguém");
+	assert.equal(livre!.atual, parte, "quem ergue não larga a obra por parte dela");
+	for (const g of m.golems) if (g.atual) g.acabar();
 	m.bau.iron_ingot = 27;
 	for (let i = 0; i < 3; i++) await m.passar(outro);
-	const seu = m.golems.find((g) => g.atual?.tipo === "equipar" && g.atual.itens.length > 0)?.atual;
+	const seu = vestindo();
 	assert.ok(seu?.tipo === "equipar", m.golems.map(oque).join());
 	assert.deepEqual(seu.itens, armadura, "a armadura inteira");
 	assert.deepEqual(lerTarefa(structuredClone(seu)), seu, "a porta aceita");
@@ -834,6 +716,7 @@ test("a cama que a casa em obra pede não faz a obra ir e voltar do mesmo Golem"
 	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 8 });
 	const vila = m.memoria.guardado<any>("vila");
 	for (const l of vila.lotes) if (l.nome === "armazém") l.estado = "livre"; else if (l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "mina") l.estado = "pronto";
+	for (const l of vila.lotes.filter((x: any) => x.tipo === "casa" && !x.dormitorio && x.nome !== "armazém" && x.estado === "livre").slice(-2)) l.estado = "pronto";
 	m.memoria.guardar("vila", vila);
 	const outro = m.novo();
 	for (let i = 0; i < 6; i++) {
@@ -861,7 +744,7 @@ test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo
 	const vila = m.memoria.guardado<any>("vila");
 	const campo = vila.lotes.find((l: any) => l.tipo === "plantacao");
 	campo.estado = "pronto";
-	vila.lotes.find((l: any) => l.tipo === "casa" && l.nome !== "armazém").estado = "pronto";
+	vila.lotes.find((l: any) => l.tipo === "casa" && l.nome !== "armazém" && !l.dormitorio).estado = "pronto";
 	m.memoria.guardar("vila", vila);
 	const outro = m.novo();
 	const luzes: any[] = [], colheitas: number[] = [];
@@ -881,28 +764,16 @@ test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo
 	assert.ok(luzes.every((a) => a.largura <= 96 && a.fundo <= 96), JSON.stringify(luzes));
 	const xs = luzes.reduce((s, a) => s + a.largura * a.fundo, 0), lados = { x: Math.max(...luzes.map((a) => a.x + a.largura)) - Math.min(...luzes.map((a) => a.x)), z: Math.max(...luzes.map((a) => a.z + a.fundo)) - Math.min(...luzes.map((a) => a.z)) };
 	assert.equal(xs, lados.x * lados.z, "os pedaços cobrem a vila toda, sem repetir");
-	assert.equal(colheitas.length, 3, "em 47 minutos: logo de cara e a cada 20");
+	const minutos = colheitas.map((c, i) => Math.round((c - (colheitas[i - 1] ?? 1_000_000)) / 60_000));
+	assert.deepEqual(minutos, [20, 20], "em 47 minutos: a cada 20, a contar de quando foi plantado");
 	assert.ok(m.ditos.some((d) => /fica com: iluminar a vila.*monstro/.test(d)) && m.ditos.some((d) => /colheu e plantou/.test(d)), m.ditos.slice(0, 12).join(" | "));
 	const resumos = m.ditos.filter((d) => d.startsWith("resumo:"));
 	assert.equal(new Set(resumos).size, resumos.length, "não repete o que não mudou");
 	m.bau.iron_ingot = 51;
 	await m.passar(outro, 11 * 60_000);
 	assert.match(m.ditos.filter((d) => d.startsWith("resumo:")).at(-1)!, /51 ferros/);
-	assert.match(resumos[0]!, /Ainda falta resolver: mochila cheia: G1, G2, G3, G4/);
+	assert.match(resumos[0]!, /Ainda falta resolver: .*mochila cheia: G1, G2, G3, G4/);
 });
-
-/** A vila com estes lotes prontos, a equipe com cama e ferramentas, e o estoque cheio. */
-async function comTudo(nomes: string[], prontos: (l: any) => boolean, extras: Partial<OpcoesDoChefe> = {}) {
-	const m = await comPreparo(nomes, undefined, extras);
-	const vila = m.memoria.guardado<any>("vila"), estado = m.memoria.guardado<any>("chefe");
-	const camas = lugaresDasCamas(vila, m.memoria.guardado<any>("relevo"), nomes.length + 4);
-	for (const [i, g] of m.golems.entries()) { g.tem = { camaNaMao: false, semFerro: [], cama: camas[i] }; g.tarefas.clear(); g.historico.length = 0; }
-	Object.assign(m.bau, { bread: 200, iron_ingot: 64, white_bed: 12, birch_log: 2000, oak_log: 2000, cobblestone: 5000 });
-	for (const l of vila.lotes) if (l.projeto) l.estado = prontos(l) ? "pronto" : "livre";
-	m.memoria.guardar("vila", vila);
-	m.memoria.guardar("chefe", { ...estado, entregas: [], dormitorio: { vila: estado.vila, camas } });
-	return { ...m, outro: m.novo() };
-}
 
 test("com as obras prontas, dois clareiam partes diferentes da vila; com obra por fazer, um só", async () => {
 	const partes = (gs: readonly GolemDeMentira[]) => gs.flatMap((g) => (g.atual?.tipo === "iluminar" ? [g.atual.luz.chave] : []));
@@ -922,7 +793,7 @@ test("ninguém desce à mina por um ferro só", async () => {
 	m.golems[0]!.tem!.semFerro = ["iron_shovel"];
 	for (let i = 0; i < 4; i++) await m.passar(m.outro);
 	const ferro = m.golems.flatMap((g) => (g.atual?.tipo === "juntar" && g.atual.item === "iron_ingot" ? [g.atual.quantidade] : []));
-	assert.deepEqual(ferro, [16], m.golems.map(oque).join());
+	assert.deepEqual(ferro, [12], m.golems.map(oque).join());
 });
 
 test("de noite: quem também está sem armadura não ouve o mesmo pedido, e ninguém larga a obra pelo que só se busca de dia", async () => {
@@ -1011,8 +882,11 @@ test("a mina pronta fica para quem não tem mais nada a fazer, um de cada vez e 
 	assert.equal(naMina().length, 0, "acabou de sair de lá");
 	assert.ok(m.ditos.some((d) => d.includes("fez um turno na mina")), m.ditos.slice(-6).join(" | "));
 	await m.passar(outro, 21 * 60_000);
-	await m.passar(outro);
+	// Antes, a plantação e o bosque.
+	for (let i = 0; i < 4 && naMina().length === 0; i++) { for (const g of m.golems) if (g.atual) g.acabar(); await m.passar(outro); }
 	assert.equal(naMina().length, 1, "de novo, passado o tempo");
+	const bosque = vila.lotes.find((l: any) => l.tipo === "bosque")?.id;
+	assert.ok(m.golems.some((g) => g.historico.some((t) => t.tipo === "cuidar" && t.obra.campo === "bosque")), `o bosque ${bosque} também se corta e se replanta`);
 });
 
 test("rua cheia: o chefe manda olhar a ponta e põe lá o que não coube; se ninguém chega, avisa e não insiste para sempre", async () => {

@@ -2,6 +2,7 @@ export * from "./armazem.ts";
 export * from "./campo.ts";
 export * from "./contrato.ts";
 export * from "./desenho.ts";
+export * from "./dormitorio.ts";
 export * from "./estados.ts";
 export * from "./luz.ts";
 export * from "./malucas.ts";

@@ -1,10 +1,11 @@
-import type { Pilha, Pos } from "@golem/corpo";
+import type { Janela, Pilha, Pos } from "@golem/corpo";
 import type { Lugar } from "@golem/memoria";
+import { EH_BAU, pilhasPorTipo, type TipoDeBau } from "./baus.ts";
 import { centro, chave, type Contexto, contar, esperarAte, Falha, mais, texto } from "./contexto.ts";
 import { comReserva, reservaDoBau } from "./equipe.ts";
 import { carrego } from "./estoque.ts";
 import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
-import { tenho } from "./inventario.ts";
+import { maxPilha, tenho } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
 
@@ -17,7 +18,7 @@ export function meusBaus(ctx: Contexto, dimensao: string): Lugar[] {
 export const itensDoBau = (l: Lugar) => new Map(Object.entries((l.dados.itens ?? {}) as Record<string, number>));
 
 /** Vai até o baú, abre, faz o que for pedido e anota o conteúdo real na memória. */
-async function noBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
+async function noBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
 	await irPara(ctx, centro(onde), { alcance: 2.4 });
 	return comReserva(ctx, reservaDoBau((await ctx.corpo.estado()).dimensao, onde), "o baú", () => mexerNoBau(ctx, onde, fazer));
 }
@@ -29,11 +30,11 @@ async function destampar(ctx: Contexto, bau: Pos): Promise<void> {
 	if (await quebrar(ctx, b!)) ctx.registrar(`tirei ${b!.id} de cima do baú em ${texto(bau)}`);
 }
 
-async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>): Promise<T> {
+async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
 	const [b] = await ctx.corpo.blocos([onde]);
 	const dimensao = (await ctx.corpo.estado()).dimensao;
 	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
-	if (!b || !/chest|barrel|shulker/.test(b.id)) {
+	if (!b || !EH_BAU.test(b.id)) {
 		if (lembrado) ctx.memoria.esquecer(lembrado.id);
 		marcarMeu(ctx, onde, false);
 		throw new Falha("o baú não está mais lá");
@@ -56,16 +57,66 @@ async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: () => Promise<T>):
 		throw new Falha(`o baú não abriu${acima && !acima.ar ? `: há ${acima.id} em cima dele` : ""}`);
 	}
 	await ctx.respirar(150);
+	// O de cada um, na memória: quem fez pode mudar.
+	const dele: { tipo?: TipoDeBau } = { ...(lembrado?.dados.tipo ? { tipo: lembrado.dados.tipo as TipoDeBau } : {}) };
 	try {
-		return await fazer();
+		return await fazer(dele);
 	} finally {
-		await ctx.respirar(150);
-		const itens: Record<string, number> = {};
-		for (const s of (await ctx.corpo.janela()).itens) itens[s.item] = (itens[s.item] ?? 0) + s.quantidade;
-		// Apaga antes: a memória junta os dados novos com os antigos, e item retirado precisa sumir.
-		if (lembrado) ctx.memoria.esquecer(lembrado.id);
-		ctx.memoria.lembrar({ tipo: "bau", chave: b.id, dimensao, x: onde.x, y: onde.y, z: onde.z, dados: { itens } });
-		await ctx.corpo.fechar();
+		// Uma ordem de parar cai aqui no meio: sem `finally`, o que ele já mexeu ficaria por anotar.
+		await ctx.respirar(150).finally(() => anotar(ctx, { ...onde, dimensao, id: b.id }, lembrado, dele.tipo));
+	}
+}
+
+/** Lê o que ficou no baú aberto, guarda na memória e fecha. Janela que um golpe fechou não diz nada: vale o que se sabia. */
+async function anotar(ctx: Contexto, bau: Pos & { dimensao: string; id: string }, lembrado: Lugar | undefined, tipo: TipoDeBau | undefined): Promise<void> {
+	const j = await ctx.corpo.janela();
+	if (!j.aberta) return;
+	const itens: Record<string, number> = {};
+	for (const s of j.itens) itens[s.item] = (itens[s.item] ?? 0) + s.quantidade;
+	// Apaga antes: a memória junta os dados novos com os antigos, e item retirado precisa sumir.
+	if (lembrado) ctx.memoria.esquecer(lembrado.id);
+	const { x, y, z } = bau;
+	ctx.memoria.lembrar({ tipo: "bau", chave: bau.id, dimensao: bau.dimensao, x, y, z, dados: { itens, livres: j.tamanho - j.itens.length, emOrdem: emOrdem(j.itens), ...(tipo ? { tipo } : {}) } });
+	await ctx.corpo.fechar();
+}
+
+type Conteudo = Janela["itens"];
+const quebradas = (itens: Conteudo, item: string) => itens.filter((s) => s.item === item && s.quantidade < maxPilha(item)).sort((a, b) => a.quantidade - b.quantidade);
+/** As pilhas do mesmo item estão juntas, sem vão no começo e sem duas pela metade. */
+function emOrdem(itens: Conteudo): boolean {
+	const fila = [...itens].sort((a, b) => a.espaco - b.espaco);
+	const trocas = fila.filter((s, i) => i > 0 && s.item !== fila[i - 1]!.item).length + (fila.length > 0 ? 1 : 0);
+	return fila.every((s, i) => s.espaco === i) && trocas === new Set(fila.map((s) => s.item)).size && fila.every((s) => quebradas(itens, s.item).length < 2);
+}
+
+/** Com o baú aberto: junta as pilhas pela metade e põe as iguais lado a lado, em ordem de nome. */
+async function porEmOrdem(ctx: Contexto): Promise<void> {
+	const c = ctx.corpo;
+	let j = await c.janela();
+	if (!j.aberta || emOrdem(j.itens)) return;
+	for (const item of new Set(j.itens.map((s) => s.item))) {
+		for (let vez = 0, q = quebradas(j.itens, item); q.length > 1 && vez < 12; vez++, q = quebradas(j.itens, item)) {
+			// O que não coube na maior volta para onde estava.
+			for (const espaco of [q[0]!.espaco, q.at(-1)!.espaco, q[0]!.espaco]) await c.clicar(espaco, "pegar");
+			j = await c.janela();
+			// Duas poções iguais no nome não se juntam.
+			if (quebradas(j.itens, item).length >= q.length) break;
+		}
+	}
+	const tem: (string | undefined)[] = Array.from({ length: j.tamanho }, () => undefined);
+	for (const s of j.itens) tem[s.espaco] = s.item;
+	const quero = tem.filter((i) => i !== undefined).sort();
+	for (let de = 0; de < tem.length; de++) {
+		if (tem[de] === undefined || tem[de] === quero[de]) continue;
+		// Cada clique solta a pilha no lugar dela e pega a que estava lá. Sem respirar no meio: parar aqui a deixaria na mão.
+		await c.clicar(de, "pegar");
+		let naMao = tem[de];
+		tem[de] = undefined;
+		while (naMao !== undefined) {
+			const para = quero.findIndex((i, k) => i === naMao && tem[k] !== naMao);
+			await c.clicar(para, "pegar");
+			[naMao, tem[para]] = [tem[para], naMao];
+		}
 	}
 }
 
@@ -95,8 +146,11 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 		const [de, para, lugares] = direcao === "tirar" ? [j.itens, mochila, todosDaMochila] : [mochila, j.itens, todosDoBau];
 		const origem = de.filter((s) => s.item === item).sort((a, b) => a.quantidade - b.quantidade)[0];
 		const livre = lugares.find((s) => !para.some((x) => x.espaco === s));
+		/** Quanto ainda cabe numa pilha já começada do outro lado. */
+		const vaga = (s: { quantidade: number }) => maxPilha(item) - s.quantidade;
+		const comecada = para.filter((s) => s.item === item && vaga(s) > 0).sort((a, b) => vaga(b) - vaga(a))[0];
 		if (!origem) break;
-		if (livre === undefined) {
+		if (livre === undefined && !comecada) {
 			const troco = direcao === "tirar" ? pilhaDeTroca(ctx, pilhas, item) : undefined;
 			if (!troco) break;
 			for (const espaco of [origem.espaco, espacoNaJanela(j, troco.espaco), origem.espaco]) await c.clicar(espaco, "pegar");
@@ -104,12 +158,17 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 			ctx.registrar(`mochila cheia: troquei ${troco.quantidade} ${troco.item} por ${origem.quantidade} ${item} no baú`);
 		} else if (origem.quantidade <= falta) {
 			await c.clicar(origem.espaco, "mover");
-			falta -= origem.quantidade;
+			// Sem espaço vazio do outro lado, só entra o que as pilhas começadas comportam.
+			const passou = livre !== undefined ? origem.quantidade : Math.min(origem.quantidade, para.reduce((s, x) => s + (x.item === item ? vaga(x) : 0), 0));
+			falta -= passou;
 		} else {
+			// Numa pilha começada, se couber tudo: assim não sobram duas pela metade.
+			const naComecada = comecada && (livre === undefined || vaga(comecada) >= falta);
+			const n = naComecada ? Math.min(falta, vaga(comecada)) : falta;
 			await c.clicar(origem.espaco, "pegar");
-			for (let i = 0; i < falta; i++) await c.clicar(livre, "pegar", 1);
+			for (let i = 0; i < n; i++) await c.clicar(naComecada ? comecada.espaco : livre!, "pegar", 1);
 			await c.clicar(origem.espaco, "pegar");
-			falta = 0;
+			falta -= n;
 		}
 		await ctx.respirar(80);
 	}
@@ -133,10 +192,38 @@ export async function guardarNoBau(ctx: Contexto, onde: Pos, ficar: ReadonlyMap<
 	});
 }
 
+/**
+ * Deixa isto num baú da equipe que guarda este tipo, e arruma as pilhas dele. `false`: aberto, ele mostrou que é de outro tipo, e nada
+ * foi posto. `aqui`: não há lugar melhor, vai assim mesmo.
+ */
+export async function deixarNoBau(ctx: Contexto, onde: Pos, tipo: TipoDeBau, levar: ReadonlyMap<string, number>, aqui: boolean): Promise<boolean> {
+	marcarMeu(ctx, onde, true);
+	return noBau(ctx, onde, async (dele) => {
+		const ha = new Map<string, number>();
+		for (const s of (await ctx.corpo.janela()).itens) ha.set(s.item, (ha.get(s.item) ?? 0) + s.quantidade);
+		// Outro Golem pode ter posto algo aqui há um segundo: o que está dentro vale mais que a memória.
+		dele.tipo ??= pilhasPorTipo(ha)[0]?.[0] ?? tipo;
+		if (dele.tipo !== tipo && !aqui) return false;
+		for (const [item, n] of levar) await passar(ctx, "guardar", item, n);
+		await porEmOrdem(ctx);
+		return true;
+	});
+}
+
+/** Tira estes itens de um baú da equipe, junto, e deixa as pilhas que ficam em ordem. Vazio, só abre, vê e arruma. */
+export async function tirarParaArrumar(ctx: Contexto, onde: Pos, tirar: ReadonlyMap<string, number>, tipo?: TipoDeBau): Promise<void> {
+	marcarMeu(ctx, onde, true);
+	await noBau(ctx, onde, async (dele) => {
+		if (tipo) dele.tipo = tipo;
+		for (const [item, n] of tirar) await passar(ctx, "tirar", item, n);
+		await porEmOrdem(ctx);
+	});
+}
+
 /** Põe um baú novo e o registra como dele. */
-export async function porBau(ctx: Contexto, onde: Pos): Promise<void> {
+export async function porBau(ctx: Contexto, onde: Pos, tipo?: TipoDeBau): Promise<void> {
 	if (!(await colocar(ctx, onde, "chest"))) throw new Falha("não consegui pôr o baú");
 	const { dimensao } = await ctx.corpo.estado();
 	marcarMeu(ctx, onde, true);
-	ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...onde, dados: { itens: {} } });
+	ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao, ...onde, dados: { itens: {}, ...(tipo ? { livres: 27, emOrdem: true, tipo } : {}) } });
 }

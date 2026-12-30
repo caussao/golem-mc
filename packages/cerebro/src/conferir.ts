@@ -1,5 +1,5 @@
 import { ESTILOS, itemDe, LUGARES, MODELOS, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
-import type { Ajustes, Ordem, OrdemAoChefe, PedidoDeRevisao, Tarefa } from "./contrato.ts";
+import type { Ajustes, DecisaoDoChefe, Ordem, OrdemAoChefe, PedidoDeRevisao, QuadroDaEquipe, Ronda, Tarefa } from "./contrato.ts";
 import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES, TERRENOS } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
@@ -164,13 +164,15 @@ export function conferirOrdens(brutas: readonly Ordem[], frase: string, jogo: Co
 
 const MAX_CASAS = 24;
 
+function acharGolem(golems: readonly string[], n: string | undefined): string | undefined {
+	const s = limpo(n ?? "", 20).toLowerCase();
+	const numero = Number(/^golem ?#?(\d{1,2})$/.exec(s)?.[1]);
+	return s ? golems.find((g) => g.toLowerCase() === s.replaceAll(" ", "")) ?? golems[numero - 1] : undefined;
+}
+
 /** `golems`: os nomes que existem. A IA pode ter escrito "golem1" para o primeiro. */
 export function conferirChefe(brutas: readonly OrdemAoChefe[], golems: readonly string[], frase: string, jogo: Conhecido): OrdemAoChefe[] {
-	const achar = (n: string | undefined) => {
-		const s = limpo(n ?? "", 20).toLowerCase();
-		const numero = Number(/^golem ?#?(\d{1,2})$/.exec(s)?.[1]);
-		return s ? golems.find((g) => g.toLowerCase() === s.replaceAll(" ", "")) ?? golems[numero - 1] : undefined;
-	};
+	const achar = (n: string | undefined) => acharGolem(golems, n);
 	const ordens = brutas.slice(0, MAIS_ORDENS).flatMap((o): OrdemAoChefe[] => {
 		switch (o.tipo) {
 			case "vila": {
@@ -215,6 +217,55 @@ export function conferirChefe(brutas: readonly OrdemAoChefe[], golems: readonly 
 		}
 	});
 	return ordens.length > 0 ? ordens : [{ tipo: "responder", texto: "Não entendi. Pode falar de outro jeito?" }];
+}
+
+const MAIOR_VIAGEM = 64;
+const MAIOR_ESTOQUE = 128;
+/** Uma ronda que muda tudo de lugar atrapalha mais do que ajuda. */
+const MAIS_DECISOES = 12;
+
+/** Só passa o que existe: Golem conhecido, serviço oferecido, item do jogo. Se ainda dá para fazer, quem diz é o chefe. */
+export function conferirRonda(bruta: Ronda, q: QuadroDaEquipe, jogo: Conhecido): Ronda {
+	// Sem frase de dono, nenhum item perigoso passa.
+	const filtro = new Filtro(jogo, "");
+	const nomes = q.golems.map((g) => g.nome), oferecidos = new Set(q.servicos.map((s) => s.id));
+	const item = (nome: string) => (idDe(nome) === "comida" ? "comida" : filtro.item(nome));
+	const mandados = new Set<string>();
+	const decisoes = bruta.decisoes.slice(0, MAIS_DECISOES).flatMap((d): DecisaoDoChefe[] => {
+		const motivo = "motivo" in d ? limpo(d.motivo, 160) : "";
+		switch (d.tipo) {
+			case "mandar": {
+				const golem = acharGolem(nomes, d.golem);
+				const [verbo, ...resto] = d.servico.trim().split(/\s+/);
+				const pedido = verbo === "juntar" ? item(resto.join("_")) : undefined;
+				const servico = verbo === "juntar" ? pedido && `juntar ${pedido}` : d.servico.trim();
+				if (!golem || mandados.has(golem) || !servico || (verbo !== "juntar" && !oferecidos.has(servico))) return [];
+				mandados.add(golem);
+				return [{ tipo: "mandar", golem, servico, ...(verbo === "juntar" && d.quantidade !== undefined ? { quantidade: limitar(d.quantidade, 1, MAIOR_VIAGEM) } : {}), ...(d.depois === true ? { depois: true } : {}), motivo }];
+			}
+			case "parar": {
+				const golem = acharGolem(nomes, d.golem);
+				if (!golem || mandados.has(golem)) return [];
+				return [{ tipo: "parar", golem, motivo }];
+			}
+			case "primeiro": {
+				const lotes = [...new Set(d.lotes)].slice(0, 24);
+				return lotes.length > 0 ? [{ tipo: "primeiro", lotes, motivo }] : [];
+			}
+			case "estocar": {
+				const qual = item(d.item);
+				return qual ? [{ tipo: "estocar", item: qual, quantidade: limitar(d.quantidade, 1, MAIOR_ESTOQUE), motivo }] : [];
+			}
+			case "acrescentar": return [{ tipo: "acrescentar", pedido: pedidoDeObra(d.pedido), motivo }];
+			case "clarear": return [{ tipo: "clarear", motivo }];
+			case "avisar":
+			case "anotar": {
+				const texto = limpo(d.texto, d.tipo === "avisar" ? 200 : 160);
+				return texto ? [{ tipo: d.tipo, texto }] : [];
+			}
+		}
+	});
+	return { leitura: limpo(bruta.leitura, 400), decisoes };
 }
 
 export function conferirAjustes(bruto: Ajustes, p: PedidoDeRevisao, jogo: Conhecido): Ajustes {
