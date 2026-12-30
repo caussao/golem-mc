@@ -1,7 +1,7 @@
 import type { Bloco, Entidade, Estado, Pilha, Pos } from "@golem/corpo";
 import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from "./bravos.ts";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
-import { colocar, RUMOS } from "./fabricar.ts";
+import { colocar } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, comidaPronta, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
@@ -12,6 +12,7 @@ import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado 
 import { colegaAdiantado, colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
 import type { LugarDeDormir } from "./mutirao.ts";
 import { SoDeDia } from "./noite.ts";
+import { deitadoEm, levantar } from "./toca.ts";
 import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
 
@@ -1304,11 +1305,7 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 	const minhaCama = camas.find((p) => minha && distancia(p, minha) === 0), cama = minhaCama ?? camas[0];
 	ctx.memoria.guardar("tentouDormir", Date.now());
 	if (!cama || distancia(cama, e) > 24) return false;
-	// Deita a 0,6875 do bloco e assenta em 0,5625. Ao acordar, vai para o chão ao lado.
-	const deitado = async () => {
-		const p = await corpo.estado();
-		return p.y - cama.y > 0.5 && p.y - cama.y < 0.75 && noPlano(p, centro(cama)) < 1.6;
-	};
+	const deitado = () => deitadoEm(ctx, cama);
 	const { vida } = e;
 	let ferido = false, dePe = e;
 	const apanhou = async () => ferido ||= (await corpo.estado()).vida < vida;
@@ -1340,18 +1337,7 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 		}
 		throw x;
 	});
-	// Só o jogo tira alguém da cama, e a tela dela não obedece à ponte: ele a desarma embaixo de si e arma de novo igual.
-	if (await deitado()) {
-		const [antes] = await corpo.blocos([cama]);
-		await corpo.quebrar(cama);
-		if (!(await esperarAte(ctx, 4000, async () => !(await deitado()) && (await corpo.inventario()).some((x) => x.item === cama.id)))) ctx.registrar("não consegui levantar da cama");
-		else {
-			const [rumo, x, z] = RUMOS.find(([r]) => antes?.estado.includes(`facing=${r}`)) ?? RUMOS[3];
-			await centralizar(ctx, pes(dePe));
-			// Sem clicar nela: de noite, isso o deitaria outra vez.
-			if (!(await colocar(ctx, antes?.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, cama.id, `${cama.id}[facing=${rumo}]`)) && cama === minhaCama) ctx.memoria.guardar("cama", null);
-		}
-	}
+	if (await deitado()) await levantar(ctx, cama, dePe);
 	// Quem apanha acorda no meio da noite. A hora nova chega um instante depois de ele levantar.
 	const dia = saiu && !ferido && await esperarAte(ctx, 2000, async () => (await corpo.hora().catch(() => undefined) ?? 0) % 24_000 < ESCURECE);
 	if (dia) ctx.memoria.guardar("amanheceu", Date.now());

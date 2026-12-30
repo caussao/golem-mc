@@ -144,9 +144,9 @@ const VILA_GRANDE = 14;
 const RAIO_MAXIMO = 96;
 const MENOR_VILA = 3;
 /** Quantos terrenos olhar antes de desistir da vila. */
+const TERRENOS = 8;
 /** Cada terreno leva 40 s do primeiro dia, e a rua cresce depois. */
 const TERRENOS_SE_CABE_METADE = 4;
-const TERRENOS = 8;
 /** De quem está mais longe que isto da vila, o chefe não espera a caminhada: chama com /tp. */
 const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;

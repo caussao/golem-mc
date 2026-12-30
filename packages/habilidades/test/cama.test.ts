@@ -86,3 +86,20 @@ test("com monstro perto da cama, espera ele ir embora em vez de desistir da noit
 	assert.deepEqual([fica.dormiu, fica.jogo.deitado], [false, false]);
 	assert.ok(fica.segundos < 90, `${fica.segundos} s`);
 });
+
+test("armou a cama de noite: o clique que marca onde ele renasce o deita, e ele se levanta", async () => {
+	const { porCama } = await import("../src/toca.ts");
+	const armar = async (noite: boolean) => {
+		const m = new MundoFalso({ x: 1.5, y: 64, z: 0.5 }), ctx = m.contexto(), { estado, quebrar } = ctx.corpo;
+		m.itens.set("white_bed", 1);
+		let deitado = false, usou = 0;
+		Object.assign(ctx.corpo, {
+			estado: async () => ({ ...await estado(), ...(deitado ? { x: 0.5, y: 64.5625, z: 0.5 } : {}) }),
+			usarEm: async () => { usou++; deitado = noite; },
+			quebrar: async (p: { x: number; y: number; z: number }) => { if (deitado) { deitado = false; m.mundo.set("0,64,-1", "air"); } await quebrar(p); },
+		});
+		await porCama(ctx, { x: 1, y: 64, z: 0 });
+		return { deitado, usou, cama: m.mundo.get("0,64,0"), minha: ctx.memoria.guardado("cama") };
+	};
+	for (const noite of [false, true]) assert.deepEqual(await armar(noite), { deitado: false, usou: 1, cama: "white_bed[facing=north]", minha: { x: 0, y: 64, z: 0 } }, noite ? "de noite" : "de dia");
+});

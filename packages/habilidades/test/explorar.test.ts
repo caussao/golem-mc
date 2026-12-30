@@ -106,15 +106,23 @@ test("minério e árvore: não volta aonde ele ou um colega já passou os olhos"
 	memoria.fechar();
 });
 
-test("dois atrás de ovelha: o que fica mais perto do colega que já saiu é dele", async () => {
+test("dois atrás de ovelha: o ponto que um já olhou ou vai olhar o outro pula, até a marca ficar velha", async () => {
+	const doQuadro = new Map<string, string>();
 	// Longe dos outros testes: a altura do chão já visto vale para o programa todo.
-	const lado = async (x: number, daqui: number) => {
+	const vai = async (nome: string, daqui = 5000) => {
 		const memoria = new Memoria(":memory:"), a = andarilho(memoria, daqui);
-		Object.assign(a.ctx, { equipe: { colegas: () => [{ nome: "Bia", dimensao: "overworld", x: daqui + x, y: 64, z: 0, quando: Date.now() }] } });
+		const alheias = () => new Map([...doQuadro].filter(([, de]) => de !== nome));
+		Object.assign(a.ctx, { equipe: { colegas: () => [], alheias, soltarTodas() {}, pegar: (k: string) => { doQuadro.set(k, nome); return true; } } });
 		await explorar(a.ctx, [], "sheep", false).catch(() => undefined);
 		memoria.fechar();
-		return a.passou.at(-1)!.x - daqui;
+		const { x, z } = a.passou.at(-1)!;
+		return { x: Math.round(x - daqui), z: Math.round(z) };
 	};
-	assert.ok(await lado(70, 5000) < 40, "ela foi para o leste");
-	assert.ok(await lado(-70, 9000) > -40, "ela foi para o oeste");
+	const bia = await vai("Bia"), caio = await vai("Caio");
+	assert.ok(Math.hypot(bia.x - caio.x, bia.z - caio.z) > 60, JSON.stringify({ bia, caio }));
+	const marca = (quando: number, daqui: number) => { doQuadro.clear(); doQuadro.set(`busca:overworld:sheep:${bia.x + daqui}:${bia.z}:${quando}`, "Bia"); };
+	marca(Date.now(), 9000);
+	assert.notDeepEqual(await vai("Caio", 9000), bia);
+	marca(Date.now() - 21 * 60_000, 13_000);
+	assert.deepEqual(await vai("Caio", 13_000), bia, "a marca velha não vale mais");
 });

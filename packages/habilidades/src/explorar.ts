@@ -74,9 +74,12 @@ function alturaRumoA(e: Pos & { dimensao: string }, p: { x: number; z: number })
 async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: string }, biomas: readonly string[], anotado: boolean): Promise<void> {
 	const { memoria } = ctx;
 	if (alturaEm(e.dimensao, e) === undefined) await observar(ctx, 5);
-	const b: Busca = buscaDe(ctx, item, e.dimensao) ?? { de: { ...(casaDele(ctx, e) ?? { x: e.x, y: e.y, z: e.z }) }, dimensao: e.dimensao, desde: Date.now(), olhados: [] };
+	const marca = `busca:${e.dimensao}:${item}:`, velha = buscaDe(ctx, item, e.dimensao);
+	if (!velha) ctx.equipe?.soltarTodas(marca);
+	const b: Busca = velha ?? { de: { ...(casaDele(ctx, e) ?? { x: e.x, y: e.y, z: e.z }) }, dimensao: e.dimensao, desde: Date.now(), olhados: [] };
 	const olhar = async (p: { x: number; z: number }, dizer: string): Promise<boolean> => {
 		b.olhados.push([Math.round(p.x), Math.round(p.z)]);
+		ctx.equipe?.pegar(`${marca}${Math.round(p.x)}:${Math.round(p.z)}:${Date.now()}`);
 		memoria.guardar(nomeDaBusca(item), b);
 		const destino = { x: p.x, y: alturaRumoA(e, p), z: p.z };
 		ctx.registrar(`${dizer} ${texto(destino)}`);
@@ -85,7 +88,9 @@ async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: strin
 		await observar(ctx, 6);
 		return true;
 	};
-	const olhado = (p: { x: number; z: number }, raio: number) => b.olhados.some(([x, z]) => Math.hypot(x - p.x, z - p.z) < raio);
+	// O que um colega olhou há pouco, ou vai olhar, é dele: dois atrás de ovelha davam a mesma volta, um atrás do outro.
+	const deles = () => [...ctx.equipe?.alheias().keys() ?? []].filter((k) => k.startsWith(marca)).map((k) => k.slice(marca.length).split(":").map(Number) as [number, number, number]).filter(([, , quando]) => Date.now() - quando < BUSCA_VALE_MS);
+	const olhado = (p: { x: number; z: number }, raio: number) => [...b.olhados, ...deles()].some(([x, z]) => Math.hypot(x! - p.x, z! - p.z) < raio);
 	const [mata] = biomas.length === 0 ? [] : memoria.buscar({ tipo: "bioma", chaves: [...biomas], perto: e, limite: 1, aceitar: (l) => !comBando(ctx, l) && noPlano(l, b.de) < TETO_DA_BUSCA + 60 && !olhado(l, 56) });
 	if (mata && await olhar(mata, `procurando ${item} em ${mata.chave}, em`)) return;
 	const mar = (p: { x: number; z: number }) => memoria.buscar({ tipo: "bioma", chaves: MARES, perto: { ...p, y: 64, dimensao: e.dimensao }, limite: 1, raio: 40 }).length > 0;
@@ -96,9 +101,7 @@ async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: strin
 	for (const volta of b.achou ? [voltas.flat()] : voltas) {
 		for (;;) {
 			// Bicho só se vê de perto: passar por ali conta pouco, mas ajuda a escolher.
-			// O que fica mais perto de um colega que já anda longe de casa é dele: dois atrás de ovelha davam a mesma volta.
-			const fora = (ctx.equipe?.colegas?.() ?? []).filter((c) => c.dimensao === e.dimensao && noPlano(c, b.de) > 40);
-			const custo = (q: { x: number; z: number }) => (fora.some((c) => noPlano(c, q as Pos) < noPlano(q as Pos, e)) ? 80 : 0) + noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0) + (b.achou ? noPlano(q as Pos, b.de) / 2 : 0);
+			const custo = (q: { x: number; z: number }) => noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0) + (b.achou ? noPlano(q as Pos, b.de) / 2 : 0);
 			const [p] = volta.filter((q) => !olhado(q, 40)).sort((q, r) => custo(q) - custo(r));
 			if (!p) break;
 			if (await olhar(p, `procurando ${item} a ${p.raio} blocos de casa, em`)) return;

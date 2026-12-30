@@ -1,6 +1,6 @@
 import type { Pos } from "@golem/corpo";
-import { centro, chave, type Contexto, contar, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
-import { colocar, marcarMeu } from "./fabricar.ts";
+import { centro, chave, type Contexto, contar, esperarAte, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
+import { colocar, marcarMeu, RUMOS } from "./fabricar.ts";
 import { fornadas, mesmaFornalha } from "./fornadas.ts";
 import { porBau } from "./guardar.ts";
 import { BLOCOS_COMUNS, tenho } from "./inventario.ts";
@@ -170,6 +170,7 @@ export async function colocarCama(ctx: Contexto, lugares: readonly Pos[]): Promi
 }
 
 export async function porCama(ctx: Contexto, c: Pos): Promise<void> {
+	const dePe = await ctx.corpo.estado();
 	const cama = camaNaMao(await tenho(ctx));
 	if (!cama) return;
 	// Pé ao lado do centro e cabeceira no canto norte: sobra o meio para ficar de pé.
@@ -185,5 +186,26 @@ export async function porCama(ctx: Contexto, c: Pos): Promise<void> {
 	ctx.memoria.guardar("cama", pe);
 	// Usar a cama marca onde ele renasce, mesmo de dia, quando o jogo não deixa dormir.
 	await ctx.corpo.usarEm(pe);
-	await ctx.respirar(300);
+	// De noite o mesmo clique o deita, e deitado ele não anda nem cava: dois passaram assim a noite inteira.
+	if (await esperarAte(ctx, 300, () => deitadoEm(ctx, pe))) await levantar(ctx, pe, dePe);
+}
+
+/** Deita a 0,6875 do bloco e assenta em 0,5625. Ao acordar, vai para o chão ao lado. */
+export async function deitadoEm(ctx: Contexto, cama: Pos): Promise<boolean> {
+	const p = await ctx.corpo.estado();
+	return p.y - cama.y > 0.5 && p.y - cama.y < 0.75 && noPlano(p, centro(cama)) < 1.6;
+}
+
+/** Só o jogo tira alguém da cama, e a tela dela não obedece à ponte: ele a desarma embaixo de si e arma de novo igual. */
+export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<void> {
+	const { corpo } = ctx;
+	const [antes] = await corpo.blocos([cama]), id = antes!.id;
+	await corpo.quebrar(cama);
+	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) return ctx.registrar("não consegui levantar da cama");
+	const [rumo, x, z] = RUMOS.find(([r]) => antes!.estado.includes(`facing=${r}`)) ?? RUMOS[3];
+	await centralizar(ctx, pes(dePe));
+	// Sem clicar nela: de noite, isso o deitaria outra vez.
+	const armou = await colocar(ctx, antes!.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, id, `${id}[facing=${rumo}]`);
+	const minha = ctx.memoria.guardado<Pos | null>("cama");
+	if (!armou && minha && chave(minha) === chave(cama)) ctx.memoria.guardar("cama", null);
 }
