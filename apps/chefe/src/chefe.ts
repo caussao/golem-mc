@@ -47,7 +47,8 @@ const EVITAR_DELA = 30 * 60_000;
 type Fase = "sem-vila" | "olhando" | "erguendo" | "pronta";
 /** Uma tarefa nas mãos de um Golem. */
 /** `dentro`: as camas estão armadas. `folga`: o guia já foi solto para usar o dia que sobrou. */
-interface Mutirao { guia: string; camas: Map<string, Pos>; desde: number; dentro: boolean; folga?: true }
+/** `armar`: as que o guia arma. As outras já estavam de pé, ou vêm com o dono. */
+interface Mutirao { guia: string; camas: Map<string, Pos>; armar: Pos[]; desde: number; dentro: boolean; folga?: true }
 interface Entrega {
 	chave: string;
 	golem: string;
@@ -999,7 +1000,7 @@ export class Chefe implements Central {
 		}
 		const { guia, camas, armar, junto } = plano;
 		this.#tentativas++;
-		this.#mutirao = { guia: guia.id, camas, desde: agora, dentro: false };
+		this.#mutirao = { guia: guia.id, camas, armar, desde: agora, dentro: false };
 		await this.#mandarDormir(guia, { cama: camas.get(guia.id)!, armar, ...(junto ? { junto } : {}) }, armar.length > 0 ? `leva ${armar.length === 1 ? "a cama que falta" : `as ${armar.length} camas que faltam`} ao dormitório; os outros vão até ele` : "vai na frente; os outros vão até ele");
 	}
 	/** Um texto: por que não dá. Vazio: ainda não é preciso. */
@@ -1073,7 +1074,8 @@ export class Chefe implements Central {
 			if (!noite && this.#faltaParaNoite() > (c.id === m.guia ? MUTIRAO_GUIA_VOLTA : MUTIRAO_CHAMA)) continue;
 			if (!r || !cama || r.pausado || entregas.some((e) => e.golem === c.id && e.tipo === "dormir")) continue;
 			const armada = r.tem?.cama && Math.hypot(r.tem.cama.x - cama.x, r.tem.cama.z - cama.z) < 1.5;
-			await this.#mandarDormir(c, { cama, armar: r.tem?.camaNaMao && !armada ? [cama] : [], ...(c.id === m.guia ? {} : { junto: this.#nome(m.guia) }) }, `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
+			// Mesmo que ela já não esteja na mão: guardou no baú, deitou na do colega, e o colega ficou sem.
+			await this.#mandarDormir(c, { cama, armar: !armada && !m.armar.includes(cama) ? [cama] : [], ...(c.id === m.guia ? {} : { junto: this.#nome(m.guia) }) }, `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
 		}
 	}
 	async #mandarDormir(c: Contato, lugar: { cama: Pos; armar: Pos[]; junto?: string }, porque: string): Promise<void> {

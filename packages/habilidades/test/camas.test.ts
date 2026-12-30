@@ -141,6 +141,29 @@ test("atrás de comida, a ovelha um pouco mais longe ganha da vaca, até todos t
 	assert.match(await pede(), /cooked_beef/);
 }));
 
+test("dois no mesmo rebanho: a ovelha que um persegue o outro deixa, e pega outra", () => equipe(["Ana", "Bia"], async ([a, b], trocar) => {
+	trocar();
+	const vivas = new Set(["v0", "v1"]), bateu: string[] = [];
+	let junto = false;
+	for (const c of [a!, b!]) {
+		bichos(c, [{ tipo: "sheep", x: 2.5 }, { tipo: "sheep", x: 2.6 }]);
+		const todas = await c.corpo.entidades(64);
+		Object.assign(c.corpo, {
+			entidades: async () => todas.filter((x) => vivas.has(x.uuid)),
+			atacar: async (u: string) => {
+				// No meio da caçada da Ana, a Bia começa a dela.
+				if (c === a && !junto) { junto = true; await cacar(b!, "white_wool", 1, ["sheep"]).catch(() => undefined); }
+				bateu.push(`${c === a ? "Ana" : "Bia"} ${u}`);
+				vivas.delete(u);
+				c.m.dar([["white_wool", 1]]);
+				return true;
+			},
+		});
+	}
+	await cacar(a!, "white_wool", 1, ["sheep"]);
+	assert.deepEqual(bateu.slice(0, 2), ["Bia v1", "Ana v0"]);
+}));
+
 test("faltando duas camas, com dois ferros faz a tesoura até para duas lãs, e leva do rebanho a lã de todos", () => equipe(["Ana", "Bia", "Caio", "Duda"], async ([a], trocar) => {
 	trocar();
 	const { m } = a!;

@@ -1331,10 +1331,12 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 	// Em equipe a noite só passa com o último na cama, e ele pode estar vindo de longe.
 	const saiu = await esperarAte(ctx, ctx.equipe ? 180_000 : 30_000, async () => await apanhou() || !(await deitado())).catch(async (x: unknown) => {
 		// Mandaram fazer outra coisa, e deitado ele não obedeceria. Sem a cama no lugar, quem pedir cama a ele arma de novo.
-		if (await deitado()) {
-			await corpo.quebrar(cama);
-			if (cama === minhaCama) ctx.memoria.guardar("cama", null);
+		// A quebra leva um instante, e a ordem seguinte a cancelaria: só sai daqui de pé. O serviço já parou, e `ctx` não espera mais.
+		for (let i = 0; i < 24 && await deitado(); i++) {
+			if (i % 8 === 0) await corpo.quebrar(cama);
+			await new Promise((ok) => setTimeout(ok, 200));
 		}
+		if (cama === minhaCama && !(await corpo.blocos([cama]))[0]!.id.endsWith("_bed")) ctx.memoria.guardar("cama", null);
 		throw x;
 	});
 	if (await deitado()) await levantar(ctx, cama, dePe);

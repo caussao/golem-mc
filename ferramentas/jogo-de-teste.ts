@@ -2,7 +2,7 @@
 import { type ChildProcess, spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, readdirSync, statSync, type WriteStream } from "node:fs";
-import { readdir, copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
@@ -46,9 +46,13 @@ export async function prepararCliente(pasta: string, porta: number, visao = 6): 
 		await writeFile(jar, dados);
 	}
 	const token = createHash("sha256").update(randomBytes(32)).digest("hex");
-	await writeFile(join(pasta, "config", "mcpfabric.config.json"), JSON.stringify({
+	const arquivo = join(pasta, "config", "mcpfabric.config.json");
+	// Com outra chave o mesmo mundo ganha outro nome, e quem continua um ensaio não acha a memória dele.
+	const { worldIdKey } = JSON.parse(await readFile(arquivo, "utf8").catch(() => "{}")) as { worldIdKey?: string };
+	await writeFile(arquivo, JSON.stringify({
 		port: porta,
 		token,
+		...(worldIdKey ? { worldIdKey } : {}),
 		// Sem isto, este cliente tomaria o lugar do jogo do dono na descoberta do MCPFabric.
 		writeDiscoveryFile: false,
 		enableWorldWrite: false,

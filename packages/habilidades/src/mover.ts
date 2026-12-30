@@ -14,6 +14,7 @@ import { Freio, rumoSeguro } from "./queda.ts";
 import { semChegada } from "./chegada.ts";
 import { levarBancada } from "./fabricar.ts";
 import { refazerPicareta } from "./ferramenta.ts";
+import { deitadoEm, levantar } from "./toca.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
 const TRECHO = 40;
@@ -323,6 +324,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let subidas = 0;
 	let descidas = 0;
 	let deBaixo = 0;
+	let destampou = false;
 	/** Trechos andados desde que chegou mais perto. */
 	let trechos = 0;
 	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
@@ -367,6 +369,15 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 				avancou = Date.now();
 				continue;
 			}
+		}
+		// Fechado no chão, e o caminho cruza uma obra: ali ele não cava, e daqui não há outra saída. Abre a dele, por cima.
+		const teto = alturaEm(e.dimensao, e) ?? e.y;
+		if (!destampou && falhas >= 1 && o.cavar !== false && !e.naAgua && teto > e.y + 1 && teto <= e.y + SOTERRADO && destino.y >= e.y - 1 && cruza(obras ??= protegidas(ctx, e.dimensao), e, destino)) {
+			destampou = true;
+			ctx.registrar(`fechado perto de uma obra: abro por cima, de ${texto(e)}`);
+			await subirCavando(ctx, Math.ceil(teto - e.y) + 1, destino);
+			falhas = 0;
+			continue;
 		}
 		// Rodando por cima do minério, os trechos dão certo e ele não desce: depois de um tempo, cava.
 		const rodando = descidas < 2 && (voltas >= 2 || trechos >= 3 && Date.now() - avancou > (direto ? 2 : 1) * SUBIR_MS) && (alturaEm(e.dimensao, destino) ?? destino.y) > destino.y + 1;
@@ -574,6 +585,13 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 	const { corpo } = ctx;
 	const e = await corpo.estado();
 	const p = pes(e);
+	// Deitado, a meio bloco do chão, nada disto o move.
+	const acima = e.y - Math.floor(e.y);
+	const cama = acima > 0.5 && acima < 0.75 && (await corpo.varrer(1)).pontos.find((b) => b.id.endsWith("_bed") && noPlano(b, e) < 3);
+	if (cama && await deitadoEm(ctx, cama)) {
+		ctx.registrar("estou deitado: levanto antes de andar");
+		return levantar(ctx, cama, e);
+	}
 	const obras = protegidas(ctx, e.dimensao);
 	const lados = [...LADOS].sort((a, b) => noPlano(mais(p, a[0], 0, a[1]), destino) - noPlano(mais(p, b[0], 0, b[1]), destino));
 	for (let i = 0; i < lados.length; i++) {

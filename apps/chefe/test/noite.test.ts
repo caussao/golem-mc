@@ -581,6 +581,26 @@ test("mutirão da cama: longe do baú, vale o colega ao lado do dormitório; e q
 	assert.equal(m.deitam().length, 4, "os outros ficam na cama, e ele tenta de novo");
 });
 
+test("mutirão da cama: quem vinha com a sua e a guardou no baú antes de deitar é mandado armar a dele", async () => {
+	const m = await camasNoBau([[60, 0], [-20, 0], [0, 50], [0, 90]]);
+	const g3 = m.golems[2]!;
+	m.bau.white_bed = 3;
+	g3.mais = { ...g3.mais, leva: { white_bed: 1 } };
+	g3.tem = { ...g3.tem!, camaNaMao: true };
+	noite(m.golems, true);
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G2"], m.golems.map(oque).join());
+	assert.equal(m.lugar(m.golems[1]!)!.armar.length, 3, "a quarta vem com o dono");
+	g3.mais = { ...g3.mais, leva: {} };
+	g3.tem = { ...g3.tem!, camaNaMao: false };
+	m.bau.white_bed = 1;
+	m.golems[1]!.andar();
+	await m.passar(1);
+	assert.equal(m.deitam().length, 4);
+	assert.deepEqual(m.golems.map((g) => m.lugar(g)!.armar.length), [0, 3, 1, 0]);
+	assert.deepEqual(m.lugar(g3)!.armar, [m.lugar(g3)!.cama]);
+});
+
 test("casa a que só falta a cama já conta como de pé, com a cama por consertar; faltando mais que isso, não", async () => {
 	const erguida = async (falta: number) => {
 		// Só uma casa por erguer: nenhuma outra pede cama.

@@ -325,6 +325,24 @@ test("fechado no chão embaixo da própria obra: sai de lado e sobe fora dela, s
 	m.memoria.fechar();
 });
 
+test("fechado no chão ao lado de uma obra, com o caminho entrando nela: abre por cima em vez de cavar para o fundo", async () => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 61, z: 0.5 };
+	m.por("air", 0, 61, 0);
+	m.por("air", 0, 62, 0);
+	const ctx = m.contexto();
+	proteger(ctx, { dimensao: "overworld", min: { x: 9, y: 64, z: -4 }, max: { x: 17, y: 68, z: 6 } });
+	for (let x = -40; x <= 40; x += 8) for (let z = -40; z <= 40; z += 8) lembrarSuperficie("overworld", x, z, 64);
+	const { ir } = ctx.corpo;
+	// Sem poder cavar, de dentro da terra o navegador não vai a lugar nenhum.
+	ctx.corpo.ir = async (p, o) => m.eu.y >= 63 ? ir.call(ctx.corpo, p, o) : false;
+	await irPara(ctx, { x: 12.5, y: 64, z: 0.5 });
+	assert.ok(m.diario.some((l) => l.startsWith("fechado perto de uma obra")), m.diario.join("; "));
+	assert.ok(m.eu.x > 9 && m.eu.y >= 64, `${m.eu.x} ${m.eu.y} ${m.eu.z}`);
+	assert.ok(m.cavou.every(({ onde: c }) => c.y >= 61), "não desceu");
+	m.memoria.fechar();
+});
+
 test("no fundo do túnel o navegador não acha a saída: sobe em escada na direção do lugar, e de lá segue andando", async () => {
 	const m = new Mina();
 	m.eu = { x: 0.5, y: 50, z: 0.5 };

@@ -5,7 +5,7 @@ import { dormirNaCama } from "../src/sobreviver.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 /** Um Golem ao lado da cama, à noite. `depois(s)`: o que o jogo faz a cada segundo que passa com ele deitado. */
-async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean; hora: number }) => void, emEquipe = true, monstroAte = 0) {
+async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean; hora: number }) => void, emEquipe = true, monstroAte = 0, quebraEm = 0) {
 	mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
 	try {
 		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), ctx = m.contexto(), cama = { x: 1, y: 64, z: 0 };
@@ -25,6 +25,8 @@ async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean
 			// Fechar a tela da cama não levanta ninguém no jogo de verdade; perder a cama, sim, e ela vem para a mochila.
 			renascer: async () => {},
 			quebrar: async () => {
+				// No jogo a ordem volta na hora, e a cama só sai depois.
+				if (quebraEm > 0) { setTimeout(() => { jogo.deitado = false; m.mundo.set("1,64,0", "air"); }, quebraEm); return; }
 				jogo.deitado = false;
 				for (const c of ["1,64,0", "1,64,-1"]) m.mundo.set(c, "air");
 				m.itens.set("white_bed", 1);
@@ -76,8 +78,8 @@ test("ordem que chega com ele deitado o levanta antes de seguir adiante", async 
 	await assert.rejects(deitar((s, jogo) => {
 		jogos[0] = jogo;
 		if (s >= 10) throw new Interrompida("o chefe desistiu da noite");
-	}), Interrompida);
-	assert.equal(jogos[0]!.deitado, false);
+	}, true, 0, 600), Interrompida);
+	assert.equal(jogos[0]!.deitado, false, "a ordem seguinte cancelaria a quebra da cama");
 });
 
 test("com monstro perto da cama, espera ele ir embora em vez de desistir da noite", async () => {

@@ -1053,7 +1053,10 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		alcance = Math.max(alcance, alcanceDeCasa(ctx, mobs[0]!, e.dimensao));
 		const vale = (p: Pos) => (aoRedor ? noPlano(p, aoRedor.onde) <= aoRedor.raio : pertoDeCasa(ctx, e, p, alcance));
 		if (falta <= 0 && !(await ctx.corpo.entidades(20)).some((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 8)) return;
-		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !comBando(ctx, { ...x, dimensao: e.dimensao }) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		// Dois atrás de lã corriam atrás da mesma ovelha: a que um persegue o outro deixa.
+		ctx.equipe?.soltarTodas("bicho:");
+		const deles = ctx.equipe?.alheias();
+		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && !deles?.has(`bicho:${x.uuid}`) && (paraMim || vale(x)) && !comBando(ctx, { ...x, dimensao: e.dimensao }) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
 		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
 			// Bicho de alguém: não é caça, e ele estará ali na próxima vez também.
 			pular.add(presa.uuid);
@@ -1063,7 +1066,10 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		}
 		// O primeiro estava ao lado; o próximo, no escuro e sem armadura, já é viagem. Quem está com fome e sem nada decide antes de vir.
 		if (ctx.equipe && !paraMim && presa && presa.distancia > AO_LADO && [...await tenho(ctx)].some(([i]) => i === item || comidaPronta(i)) && await indefesoNoEscuro(ctx)) throw new SoDeDia(E_NOITE);
-		if (presa) acabarBusca(ctx, mobs[0]!);
+		if (presa) {
+			acabarBusca(ctx, mobs[0]!);
+			ctx.equipe?.pegar(`bicho:${presa.uuid}`);
+		}
 		if (presa && presa.distancia > 48) {
 			ctx.registrar(`vi ${presa.tipo} em ${texto(presa)}, a ${Math.round(presa.distancia)} blocos`);
 			await irPara(ctx, presa, { alcance: 24, prazo: 60 }).catch((x) => { if (!(x instanceof Falha)) throw x; });

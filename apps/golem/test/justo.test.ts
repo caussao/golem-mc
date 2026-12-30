@@ -174,7 +174,7 @@ test("parado demais e sem /kill, tenta sair cavando; com /kill, usa o comando", 
 		t.mock.method(Date, "now", () => real() + salto);
 		const mundo = await comGerente("autonomo", 0, async (m) => {
 			m.trocar.varrer = () => new Promise((ok) => setTimeout(() => ok({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), 40));
-			for (let i = 0; i < 90 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
+			for (let i = 0; i < 240 && !diario.some((l) => l.startsWith("sem outra saída")); i++) {
 				// Devagar o bastante para ele tentar os quatro lados entre um alarme e outro.
 				salto += 6_000;
 				await dormir(250);
