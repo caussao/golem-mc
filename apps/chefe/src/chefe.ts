@@ -91,6 +91,8 @@ interface Estado {
 	dormitorio?: { vila: string; camas: Pos[] };
 	/** A vila em que não coube um armazém. */
 	semArmazem?: string;
+	/** A vila em que já se conferiu se falta mina, bosque ou armazém. */
+	uteisVistos?: string;
 	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
 	crescer?: { pedidos: { pedido: PedidoDeObra; vezes: number }[]; ponta: Pos; vistas: string[] };
 }
@@ -149,6 +151,8 @@ const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] 
 	const vem = uteis !== false && casas >= CASAS_PARA_UTEIS;
 	return [...(cercado ? [CERCADO] : []), ...(vem ? UTEIS : []), ...(mina ?? vem ? [{ campo: "mina" } as const] : [])];
 };
+/** Por uma pá ou um machado ninguém larga a obra: isso ele pega quando ela acabar. */
+const valeLargar = (e: { itens: string[]; cama: boolean } | undefined) => e !== undefined && (e.cama || e.itens.some((i) => !/_(?:shovel|axe|hoe)$/.test(i)));
 const eArmazem = (l: Lote) => l.pedido?.modelo === "armazem";
 const MADEIRA = "oak";
 
@@ -254,6 +258,7 @@ export class Chefe implements Central {
 		for (const c of this.#contatos) if (this.#respondeu(c.id)) await this.#recolher(c);
 		this.#cobrarSumidos();
 		this.#garantirArmazem();
+		this.#garantirUteis();
 		this.#limparEmVolta();
 		this.#conferirFim();
 		if (this.#estado.parado) return;
@@ -266,7 +271,7 @@ export class Chefe implements Central {
 				// Abriu uma obra: ela vale mais que o estoque, e o que ele já juntou vai na mochila.
 				this.#devolver(dele, "apareceu uma obra", false);
 				await c.soltar(dele.chave).catch(() => undefined);
-			} else if (dele?.tipo === "erguer" && this.#paraEquipar(c, r)) {
+			} else if (dele?.tipo === "erguer" && valeLargar(this.#paraEquipar(c, r))) {
 				// A obra espera por ele: com ferro na mão e onde renascer, ela anda mais do que o que ele perde indo buscar.
 				this.#devolver(dele, `${r.nome} vai se equipar`, false);
 				await c.soltar(dele.chave).catch(() => undefined);
@@ -427,6 +432,27 @@ export class Chefe implements Central {
 		this.#estado.dormitorio = { vila, camas };
 		this.#salvar();
 		return camas;
+	}
+
+	/** O que toda vila deste tamanho tem e a planta deixou de fora, por falta de lugar ou por ser de antes. Uma vez por vila. */
+	#garantirUteis(): void {
+		const { fase, pedido, vila, uteisVistos, crescer } = this.#estado;
+		if ((fase !== "erguendo" && fase !== "pronta") || !pedido || !this.#vila || !this.#relevo || uteisVistos === vila || crescer || this.#equipados().length === 0) return;
+		this.#estado.uteisVistos = vila;
+		const novas: Lote[] = [], semLugar: PedidoDeObra[] = [];
+		for (const u of uteisDe(pedido)) {
+			if (this.#lotes().some((l) => (u.campo ? l.tipo === u.campo : l.pedido?.modelo === u.modelo))) continue;
+			try {
+				novas.push(acrescentar(this.#vila, this.#relevo, u));
+			} catch (x) {
+				if (!(x instanceof VilaInviavel)) throw x;
+				semLugar.push(u);
+			}
+		}
+		if (novas.length > 0) this.#falar(this.#mudou(`faltava na vila, e pus no plano: ${novas.map((l) => l.nome).join(", ")}.`));
+		if (semLugar.length > 0 && this.#crescer(semLugar.map((u) => ({ pedido: u, vezes: 1 }))))
+			this.#falar(`falta lugar na rua para ${semLugar.map((u) => (u.modelo ? "o armazém" : u.campo === "mina" ? "a mina" : `o ${u.campo}`)).join(" e ")}: mando olhar o terreno na ponta dela.`);
+		this.#salvar();
 	}
 
 	/** Vila sem armazém: acha lugar para um, nem que seja no de uma casa que ninguém começou. Sem ele não há onde guardar nada. */
@@ -670,10 +696,6 @@ export class Chefe implements Central {
 		this.#salvarVila();
 		const { x, y, z } = this.#vila.centro;
 		this.#falar(`plano pronto: ${this.#lotes().filter((l) => l.tipo === "casa").length} casas e torres em volta da praça em (${x} ${y} ${z}), ${this.#contagem()[1]} obras ao todo. Diga "plano" para ver cada lote.`);
-		// O que é útil e não coube não some do plano: espera a rua crescer.
-		const { pedido: p } = this.#estado;
-		const semLugar = (p ? uteisDe(p) : []).filter((u) => !this.#lotes().some((l) => (u.campo ? l.tipo === u.campo : l.pedido?.modelo === u.modelo)));
-		if (semLugar.length > 0 && this.#crescer(semLugar.map((pedido) => ({ pedido, vezes: 1 })))) this.#falar(`falta lugar na rua para ${semLugar.map((u) => (u.modelo ? "o armazém" : u.campo === "mina" ? "a mina" : `o ${u.campo}`)).join(" e ")}: mando olhar o terreno na ponta dela.`);
 	}
 
 	/** Guarda o que não coube e escolhe a ponta da rua que alguém vai olhar. `false`: a rua não tem para onde ir. */

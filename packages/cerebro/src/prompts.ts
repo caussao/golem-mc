@@ -101,7 +101,7 @@ Ordens:
   perto: o centro é onde está esse Golem. onde: só com coordenadas ditas pelo dono. Sem lugar, deixe os dois de fora.
   construcoes: você escolhe o que levantar, para a vila ficar variada, bonita e útil. Mande sempre, com o total igual a casas + torres. Os estilos são cabana, campo, pedra, moderna, torre, deserto e rustico; os modelos rústicos são lenhador e pastor (pequenas), fazenda e chale (médias), celeiro e estalagem (grandes). Pense no que o dono contou e no lugar, e faça cada vila com uma cara própria: uma de lenhadores tem cabanas de toras e torre de vigia, uma de criadores tem celeiro e casas de pastor, uma de viajantes tem estalagem, uma moderna não mistura rústicas. Dois ou três tipos que combinem bastam; não precisa usar todos. Mais pequenas do que grandes; celeiro e estalagem só de 8 casas para cima, uma de cada no máximo. Não ponha armazem, plantação, cercado, bosque nem mina aqui: eles já vêm. Se o dono escolheu estilo, madeira ou tamanho, todas seguem o que ele disse.
   pedido: só o que vale para todas as casas, se o dono escolheu.
-- acrescentar, trocar, tirar e estilo: mudam o plano de uma vila que já existe. Uma vila maior ou mais completa é acrescentar, uma ordem para cada tipo de obra.
+- acrescentar, trocar, tirar e estilo: mudam o plano de uma vila que já existe. Uma vila maior ou mais completa é acrescentar, uma ordem para cada tipo de obra. A rua cresce quando enche: mesmo que a conversa diga que algo não coube, use acrescentar de novo, e nunca proponha tirar uma obra para abrir espaço.
 - iluminar: põe tocha em todo ponto escuro da vila.
 - para: todos param. continua: retomam. cancela: esquece o resto do plano da vila.
 - status: como vai a vila. equipe: o que cada Golem está fazendo. plano: os lotes.

@@ -1023,3 +1023,29 @@ test("rua cheia: o chefe manda olhar a ponta e põe lá o que não coube; se nin
 	assert.ok(idas >= 3 && idas <= 6, `${idas} idas`);
 	assert.ok(n.ditos.some((d) => d.includes("não achei terreno")), n.ditos.slice(-4).join(" | "));
 });
+
+test("vila de antes, sem mina nem bosque: o chefe percebe sozinho e põe no plano, uma vez só", async () => {
+	const m = await comTudo(["G1", "G2"], () => true);
+	const vila = m.memoria.guardado<any>("vila"), { uteisVistos: _, ...estado } = m.memoria.guardado<any>("chefe");
+	vila.lotes = vila.lotes.filter((l: any) => l.tipo !== "mina" && l.tipo !== "bosque");
+	m.memoria.guardar("vila", vila);
+	m.memoria.guardar("chefe", estado);
+	const outro = m.novo();
+	for (let i = 0; i < 6; i++) await m.passar(outro);
+	const tipos = () => m.memoria.guardado<any>("vila").lotes.map((l: any) => l.tipo);
+	for (const t of ["mina", "bosque"]) assert.equal(tipos().filter((x: string) => x === t).length, 1, t);
+	assert.equal(outro.fase, "erguendo");
+	assert.equal(m.ditos.filter((d) => d.includes("faltava na vila")).length, 1);
+});
+
+test("ninguém larga a obra por uma pá; por uma picareta, sim", async () => {
+	const m = await comTudo(["G1", "G2"], () => false);
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	const g = m.golems.find((x) => x.atual?.tipo === "erguer")!;
+	g.tem!.semFerro = ["iron_shovel"];
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	assert.equal(g.atual?.tipo, "erguer");
+	g.tem!.semFerro = ["iron_shovel", "iron_pickaxe"];
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	assert.equal(g.atual?.tipo, "equipar");
+});
