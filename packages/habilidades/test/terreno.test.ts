@@ -5,7 +5,7 @@ import type { Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { reservadoNaBase } from "../src/fabricar.ts";
 import { lembrarSuperficie } from "../src/mover.ts";
-import { escolherTerreno, lerRelevo, lugaresPlanos } from "../src/terreno.ts";
+import { escolherTerreno, lerRelevo, lugaresPlanos, terraFirme } from "../src/terreno.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 test("lugares planos: ficam de fora o mar, a encosta e o que ele nunca viu", () => {
@@ -15,6 +15,16 @@ test("lugares planos: ficam de fora o mar, a encosta e o que ele nunca viu", () 
 	assert.ok(lugares.length > 0);
 	for (const p of lugares) assert.ok(p.y === 80 && p.x > 0 && p.z > 0 && p.x < 48 && p.z < 48, JSON.stringify(p));
 	assert.deepEqual(lugaresPlanos("nunca-vista", { x: 0, y: 64, z: 0 }), []);
+});
+
+test("terra firme: num mapa de mar, vai para o campo que um colega viu, e não para a ilhota ao lado", () => {
+	const memoria = new Memoria(":memory:"), visto = (chave: string, x: number, z: number, y = 66) => memoria.lembrar({ tipo: "bioma", chave, dimensao: "overworld", x, y, z, celula: `${x},${z}` });
+	visto("plains", 60, 0);
+	for (const [x, z] of [[28, 0], [92, 0], [60, 32], [60, -32]] as const) visto("ocean", x, z, 64);
+	for (const z of [0, 32, -32]) visto("forest", -130, z, 70);
+	visto("forest", 900, 0);
+	const xs = terraFirme({ memoria }, "overworld", { x: 0, y: 64, z: 0 }, 220, 4).map((p) => p.x);
+	assert.deepEqual([xs[0], xs.at(-1), xs.includes(900)], [-130, 60, false]);
 });
 
 test("lugares planos: entre o alto da montanha e a planície um pouco mais longe, a planície vem antes", () => {

@@ -1,6 +1,6 @@
 import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
-import { acertarRelogio, chave, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho } from "@golem/habilidades";
+import { acertarRelogio, chave, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho, terraFirme } from "@golem/habilidades";
 import type { OndeHa } from "@golem/planejador";
 import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
@@ -231,7 +231,7 @@ export class TarefasDaEquipe {
 
 	guardarRelevo(t: Trabalho, relevo: Relevo, madeira: string, dimensao: string): void {
 		if (t.equipe === undefined || t.tarefa.tipo !== "olhar") return;
-		const planos = lugaresPlanos(dimensao, t.tarefa.centro, LONGE_DEMAIS, 8);
+		const { centro } = t.tarefa, planos = [...lugaresPlanos(dimensao, centro, LONGE_DEMAIS, 8), ...terraFirme(this.#ctx, dimensao, centro, LONGE_DEMAIS, 4)];
 		this.#ctx.memoria.guardar(relevoDe(t.equipe), { relevo, madeira, planos });
 	}
 

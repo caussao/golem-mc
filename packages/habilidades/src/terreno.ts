@@ -217,6 +217,17 @@ export function lugaresPlanos(dimensao: string, c: Pos, ate = 110, quantos = 6):
 	return saida;
 }
 
+const SEM_CHAO = /ocean|river|beach|shore|swamp|peaks|slopes|windswept|badlands|cave|deep_dark/;
+/** Terra firme que alguém da equipe já viu, a mais perto primeiro e a cercada de mar por último. Sem isto, com um lago em volta, o próximo terreno é um chute. */
+export function terraFirme(ctx: Pick<Contexto, "memoria">, dimensao: string, c: Pos, ate: number, quantos: number): Pos[] {
+	const saida: Pos[] = [];
+	const todos = ctx.memoria.todos("bioma", dimensao).filter((l) => noPlano(l, c) <= ate + 64);
+	const vistos = todos.filter((l) => !SEM_CHAO.test(l.chave) && l.y > MAR && noPlano(l, c) <= ate)
+		.map((l) => ({ x: l.x, y: l.y, z: l.z, nota: noPlano(l, c) + 25 * todos.filter((o) => SEM_CHAO.test(o.chave) && noPlano(o, l) <= 64).length })).sort((a, b) => a.nota - b.nota);
+	for (const { x, y, z } of vistos) if (saida.length < quantos && saida.every((s) => noPlano(s, { x, y, z }) >= 40)) saida.push({ x, y, z });
+	return saida;
+}
+
 /** Até onde se procura o lugar pedido: é o que a varredura enxerga de uma vez. */
 const RAIO_DO_LUGAR = 7;
 const TENTATIVAS = 5;
