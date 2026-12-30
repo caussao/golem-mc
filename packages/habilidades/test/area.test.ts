@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Cena, escurosEm, type Obra, obraDeLuz, type PedidoDeObra } from "@golem/construcao";
-import { avancarObra, escolherTerreno, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
+import { avancarObra, escolherTerreno, Falha, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -17,6 +17,12 @@ async function fazer(m: MundoFalso, ctx: ReturnType<MundoFalso["contexto"]>, ped
 	let r = "";
 	for (let i = 0; i < voltas && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar });
 	return { r, obra, pedidos };
+}
+
+/** As esperas do caminho são por relógio: aqui cada olhada nele vale um décimo de segundo. */
+function relogioRapido(t: TestContext): void {
+	let agora = Date.now();
+	t.mock.method(Date, "now", () => (agora += 100));
 }
 
 test("ilumina um campo torto: mede, põe as tochas e, medindo de novo, não sobra ponto escuro", async () => {
@@ -73,7 +79,8 @@ test("não aplaina por cima de uma obra nem dentro d'água", async () => {
 	await assert.rejects(prepararPlano(lago.contexto(), area, 64), /tem água/);
 });
 
-test("na luz, um poste no fundo de um poço não o leva para baixo nem custa as outras tochas", async () => {
+test("na luz, um poste no fundo de um poço não o leva para baixo nem custa as outras tochas", async (t) => {
+	relogioRapido(t);
 	const poco = (x: number, z: number) => Math.abs(x) <= 1 && Math.abs(z) <= 1;
 	const m = new MundoFalso({ x: 80.5, y: 64, z: 0.5 }, (x, z) => (poco(x, z) ? 38 : 63));
 	const ctx = m.contexto();
@@ -90,4 +97,16 @@ test("na luz, um poste no fundo de um poço não o leva para baixo nem custa as 
 	assert.ok(fundo > 50, `desceu até ${fundo}`);
 	assert.equal(obra.certos, de.length, ctx.diario.slice(-10).join("\n"));
 	assert.ok(ctx.diario.filter((l) => l.includes("sem lugar de onde")).length < 3, ctx.diario.join("\n"));
+});
+
+test("na luz, só faltando a tocha do fundo do barranco, ele entrega o resto em vez de falhar", async (t) => {
+	relogioRapido(t);
+	const m = new MundoFalso({ x: 40.5, y: 64, z: 0.5 }, (x, z) => (Math.abs(x) <= 1 && Math.abs(z) <= 1 ? 38 : 63));
+	const ctx = m.contexto();
+	const { projeto, origem } = obraDeLuz([{ x: 0, y: 39, z: 0, estado: "torch" }]);
+	const { ir } = ctx.corpo;
+	ctx.corpo.ir = async (p, o) => { if (p.y < 50) throw new Falha("andando em círculos"); return ir(p, o); };
+	const { r, obra } = await fazer(m, ctx, { terreno: "luz" }, { projeto, origem, alicerce: [], chao: { x: origem.x, z: origem.z, largura: 1, alturas: [63] } });
+	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
+	assert.equal(obra.certos, 0);
 });

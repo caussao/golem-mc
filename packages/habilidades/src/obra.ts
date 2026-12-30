@@ -128,9 +128,17 @@ async function aproximar(ctx: Contexto, obra: Obra, parte?: ParteDaObra): Promis
 	if (e.dimensao !== obra.dimensao) throw new Falha(`a obra fica em outra dimensão (${obra.dimensao})`);
 	const { tamanho } = obra.projeto!;
 	const meio = noMundo(obra, { x: tamanho.x / 2, y: 0, z: tamanho.z / 2 });
+	if (obra.pedido.terreno === "luz") {
+		if (noPlano(e, meio) <= Math.max(tamanho.x, tamanho.z) / 2 + 3) return;
+		// A que sobrou pode estar no fundo de um barranco: quem decide desistir dela é quem a põe.
+		await irPara(ctx, porta, { alcance: 4, prazo: 60 + distancia(e, porta) }).catch((x: unknown) => {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(`não cheguei perto das tochas: ${x.message}`);
+		});
+		return;
+	}
 	// Do fundo de um buraco ao lado, como o de onde tirou carvão, nenhum bloco da obra se alcança.
-	const semCasa = obra.pedido.terreno === "luz";
-	if (!semCasa && e.y < porta.y - FUNDO) return void await irPara(ctx, porta, { alcance: 2.5, prazo: 120 + distancia(e, porta) });
+	if (e.y < porta.y - FUNDO) return void await irPara(ctx, porta, { alcance: 2.5, prazo: 120 + distancia(e, porta) });
 	if (noPlano(e, meio) > Math.max(tamanho.x, tamanho.z) / 2 + 3 || Math.abs(e.y - meio.y) > tamanho.y + 3) await irPara(ctx, porta, { alcance: 4, prazo: 120 + distancia(e, porta) });
 }
 
