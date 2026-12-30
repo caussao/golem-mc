@@ -17,7 +17,9 @@ export interface Descida { onde: Pos; queda: number; blocos: number }
  */
 export function porOndeDescer(ver: (p: Pos) => Bloco | undefined, de: Pos, vida: number): Descida | undefined {
 	const livre = (p: Pos) => { const b = ver(p); return b !== undefined && b.altura === 0 && b.id !== "lava"; };
-	const cabe = (p: Pos) => livre(p) && livre(mais(p, 0, 1, 0)) && DE_ARVORE.test(ver(mais(p, 0, -1, 0))?.id ?? "");
+	const deEmPe = (p: Pos) => livre(p) && livre(mais(p, 0, 1, 0));
+	const cabe = (p: Pos) => deEmPe(p) && DE_ARVORE.test(ver(mais(p, 0, -1, 0))?.id ?? "");
+	const terra = (p: Pos) => { const b = ver(mais(p, 0, -1, 0)); return b !== undefined && b.altura === 1 && !DE_ARVORE.test(b.id) && deEmPe(p); };
 	const vistos = new Set([`${de.x},${de.z}`]);
 	let melhor: (Descida & { nota: number }) | undefined;
 	for (const fila = [{ p: de, passos: 0 }]; fila.length > 0;) {
@@ -36,6 +38,9 @@ export function porOndeDescer(ver: (p: Pos) => Bloco | undefined, de: Pos, vida:
 			break;
 		}
 		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+			// A copa encostada no barranco: um passo para o lado e ele está em terra. Furando as folhas, caiu doze blocos.
+			const chao = [0, 1, -1].map((dy) => mais(p, dx, dy, dz)).find(terra);
+			if (chao && (!melhor || passos + 1 < melhor.nota)) melhor = { onde: chao, queda: 0, blocos: 0, nota: passos + 1 };
 			const v = [0, 1, -1].map((dy) => mais(p, dx, dy, dz)).find(cabe);
 			if (!v || vistos.has(`${v.x},${v.z}`) || Math.abs(v.x - de.x) > RAIO || Math.abs(v.z - de.z) > RAIO) continue;
 			vistos.add(`${v.x},${v.z}`);
@@ -68,5 +73,6 @@ export async function descerDaCopa(ctx: Contexto): Promise<boolean> {
 		if (!(await quebrar(ctx, sob))) break;
 		await esperarAte(ctx, 2_000, async () => { const n = await corpo.estado(); return n.noChao && pes(n).y < aqui.y; });
 	}
+	if (d.blocos === 0) return !DE_ARVORE.test((await corpo.blocos([mais(pes(await corpo.estado()), 0, -1, 0)]))[0]?.id ?? "oak_leaves");
 	return pes(await corpo.estado()).y < p.y - 1;
 }

@@ -821,6 +821,29 @@ test("armadura: depois das ferramentas e da comida o ferro é para ela; quem est
 	assert.deepEqual(lerTarefa(structuredClone(seu)), seu, "a porta aceita");
 });
 
+test("armadura para os dois: o ferro que o colega já tirou do baú não se desconta de novo, e quem ergue sem nenhuma para e se veste", async () => {
+	const vestir = async (lingotes: number, leva: number, dela = 4) => {
+		const m = await comPreparo(["G1", "G2"]);
+		const armadura = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"], cama = { x: 1, y: 64, z: 1 };
+		const ergue = m.golems.find((g) => oque(g).startsWith("erguer"))!, outro = m.golems.find((g) => g !== ergue)!;
+		Object.assign(m.bau, { bread: 64, white_bed: 0 });
+		ergue.tem = { camaNaMao: false, semFerro: [], cama };
+		outro.tem = { camaNaMao: false, semFerro: [...armadura], cama };
+		outro.acabar();
+		m.bau.iron_ingot = 24;
+		for (let i = 0; i < 3 && oque(outro) !== "equipar"; i++) await m.passar(m.chefe);
+		assert.deepEqual(outro.atual?.tipo === "equipar" && outro.atual.itens, armadura);
+		ergue.tem = { ...ergue.tem, semFerro: armadura.slice(0, dela) };
+		m.bau.iron_ingot = lingotes;
+		outro.mais = { leva: { iron_ingot: leva } };
+		await m.passar(m.chefe);
+		return oque(ergue);
+	};
+	assert.equal(await vestir(24, 24), "equipar", "o que há no baú é dele");
+	assert.match(await vestir(24, 0), /^erguer/, "o colega ainda vai buscar esse");
+	assert.match(await vestir(24, 24, 3), /^erguer/, "por parte dela a obra não para");
+});
+
 test("camas da equipe: uma ao lado da outra, e quem armou a sua longe a leva para junto sem ninguém buscar lã", async () => {
 	const m = await comPreparo(["G1", "G2", "G3"]);
 	const { x, y, z } = m.memoria.guardado<any>("vila").centro;

@@ -226,7 +226,11 @@ export class Gerente implements Central {
 			return new Map(t?.tipo === "abastecer" || t?.tipo === "obter" ? [[t.item, t.quantidade]] : []);
 		});
 		const reflexos = new Reflexos(this.ctx, {
-			recomecar: (de) => this.#recomecarNaCama(de),
+			recomecar: (de) => this.#recomecarNaCama(de, "quase morto, com fome e com quem atira por perto"),
+			paraCama: async (destino) => {
+				const cama = this.#camaDeVolta();
+				return cama !== undefined && noPlano(cama, destino) < 16 && this.#recomecarNaCama(await this.ctx.corpo.estado(), "é noite, e há monstro entre mim e a cama", 16);
+			},
 			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
 			noiteNaTerra: () => {
 				if (!this.#elos || this.#seguindo || this.#assumido || this.#pausado || this.#plantado) return false;
@@ -517,14 +521,14 @@ export class Gerente implements Central {
 	}
 
 	/** Quase morto, sem comida e caçado: `/kill` nele mesmo devolve a vida e a fome na cama. Só onde a morte não custa os itens. */
-	async #recomecarNaCama(de: Pos): Promise<boolean> {
+	async #recomecarNaCama(de: Pos, porque: string, longe = 60): Promise<boolean> {
 		const { comandos, corpo, memoria, registrar } = this.ctx;
 		const cama = memoria.guardado<Pos | null>("cama");
-		if (!cama || noPlano(cama, de) < 60 || !comandos?.kill || (comandos.incerto && memoria.guardado<boolean>(PERDE_TUDO) !== false)) return false;
+		if (!cama || noPlano(cama, de) < longe || !comandos?.kill || (comandos.incerto && memoria.guardado<boolean>(PERDE_TUDO) !== false)) return false;
 		if (Date.now() - this.#ultimoKill < 300_000 || memoria.guardado("renasce-fora") === texto(cama)) return false;
 		this.#ultimoKill = Date.now();
 		this.#deProposito = true;
-		registrar(`quase morto, com fome e com quem atira por perto: /kill, e recomeço na cama em ${texto(cama)}`);
+		registrar(`${porque}: /kill, e recomeço na cama em ${texto(cama)}`);
 		await corpo.fechar();
 		await corpo.falar("/kill");
 		for (const fim = Date.now() + 3_000; Date.now() < fim; await new Promise((ok) => setTimeout(ok, 100))) {

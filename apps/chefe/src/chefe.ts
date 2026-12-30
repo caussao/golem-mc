@@ -233,6 +233,7 @@ const PRESO = 4 * 60_000;
 const NO_LUGAR = 6;
 /** Algo andou há menos que isto: ninguém o tira do que faz, a não ser por perigo ou a pedido de um dono. */
 const ANDANDO = 2 * 60_000;
+const ARMADURA = /_(?:helmet|chestplate|leggings|boots)$/;
 /** Livre por mais que isto, algo está errado na divisão. */
 const A_TOA = 45_000;
 /** Obra começada que ninguém retoma. */
@@ -552,7 +553,7 @@ export class Chefe implements Central {
 			if (r.posto) continue;
 			if (!dele && r.livre) await this.#entregarA(c, r);
 			// De noite e sem armadura ele se fecha no chão com o serviço que tem, e volta a ele quando clareia: outro só o faria sair no escuro.
-			else if (!dele || this.#exposto(r) || this.#anda(dele) || (dele.porque !== undefined && dele.tipo === "juntar")) continue;
+			else if (!dele || this.#exposto(r) || (this.#anda(dele) && !(dele.tipo === "erguer" && this.#vestirJa(dele, r, this.#paraEquipar(c, r)))) || (dele.porque !== undefined && dele.tipo === "juntar")) continue;
 			else if (dele?.tipo === "juntar" && !(this.#prepara(r) && !this.#deMaterial(dele))) {
 				// Abriu uma obra: ela vale mais que o estoque, e o que ele já juntou vai na mochila. Só se, livre, ele iria mesmo para ela.
 				const outra = (this.#cabeMaisUm(r) ? this.#proximoLote(c, r) : this.#proximoLote(c, r, true)) && this.#seLivre(c, r, dele);
@@ -1494,11 +1495,21 @@ export class Chefe implements Central {
 	#estoque(): Record<string, number> {
 		return estoqueDaEquipe(this.#contatos.flatMap((c) => this.#respondeu(c.id) ?? []));
 	}
+	/** O que quem se equipa ainda vai tirar do baú: nem o que ele já fez, nem os lingotes que já estão com ele. */
+	#ferroQueFalta(e: Entrega): number {
+		const r = this.#respondeu(e.golem), falta = r?.tem ? (e.itens ?? []).filter((i) => r.tem!.semFerro.includes(i)) : e.itens ?? [];
+		return Math.max(0, ferroDe(falta) - (r?.leva?.[LINGOTE] ?? 0));
+	}
+	/** Há armadura inteira para quem ergue sem nenhuma, e a obra ainda vai longe: vestido ele também trabalha de noite. */
+	#vestirJa(e: Entrega, r: RetratoDaEquipe, seu: { itens: string[] } | undefined): boolean {
+		const o = this.#estado.obras[e.lote!], falta = r.tem?.semFerro.filter((i) => ARMADURA.test(i)) ?? [];
+		return falta.length === 4 && falta.every((i) => seu?.itens.includes(i)) && e.lote !== this.#semAbrigo()?.id && !(o?.total && o.certos / o.total >= QUASE_PRONTA);
+	}
 	#paraEquipar(c: Contato, r: RetratoDaEquipe, sobrando = this.#estado.fase === "pronta"): { itens: string[]; cama: boolean } | undefined {
 		if (!this.#prepara(r) || !this.#vila || !this.#relevo || this.#castigado(c.id, "equipar ")) return undefined;
 		const outros = this.#estado.entregas.filter((e) => e.tipo === "equipar" && e.golem !== c.id);
 		const livre = !this.#estado.entregas.some((e) => e.golem === c.id);
-		const seu = paraEquipar(r, this.#estoque(), this.#onde, { camas: outros.filter((e) => e.cama).length, ferro: outros.reduce((s, e) => s + ferroDe(e.itens ?? []), 0) }, livre, sobrando);
+		const seu = paraEquipar(r, this.#estoque(), this.#onde, { camas: outros.filter((e) => e.cama).length, ferro: outros.reduce((s, e) => s + this.#ferroQueFalta(e), 0) }, livre, sobrando);
 		// Sem teto ainda, a cama espera na mochila ou no baú.
 		// No mutirão as camas do baú são do guia: outro que fosse buscar a sua deixaria uma de menos para ele.
 		if (seu?.cama && (this.#mutirao || this.#dormitorio().length === 0)) seu.cama = false;

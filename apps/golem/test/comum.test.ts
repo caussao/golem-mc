@@ -348,6 +348,19 @@ test("mutirão: quem já dorme lá volta para a sua cama pelo atalho, com a cama
 	}
 });
 
+test("cada um para a sua cama: de noite e longe dela, vai pelo atalho; antes de escurecer, a pé", async () => {
+	for (const hora of [13_000, 11_800]) {
+		const c = cena({ tipo: "dormir" }), cama = { x: 100, y: 64, z: 0 }, pediu: unknown[] = [];
+		c.ctx.memoria.guardar("cama", cama);
+		Object.assign(c.ctx.corpo, { hora: async () => hora });
+		await acertarRelogio(c.ctx, true);
+		let passos = 0;
+		Object.assign(c.ctx, { respirar: async () => { if (++passos > 20) throw new Falha("chega"); return false; } });
+		await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto", paraCasa: async (onde, desde) => { pediu.push([onde, desde]); throw new Error("foi"); } }).catch(() => undefined);
+		assert.deepEqual(pediu, hora === 13_000 ? [[cama, 32]] : []);
+	}
+});
+
 test("chamado antes de escurecer, vai para o lado da cama, espera, e só deita quando já é noite", async () => {
 	const c = cena({ tipo: "dormir" }), cama = { x: 9, y: 64, z: 0 }, { memoria, corpo } = c.ctx;
 	c.m.mundo.set("9,64,0", "white_bed[facing=east,part=head]");

@@ -917,6 +917,20 @@ test("indo para a cama no escuro: sem ninguém à vista segue; com um monstro no
 	assert.deepEqual((await indo([bicho("zombie", 25)], 5.5)).cavados, [], "a cinco da cama, chega antes");
 });
 
+test("com monstro entre ele e a cama, quem pode volta para ela pelo /kill, em vez de se fechar e estragar a noite dos outros", async () => {
+	for (const lugar of ["cama", { cama: { x: 0, y: 64, z: 0 }, armar: [], junto: "Golem2" }] as const) for (const pode of [true, false]) {
+		const c = noite([bicho("zombie", 56)], { dirt: 20, stone_pickaxe: 1 }), pediu: Pos[] = [];
+		(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 0, y: 64, z: 0 });
+		Object.assign(c.e, { x: 40.5 });
+		c.amanhece(6_000);
+		const r = new Reflexos(c.ctx, { noiteNaTerra: () => (lugar === "cama" ? lugar : { ...lugar, armar: [] }), paraCama: async (p) => { pediu.push(p); return pode; } });
+		await c.respirar(250);
+		if (pode) await assert.rejects(r.agir(), /pelo atalho/); else await r.agir();
+		assert.deepEqual(pediu[0], { x: 0, y: 64, z: 0 });
+		assert.equal(c.cavados.length > 0, !pode, "só se fecha se não deu");
+	}
+});
+
 test("já fechado quando mandam dormir, e sem ninguém por perto: a ordem vale, não fica preso ali", async () => {
 	const c = noite([], { dirt: 20 }, (p) => cova(p) || p.y >= 67);
 	(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 40, y: 64, z: 0 });

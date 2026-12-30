@@ -107,6 +107,8 @@ export class Reflexos {
 	largar: string | undefined;
 	/** Volta à vida na cama, se lá for longe do perigo. Quem o conduz sabe se morrer custa algo neste mundo. */
 	readonly #recomecar: ((de: Pos) => Promise<boolean>) | undefined;
+	/** `/kill` nele mesmo, se ele renasce ao lado de `destino`. */
+	readonly #paraCama: ((destino: Pos) => Promise<boolean>) | undefined;
 	#atirador: (Pos & { tipo: string; quando: number }) | undefined;
 	#olharAtirador = 0;
 	#semSaidaAte = 0;
@@ -131,9 +133,10 @@ export class Reflexos {
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
 	#limite = VIDA_CRITICA;
 
-	constructor(ctx: Contexto, { noiteNaTerra, recomecar }: { noiteNaTerra?: () => boolean | "cama" | LugarDeDormir; recomecar?: (de: Pos) => Promise<boolean> } = {}) {
+	constructor(ctx: Contexto, { noiteNaTerra, recomecar, paraCama }: { paraCama?: (destino: Pos) => Promise<boolean>; noiteNaTerra?: () => boolean | "cama" | LugarDeDormir; recomecar?: (de: Pos) => Promise<boolean> } = {}) {
 		this.#ctx = ctx;
 		this.#recomecar = recomecar;
+		this.#paraCama = paraCama;
 		this.#naTerra = noiteNaTerra;
 	}
 
@@ -353,6 +356,8 @@ export class Reflexos {
 			const naMao = (await corpo.inventario()).reduce((s, p) => s + (p.item.endsWith("_bed") ? p.quantidade : 0), 0);
 			if (naMao >= lugar.armar.length && await colegaAdiantado(this.#ctx, lugar.cama)) return true;
 		}
+		// Quem já dorme lá renasce inteiro, ao lado da cama.
+		if (await this.#paraCama?.(lugar.cama)) throw new Morreu("fui para a cama pelo atalho");
 		// A tarefa volta ao chefe, que manda outro; sem ela, a regra da noite o fecha no chão.
 		if (ferido) throw new SoDeDia(`fiquei com ${e.vida.toFixed(0)} de vida e há ${deles[0]!.tipo} por perto, a ${Math.round(distancia(lugar.cama, e))} blocos do dormitório: não chego lá`);
 		return false;
@@ -371,6 +376,8 @@ export class Reflexos {
 		if (eNoite(this.#ctx) !== true || await armadurado(this.#ctx)) return false;
 		// Um colega já deitado ao lado dela encurta a viagem, e a noite de todos só passa com este também na cama.
 		if (cama && await colegaNaCama(this.#ctx, cama)) return false;
+		// Fechado no buraco ele estraga a noite de todos: a cama fica a segundos daqui.
+		if (cama && await this.#paraCama?.(cama)) throw new Morreu("fui para a cama pelo atalho");
 		this.#desistiuDaCama = Date.now() + (faltaClarear(this.#ctx) ?? 0);
 		this.#ctx.registrar("monstro no caminho e a cama ainda longe: fecho-me aqui e só tento de novo quando clarear");
 		return true;

@@ -148,6 +148,8 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				meios.salvar();
 				return "andou";
 			}
+			// Cada um para a sua, de noite: um que atravessa o escuro a pé e se fecha no caminho acorda os outros três.
+			if (!tarefa.lugar && eNoite(ctx) === true) await meios.paraCasa?.(ctx.memoria.guardado<Pos | null>("cama") ?? undefined, 32);
 			// Chamado pouco antes de escurecer: vai para o lado da cama e espera ali.
 			const cama = ctx.memoria.guardado<Pos | null>("cama"), falta = faltaParaNoite(ctx) ?? Infinity;
 			const espera = eNoite(ctx) === false && falta < ESPERA_ESCURECER;
