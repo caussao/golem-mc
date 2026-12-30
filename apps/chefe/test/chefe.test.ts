@@ -8,7 +8,7 @@ import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
 import { type EntregaDoGolem, lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
 import { ana, CAIU, comPreparo, comTudo, comVila, type GolemDeMentira, montar, obrasEmCurso, oque, plano } from "./mentira.ts";
-import { lugaresDeDormir } from "../src/preparo.ts";
+import { lugaresDeDormir, oQuePreparar } from "../src/preparo.ts";
 
 /** Mais que o tempo em que um serviço ainda conta como andando. */
 const PARADA = 2.5 * 60_000;
@@ -979,6 +979,22 @@ test("vila pronta: a equipe continua com comida e ferramentas", async () => {
 	assert.deepEqual(m.golems.map(oque).sort(), ["comida 16", "equipar"]);
 });
 
+test("vila pronta e reserva no mínimo: quem está à toa busca o que há menos; com fartura de tudo, descansa", async () => {
+	const com = async (vezes: number) => {
+		const m = await comTudo(["G1", "G2"], () => true);
+		for (let i = 0; i < 12 && m.outro.fase !== "pronta"; i++) { await m.passar(m.outro); for (const g of m.golems) if (g.atual) g.acabar(); }
+		const { madeira } = m.memoria.guardado<any>("vila");
+		Object.assign(m.bau, { bread: 400, cooked_beef: 200, coal: 32 * vezes, iron_ingot: 40 * vezes, cobblestone: 100 * vezes, [`${madeira}_log`]: 100 * vezes });
+		// O que acabou de chegar aos baús não se pede de novo tão cedo.
+		await m.passar(m.outro);
+		await m.passar(m.outro, 30 * 60_000);
+		for (let i = 0; i < 2; i++) await m.passar(m.outro);
+		return m.golems.map(oque).filter((x) => /coal|iron_ingot|cobblestone|_log/.test(x));
+	};
+	assert.ok((await com(1)).some((x) => x.startsWith("coal")), "o carvão é o que há menos");
+	assert.deepEqual(await com(5), []);
+});
+
 test("a obra que já começou também recebe madeira e pedra de quem está sem obra", async () => {
 	const m = await comTudo(["G1", "G2"], (l) => l.nome !== "armazém");
 	Object.assign(m.bau, { birch_log: 0, oak_log: 0, cobblestone: 0 });
@@ -1229,4 +1245,10 @@ test("só falta quem olhe o terreno, e todos já juntam: um larga para olhar", a
 	m.golems[0]!.ligado = false;
 	for (let i = 0; i < 40 && m.golems[1]!.atual?.tipo !== "olhar"; i++) await m.passar(m.chefe, 10_000);
 	assert.equal(m.golems[1]!.atual?.tipo, "olhar");
+});
+
+test("sem nada de comer nos baús, a comida vem antes do ferro das ferramentas; com alguma, depois", () => {
+	const r = { nome: "G1", livre: true, tarefas: [], sabe: [], tem: { camaNaMao: true, semFerro: ["iron_pickaxe"] } } as any, onde = { junto: () => true, perto: () => true };
+	assert.deepEqual(oQuePreparar([r], {}, {}, onde).map((f) => f.item).slice(0, 2), ["comida", "iron_ingot"]);
+	assert.deepEqual(oQuePreparar([r], { bread: 1 }, {}, onde).map((f) => f.item).slice(0, 2), ["iron_ingot", "comida"]);
 });

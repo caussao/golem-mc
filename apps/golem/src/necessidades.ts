@@ -163,6 +163,8 @@ export async function necessidades(ctx: Contexto, e: Estado): Promise<Necessidad
 }
 
 const FOME_NA_OBRA = 14;
+/** Com o teto da primeira noite por fazer, só para para comer quem já quase não corre. */
+const FOME_NO_ABRIGO = 7;
 /** Para assar basta a fornalha, ou a pedra dela. Quem só tem picareta de madeira também carrega fornalha. */
 const podeAssar = (itens: ReadonlyMap<string, number>): boolean => (itens.get("furnace") ?? 0) > 0 || (itens.get("cobblestone") ?? 0) >= 8
 	|| [...itens.keys()].some((i) => i.endsWith("_pickaxe") && !i.startsWith("wooden_") && !i.startsWith("golden_"));
@@ -178,12 +180,12 @@ export function comidaGuardada(ctx: Contexto, e: Estado, itens: ReadonlyMap<stri
  * Uma obra dura muito mais que uma refeição. Diz como conseguir comida antes de continuar, se já for a hora.
  * No escuro e sem armadura ele não sai para caçar: com fome, continua a obra; ferido, espera o dia fechado.
  */
-export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o: { escuro?: boolean; noite?: boolean; guardada?: Pedido | undefined; noFogo?: ReadonlyMap<string, number> } = {}): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
+export function comidaParaObra(itens: ReadonlyMap<string, number>, e: Estado, o: { escuro?: boolean; noite?: boolean; guardada?: Pedido | undefined; noFogo?: ReadonlyMap<string, number>; abrigo?: boolean } = {}): Exclude<Necessidade["fazer"], { obra: unknown }> | undefined {
 	// Ferido, ele precisa comer antes de continuar andando por aí.
 	const semCura = ferido(e) && e.fome < FOME_QUE_CURA;
 	// Carne crua não conta: ele só a come na última hora, e passaria a obra inteira com fome ao lado dela.
 	const pronta = pontosDeComida(new Map([...itens].filter(([i]) => !eCrua(i)))) + pontosDeComida(o.noFogo ?? new Map());
-	if ((e.fome > FOME_NA_OBRA && !semCura) || pronta >= 8) return undefined;
+	if ((e.fome > (o.abrigo && !o.guardada ? FOME_NO_ABRIGO : FOME_NA_OBRA) && !semCura) || pronta >= 8) return undefined;
 	const [crua] = Object.keys(COZIDA).filter((c) => (itens.get(c) ?? 0) >= 2).sort((a, b) => itens.get(b)! - itens.get(a)!);
 	const assa = podeAssar(itens);
 	if (o.guardada) return { pedido: o.guardada };

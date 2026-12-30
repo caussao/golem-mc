@@ -1273,7 +1273,7 @@ export class Gerente implements Central {
 				const la = obra?.dimensao === (await ctx.corpo.estado()).dimensao ? obra.origem : t.tarefa.tipo === "abastecer" ? t.tarefa.baus[0] : t.tarefa.tipo === "equipar" ? t.tarefa.camas[0] : undefined;
 				if (la && !this.#posto.esperando) await atalhoPeloColega(ctx, la);
 			}
-			if ((this.#obras.erguendo(t) || await precisaComerJa(ctx) || (t.equipe !== undefined && t.tarefa.tipo !== "dormir" && await refeicaoAMao(ctx))) && await this.#comerNaObra(nome)) return "andou";
+			if ((this.#obras.erguendo(t) || await precisaComerJa(ctx) || (t.equipe !== undefined && t.tarefa.tipo !== "dormir" && await refeicaoAMao(ctx))) && await this.#comerNaObra(nome, this.#obras.abrigando(t))) return "andou";
 			if (t.tarefa.tipo === "ir") await this.#atalhoParaCasa(acharDestino(ctx, t.tarefa.lugar, await ctx.corpo.estado()));
 		} catch (e) {
 			this.#fazendo = undefined;
@@ -1353,7 +1353,7 @@ export class Gerente implements Central {
 	}
 
 	/** Devolve `true` se usou a vez com comida. Não achar comida não é falha da obra: ele continua e tenta de novo depois. */
-	async #comerNaObra(nome: string): Promise<boolean> {
+	async #comerNaObra(nome: string, abrigo = false): Promise<boolean> {
 		const { ctx } = this;
 		const chave = "comida na obra";
 		if ((this.#adiar.get(chave) ?? 0) > Date.now()) return false;
@@ -1364,7 +1364,7 @@ export class Gerente implements Central {
 		// Uma noite que não acaba, como a de um mundo com o relógio parado, não pode segurar o pedido do dono.
 		const escuro = Date.now() - (this.#noiteDaObra ?? Date.now()) < NOITE_INTEIRA && !(await armadurado(ctx)) && (escurecendo(ctx) || horaDeVoltar(ctx, IDA_E_VOLTA_DA_CACA));
 		const noFogo = new Map(fornadas(ctx).filter((f) => f.dimensao === e.dimensao && noPlano(f.onde, e) < 64).map((f) => [f.item, f.quantidade]));
-		const fazer = comidaParaObra(itens, e, { escuro, noite, noFogo, guardada: comidaGuardada(ctx, e, itens, escuro) });
+		const fazer = comidaParaObra(itens, e, { escuro, noite, noFogo, abrigo: abrigo && !noite, guardada: comidaGuardada(ctx, e, itens, escuro) });
 		if (!fazer) return false;
 		if (noite) this.#noiteDaObra ??= Date.now();
 		this.#atividade = "acao" in fazer && fazer.acao === esperarAbrigado ? ABRIGAR_SE : `${nome}: buscando comida`;

@@ -248,6 +248,12 @@ export class Obras {
 		return o?.fase === "erguendo" && o.comecou !== undefined;
 	}
 
+	/** É o dormitório que ele está erguendo, e não o conserto de um que já fecha. */
+	abrigando(t: Trabalho): boolean {
+		const o = this.achar(t.obra);
+		return this.erguendo(t) && !o!.vistoria && ehDormitorio(o!.projeto!);
+	}
+
 	/** Uma obra grande só começa com a palavra de um dono. Não depende do terreno, então ele pode estar em outra obra. */
 	#pedirAprovacao(o: ObraGuardada): void {
 		if (o.fase !== "projetando" || o.origem || !grande(o)) return;

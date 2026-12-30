@@ -164,6 +164,8 @@ const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;
 /** Com a madeira da obra na mão, a partir daqui também não volta a pé. */
 const VOLTA_DE_TP = 100;
+/** Ferramenta e bancada também saem dela: chamado com a conta justa, ele voltou à floresta por uma tora. */
+const FOLGA_DE_TORAS = 3;
 /** Um dia do jogo. */
 const UM_DIA = 20 * 60_000;
 const FOME = 6;
@@ -210,6 +212,8 @@ const MUDANCAS = 3;
 /** O que não pode faltar nos baús depois de tudo pronto: abaixo da metade, quem está à toa repõe. */
 const RESERVA: readonly Falta[] = [{ item: "coal", quantidade: 32 }, { item: LINGOTE, quantidade: 32 }, { item: "cobblestone", quantidade: 64 }];
 const MADEIRA_DE_RESERVA = 48;
+/** Tantas reservas de cada coisa já chegam, mesmo para quem está à toa. */
+const FARTURA = 4;
 
 /** De quanto em quanto tempo a IA olha a equipe, sem nada de novo: com obra por fazer ou algo errado, e com tudo em dia. */
 const RONDA = 10 * 60_000;
@@ -2017,7 +2021,7 @@ export class Chefe implements Central {
 			if (!c || !r?.onde || !l || r.pausado || r.posto || r.fechado || (r.busca && !HA_EM_CASA.test(r.busca)) || this.#exposto(r) || (this.#trazidos.get(c.id) ?? 0) > this.#agora()) continue;
 			const longe = (o: RetratoDaEquipe["onde"]) => (!o || o.dimensao !== vila.dimensao ? Infinity : Math.hypot(o.x - l.area.x - l.area.largura / 2, o.z - l.area.z - l.area.fundo / 2));
 			const { toras } = this.#materialQueFalta(l), madeira = l.pedido?.madeira ?? vila.madeira;
-			if (toras === 0 || longe(r.onde) <= VOLTA_DE_TP || longe(r.onde) === Infinity || emToras([...Object.entries(r.leva ?? {}), ...Object.entries(this.#estoque())], madeira) < toras) continue;
+			if (toras === 0 || longe(r.onde) <= VOLTA_DE_TP || longe(r.onde) === Infinity || emToras([...Object.entries(r.leva ?? {}), ...Object.entries(this.#estoque())], madeira) < toras + FOLGA_DE_TORAS) continue;
 			const la = this.#contatos.find((o) => { const x = this.#respondeu(o.id); return o !== c && x?.onde && longe(x.onde) < PERTO_DO_CENTRO && Math.abs(x.onde.y - vila.centro.y) < FUNDO; });
 			if (!la) continue;
 			this.#trazidos.set(c.id, this.#agora() + CHAMAR_DE_NOVO);
@@ -2225,10 +2229,13 @@ export class Chefe implements Central {
 		const seu = this.#equiparPara(c, r, true) ?? this.#arrumarPara(c, r, true) ?? this.#vistoriaPara(c, r, true) ?? this.#campoPara(c, r, DE_SOBRA);
 		if (seu || !this.#prepara(r) || !r.sabe.includes("juntar")) return seu;
 		const estoque = this.#estoque(), agora = this.#agora();
-		const falta = [...RESERVA, { item: `${this.#vila!.madeira}_log`, quantidade: MADEIRA_DE_RESERVA }].find(({ item, quantidade }) => (estoque[item] ?? 0) * 2 < quantidade && (this.#chegou.get(item) ?? -Infinity) + BUSCAR_DE_NOVO < agora
+		const tem = ({ item, quantidade }: Falta) => (estoque[item] ?? 0) / quantidade;
+		// Com tudo em dia, o que há menos ainda rende: ninguém fica olhando os outros até a IA reparar.
+		const reserva = [...RESERVA, { item: `${this.#vila!.madeira}_log`, quantidade: MADEIRA_DE_RESERVA }];
+		const falta = [...reserva.filter((f) => tem(f) < 0.5), ...reserva.filter((f) => tem(f) >= 0.5 && tem(f) < FARTURA).sort((a, b) => tem(a) - tem(b))].find(({ item }) => (this.#chegou.get(item) ?? -Infinity) + BUSCAR_DE_NOVO < agora
 			&& !this.#estado.entregas.some((e) => e.item === item) && !this.#castigado(c.id, `juntar ${item}`) && !this.#noEscuro(c, item));
 		const baus = falta ? this.#baus() : [];
-		return falta && baus.length > 0 ? this.#juntar({ item: falta.item, quantidade: falta.quantidade - (estoque[falta.item] ?? 0) }, baus) : undefined;
+		return falta && baus.length > 0 ? this.#juntar({ item: falta.item, quantidade: Math.max(Math.ceil(falta.quantidade / 2), falta.quantidade - (estoque[falta.item] ?? 0)) }, baus) : undefined;
 	}
 
 	/** De noite, sem armadura: o que se faz debaixo da terra ou junto dos baús. */

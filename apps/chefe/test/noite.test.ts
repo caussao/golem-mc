@@ -244,8 +244,8 @@ test("quem corta longe a madeira do dormitório está andando: a IA não o tira 
 	noite(m.golems, false);
 	const quem = m.golems.find((g) => nome(g) === "dormitório")!, chave = quem.atual!.chave, colega = m.golems.find((g) => g !== quem)!;
 	for (const g of m.golems) g.onde = g === colega ? { ...g.onde } : { ...g.onde, x: -160, z: 100 };
-	// Do ensaio: 0, 5, 12, 20 e 23 troncos em cinco minutos, um passo só, a obra em 0%, e a noite chegando.
-	const cortou = [0, 5, 12, 20, 23], vira = m.memoria.guardado<any>("vila").madeira;
+	// Do ensaio: 0, 5, 12, 20 e 27 troncos em cinco minutos, um passo só, a obra em 0%, e a noite chegando.
+	const cortou = [0, 5, 12, 20, 27], vira = m.memoria.guardado<any>("vila").madeira;
 	for (const [i, n] of cortou.entries()) {
 		quem.mais = { ...quem.mais, leva: { [`${vira}_log`]: n, white_wool: 3 } };
 		noite(m.golems, false, (7 - i) * 60_000);

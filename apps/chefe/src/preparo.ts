@@ -44,9 +44,11 @@ export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readon
 	const comida = comidaNoEstoque(estoque) + (vindo[COMIDA] ?? 0);
 	// As primeiras picaretas saem logo; depois disso, a descida à mina rende mais trazendo o dobro.
 	const viagem = equipe.some((r) => r.tem?.semFerro.includes("iron_pickaxe")) ? FERRO_DE_FERRAMENTA : FERRO_DE_FERRAMENTA * 2;
+	const ferramentas = { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? viagem : 0 };
+	const comer = { item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? Math.min(COMIDA_POR_VIAGEM, COMIDA_POR_GOLEM * equipe.length - comida) : 0 };
+	// Baús sem nada de comer: quem saísse atrás de ferro voltaria do meio do caminho quando a fome apertasse.
 	const daEquipe = [
-		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? viagem : 0 },
-		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? Math.min(COMIDA_POR_VIAGEM, COMIDA_POR_GOLEM * equipe.length - comida) : 0 },
+		{ item: CAMA, quantidade: camas }, ...(comida === 0 ? [comer, ferramentas] : [ferramentas, comer]),
 		// Um só de cada vez atrás de ferro: dois com o mesmo serviço disputam o mesmo minério.
 		{ item: LINGOTE, quantidade: ferro <= 0 && armadura > 0 && !jaVem ? FERRO_DE_ARMADURA : 0 },
 	];

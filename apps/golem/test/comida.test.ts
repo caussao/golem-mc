@@ -11,6 +11,9 @@ test("na obra, só para para comer com fome ou ferido sem poder se curar", () =>
 	const nada = new Map<string, number>();
 	assert.equal(comidaParaObra(nada, corpo(20, 16)), undefined);
 	assert.ok(comidaParaObra(nada, corpo(20, 14)));
+	assert.equal(comidaParaObra(nada, corpo(20, 10), { abrigo: true }), undefined, "o dormitório da primeira noite vem antes da caça");
+	assert.ok(comidaParaObra(nada, corpo(20, 7), { abrigo: true }));
+	assert.ok(comidaParaObra(nada, corpo(9, 10), { abrigo: true }), "ferido, come");
 	assert.ok(comidaParaObra(nada, corpo(9, 17)));
 	assert.equal(comidaParaObra(nada, corpo(9, 19)), undefined);
 	assert.equal(comidaParaObra(new Map([["cooked_beef", 1]]), corpo(9, 10)), undefined);
