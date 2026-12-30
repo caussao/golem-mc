@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { type Cerebro, type DecisaoDoChefe, type GolemNoQuadro, type OrdemAoChefe, type QuadroDaEquipe, SemIA } from "@golem/cerebro";
 import {
 	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
-	juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
+	colunaEm, juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type Caixa, E_NOITE } from "@golem/habilidades";
@@ -404,6 +404,7 @@ export class Chefe implements Central {
 	#avisoDela = -Infinity;
 	#sonoDepoisDe = 0;
 	/** Todos para a cama de noite: `guia` leva as camas e arma todas; com ele lá dentro, os outros vão até ele. */
+	#primeira: { chave: string; id: number | undefined } | undefined;
 	#mutirao: Mutirao | undefined;
 	/** Quantas vezes já se tentou nesta noite. */
 	#tentativas = 0;
@@ -1850,6 +1851,22 @@ export class Chefe implements Central {
 	}
 	/** O dormitório que ainda não está de pé. Até lá, tudo o que não é cama, ferramenta e comida é para ele. */
 	#semAbrigo(): Lote | undefined { return this.#lotes().find((l) => l.dormitorio && l.estado !== "pronto"); }
+	/** Enquanto não há casa nenhuma, a que dá menos trabalho, com a terra contada: num morro a mais perto levou um dia inteiro só de terra. */
+	#primeiraCasa(): number | undefined {
+		const vila = this.#vila!, relevo = this.#relevo!, casas = this.#lotes().filter((l) => l.tipo === "casa" && !l.dormitorio && !eArmazem(l) && l.projeto);
+		if (casas.some((l) => l.estado !== "livre")) return undefined;
+		const chave = `${this.#estado.vila} ${casas.map((l) => l.id)}`;
+		if (this.#primeira?.chave === chave) return this.#primeira.id;
+		const trabalho = (l: Lote) => {
+			const { x, z, largura, fundo } = l.area;
+			let terra = (l.alicerce?.length ?? 0) + voltaDoLote(vila, relevo, l).length;
+			for (let i = 0; i < largura * fundo; i++) terra += Math.max(0, (colunaEm(relevo, x + i % largura, z + Math.floor(i / largura))?.y ?? l.y) - l.y);
+			return terra + l.projeto!.blocos.length;
+		};
+		const id = casas.map((l) => ({ id: l.id, n: trabalho(l) })).sort((a, b) => a.n - b.n || a.id - b.id)[0]?.id;
+		this.#primeira = { chave, id };
+		return id;
+	}
 	/** O armazém que já faz falta e ainda não está de pé. */
 	#semArmazem(): Lote | undefined {
 		const l = this.#lotes().find((x) => eArmazem(x) && x.estado !== "pronto");
@@ -1884,7 +1901,7 @@ export class Chefe implements Central {
 		// Ao lado da obra de quem foi se equipar, só sem outra: ela trancaria a dele na volta.
 		const guardados = this.#lotes().filter((l) => dosOutros.has(l.id));
 		const aoLado = (l: Lote) => Number(guardados.some((o) => seAtrapalham(l, o)));
-		const armazem = this.#semArmazem()?.id;
+		const armazem = this.#semArmazem()?.id, primeira = this.#prepara(r) ? this.#primeiraCasa() : undefined;
 		const vez = (l: Lote) => {
 			if (l.id === sua) return -2;
 			if (this.#prepara(r) && l.dormitorio) return -1.5;
@@ -1894,6 +1911,7 @@ export class Chefe implements Central {
 			if (pedido >= 0) return 0.1 + pedido / 1000;
 			if (!deFrente(l)) return 2;
 			if (this.#prepara(r) && eArmazem(l)) return 1.5;
+			if (l.id === primeira) return 0.6;
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
 			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : 1;
 		};

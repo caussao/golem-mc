@@ -583,3 +583,20 @@ test("casa a que só falta a cama já conta como de pé, com a cama por conserta
 	const n = await erguida(3);
 	assert.notEqual(n.lote().estado, "pronto", "falta um bloco da casa");
 });
+
+test("a primeira casa é a que dá menos trabalho, com a terra contada, e não a mais perto", async () => {
+	const m = await comTudo(["G1", "G2"], (l) => l.tipo !== "casa");
+	const vila = m.memoria.guardado<any>("vila");
+	const casas = vila.lotes.filter((l: any) => l.tipo === "casa" && !l.dormitorio && l.projeto && !/armaz/.test(l.nome));
+	// Terra por fazer em todas menos numa das pequenas, que fica longe de quem escolhe.
+	const menor = Math.min(...casas.map((l: any) => l.projeto.blocos.length)), leve = casas.filter((l: any) => l.projeto.blocos.length === menor).at(-1);
+	assert.notEqual(leve, casas[0]);
+	const p = casas[0].area, aterro = Array.from({ length: 300 }, (_, i) => ({ x: p.x + i % 9, y: casas[0].y - 1 - Math.floor(i / 81), z: p.z + Math.floor(i / 9) % 9 }));
+	for (const l of casas) l.alicerce = l === leve ? [] : aterro;
+	m.memoria.guardar("vila", vila);
+	const chefe = m.novo(), obra = (g: GolemDeMentira) => (g.atual?.tipo === "erguer" ? Number(g.atual.obra.chave.split("/").at(-1)) : undefined);
+	for (const g of m.golems) g.onde = { ...g.onde, x: p.x, z: p.z };
+	noite(m.golems, false);
+	await m.passar(chefe);
+	assert.ok(m.golems.map(obra).includes(leve.id), m.golems.map(nome).join());
+});

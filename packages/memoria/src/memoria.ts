@@ -147,7 +147,8 @@ export class Memoria {
 				z = CASE WHEN ${FICA} THEN z ELSE excluded.z END, quantidade = CASE WHEN ${FICA} THEN quantidade ELSE excluded.quantidade END,
 				dados = CASE WHEN ${FICA} THEN dados ELSE json_patch(dados, excluded.dados) END,
 				origem = CASE WHEN ${FICA} OR (origem = 'visto' AND (excluded.origem <> 'raio-x' OR tipo NOT IN ('recurso', 'mob', 'perigo'))) THEN 'visto' ELSE excluded.origem END,
-				ultimo = excluded.ultimo, esgotado = 0
+				-- Baú visto de passagem não diz o que há dentro: com data nova, o conteúdo velho apagaria o que um colega acabou de ler.
+				ultimo = CASE WHEN tipo = 'bau' AND json_extract(excluded.dados, '$.itens') IS NULL THEN ultimo ELSE excluded.ultimo END, esgotado = 0
 		`).run(l.tipo, l.chave, l.dimensao, l.celula ?? `${Math.floor(l.x)},${Math.floor(l.y)},${Math.floor(l.z)}`,
 			l.x, l.y, l.z, l.quantidade ?? 1, l.origem ?? "visto", JSON.stringify(l.dados ?? {}), agora, agora);
 	}

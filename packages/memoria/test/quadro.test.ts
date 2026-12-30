@@ -73,6 +73,24 @@ test("o que um viu, o outro fica sabendo; a notícia velha não apaga a nova nem
 	for (const m of [ma, mb]) m.fechar();
 }));
 
+test("passar ao lado de um baú não traz de volta o que um colega já tirou dele", () => comDois((a, b, relogio) => {
+	const [ma, mb] = [new Memoria(":memory:", () => relogio.agora), new Memoria(":memory:", () => relogio.agora)];
+	const bau = { tipo: "bau", chave: "chest", dimensao: "overworld", x: 1, y: 64, z: 1 } as const;
+	const meus = new Set(["1,64,1"]);
+	const trocar = () => { a.trocar(ma, meus); b.trocar(mb, meus); a.trocar(ma, meus); };
+	ma.lembrar({ ...bau, dados: { itens: { cherry_planks: 2 } } });
+	trocar();
+	relogio.agora += 1000;
+	// Beto abre e leva as tábuas; logo depois Ana só passa por perto.
+	mb.esquecer(mb.todos("bau")[0]!.id);
+	mb.lembrar({ ...bau, dados: { itens: {} } });
+	relogio.agora += 1000;
+	ma.lembrar(bau);
+	trocar();
+	assert.deepEqual([ma, mb].map((m) => m.todos("bau")[0]?.dados), [{ itens: {} }, { itens: {} }]);
+	for (const m of [ma, mb]) m.fechar();
+}));
+
 test("milhares de lembranças passam aos poucos, sem faltar nenhuma", () => comDois((a, b, relogio) => {
 	const [ma, mb] = [new Memoria(":memory:", () => relogio.agora), new Memoria(":memory:", () => relogio.agora)];
 	for (let i = 0; i < 1300; i++) {
