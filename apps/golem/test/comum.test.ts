@@ -89,3 +89,20 @@ test("se equipar com a cama já armada longe das outras: desarma e leva, sem faz
 	assert.ok(cama && cama.x === 12 && cama.z === 6, `${JSON.stringify(cama)}\n${c.ctx.diario.join("\n")}`);
 	assert.equal(c.m.estado({ x: -6, y: 64, z: -4 }), "air");
 });
+
+test("com a mochila pesada, passa nos baús da equipe antes de sair: fica com o de uso e o que é do serviço", async () => {
+	const c = cena(juntar("iron_ingot", 4));
+	const peso = ["birch_log", "birch_planks", "birch_stairs", "cobblestone_slab", "sand", "dirt", "diorite", "granite", "andesite", "white_wool", "string", "bone"];
+	c.m.dar([...peso.map((i) => [i, 128] as [string, number]), ["iron_pickaxe", 1], ["raw_iron", 5], ["beef", 3], ["chest", 1]]);
+	const antes = (await c.ctx.corpo.inventario()).length;
+	assert.ok(antes >= 22, String(antes));
+	await c.ate();
+	assert.match(c.ctx.diario.join("\n"), /esvaziei a mochila/);
+	const tem = (i: string) => c.m.itens.get(i) ?? 0;
+	assert.deepEqual(peso.filter((i) => tem(i) > 0), [], "o que só pesa ficou no baú");
+	assert.deepEqual([tem("iron_pickaxe"), tem("raw_iron"), tem("beef")], [1, 5, 3]);
+	const leve = cena(juntar("iron_ingot", 4));
+	leve.m.dar([["birch_log", 5], ["chest", 1]]);
+	await leve.ate();
+	assert.doesNotMatch(leve.ctx.diario.join("\n"), /esvaziei/, "leve, ele nem passa lá");
+});

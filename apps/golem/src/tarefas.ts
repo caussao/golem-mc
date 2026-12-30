@@ -1,6 +1,6 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
-import { abastecer, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import { abastecer, aliviar, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar } from "./comum.ts";
@@ -119,6 +119,13 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return "pronto";
 		case "abastecer": {
 			if (!meios.juntar) throw new Falha("só o chefe pede para abastecer o estoque");
+			if (!t.aliviou && !t.entregando) {
+				t.aliviou = true;
+				meios.salvar();
+				// Lã e tábua viram cama; comida, crua ou pronta, já fica com ele.
+				const serve = (i: string) => i === tarefa.item || (tarefa.item === "white_bed" && /_(?:wool|bed|planks)$/.test(i));
+				await aliviar(ctx, tarefa.baus, serve).catch((x) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`não esvaziei a mochila: ${x.message}`); });
+			}
 			if (tarefa.item === COMIDA || tarefa.item === "white_bed") return abastecerDaFamilia(ctx, t, tarefa.item, tarefa.quantidade, tarefa.baus, meios);
 			if (!t.entregando) {
 				t.meta ??= tarefa.quantidade + ((await tenho(ctx)).get(tarefa.item) ?? 0);

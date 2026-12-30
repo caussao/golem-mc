@@ -14,6 +14,8 @@ export interface Andamento {
 	feito?: number;
 	/** Já conseguiu tudo; falta levar. Sem isto, entregar parte faria ele coletar de novo. */
 	entregando?: boolean;
+	/** Já passou no estoque para esvaziar a mochila antes de sair. */
+	aliviou?: boolean;
 	/** Quantos tinha ao começar a entregar. Se ainda está aqui ao voltar, o programa caiu no meio, e a diferença já saiu. */
 	levava?: number;
 	/** A construção que este pedido ergue ou conserta. */

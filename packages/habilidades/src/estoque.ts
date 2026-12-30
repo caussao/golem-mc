@@ -21,18 +21,9 @@ export async function abastecer(ctx: Contexto, item: string, quantidade: number,
 	/** Quanto fica com ele depois de entregar. */
 	const fica = Math.max(0, tem - quantidade);
 	for (const onde of lugares) {
-		const e = await ctx.corpo.estado();
-		if (distancia(e, onde) > 20) await irPara(ctx, centro(onde), { alcance: 3, prazo: 90 + distancia(e, onde) });
-		const [b] = await ctx.corpo.blocos([onde]);
-		if (!b?.carregado) continue;
-		if (!/chest|barrel/.test(b.id)) {
-			if (!b.ar && b.altura > 0.2) continue;
-			if (!(await tenho(ctx)).get("chest")) return "falta-bau";
-			await irPara(ctx, centro(onde), { alcance: 3 });
-			await porBau(ctx, onde);
-		}
-		const conhecido = meusBaus(ctx, e.dimensao).find((l) => chave(l) === chave(onde));
-		if (Object.values((conhecido?.dados.itens ?? {}) as Record<string, number>).reduce((s, n) => s + Math.ceil(n / 64), 0) > CHEIO) continue;
+		const bau = await chegarAoBau(ctx, onde);
+		if (bau === "falta-bau") return bau;
+		if (bau === "nao-serve") continue;
 		await guardarNoBau(ctx, onde, new Map([[item, fica]]), (i) => i !== item);
 		// Já que o baú está aberto para ele, deixa também o que só pesa: outro da equipe usa.
 		await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, i === item ? Infinity : carrego(i)])), () => false);
@@ -43,6 +34,44 @@ export async function abastecer(ctx: Contexto, item: string, quantidade: number,
 		}
 	}
 	throw new Falha("não há lugar no estoque comum");
+}
+
+/** Vai até este lugar do estoque e, se ainda não há baú, põe o que leva. */
+async function chegarAoBau(ctx: Contexto, onde: Pos): Promise<"pronto" | "falta-bau" | "nao-serve"> {
+	const e = await ctx.corpo.estado();
+	if (distancia(e, onde) > 20) await irPara(ctx, centro(onde), { alcance: 3, prazo: 90 + distancia(e, onde) });
+	const [b] = await ctx.corpo.blocos([onde]);
+	if (!b?.carregado) return "nao-serve";
+	if (!/chest|barrel/.test(b.id)) {
+		if (!b.ar && b.altura > 0.2) return "nao-serve";
+		if (!(await tenho(ctx)).get("chest")) return "falta-bau";
+		await irPara(ctx, centro(onde), { alcance: 3 });
+		await porBau(ctx, onde);
+	}
+	const conhecido = meusBaus(ctx, e.dimensao).find((l) => chave(l) === chave(onde));
+	return Object.values((conhecido?.dados.itens ?? {}) as Record<string, number>).reduce((s, n) => s + Math.ceil(n / 64), 0) > CHEIO ? "nao-serve" : "pronto";
+}
+
+/** Com tantas pilhas na mochila, o que ele for buscar já não cabe direito. */
+const PESADA = 22;
+/** Mais longe do que isto, a volta até os baús custa mais do que ajuda. */
+const PERTO_DO_ESTOQUE = 120;
+
+/** Antes de sair para buscar algo: com a mochila pesada, deixa nos baús comuns o que não vai usar. `leva`: o que é do serviço dele. */
+export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: (item: string) => boolean): Promise<void> {
+	const e = await ctx.corpo.estado();
+	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || (await ctx.corpo.inventario()).length < PESADA) return;
+	const fica = (i: string) => (leva(i) ? Infinity : carrego(i));
+	const sobra = async () => [...(await tenho(ctx))].some(([i, n]) => n > fica(i));
+	const antes = (await ctx.corpo.inventario()).length;
+	for (const onde of lugares) {
+		if (!(await sobra())) break;
+		const bau = await chegarAoBau(ctx, onde);
+		if (bau === "falta-bau") break;
+		if (bau === "pronto") await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, fica(i)])), () => false);
+	}
+	const depois = (await ctx.corpo.inventario()).length;
+	if (depois < antes) ctx.registrar(`esvaziei a mochila no estoque antes de sair: de ${antes} para ${depois} pilhas`);
 }
 
 /** Vai até lá e descreve o chão em volta, para quem planeja sem estar no jogo. */
