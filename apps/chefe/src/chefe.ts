@@ -602,7 +602,7 @@ export class Chefe implements Central {
 			const acabou = e.parte === undefined || !luz || luz.faltam.length === 0;
 			// Com obra por fazer ainda vem sombra: a luz volta a ser olhada mais tarde.
 			if (acabou && (prontos === total || e.parte === undefined) && (luz?.prontos ?? total) >= prontos) this.#estado.escura = false;
-			this.#falar(acabou ? `a vila está iluminada, por ${r.nome}.` : `${r.nome} clareou uma parte da vila. ${luz.faltam.length === 1 ? "Falta mais uma" : `Faltam mais ${luz.faltam.length}`}.`);
+			this.#falar(acabou ? `a vila está iluminada, por ${r.nome}.${this.#estado.escura && prontos === total ? " Teve obra que ficou pronta depois; mando conferir se ela fez sombra." : ""}` : `${r.nome} clareou uma parte da vila. ${luz.faltam.length === 1 ? "Falta mais uma" : `Faltam mais ${luz.faltam.length}`}.`);
 		} else if (e.tipo === "cuidar") {
 			(this.#estado.cuidados ??= {})[e.lote!] = this.#agora();
 			const campo = this.#vila && loteDe(this.#vila, e.lote!);
