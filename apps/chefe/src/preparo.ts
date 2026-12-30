@@ -11,6 +11,8 @@ export const LINGOTE = "iron_ingot";
 const COMIDA_POR_GOLEM = 8;
 const COMIDA_POUCA = 3;
 const MAIOR_VIAGEM = 32;
+/** A mina fica longe: ninguém desce por um ferro só. O que sobrar conserta a próxima ferramenta. */
+const FERRO_POR_VIAGEM = 16;
 
 const soma = (estoque: Readonly<Record<string, number>>, serve: (i: string) => boolean) => Object.entries(estoque).reduce((s, [i, n]) => s + (serve(i) ? n : 0), 0);
 const eCama = (i: string) => i.endsWith("_bed");
@@ -35,10 +37,11 @@ export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readon
 	const ferro = custoDe(equipe.flatMap((r) => (r.tem?.semFerro ?? []).filter(ferramenta))) - ha;
 	const armadura = custoDe(equipe.flatMap((r) => r.tem?.semFerro ?? [])) - ha;
 	const comida = soma(estoque, (i) => PRONTA.test(i)) + (vindo[COMIDA] ?? 0);
+	const viagem = (n: number) => (n > 0 ? Math.max(FERRO_POR_VIAGEM, n) : 0);
 	const daEquipe = [
-		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro },
+		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: viagem(ferro) },
 		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? COMIDA_POR_GOLEM * equipe.length - comida : 0 },
-		{ item: LINGOTE, quantidade: ferro > 0 ? 0 : armadura },
+		{ item: LINGOTE, quantidade: ferro > 0 ? 0 : viagem(armadura) },
 	];
 	// O que um dono pediu para a equipe vem antes do que o chefe acha.
 	const dosDonos = pedidos.map((p) => ({ ...p, quantidade: p.quantidade - (vindo[p.item] ?? 0) }));

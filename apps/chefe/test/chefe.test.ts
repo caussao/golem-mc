@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type OrdemAoChefe, type PedidoAoChefe, SemIA } from "@golem/cerebro";
-import { colunaEm, MARGEM_DA_OBRA, type Relevo, seAtrapalham } from "@golem/construcao";
+import { colunaEm, lugaresDasCamas, MARGEM_DA_OBRA, type Relevo, seAtrapalham } from "@golem/construcao";
 import { E_NOITE } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
@@ -862,4 +862,98 @@ test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo
 	const resumos = m.ditos.filter((d) => d.startsWith("resumo:"));
 	assert.equal(resumos.length, 4);
 	assert.match(resumos[0]!, /Ainda falta resolver: mochila cheia: G1, G2, G3, G4/);
+});
+
+/** A vila com estes lotes prontos, a equipe com cama e ferramentas, e o estoque cheio. */
+async function comTudo(nomes: string[], prontos: (l: any) => boolean, extras: Partial<OpcoesDoChefe> = {}) {
+	const m = await comPreparo(nomes, undefined, extras);
+	const vila = m.memoria.guardado<any>("vila"), estado = m.memoria.guardado<any>("chefe");
+	const camas = lugaresDasCamas(vila, m.memoria.guardado<any>("relevo"), nomes.length + 4);
+	for (const [i, g] of m.golems.entries()) { g.tem = { camaNaMao: false, semFerro: [], cama: camas[i] }; g.tarefas.clear(); g.historico.length = 0; }
+	Object.assign(m.bau, { bread: 200, iron_ingot: 64, white_bed: 12, birch_log: 2000, oak_log: 2000, cobblestone: 5000 });
+	for (const l of vila.lotes) if (l.projeto) l.estado = prontos(l) ? "pronto" : "livre";
+	m.memoria.guardar("vila", vila);
+	m.memoria.guardar("chefe", { ...estado, entregas: [], dormitorio: { vila: estado.vila, camas } });
+	return { ...m, outro: m.novo() };
+}
+
+test("com as obras prontas, dois clareiam partes diferentes da vila; com obra por fazer, um só", async () => {
+	const partes = (gs: readonly GolemDeMentira[]) => gs.flatMap((g) => (g.atual?.tipo === "iluminar" ? [g.atual.luz.chave] : []));
+	const m = await comTudo(["G1", "G2", "G3"], () => true);
+	for (let i = 0; i < 4; i++) await m.passar(m.outro);
+	assert.equal(partes(m.golems).length, 2, m.golems.map(oque).join());
+	assert.equal(new Set(partes(m.golems)).size, 2, "cada um na sua parte");
+	const n = await comTudo(["G1", "G2", "G3"], (l) => l.nome === "armazém" || l.id % 2 === 0);
+	for (let i = 0; i < 4; i++) await n.passar(n.outro);
+	assert.equal(partes(n.golems).length, 1, n.golems.map(oque).join());
+	assert.ok(n.golems.some((g) => g.atual?.tipo === "erguer"), n.golems.map(oque).join());
+});
+
+test("ninguém desce à mina por um ferro só", async () => {
+	const m = await comTudo(["G1", "G2"], () => false);
+	m.bau.iron_ingot = 0;
+	m.golems[0]!.tem!.semFerro = ["iron_shovel"];
+	for (let i = 0; i < 4; i++) await m.passar(m.outro);
+	const ferro = m.golems.flatMap((g) => (g.atual?.tipo === "juntar" && g.atual.item === "iron_ingot" ? [g.atual.quantidade] : []));
+	assert.deepEqual(ferro, [16], m.golems.map(oque).join());
+});
+
+test("de noite: quem também está sem armadura não ouve o mesmo pedido, e ninguém larga a obra pelo que só se busca de dia", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], () => false);
+	delete m.bau.bread;
+	const couraca = ["iron_chestplate"];
+	m.bau.iron_ingot = 0;
+	for (const g of m.golems) g.tem!.semFerro = couraca;
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	const recusar = () => { for (const g of m.golems) if (g.atual?.tipo === "juntar" && g.atual.item === "comida") g.acabar(`${E_NOITE}: espero clarear`); };
+	const pedidos = () => m.golems.flatMap((g) => g.historico).filter((t) => t.tipo === "juntar" && t.item === "comida").length;
+	assert.equal(pedidos(), 1);
+	for (const g of m.golems) if (g.atual?.tipo === "juntar" && g.atual.item !== "comida") g.andar();
+	recusar();
+	for (let i = 0; i < 20; i++) { await m.passar(m.outro); recusar(); }
+	assert.equal(pedidos(), 1, "em 40 segundos ninguém mais é mandado");
+	// Todos ocupados, dois deles em obras a mais: a noite inteira sem tirar ninguém de lá pela comida.
+	Object.assign(m.bau, { iron_ingot: 64 });
+	for (const g of m.golems) g.tem!.semFerro = [];
+	for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") g.acabar();
+	for (let i = 0; i < 6 && !m.golems.every((g) => g.atual?.tipo === "erguer"); i++) { await m.passar(m.outro); recusar(); for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
+	const antes = pedidos();
+	for (let i = 0; i < 100; i++) { await m.passar(m.outro); for (const g of m.golems) if (g.atual?.tipo === "erguer") g.andar(0); recusar(); }
+	assert.ok(pedidos() - antes <= 2, `${pedidos() - antes} pedidos em 3 minutos de noite`);
+});
+
+test("vila pronta: a equipe continua com comida e ferramentas", async () => {
+	const m = await comTudo(["G1", "G2"], () => true);
+	for (let i = 0; i < 12 && m.outro.fase !== "pronta"; i++) { await m.passar(m.outro); for (const g of m.golems) if (g.atual) g.acabar(); }
+	assert.equal(m.outro.fase, "pronta");
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	assert.ok(m.golems.every((g) => !g.atual), "com tudo em dia, ninguém inventa serviço");
+	delete m.bau.bread;
+	m.golems[1]!.tem!.semFerro = ["iron_pickaxe"];
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	assert.deepEqual(m.golems.map(oque).sort(), ["comida 16", "equipar"]);
+});
+
+test("a obra que já começou também recebe madeira e pedra de quem está sem obra", async () => {
+	const m = await comTudo(["G1", "G2"], (l) => l.nome !== "armazém");
+	Object.assign(m.bau, { birch_log: 0, oak_log: 0, cobblestone: 0 });
+	m.memoria.guardar("chefe", { ...m.memoria.guardado<any>("chefe"), escura: false });
+	const outro = m.novo();
+	for (let i = 0; i < 2; i++) await m.passar(outro);
+	const ergue = m.golems.find((g) => g.atual?.tipo === "erguer")!;
+	assert.ok(ergue, m.golems.map(oque).join());
+	ergue.andar(2);
+	for (const g of m.golems) if (g !== ergue && g.atual) g.acabar();
+	for (let i = 0; i < 3; i++) await m.passar(outro);
+	const ajuda = m.golems.find((g) => g !== ergue)!;
+	assert.match(oque(ajuda), /_log|cobblestone/);
+});
+
+test("vila grande em chão liso sai inteira, no primeiro terreno olhado", async () => {
+	for (const casas of [16, 20]) {
+		const m = await comVila(["G1", "G2"], `faz uma vila com ${casas} casas`);
+		assert.equal(m.golems.flatMap((g) => g.historico).filter((t) => t.tipo === "olhar").length, 1);
+		assert.ok(m.chefe.vila!.lotes.filter((l) => l.tipo === "casa").length >= casas);
+		assert.doesNotThrow(() => lerTarefa(structuredClone(m.golems.flatMap((g) => g.historico).find((t) => t.tipo === "olhar")!)));
+	}
 });

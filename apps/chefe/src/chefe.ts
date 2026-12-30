@@ -89,7 +89,10 @@ interface Estado {
 	semArmazem?: string;
 }
 /** Sem lugar para tudo, que parte do pedido tentar, e o menor que ainda é uma vila. */
-const PARTES = [1, 0.75, 0.5, 0.35];
+const PARTES = [1, 0.85, 0.75, 0.5, 0.35];
+/** Daqui para cima, o raio de sempre não mostra chão para todos nem em terreno liso: olha até onde um Golem enxerga. */
+const VILA_GRANDE = 14;
+const RAIO_MAXIMO = 96;
 const MENOR_VILA = 3;
 /** Quantos terrenos olhar antes de desistir da vila. */
 const TERRENOS = 8;
@@ -100,6 +103,8 @@ const CHAMAR_DE_NOVO = 3 * 60_000;
 const POUCA_TERRA = 8;
 /** O chefe não vê o relógio do jogo: pergunta de novo de tempos em tempos se já dá para caçar. */
 const ATE_CLAREAR = 2 * 60_000;
+/** A noite do jogo dura isto. */
+const NOITE = 9 * 60_000;
 /** Entre uma busca e outra da mesma coisa para a equipe. */
 const BUSCAR_DE_NOVO = 10 * 60_000;
 /** O ferro da armadura de todos vem em várias viagens. O que cada um já veste se vê na hora, então basta esperar o baú aparecer. */
@@ -116,6 +121,9 @@ const SOMBRA_NOVA = 4;
 const RESUMO = 10 * 60_000;
 /** O mesmo aviso, sobre o mesmo Golem, não se repete antes disto. */
 const REPETIR_AVISO = 10 * 60_000;
+/** Quantas vezes ele conta, nesse tempo, quem foi fazer o quê. O resto está no resumo; sala de baús, luz e colheita ele sempre conta. */
+const AVISOS = 3;
+const SEMPRE_CONTA: ReadonlySet<Entrega["tipo"]> = new Set(["iluminar", "cuidar"]);
 /** Mochila quase cheia. */
 const PILHAS_DEMAIS = 32;
 /** Sem lugar plano conhecido, vai a esta distância em cada direção. */
@@ -175,6 +183,8 @@ export class Chefe implements Central {
 	/** Quem falhou em quê, e até quando fica sem aquilo. */
 	readonly #castigos = new Map<string, number>();
 	readonly #falhas = new Map<string, number>();
+	/** O que ninguém foi buscar por ser noite, e até quando não vale tirar alguém de uma obra por isso. */
+	readonly #noite = new Map<string, number>();
 	/** A melhor vila menor vista enquanto se procura terreno para a inteira. */
 	#menor: { vila: Vila; cabem: number; relevo: Relevo } | undefined;
 	/** Quem já foi chamado para a vila com /tp, e até quando não se chama de novo. */
@@ -260,9 +270,10 @@ export class Chefe implements Central {
 	// --- o que ele conta sem ninguém perguntar ---------------------------------------------
 
 	/** Só com a equipe da versão nova: os donos ficam sabendo do que ele viu e do que mandou fazer. */
-	#avisar(assunto: string, texto: string): void {
+	#avisar(assunto: string, texto: string, sempre: boolean): void {
 		const agora = this.#agora();
-		if (this.#equipados().length === 0 || (this.#ditos.get(assunto) ?? -Infinity) + REPETIR_AVISO > agora) return this.#registrar(texto);
+		for (const [k, q] of this.#ditos) if (q + REPETIR_AVISO <= agora) this.#ditos.delete(k);
+		if (this.#equipados().length === 0 || this.#ditos.has(assunto) || (!sempre && this.#ditos.size >= AVISOS)) return this.#registrar(texto);
 		this.#ditos.set(assunto, agora);
 		this.#falar(texto);
 	}
@@ -313,7 +324,8 @@ export class Chefe implements Central {
 	}
 
 	/** O pedaço da vila a clarear agora. Não espera a última casa: até lá, os monstros já mataram a equipe várias vezes. */
-	#luzPara(c: Contato, r: RetratoDaEquipe): { parte: number; tarefa: SemChave } | undefined {
+	/** `sobrou`: ele não tem mais nada a fazer. Só assim entra um segundo na luz, em outro pedaço. */
+	#luzPara(c: Contato, r: RetratoDaEquipe, sobrou = false): { parte: number; tarefa: SemChave } | undefined {
 		const s = this.#estado;
 		if (!s.escura || !r.sabe.includes("iluminar")) return undefined;
 		const casas = this.#lotes().filter((l) => l.tipo === "casa" && l.estado === "pronto").length;
@@ -326,8 +338,8 @@ export class Chefe implements Central {
 			s.luz = { faltam: this.#pedacosDeLuz().map((_, i) => i), prontos };
 		}
 		const emCurso = s.entregas.filter((e) => e.tipo === "iluminar");
-		if (emCurso.length > 0) return undefined;
-		const parte = s.luz.faltam.find((p) => !this.#castigado(c.id, `iluminar ${p}`));
+		if (emCurso.length > 0 && !sobrou) return undefined;
+		const parte = s.luz.faltam.find((p) => !emCurso.some((e) => e.parte === p) && !this.#castigado(c.id, `iluminar ${p}`));
 		const area = parte === undefined ? undefined : this.#pedacosDeLuz()[parte];
 		if (parte === undefined || !area) return undefined;
 		const vila = this.#vila!, partes = this.#pedacosDeLuz().length;
@@ -368,7 +380,8 @@ export class Chefe implements Central {
 		for (const e of obras.sort((a, b) => certos(a) - certos(b))) {
 			const c = this.#contatos.find((x) => x.id === e.golem)!;
 			// A cama que a própria casa pede não conta: sem ele na obra ela deixa de faltar, e a obra voltaria para ele em seguida.
-			if (!this.#falta(c, e)) continue;
+			// E o que só se busca de dia não tira ninguém da obra de noite.
+			if (!this.#falta(c, e, true)) continue;
 			this.#devolver(e, "primeiro o que falta à equipe", false);
 			await c.soltar(e.chave).catch(() => undefined);
 			return;
@@ -428,8 +441,8 @@ export class Chefe implements Central {
 	}
 
 	/** O que a equipe ainda não tem e ninguém foi buscar, que este Golem possa buscar agora. */
-	#falta(c: Contato, sem?: Entrega): Falta | undefined {
-		return this.#tudoQueFalta(sem).find((f) => !this.#castigado(c.id, `juntar ${f.item}`));
+	#falta(c: Contato, sem?: Entrega, agoraMesmo = false): Falta | undefined {
+		return this.#tudoQueFalta(sem).find((f) => !this.#castigado(c.id, `juntar ${f.item}`) && !(agoraMesmo && (this.#noite.get(f.item) ?? 0) > this.#agora()));
 	}
 	/** `sem`: como se esta entrega não existisse. */
 	#tudoQueFalta(sem?: Entrega): Falta[] {
@@ -501,7 +514,9 @@ export class Chefe implements Central {
 			} else if (d.estado === "falhou") {
 				const noite = d.motivo?.includes(E_NOITE) === true;
 				this.#devolver(e, `${r.nome}: ${d.motivo ?? "não deu certo"}`, !noite);
-				if (noite) this.#castigos.set(`${c.id} ${this.#oque(e)}`, this.#agora() + ATE_CLAREAR);
+				// A noite é a mesma para todos os que não têm armadura: mandar o próximo seria ouvir o mesmo não.
+				if (noite && e.item && (this.#noite.get(e.item) ?? 0) < this.#agora()) this.#noite.set(e.item, this.#agora() + NOITE);
+				if (noite) for (const o of this.#contatos) if (o === c || this.#respondeu(o.id)?.tem?.semFerro.includes("iron_chestplate")) this.#castigos.set(`${o.id} ${this.#oque(e)}`, this.#agora() + ATE_CLAREAR);
 				await soltar(e.chave);
 			} else if (r.pausado) {
 				// Um dono mandou este Golem parar. Outro pode seguir com a obra.
@@ -738,7 +753,7 @@ export class Chefe implements Central {
 		}
 		this.#salvar();
 		const motivo = this.#motivo(tarefa);
-		this.#avisar(`${c.id} ${this.#oque(e)}`, `${r.nome} fica com: ${tarefa.texto}${motivo ? ` (${motivo})` : ""}`);
+		this.#avisar(this.#oque(e), `${r.nome} fica com: ${tarefa.texto}${motivo ? ` (${motivo})` : ""}`, SEMPRE_CONTA.has(e.tipo) || (lote !== undefined && eArmazem(lote)));
 		try {
 			await c.entregar({ ...tarefa, chave } as TarefaDeEquipe);
 		} catch (x) {
@@ -786,30 +801,40 @@ export class Chefe implements Central {
 		return [...lugares.slice(vez), ...lugares.slice(0, vez)];
 	}
 
-	#escolher(c: Contato, r: RetratoDaEquipe): { tarefa: SemChave; lote?: number; parte?: number; item?: string; quantidade?: number; itens?: string[]; cama?: boolean } | undefined {
+	/** O que já há nos baús para ele: ferramentas, armadura e cama. */
+	#equiparPara(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
+		const seu = this.#paraEquipar(c, r);
+		const camas = seu?.cama ? this.#camasPara(c) : [];
+		if (!seu || (seu.itens.length === 0 && camas.length === 0)) return undefined;
+		return { itens: seu.itens, cama: camas.length > 0, tarefa: { tipo: "equipar", texto: "me equipar para a vila", itens: seu.itens, camas, vila: this.#cercas() } };
+	}
+	/** O que falta à equipe e ele pode ir buscar. */
+	#juntarPara(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
+		const baus = r.sabe.includes("juntar") ? lugaresDoEstoque(this.#vila!, this.#relevo!) : [];
+		const falta = baus.length > 0 ? this.#falta(c) : undefined;
+		return falta && { ...falta, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus, vila: this.#cercas() } };
+	}
+
+	#escolher(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		const { fase, pedido, entregas } = this.#estado;
 		if (fase === "olhando" && pedido) {
 			if (entregas.some((e) => e.tipo === "olhar") || !r.onde || !r.sabe.includes("olhar") || this.#castigado(c.id, "olhar ")) return undefined;
 			const perto = pedido.perto === undefined ? undefined : this.#chamado(pedido.perto);
 			if (perto && perto !== c && this.#respondeu(perto.id)) return undefined;
 			const centro = this.#estado.proximo ?? (pedido.onde ? { x: pedido.onde.x, y: pedido.onde.y ?? r.onde.y, z: pedido.onde.z } : { x: r.onde.x, y: r.onde.y, z: r.onde.z });
-			return { tarefa: { tipo: "olhar", texto: "olhar o terreno da vila", centro, raio: raioDaVila(pedido.casas + (pedido.torres ?? 0) + 2 + uteisDe(pedido).length, maiorDe(pedido)) } };
+			return { tarefa: { tipo: "olhar", texto: "olhar o terreno da vila", centro, raio: pedido.casas + (pedido.torres ?? 0) > VILA_GRANDE ? RAIO_MAXIMO : raioDaVila(pedido.casas + (pedido.torres ?? 0) + 2 + uteisDe(pedido).length, maiorDe(pedido)) } };
 		}
 		if (!this.#vila || !this.#relevo) return undefined;
-		// Vila pronta também tem trigo para colher.
-		if (fase === "pronta") return this.#campoPara(c, r);
+		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
+		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) ?? this.#juntarPara(c, r) : undefined);
 		if (fase !== "erguendo") return undefined;
 		const vila = this.#vila;
 		const darLote = (l: Lote | undefined) => l && { lote: l.id, tarefa: { ...this.#obra(l), vila: this.#cercas() } };
 		const erguer = darLote(this.#proximoLote(c, r));
 		if (this.#prepara(r)) {
-			const lugares = lugaresDoEstoque(vila, this.#relevo);
-			const seu = this.#paraEquipar(c, r);
-			const camas = seu?.cama ? this.#camasPara(c) : [];
-			if (seu && (seu.itens.length > 0 || camas.length > 0)) {
-				return { itens: seu.itens, cama: camas.length > 0, tarefa: { tipo: "equipar", texto: "me equipar para a vila", itens: seu.itens, camas, vila: this.#cercas() } };
-			}
-			const falta = r.sabe.includes("juntar") && lugares.length > 0 ? this.#falta(c) : undefined;
+			const equipar = this.#equiparPara(c, r);
+			if (equipar) return equipar;
+			const falta = this.#juntarPara(c, r);
 			// A sala de baús sai na frente do campo e da luz; o resto pode esperar por eles.
 			const oArmazem = erguer && eArmazem(loteDe(vila, erguer.lote)!);
 			const antes = oArmazem ? undefined : this.#campoPara(c, r) ?? this.#luzPara(c, r);
@@ -817,21 +842,25 @@ export class Chefe implements Central {
 			// O mais urgente sai na frente; depois um já ergue, enquanto os outros buscam o resto.
 			const ninguemErgue = this.#erguendo().length === 0, alguemBusca = entregas.some((e) => e.tipo === "juntar");
 			const guardar = erguer && alguemBusca && this.#cabeMaisUm(r) && eArmazem(loteDe(vila, erguer.lote)!);
-			if (falta && !guardar && !(erguer && ninguemErgue && alguemBusca)) return { ...falta, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: lugares, vila: this.#cercas() } };
+			if (falta && !guardar && !(erguer && ninguemErgue && alguemBusca)) return falta;
 		}
 		if (erguer && this.#cabeMaisUm(r)) return erguer;
 		const limpar = darLote(this.#proximoLote(c, r, true));
 		if (limpar) return limpar;
+		// Tudo o que falta já tem gente: em vez de olhar um colega clarear a vila, ele clareia outro pedaço.
+		const luz = !erguer && this.#prepara(r) ? this.#luzPara(c, r, true) : undefined;
+		if (luz) return luz;
 		const { escura } = this.#estado;
 		if (escura && !this.#prepara(r) && this.#lotes().every((l) => l.estado === "pronto")) {
 			if (entregas.some((e) => e.tipo === "iluminar") || !r.sabe.includes("iluminar") || this.#castigado(c.id, "iluminar ")) return undefined;
 			return { tarefa: { tipo: "iluminar", texto: "iluminar a vila", luz: { chave: `${this.#estado.vila}/luz`, nome: "luz da vila", dimensao: vila.dimensao, area: areaDaVila(vila), y: vila.centro.y, poste: vila.madeira }, vila: this.#cercas() } };
 		}
 		// Ninguém mais cabe nas obras agora: abastece quem está nelas.
-		const casas = this.#lotes().filter((l) => l.estado === "livre" || (this.#prepara(r) && l.estado === "fazendo" && (this.#estado.obras[l.id]?.certos ?? 0) === 0));
+		const casas = this.#lotes().filter((l) => l.estado === "livre" || (this.#prepara(r) && l.estado === "fazendo" && !l.soLimpar));
+		const resta = (l: Lote) => { const o = this.#estado.obras[l.id]; return o?.total ? 1 - o.certos / o.total : 1; };
 		const ha = { ...r.estoque };
 		for (const e of entregas) if (e.tipo === "juntar") ha[e.item!] = (ha[e.item!] ?? 0) + e.quantidade!;
-		const juntar = r.sabe.includes("juntar") ? oQueJuntar(vila, casas, ha) : undefined;
+		const juntar = r.sabe.includes("juntar") ? oQueJuntar(vila, casas, ha, resta) : undefined;
 		const baus = juntar ? lugaresDoEstoque(vila, this.#relevo) : [];
 		// Nada a buscar: mais um nas obras não tira material de ninguém.
 		if (!juntar || baus.length === 0 || this.#castigado(c.id, `juntar ${juntar.item}`)) return erguer;
@@ -1143,7 +1172,7 @@ export class Chefe implements Central {
 			if (!visto || this.#caidos.has(c.id) || this.#agora() - visto.quando > this.#prazos.caiu) return `${this.#nome(c.id)}: desligado`;
 			const e = this.#estado.entregas.find((x) => x.golem === c.id);
 			const o = e?.lote === undefined ? undefined : this.#estado.obras[e.lote];
-			return `${this.#nome(c.id)}: ${e ? `${e.texto}${o?.total ? ` (${Math.floor((100 * o.certos) / o.total)}%)` : ""}` : visto.retrato.livre ? "livre" : visto.retrato.atividade}`;
+			return `${this.#nome(c.id)}: ${e ? `${e.texto}${o?.total && e?.tipo === "erguer" ? ` (${Math.floor((100 * o.certos) / o.total)}%)` : ""}` : visto.retrato.livre ? "livre" : visto.retrato.atividade}`;
 		}).join("; ")}.`;
 	}
 
@@ -1219,6 +1248,7 @@ function juntarEmVila(ordens: OrdemDoChefe[]): OrdemDoChefe[] {
 }
 
 const textoDeJuntar = ({ item, quantidade: n }: Falta) => `juntar ${n} ${item === CAMA ? (n === 1 ? "cama" : "camas") : nomeEmPortugues(item, n)} para a equipe`;
+interface Escolha { tarefa: SemChave; lote?: number; parte?: number; item?: string; quantidade?: number; itens?: string[]; cama?: boolean }
 type SemChave = TarefaDeEquipe extends infer T ? (T extends TarefaDeEquipe ? Omit<T, "chave"> : never) : never;
 const PAREI = 'parei a equipe. O que está pela metade fica guardado; diga "continua" para seguir.';
 const semNumero = (nome: string) => nome.replace(/^casa \d+: /, "");

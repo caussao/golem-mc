@@ -21,13 +21,13 @@ export function bruto(item: string, madeira: string): readonly [string, number] 
 	return undefined;
 }
 
-/** O que mais vai faltar nas obras que ninguém pegou ainda, descontado o que já há ou está vindo. */
-export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>): { item: string; quantidade: number } | undefined {
+/** O que mais vai faltar nas obras, descontado o que já há ou está vindo. `resta`: que parte de cada uma ainda não subiu. */
+export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1): { item: string; quantidade: number } | undefined {
 	const falta = new Map<string, number>();
 	for (const l of esperam) {
 		for (const [item, n] of materiais(l.projeto?.blocos ?? [])) {
 			const b = bruto(item, l.pedido?.madeira ?? v.madeira);
-			if (b) falta.set(b[0], (falta.get(b[0]) ?? 0) + n * b[1]);
+			if (b) falta.set(b[0], (falta.get(b[0]) ?? 0) + n * b[1] * resta(l));
 		}
 	}
 	const [maior] = [...falta].map(([item, n]) => ({ item, quantidade: Math.min(VIAGEM, Math.ceil(n - (ha[item] ?? 0))) })).filter((x) => x.quantidade >= MINIMO)
