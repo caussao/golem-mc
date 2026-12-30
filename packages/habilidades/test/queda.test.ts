@@ -106,6 +106,18 @@ test("o caminho insiste em descer um paredão: não pula nem na quinta vez, e co
 	assert.ok(freio.abismos >= 3, `contou ${freio.abismos}`);
 });
 
+test("em cima da torre que ele empilhou, o caminho novo não o leva correndo para fora dela", async () => {
+	const m = encosta((z) => (z >= -1 && z < 0 ? 75 : 63), { daqui: -0.5 }), freio = new Freio();
+	m.parar();
+	await freio.ver(m.ctx, await m.ctx.corpo.estado(), "pillar");
+	await freio.preparar(m.ctx);
+	await m.ctx.corpo.ir({ x: 0.5, y: 63, z: 9 });
+	// O que o jogo demora até a primeira leitura.
+	await m.ctx.respirar(300);
+	await aguardarTrajeto(m.ctx, 10, { freio });
+	assert.ok(m.e.y === 75, `caiu para ${m.e.y}`);
+});
+
 test("subindo em escada com um vão depois do degrau, não passa reto por cima dele", async () => {
 	// Medido em (47 44 -189) da semente 2026: 13 blocos.
 	for (const daqui of [-0.7, -0.5, -0.35]) {

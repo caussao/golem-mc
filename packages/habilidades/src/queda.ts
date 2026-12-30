@@ -214,6 +214,8 @@ export class Freio {
 	/** A quina do último: a meio bloco dela, quem recomeça correndo já passou antes da primeira leitura. */
 	#paredao: { quina: Pos; rumo: { x: number; z: number } } | undefined;
 	#corpo: object | undefined;
+	/** Quando subia numa torre feita por ele. Um caminho pedido lá em cima começa a correr já na beira: 11 blocos de queda. */
+	#torre = 0;
 	/** Até quando deixa o navegador em paz, no chão. */
 	#deixar = 0;
 
@@ -227,6 +229,15 @@ export class Freio {
 	 * corre quase um bloco, e o degrau seguinte pode estar a menos que isso.
 	 */
 	async preparar(ctx: Contexto): Promise<void> {
+		if (Date.now() - this.#torre < 10_000) {
+			const e = await ctx.corpo.estado(), ver = await olharEmVolta(ctx, e);
+			const fundo = (r: { x: number; z: number }) => {
+				const p = { x: e.x + r.x, y: e.y, z: e.z + r.z }, la = pouso(ver, { ...p, y: e.y + 0.01, vx: 0, vy: 0, vz: 0 }, () => ({ x: 0, z: 0 }));
+				return !bate(ver, p.x, e.y + DEGRAU, p.z) && !(la && (la.macio || e.y - la.y < ABISMO));
+			};
+			const rumo = e.noChao ? [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }].find(fundo) : undefined;
+			if (rumo) this.#paredao = { quina: { x: e.x, y: e.y, z: e.z }, rumo };
+		}
 		const perto = this.#paredao && this.#juntoDoParedao(await ctx.corpo.estado());
 		if (!perto && (!this.#descendo || Date.now() < this.#deixar)) return;
 		this.#segurando = true;
@@ -260,6 +271,7 @@ export class Freio {
 		// Leitura velha é de antes de um desvio.
 		const antes = this.#anterior && Date.now() - this.#anterior.quando < 800 ? this.#anterior : undefined;
 		const e = this.#ler(estado);
+		if (movimento === "pillar") this.#torre = e.quando;
 		if (e.naAgua) return false;
 		if (e.noChao) {
 			if (PASSOS.test(movimento) && this.#juntoDoParedao(e)) return this.#descerDevagar(ctx, this.#paredao!.rumo);

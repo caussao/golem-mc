@@ -29,14 +29,14 @@ const CENAS: Record<string, { blocos: string[]; onde: Pos; alvo: Pos; cama?: Pos
 	// Renasceu entre duas camas, um baú e a parede, com o teto baixo: aconteceu no dormitório da vila.
 	canto: {
 		blocos: [
-			"fill -4 0 -4 4 4 4 oak_planks hollow", "fill -3 2 -3 3 2 3 oak_slab[type=bottom]", "fill -3 0 4 -3 1 4 air",
+			"fill -4 -1 -4 4 4 4 oak_planks hollow", "fill -3 2 -3 3 2 3 oak_slab[type=bottom]", "fill -3 0 4 -3 1 4 air",
 			"setblock -1 0 3 white_bed[facing=north,part=foot]", "setblock -1 0 2 white_bed[facing=north,part=head]",
 			"setblock 0 0 2 gray_bed[facing=north,part=foot]", "setblock 0 0 1 gray_bed[facing=north,part=head]", "setblock 1 0 3 chest[facing=west]",
 		], onde: { x: 0, y: 0, z: 3 }, alvo: { x: -3, y: 0, z: 7 }, cama: { x: -1, y: 0, z: 3 },
 	},
 	// O chão da casa é o -1; a porta abre para um baú, e janela não há.
 	porta: {
-		blocos: ["fill -3 0 -3 3 4 3 oak_planks hollow", "setblock 0 0 3 oak_door[facing=south,half=lower]", "setblock 0 1 3 oak_door[facing=south,half=upper]", "fill 0 0 4 0 1 4 cobblestone", "setblock 0 0 2 chest[facing=north]"],
+		blocos: ["fill -3 -1 -3 3 4 3 oak_planks hollow", "setblock 0 0 3 oak_door[facing=south,half=lower]", "setblock 0 1 3 oak_door[facing=south,half=upper]", "fill 0 0 4 0 1 4 cobblestone", "setblock 0 0 2 chest[facing=north]"],
 		onde: { x: -1, y: 0, z: -1 }, alvo: { x: 0, y: 0, z: 7 },
 	},
 	poco: { blocos: ["fill -2 0 -2 2 3 2 stone_bricks", "fill 0 0 0 0 3 0 air"], onde: { x: 0, y: 0, z: 0 }, alvo: { x: 5, y: 0, z: 0 }, leva: ["stone_pickaxe", "cobblestone 8"] },
