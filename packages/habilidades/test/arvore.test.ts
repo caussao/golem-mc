@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Contexto } from "../src/contexto.ts";
-import { chaoSob } from "../src/minerar.ts";
+import type { Pos } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import { colherDoAlto, empilhar, quantoSubir, quebrarSeguidos } from "../src/arvore.ts";
+import { chave, type Contexto } from "../src/contexto.ts";
+import { machadoQueFalta } from "../src/ferramenta.ts";
+import { chaoSob, coletar } from "../src/minerar.ts";
+import { MundoFalso } from "./mundo-falso.ts";
 
 const mundo = (blocos: Record<string, string>) => ({
 	corpo: { blocos: async (ps: { x: number; y: number; z: number }[]) => ps.map((p) => ({ ...p, id: blocos[p.y] ?? "air", altura: blocos[p.y] ? 1 : 0 })) },
@@ -17,4 +22,117 @@ test("folhas e troncos embaixo de um galho não são chão", async () => {
 
 test("sem chão à vista, não inventa um", async () => {
 	assert.equal(await chaoSob(mundo({}), { x: 0, y: 110, z: 0 }), undefined);
+});
+
+/** Uma mata de papel, com cada pedido ao corpo anotado. */
+function mata(arvores: readonly (readonly [x: number, altura: number])[]) {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const troncos = arvores.flatMap(([x, altura]) => Array.from({ length: altura }, (_, i) => ({ x, y: 64 + i, z: 0 })));
+	for (const p of troncos) m.mundo.set(chave(p), "oak_log[axis=y]");
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const pedidos: string[] = [];
+	const { quebrar, ir } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		quebrar: async (p: Pos) => { pedidos.push(`quebrar ${chave(p)}`); await quebrar(p); },
+		ir: async (p: Pos, o: object) => { pedidos.push("ir"); return ir(p, o); },
+		entidades: async () => { pedidos.push("entidades"); return []; },
+		varrer: async () => ({ dimensao: "overworld", raio: 16, pedacos: [], pontos: [], achados: troncos.filter((p) => m.estado(p).startsWith("oak_log")).map((p) => ({ ...p, id: "oak_log", exposto: true })) }),
+	});
+	return { m, ctx, troncos, pedidos };
+}
+
+test("árvore que se alcança do chão cai inteira de um lugar só, sem ele subir nem ir atrás de item a cada tronco", async () => {
+	const { m, ctx, troncos, pedidos } = mata([[6, 5]]);
+	assert.deepEqual(await colherDoAlto(ctx, troncos, ["oak_log"], troncos[0]), []);
+	assert.equal(m.itens.get("oak_log"), 5);
+	assert.equal(m.eu.y, 64);
+	assert.equal(pedidos.filter((p) => p === "ir").length, 1, pedidos.join("; "));
+	assert.equal(pedidos.filter((p) => p === "entidades").length, 1, "apanha uma vez, no fim");
+	ctx.memoria.fechar();
+});
+
+test("o que o servidor devolveu ou não deixou quebrar volta na lista do que ficou de pé", async () => {
+	const { ctx, troncos } = mata([[2, 4]]);
+	const { quebrar, blocos } = ctx.corpo;
+	const teimoso = troncos[2]!;
+	Object.assign(ctx.corpo, {
+		quebrar: async (p: Pos) => { if (chave(p) !== chave(teimoso)) await quebrar(p); },
+		blocos: async (ps: Pos[], f: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 0.01 })),
+	});
+	assert.deepEqual((await colherDoAlto(ctx, troncos, ["oak_log"], troncos[0])).map(chave), [chave(teimoso)]);
+	ctx.memoria.fechar();
+});
+
+test("quebra em fila só o que serve, e não troca de mão sem precisar", async () => {
+	const { m, ctx, troncos } = mata([[2, 4]]);
+	m.mundo.set(chave(troncos[1]!), "oak_planks");
+	let trocas = 0;
+	const { selecionar } = ctx.corpo;
+	ctx.corpo.selecionar = async (e) => { trocas++; await selecionar(e); };
+	assert.deepEqual(await quebrarSeguidos(ctx, troncos, (id) => id === "oak_log"), []);
+	assert.equal(m.estado(troncos[1]!), "oak_planks");
+	assert.equal(m.itens.get("oak_log"), 3);
+	assert.equal(trocas, 0);
+	ctx.memoria.fechar();
+});
+
+test("quanto subir: em cima do pé se alcança o sétimo tronco; galho a mais de quatro blocos não se alcança dali", () => {
+	const pe = { x: 0, y: 65, z: 0 };
+	assert.equal(quantoSubir(pe, { x: 0, y: 70, z: 0 }), 0);
+	assert.equal(quantoSubir(pe, { x: 0, y: 72, z: 0 }), 2);
+	assert.equal(quantoSubir(pe, { x: 3, y: 70, z: 0 }), 1);
+	assert.equal(quantoSubir(pe, { x: 5, y: 66, z: 0 }), undefined);
+});
+
+test("duas árvores vizinhas: não volta para replantar entre uma e outra, e com a muda na mochila planta ao lado do pé que cortou", async () => {
+	const { m, ctx, troncos } = mata([[4, 5], [9, 5]]);
+	m.dar([["oak_sapling", 2]]);
+	await coletar(ctx, "oak_log", 10, ["oak_log"]);
+	assert.equal(m.itens.get("oak_log"), 10);
+	assert.equal(m.estado(troncos[0]!), "oak_sapling");
+	assert.equal(m.estado(troncos[5]!), "oak_sapling");
+	ctx.memoria.fechar();
+});
+
+test("pedido grande de madeira começa pelo machado: de pedra se há pedra, de madeira se não; no pequeno, nenhum", async () => {
+	const com = (itens: Record<string, number>, falta: number) => {
+		const m = new MundoFalso({ x: 0, y: 64, z: 0 });
+		m.dar(Object.entries(itens));
+		return machadoQueFalta(m.contexto(), falta);
+	};
+	assert.equal(await com({ cobblestone: 3 }, 30), "stone_axe");
+	assert.equal(await com({}, 30), "wooden_axe");
+	assert.equal(await com({ cobblestone: 3 }, 3), undefined);
+	assert.equal(await com({ stone_axe: 1, cobblestone: 9 }, 60), undefined);
+	assert.equal(await com({ wooden_axe: 1, cobblestone: 9 }, 60), "stone_axe");
+	assert.equal(await com({ wooden_axe: 1, cobblestone: 9 }, 10), undefined, "o de madeira ainda serve");
+});
+
+test("sobe três de uma vez com o pulo preso, e põe de novo o bloco que o servidor recusou", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	m.dar([["cobblestone", 8]]);
+	m.barra[4] = "cobblestone";
+	const ctx = m.contexto();
+	// Um pulo de papel: a cada olhada passa um pedaço dele, e só cai em cima do que está posto.
+	const ARCO = [0, 0.42, 0.75, 1, 1.17, 1.24, 1.25, 1.18, 1.03, 0.8, 0.5];
+	const postos: number[] = [];
+	let [chao, passo, pulando, apertos, recusou] = [64, 0, false, 0, false];
+	const { estado } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		teclas: async (t: { pular?: boolean }) => { pulando = t.pular === true; if (pulando) apertos++; },
+		estado: async () => {
+			if (passo > 0 || pulando) passo = (passo + 1) % ARCO.length;
+			if (passo >= 5 && postos.includes(chao) && ARCO[passo]! <= 1.03) { chao++; passo = 0; }
+			return { ...await estado(), x: 0.5, z: 0.5, y: chao + ARCO[passo]!, noChao: passo === 0 };
+		},
+		colocar: async (p: Pos) => {
+			// O primeiro é aceito e some: o servidor devolveu.
+			if (!recusou) { recusou = true; return { aceito: true, motivo: "" }; }
+			postos.push(p.y);
+			return { aceito: true, motivo: "" };
+		},
+	});
+	assert.equal(await empilhar(ctx, 3, ["oak_log"]), 3);
+	assert.deepEqual(postos, [64, 65, 66]);
+	assert.equal(apertos, 1);
 });

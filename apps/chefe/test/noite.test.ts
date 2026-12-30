@@ -39,6 +39,25 @@ test("de noite, sem armadura e no escuro, ninguém fica a céu aberto: a obra es
 	}
 });
 
+test("anoiteceu com ele no dormitório, quase fechado e com as tábuas na mochila: fecha em vez de ir à mina", async () => {
+	const cena = async (certos: number, leva: Record<string, number>, longe = 0) => {
+		const m = await comPreparo(["G1", "G2"], undefined, {}, false);
+		for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: [...FERRAMENTAS, ...ARMADURA] };
+		const quem = m.golems.find((g) => nome(g) === "dormitório")!, l = m.chefe.vila!.lotes.find((x) => x.dormitorio)!;
+		const { obra } = [...quem.tarefas.values()][0]!.entrega;
+		Object.assign(obra!, { total: 160, certos: 0 });
+		quem.andar(160 * certos);
+		noite(m.golems, true);
+		quem.mais = { ...quem.mais, leva, onde: { x: l.area.x + 2 + longe, y: 64, z: l.area.z + 2, dimensao: "overworld" } };
+		for (let i = 0; i < 3; i++) await m.passar(m.chefe);
+		return nome(quem);
+	};
+	assert.equal(await cena(0.7, { birch_planks: 60, birch_log: 6 }), "dormitório");
+	assert.notEqual(await cena(0.7, { birch_planks: 8 }), "dormitório", "sem material ele ainda teria de sair no escuro");
+	assert.notEqual(await cena(0.2, { birch_log: 64 }), "dormitório", "mal começado, a noite o pega de fora");
+	assert.notEqual(await cena(0.7, { birch_log: 64 }, 40), "dormitório", "longe dali, teria de voltar no escuro");
+});
+
 test("de noite, com a armadura toda ou num lote já claro, a obra segue", async () => {
 	const { golems, outro, passar, memoria } = await comTudo(["G1", "G2"], () => false);
 	noite(golems, true);

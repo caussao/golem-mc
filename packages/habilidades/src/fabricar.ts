@@ -181,9 +181,13 @@ export async function levarBancada(ctx: Contexto, destino: Pos | Caixa): Promise
 	if (!b || ("min" in destino ? !dentroDe(destino, b, 2) : noPlano(destino, b) <= PERTO_DA_BANCADA && Math.abs(destino.y - b.y) <= PERTO_DA_BANCADA)) return;
 	const e = await ctx.corpo.estado();
 	posta.delete(ctx.memoria);
-	if (e.dimensao !== b.dimensao || distancia(e, b) > ALCANCE_DA_VOLTA || (await ctx.corpo.entidades(12, ["hostile"])).length > 0) return void ctx.registrar(`deixei a bancada em ${texto(b)}`);
+	const naMao = distancia(olhos(e), centro(b)) <= ALCANCE - 0.3;
+	// Fora da vila, com madeira para outra, voltar por ela custa mais que as quatro tábuas.
+	const vale = async () => naMao || (ctx.equipe?.terras ?? []).some((c) => c.dimensao === b.dimensao && dentroDe(c, b, 8))
+		|| [...await tenho(ctx)].reduce((s, [i, n]) => s + (i.endsWith("_planks") ? n : /_(?:log|stem)$/.test(i) ? n * 4 : 0), 0) < 8;
+	if (e.dimensao !== b.dimensao || distancia(e, b) > ALCANCE_DA_VOLTA || !(await vale()) || (await ctx.corpo.entidades(12, ["hostile"])).length > 0) return void ctx.registrar(`deixei a bancada em ${texto(b)}`);
 	try {
-		if (distancia(olhos(e), centro(b)) > ALCANCE - 0.3) await irPara(ctx, centro(b), { alcance: 2.4, prazo: 15 });
+		if (!naMao) await irPara(ctx, centro(b), { alcance: 2.4, prazo: 15 });
 		await recolher(ctx, b, "crafting_table");
 	} catch (x) {
 		if (!(x instanceof Falha)) throw x;

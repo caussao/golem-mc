@@ -3,10 +3,11 @@ import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, chegarPerto, type Contexto, dormirAgora, entregaEsperaODia, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
-import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear } from "./comum.ts";
+import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear, TORA } from "./comum.ts";
 import { daCorQueHouver, qualquerCor } from "./cores.ts";
 import type { Andamento, Dono } from "./fila.ts";
 import { acharDestino } from "./lugares.ts";
+import { madeiraDaRegiao } from "./obras.ts";
 import { acharLugarComum, comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
 
 /** Voltas em terreno novo, de uns 60 blocos, antes de juntar o que não há por perto. */
@@ -123,6 +124,12 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return "pronto";
 		case "abastecer": {
 			if (!meios.juntar) throw new Falha("só o chefe pede para abastecer o estoque");
+			if (tarefa.item === TORA) {
+				// Escolhida uma vez só: ao andar, a mais perto muda, e ele acabaria com um pouco de cada.
+				const e = await ctx.corpo.estado();
+				tarefa.item = `${await madeiraDaRegiao(ctx, e, e.dimensao)}_log`;
+				meios.salvar();
+			}
 			if (!t.aliviou && !t.entregando && !(await entregaEsperaODia(ctx, tarefa.baus))) {
 				t.aliviou = true;
 				meios.salvar();

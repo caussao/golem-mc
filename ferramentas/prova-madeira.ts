@@ -15,7 +15,7 @@ import type { Pos } from "@golem/corpo";
 import type * as Habilidades from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
-import { MundoDeTeste, TESTE } from "./jogo-de-teste.ts";
+import { ate, MundoDeTeste, TESTE } from "./jogo-de-teste.ts";
 import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
@@ -33,14 +33,17 @@ const linha = (t: string) => { console.log(t); m.anotar(t); };
 
 /** Quem está no caminho da chamada diz em que etapa o tempo foi gasto: a primeira destas que aparecer. */
 const ETAPAS: readonly [string, RegExp][] = [
-	["replantar", /\b(replantarTocos|replantar|juntarMudas)\b/], ["apanhar", /\b(apanhar|apanharSeCompensa)\b/], ["fabricar", /\b(afiar|fabricar)\b/], ["mochila", /\b(arrumarBarra|abrirEspaco)\b/],
-	["quebrar", /\bquebrar\b/], ["subir e descer", /\b(subirMesmo|subirUm|descerUm|subirUmBloco)\b/], ["andar", /\b(irPara|aguardarTrajeto|centralizar)\b/], ["andar", /\bchegarPerto\b/],
+	["replantar: mudas no chão", /\bapanhar\b[^]*\breplantar\b/], ["replantar: folhas", /\b(juntarMudas|desfolharDoAlto)\b/], ["replantar: andar", /\birPara\b[^]*\breplantar\b/], ["replantar", /\b(replantarTocos|replantar)\b/], ["apanhar", /\b(apanhar|apanharSeCompensa)\b/], ["fabricar", /\b(afiar|fabricar)\b/], ["mochila", /\b(arrumarBarra|abrirEspaco)\b/],
+	["quebrar", /\bquebrar\b/], ["quebrar", /\bquebrarSeguidos\b/], ["subir e descer", /\b(subirMesmo|descerUm)\b/], ["andar", /\b(irPara|aguardarTrajeto|centralizar)\b/], ["andar", /\bchegarPerto\b/],
 	["escolher", /\b(escolherBloco|restoDoVeio|conhecerArvore|peDaArvore)\b/], ["no alto", /\bcolherDoAlto\b/],
 ];
 Error.stackTraceLimit = 60;
 class Relogio {
 	readonly tempos = new Map<string, number>();
 	readonly chamadas = new Map<string, number>();
+	/** Quantas caminhadas em cada etapa, e o tempo com o navegador andando de fato. */
+	readonly idas = new Map<string, { vezes: number; ms: number }>();
+	#ida: { etapa: string; desde: number } | undefined;
 	#ativas: string[] = [];
 	#ultimo = performance.now();
 	#anotar(): void {
@@ -57,6 +60,14 @@ class Relogio {
 		this.chamadas.set(`${etapa}: ${nome}`, (this.chamadas.get(`${etapa}: ${nome}`) ?? 0) + 1);
 		const fim = () => { this.#anotar(); this.#ativas.splice(this.#ativas.indexOf(etapa), 1); };
 		const r = fazer();
+		if (nome === "ir") {
+			this.#ida = { etapa, desde: performance.now() };
+			this.idas.set(etapa, { vezes: (this.idas.get(etapa)?.vezes ?? 0) + 1, ms: this.idas.get(etapa)?.ms ?? 0 });
+		} else if (nome === "navegacao" && r instanceof Promise) r.then((n: { ativa: boolean }) => {
+			if (n.ativa || !this.#ida) return;
+			this.idas.get(this.#ida.etapa)!.ms += performance.now() - this.#ida.desde;
+			this.#ida = undefined;
+		}, () => {});
 		if (r instanceof Promise) r.then(fim, fim);
 		else fim();
 		return r;
@@ -77,7 +88,7 @@ class Relogio {
 			set: (alvo, nome, v) => Reflect.set(alvo, nome, v, alvo),
 		});
 	}
-	zerar(): void { this.#anotar(); this.tempos.clear(); this.chamadas.clear(); }
+	zerar(): void { this.#anotar(); this.tempos.clear(); this.chamadas.clear(); this.idas.clear(); }
 	texto(): string {
 		this.#anotar();
 		return [...this.tempos].sort((a, b) => b[1] - a[1]).map(([e, ms]) => `${e} ${(ms / 1000).toFixed(0)}`).join(", ");
@@ -120,7 +131,11 @@ try {
 		const onde = await m.perguntar(`locate biome minecraft:${bioma}`, /is at \[(-?\d+), [^,]+, (-?\d+)\]|Could not find/);
 		if (onde[1] === undefined) { linha(`${bioma}: não há por perto`); continue; }
 		const [x, z] = [Number(onde[1]), Number(onde[2])];
-		m.comando(`clear ${quem}`, "kill @e[type=!player]", `execute positioned ${x}.5 0 ${z}.5 positioned over motion_blocking_no_leaves run tp ${quem} ~ ~ ~`);
+		// Num pedaço que o servidor não carregou, o `over` falha calado e ele fica onde estava.
+		m.comando(`clear ${quem}`, "kill @e[type=!player]", `forceload add ${x} ${z}`);
+		await esperar(8_000);
+		m.comando(`execute positioned ${x}.5 0 ${z}.5 positioned over motion_blocking_no_leaves run tp ${quem} ~ ~ ~`, `forceload remove ${x} ${z}`);
+		if (!await ate(40, async () => Math.hypot((await m.corpo.estado()).x - x, (await m.corpo.estado()).z - z) < 3, 500)) { linha(`${bioma}: não cheguei a ${x} ${z}`); continue; }
 		await esperar(12_000);
 		m.comando(...values.com.split(",").filter(Boolean).map((i) => `give ${quem} ${i}`), "kill @e[type=item]");
 		await esperar(1_500);
@@ -174,6 +189,7 @@ try {
 		quadro.push(resumo);
 		linha(resumo);
 		linha(`  etapas (s): ${etapas}`);
+		linha(`  caminhadas: ${[...relogio.idas].map(([e, i]) => `${e} ${i.vezes} em ${(i.ms / 1000).toFixed(0)} s`).join(", ")}`);
 		linha(`  mais pedidos: ${relogio.maisChamadas(14)}`);
 		linha(`  ${cortadas.length} árvores cortadas, ${pela.length} pela metade, ${soltas.length} grupos de tronco no ar (${soltas.reduce((n, a) => n + a.troncos.length, 0)} troncos${soltas.length > 0 ? `, como ${chaveDe(soltas[0]!.troncos[0]!)}` : ""}); ${plantadas.length} pés com muda, ${h.tocos(ctx, e, 500).length} anotados`);
 		linha(`  no chão: ${noChao(/_log$/)} troncos, ${noChao(/_sapling$/)} mudas; vida mínima ${vidaMinima}; andou ${andado.toFixed(0)}; ${machado}; ${falas} falas`);

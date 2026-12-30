@@ -11,7 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { chaoDoLote, colunaEm, lugaresDasCamas, type Lote, planejarVila, raioDaVila, type Relevo, type Vila, voltaDoLote } from "@golem/construcao";
+import { areaDaVila, chaoDoLote, colunaEm, lugaresDasCamas, type Lote, planejarVila, raioDaVila, type Relevo, type Vila, voltaDoLote } from "@golem/construcao";
 import { CorpoMcpFabric, Ponte, type Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
@@ -40,6 +40,20 @@ const gravado = async () => {
 	await m.perguntar("save-all flush", /Saved the game/);
 	return abrirMundo(join(TESTE, `servidor${values.vaga}`, "world"));
 };
+
+/** Colunas da vila de onde quem cai não sai andando, contadas do terreno olhado, sem saber o que o plano fez. */
+function semSaida(r: Relevo, v: Vila): string[] {
+	const salvas = new Set<string>(), fila: [number, number][] = [], a = areaDaVila(v, 16);
+	const salvar = (x: number, z: number) => { if (!salvas.has(`${x},${z}`)) { salvas.add(`${x},${z}`); fila.push([x, z]); } };
+	for (let x = r.x; x < r.x + r.largura; x++) for (let z = r.z; z < r.z + r.fundo; z++) if (x === r.x || z === r.z || x === r.x + r.largura - 1 || z === r.z + r.fundo - 1 || colunaEm(r, x, z)!.agua) salvar(x, z);
+	for (let f; (f = fila.pop()); ) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+		const deLa = colunaEm(r, f[0] + dx, f[1] + dz);
+		if (deLa && colunaEm(r, ...f)!.y - deLa.y <= 1) salvar(f[0] + dx, f[1] + dz);
+	}
+	const presas: string[] = [];
+	for (let x = a.x; x < a.x + a.largura; x++) for (let z = a.z; z < a.z + a.fundo; z++) if (colunaEm(r, x, z) && !salvas.has(`${x},${z}`)) presas.push(`${x} ${colunaEm(r, x, z)!.y} ${z}`);
+	return presas;
+}
 
 const gerentes = new Map<string, Gerente>();
 let vezes = 0;
@@ -100,10 +114,10 @@ try {
 			m.comando("gamemode survival Golem", `execute positioned ${vila.centro.x + 2} ~ ${vila.centro.z + 2} positioned over motion_blocking_no_leaves run tp Golem ~ ~1 ~`);
 			await esperar(2_000);
 		}
-		// O terreno olhado de novo diz se ainda há onde cair.
+		// O terreno olhado de novo diz se ainda há onde cair. O que fica encostado em casa se tapa quando ela for erguida.
 		const novo = (await mandar("Golem", { tipo: "olhar", texto: "olhar de novo", centro: vila.centro, raio: raioDaVila(casas.length + 2) }, 120)).e!.relevo!;
-		const sobram = antes.flatMap((b) => b.projeto.blocos.map((c) => ({ x: b.origem.x + c.x, y: b.origem.y + c.y, z: b.origem.z + c.z }))).filter((c) => (colunaEm(novo, c.x, c.z)?.y ?? 0) < c.y);
-		conferir("ninguém mais cai ali", antes.length > 0 && sobram.length === 0 && await mortes("Golem") === 0, `${sobram.length} colunas ainda fundas; ${await mortes("Golem")} mortes`);
+		const [havia, sobram] = [semSaida(relevo, vila), semSaida(novo, vila)];
+		conferir("buracos sem saída na vila", havia.length > 0 && sobram.length === 0 && await mortes("Golem") === 0, `${havia.length} colunas antes, ${sobram.length} depois${sobram.length > 0 ? ` (${sobram.slice(0, 5).join("; ")})` : ""}; ${await mortes("Golem")} mortes`);
 	}
 	if (dormir) {
 		// O que esta parte mede é a noite: o material vem pronto.
@@ -143,6 +157,8 @@ try {
 				m.comando("scoreboard objectives add conta dummy", "scoreboard players set monstros conta 0", ...["zombie", "skeleton", "creeper", "spider", "enderman", "witch"].map((t) => `execute positioned ${o.x} ${o.y} ${o.z} as @e[type=${t},distance=..48] run scoreboard players add monstros conta 1`));
 				return Number((await m.perguntar("scoreboard players get monstros conta", /monstros has (\d+) \[/))[1]);
 			};
+			/** Um ponto da rua, a mais de vinte blocos do dormitório. */
+			const longe = (vila.eixo === "x" ? o.x > vila.centro.x : o.z > vila.centro.z) ? -20 : 20;
 			for (const noite of ["natural", "cercada"] as const) {
 				m.comando("time set 13500");
 				await esperar(20_000);
@@ -156,8 +172,8 @@ try {
 				for (const n of nomes) depois.push(await mortes(n));
 				conferir(`noite ${noite}: a noite passa com todos na cama`, h < 12_000, `${perto} monstros a menos de 48 blocos; hora ${h} depois de ${segundos(foi)} s; ${deitar.join("; ")}`);
 				conferir(`noite ${noite}: ninguém morre`, depois.every((n, i) => n === (antes[i] ?? 0)), `mortes ${depois.join(" ")}`);
-				// Acordados, cada um sai pela porta e vai à praça.
-				await Promise.all(nomes.map((n, i) => mandar(n, { tipo: "olhar", texto: "olhar a praça", centro: { x: vila!.centro.x + i * 2 - 3, y: vila!.centro.y, z: vila!.centro.z }, raio: 1 }, 120)));
+				// Acordados, cada um sai pela porta. De perto ele olharia sem dar um passo.
+				await Promise.all(nomes.map((n, i) => mandar(n, { tipo: "olhar", texto: "olhar a rua", centro: { x: vila!.centro.x + (vila!.eixo === "x" ? longe : i), y: vila!.centro.y, z: vila!.centro.z + (vila!.eixo === "z" ? longe : i) }, raio: 1 }, 120)));
 				await esperar(1_000);
 				const fora: string[] = [];
 				for (const n of nomes) { const q: Pos = await m.posicao(n); const dentro = q.x > o.x && q.x < o.x + l.projeto.tamanho.x && q.z > o.z && q.z < o.z + l.projeto.tamanho.z; fora.push(`${n} ${dentro ? "dentro" : "fora"} (${Math.round(q.x)} ${Math.round(q.y)} ${Math.round(q.z)})`); }

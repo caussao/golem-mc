@@ -1216,7 +1216,9 @@ export class Gerente implements Central {
 				},
 				...(t.equipe === undefined ? {} : { juntar: (p: Pedido) => this.#darPasso([p], nome, undefined, false), guardarRelevo: async (x: Relevo) => {
 					const e = await ctx.corpo.estado();
-					this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, e, e.dimensao), e.dimensao);
+					// Perto da praça, que fica no meio do terreno, e não de onde ele parou de olhar.
+					const praca = { x: x.x + x.largura / 2, y: e.y, z: x.z + x.fundo / 2 };
+					this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, praca, e.dimensao), e.dimensao);
 				} }),
 			});
 			await this.#conferirProgresso(t, r, obra?.certos ?? 0);

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { completar, gerar, plantaDoEstilo } from "@golem/construcao";
+import type { Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { reservadoNaBase } from "../src/fabricar.ts";
 import { lembrarSuperficie } from "../src/mover.ts";
-import { escolherTerreno, lugaresPlanos } from "../src/terreno.ts";
+import { escolherTerreno, lerRelevo, lugaresPlanos } from "../src/terreno.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 test("lugares planos: ficam de fora o mar, a encosta e o que ele nunca viu", () => {
@@ -89,4 +90,16 @@ test("no alto do morro: sobe até perto do topo; no plano, avisa que não há mo
 	assert.equal(t.semLugar, undefined);
 	assert.ok(t.origem.y >= 74, `ficou em ${t.origem.y}`);
 	assert.equal((await escolherTerreno(lugar(() => false), CASA, { x: 0, y: 64, z: 0 }, "alto")).semLugar, true);
+});
+
+test("o pedaço do mapa que ainda não chegou é relido, em vez de passar por terreno ruim; o que nunca vem não o prende", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), ctx = m.contexto(), ler = ctx.corpo.blocos.bind(ctx.corpo);
+	let esperas = 0;
+	Object.assign(ctx, { respirar: async (ms: number) => { if (ms > 0) esperas++; } });
+	// A leste, só depois de duas esperas; no canto, nunca.
+	Object.assign(ctx.corpo, { blocos: async (ps: Pos[]) => (await ler(ps)).map((b) => (b.x > 3 && esperas < 2 || b.x < -8 && b.z < -8 ? { ...b, carregado: false } : b)) });
+	const r = await lerRelevo(ctx, { x: 0, y: 64, z: 0 }, 10);
+	assert.equal(r.colunas.length, 21 * 21);
+	assert.deepEqual(r.colunas.filter((c) => c.ruim).length, 4, "só o canto fica sem mapa");
+	assert.ok(esperas <= 5, `${esperas} esperas`);
 });

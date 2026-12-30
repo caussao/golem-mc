@@ -7,6 +7,8 @@ import type { Avanco, Meios } from "./tarefas.ts";
 
 /** O chefe pede "comida": qual, decide quem vai buscar, pelo que há por perto. */
 export const COMIDA = "comida";
+/** O chefe pede "log" antes de haver plano: serve a árvore que houver mais perto dele. */
+export const TORA = "log";
 /** As ferramentas que apressam todo o resto, e quantos lingotes cada uma leva. */
 export const FERRAMENTAS = { iron_pickaxe: 3, iron_axe: 3, iron_shovel: 1 } as const;
 /** O que faz ele parar de morrer. */

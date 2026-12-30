@@ -150,26 +150,32 @@ export function escolher(mapa: Mapa, projeto: Projeto, perto: Pos, proibido: (x:
 	return { projeto: p, origem, alicerce: [...alicerce, ...aterro], chao, volta };
 }
 
+/** Quantas vezes se espera pelo pedaço do mapa que ainda não chegou, e quanto de cada vez. */
+const RELEITURAS = 8;
+const ESPERA_DO_MAPA = 1_500;
+
 /** O chão em volta de `c`, coluna a coluna. */
 export async function lerRelevo(ctx: Contexto, c: Pos, raio: number, acima = ACIMA, abaixo = ABAIXO): Promise<Relevo> {
 	const mapa: Relevo = { x: c.x - raio, z: c.z - raio, largura: raio * 2 + 1, fundo: raio * 2 + 1, colunas: [] };
-	const altura = acima + abaixo + 1;
-	let fila: Pos[] = [];
-	const lidos: Bloco[] = [];
-	const ler = async () => {
-		lidos.push(...await ctx.corpo.blocos(fila));
-		fila = [];
-		await ctx.respirar(0);
-	};
-	for (let z = 0; z < mapa.fundo; z++) for (let x = 0; x < mapa.largura; x++) {
-		for (let y = acima; y >= -abaixo; y--) {
-			fila.push({ x: mapa.x + x, y: c.y + y, z: mapa.z + z });
-			if (fila.length === 500) await ler();
+	const altura = acima + abaixo + 1, porVez = Math.max(1, Math.floor(500 / altura));
+	const coluna = (i: number) => Array.from({ length: altura }, (_, k) => ({ x: mapa.x + i % mapa.largura, y: c.y + acima - k, z: mapa.z + Math.floor(i / mapa.largura) }));
+	let faltam = Array.from({ length: mapa.largura * mapa.fundo }, (_, i) => i);
+	for (let vez = 0; ; vez++) {
+		const semMapa: number[] = [];
+		for (let k = 0; k < faltam.length; k += porVez) {
+			const estas = faltam.slice(k, k + porVez), lidos = await ctx.corpo.blocos(estas.flatMap(coluna));
+			for (const [n, i] of estas.entries()) {
+				const blocos = lidos.slice(n * altura, (n + 1) * altura);
+				mapa.colunas[i] = lerColuna(blocos);
+				if (!blocos[0]!.carregado) semMapa.push(i);
+			}
+			await ctx.respirar(0);
 		}
+		// Quem acabou de chegar ainda não recebeu o mapa todo, e o pedaço que falta passaria por terreno ruim. O que não vem mais está longe demais.
+		if (semMapa.length === 0 || vez === RELEITURAS || (vez > 1 && semMapa.length === faltam.length)) return mapa;
+		faltam = semMapa;
+		await ctx.respirar(ESPERA_DO_MAPA);
 	}
-	await ler();
-	for (let i = 0; i < lidos.length; i += altura) mapa.colunas.push(lerColuna(lidos.slice(i, i + altura)));
-	return mapa;
 }
 
 /** Os lugares já vistos que parecem mais planos em volta de `c`, os melhores primeiro e longe uns dos outros. */

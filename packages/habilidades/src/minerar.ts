@@ -356,7 +356,7 @@ async function garantirMachado(ctx: Contexto, falta: number): Promise<void> {
 const custoDeBuscar = (plano: number, altura: number) => plano * 0.4 + Math.abs(altura) * 1.2;
 
 /**
- * Apanha o que caiu perto e deixa o resto. O que rolou barranco abaixo ou ficou preso atrás de terra custava de 3 a 8
+ * Apanha o que caiu perto, sem cavar até lá, e deixa o resto. O que rolou barranco abaixo ou ficou preso atrás de terra custava de 3 a 8
  * segundos por peça, cavando até lá; tirar outra pedra custa um.
  */
 async function apanharSeCompensa(ctx: Contexto, item: string): Promise<void> {
@@ -369,7 +369,7 @@ async function apanharSeCompensa(ctx: Contexto, item: string): Promise<void> {
 		if (!melhor || melhor.vale <= 0) return;
 		const { a } = melhor;
 		desistir.add(a.uuid);
-		if (a.distancia > 1.1 && await ctx.corpo.ir({ x: a.x, y: a.y + 0.2, z: a.z }, { alcance: 0.6, segundos: 15, empilhar: false })) {
+		if (a.distancia > 1.1 && await ctx.corpo.ir({ x: a.x, y: a.y + 0.2, z: a.z }, { alcance: 0.6, segundos: 15, empilhar: false, cavar: false })) {
 			if (await aguardarTrajeto(ctx, 15) === "preso") return;
 		}
 		await esperarAte(ctx, 600, async () => !(await ctx.corpo.entidades(10, ["item"])).some((x) => x.uuid === a.uuid));
@@ -392,7 +392,11 @@ async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: 
 	const p = pes(e);
 	// Nada sob os pés nem mais de um bloco abaixo: ele cairia no próprio buraco.
 	const daqui = (b: Pos) => b.y >= p.y - 1 && (b.y >= p.y || noPlano(centro(b), e) > 1.2) && distancia(olhos(e), centro(b)) <= ALCANCE;
-	const outros = new Map(achados.filter(daqui).map((b) => [chave(b), b]));
+	const minerio = achados[0]?.id.endsWith("_ore") ?? false;
+	const aoAlcance = achados.filter(daqui);
+	// O túnel até aqui abriu o que a varredura viu enterrado.
+	const emTorno = minerio ? await ctx.corpo.blocos(aoAlcance.slice(0, 40).flatMap(vizinhos)) : [];
+	const outros = new Map(aoAlcance.map((b, i) => [chave(b), minerio ? { ...b, exposto: emTorno.slice(i * LADOS.length, (i + 1) * LADOS.length).some((v) => v.ar) } : b]));
 	// De cima para baixo, a areia não escorre.
 	const fila = [...outros.values()].filter((b) => b.exposto).sort((a, b) => b.y - a.y || distancia(a, e) - distancia(b, e));
 	if (fila.length < 2) return 0;
@@ -412,7 +416,7 @@ async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: 
 	}
 	if (tirou > 0) {
 		await ctx.respirar(400);
-		await apanharSeCompensa(ctx, item);
+		await (minerio ? apanhar : apanharSeCompensa)(ctx, item);
 	}
 	return tirou;
 }
@@ -554,6 +558,17 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			}
 		}
 		const firme = await firmarOPe(ctx, bloco);
+		if (firme && bloco.id.endsWith("_ore")) {
+			// O veio sai inteiro de qualquer jeito: quebra tudo o que alcança e apanha uma vez só.
+			const alcanca = [bloco, ...veio.values()].map((b) => ({ x: b.x, y: b.y, z: b.z, id: bloco.id, exposto: true }));
+			const doVeio = (await ctx.corpo.blocos(alcanca)).flatMap((b, i) => (blocos.includes(b.id) ? [{ ...alcanca[i]!, id: b.id }] : []));
+			if (await tirarLeva(ctx, item, LEVA, doVeio, perto) > 0) {
+				if (noModoJusto(ctx)) for (const b of doVeio) await conhecerVeio(ctx, b, blocos, veio);
+				falhas = 0;
+				ctx.procura.vezes = 0;
+				continue;
+			}
+		}
 		if (firme && solto && !completo && falta > 1) {
 			if (Date.now() - contou > CONTAR_MS) {
 				contou = Date.now();
@@ -658,17 +673,28 @@ const RAIO_DO_VEIO = 4;
 /** Medido em jogo com picareta de pedra: andar leva um quarto de segundo por bloco, e abrir caminho na pedra, três segundos. */
 const ANDAR_S = 0.25;
 const CAVAR_S = 3;
-/** Por uma caverna aberta vai-se mais rápido, quando ela tem saída. */
-const NA_CAVERNA_S = 1;
+/** Com saída para uma caverna, parte do caminho já está aberta. */
+const NA_CAVERNA_S = 2;
+/** Até aqui ele vai em linha reta, abrindo o que estiver no meio, mesmo com um morro na frente. */
+const RETO = 40;
 /** O que qualquer ida custa, por mais perto que seja. */
 const CHEGAR_S = 3;
 
-/** Uns quantos segundos até este minério. */
+/** Uns quantos segundos até este minério. `altura` é a do chão conhecido. */
 export function tempoAte(e: Pos, b: Pos & { exposto: boolean }, altura: (p: Pos) => number | undefined): number {
-	const [topoDele, topo] = [Math.max(altura(e) ?? e.y, e.y), Math.max(altura(b) ?? e.y, b.y)];
-	const [plano, porBloco] = [noPlano(b, e), b.exposto ? NA_CAVERNA_S : CAVAR_S];
-	const porCima = (topoDele - e.y) * NA_CAVERNA_S + plano * ANDAR_S + (topo - b.y) * porBloco;
-	return CHEGAR_S + Math.min(porCima, Math.max(plano, Math.abs(b.y - e.y)) * porBloco);
+	const [plano, desnivel, porBloco] = [noPlano(b, e), Math.abs(b.y - e.y), b.exposto ? NA_CAVERNA_S : CAVAR_S];
+	const chao = (p: Pos) => altura(p) ?? e.y;
+	if (plano <= RETO && desnivel <= RETO / 2) {
+		const passos = Math.max(1, Math.round(Math.max(plano, desnivel)));
+		let soma = CHEGAR_S;
+		for (let i = 1; i <= passos; i++) {
+			const p = { x: e.x + ((b.x - e.x) * i) / passos, y: e.y + ((b.y - e.y) * i) / passos, z: e.z + ((b.z - e.z) * i) / passos };
+			soma += chao(p) > p.y + 1 ? porBloco : ANDAR_S;
+		}
+		return soma;
+	}
+	const [sobe, desce] = [Math.max(0, chao(e) - e.y), Math.max(0, chao(b) - b.y)];
+	return CHEGAR_S + sobe + plano * ANDAR_S + desce * porBloco;
 }
 
 /** O que é natural e está no terreno da vila, ou onde um colega já trabalha, não se colhe. Quem planeja precisa saber: senão conta com a árvore que não pode cortar. */

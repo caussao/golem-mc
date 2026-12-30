@@ -89,6 +89,7 @@ test("num serviço grande com a de madeira, bastam três pedras para trocar de p
 	assert.equal(await faltam(com), 2);
 	assert.equal(await faltam({ ...com, cobblestone: 7 }, "coal_ore"), 0);
 	assert.equal(await faltam(com, "stone", 3), undefined, "serviço pequeno");
+	assert.equal(await faltam({ ...com, cobblestone: 3 }, "stone", 8), 0, "as três já tiradas são deste serviço");
 	assert.equal(await faltam({ ...com, iron_pickaxe: 1 }), undefined, "já tem melhor");
 	assert.equal(await faltam({ cobblestone: 1, wooden_pickaxe: 1 }), undefined, "sem madeira para o cabo");
 	assert.equal(await faltam(com, "dirt"), undefined);

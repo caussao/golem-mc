@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, acrescentarDormitorio, alongarRua, bausDoProjeto, chaoDoLote, colunaEm, comEstacao, completar, dormitorioPronto, ESTILOS, gerar, girar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	acrescentar, acrescentarDormitorio, alongarRua, areaDaVila, bausDoProjeto, chaoDoLote, colunaEm, comEstacao, completar, descreverVila, dormitorioPronto, ESTILOS, gerar, girar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, vagasDeCama, validar, type Vila, VilaInviavel, voltaDoLote,
 } from "../src/index.ts";
 
@@ -440,4 +440,46 @@ test("o poste de luz da vila não segura a rua; o de outra pessoa, sim", () => {
 	const r = juntarRelevos(vazio, chao, nossa);
 	assert.deepEqual([colunaEm(r, 0, -5)!.ruim, colunaEm(r, 0, 5)!.ruim], [false, true]);
 	assert.equal(colunaEm(juntarRelevos(vazio, chao), 0, -5)!.ruim, true);
+});
+
+test("buraco da natureza dentro da vila é tapado sem encher até o fundo; lagoa, vala de subir e buraco de fora ficam", () => {
+	type Lugar = { x: number; z: number };
+	const plano = planejarVila(pedido(), relevo(80, () => 64)), a = areaDaVila(plano, 16);
+	/** Cantos de mato a esta distância de todo lote: perto deles quem tapa é o lote, e longe, um lote só para isso. */
+	const cantos = (folga: number) => {
+		const saida: Lugar[] = [];
+		for (let z = a.z; z < a.z + a.fundo - 3; z++) for (let x = a.x; x < a.x + a.largura - 4; x++) {
+			if (saida.every((p) => Math.max(Math.abs(p.x - x), Math.abs(p.z - z)) > 6) && !plano.lotes.some((l) => x + 3 >= l.area.x - folga && z + 2 >= l.area.z - folga && x < l.area.x + l.area.largura + folga && z < l.area.z + l.area.fundo + folga)) saida.push({ x, z });
+		}
+		return saida;
+	};
+	const [longe] = cantos(9), [perto, lagoa, vala] = cantos(1).filter((p) => longe && Math.max(Math.abs(p.x - longe.x), Math.abs(p.z - longe.z)) > 6);
+	assert.ok(longe && lagoa && vala && perto, "há mato entre os lotes");
+	const em = (p: Lugar, x: number, z: number) => x >= p.x && x < p.x + 4 && z >= p.z && z < p.z + 3;
+	const r = relevo(80, (x, z) => (em(longe, x, z) || em(perto, x, z) ? 44 : em(lagoa, x, z) ? 61 : em(vala, x, z) ? 64 - Math.min(2, x - vala.x + 1) : x > 74 && x < 78 && z > 74 && z < 78 ? 40 : 64));
+	for (const [i, c] of r.colunas.entries()) if (em(lagoa, i % r.largura + r.x, Math.floor(i / r.largura) + r.z)) Object.assign(c, { agua: true, ruim: true });
+	const v = planejarVila(pedido(), r);
+	conferirPlano(v, r);
+	assert.deepEqual(areaDaVila(v, 16), a, "tapar um buraco não estica a vila");
+	const deles = () => v.lotes.filter((l) => l.tipo === "buraco");
+	assert.ok(deles().some((l) => l.area.x === longe.x && l.area.z === longe.z && l.area.largura === 4 && l.area.fundo === 3 && l.y === 64), descreverVila(v).join("\n"));
+	assert.ok(!deles().some((l) => [lagoa, vala].some((p) => em(p, l.area.x, l.area.z))));
+	const { altura } = comoFica(v, r);
+	for (const p of [longe, perto]) for (let z = p.z; z < p.z + 3; z++) for (let x = p.x; x < p.x + 4; x++) assert.equal(altura(x, z), 64, `coluna ${x},${z}`);
+	const terra = v.lotes.flatMap((l) => [...l.alicerce!, ...(l.tipo === "buraco" ? l.projeto!.blocos : [])]).length;
+	assert.ok(terra <= 2 * 24, `${terra} de terra: até o fundo seriam ${20 * 24}`);
+	const antes = deles().length;
+	acrescentar(v, r, { estilo: "cabana" });
+	assert.ok(deles().length <= antes, "mudar o plano não repete o lote");
+});
+
+test("equipe maior que o dormitório: as primeiras camas não mudam, e as que faltam vão para as casas prontas", () => {
+	const r = relevo(80, () => 64), v = planejarVila(pedido(), r), quatro = lugaresDasCamas(v, r, 4), cabem = lugaresDasCamas(v, r, 99).length;
+	assert.equal(quatro.length, 4);
+	assert.ok(cabem >= 5, `${cabem} no dormitório`);
+	for (const l of casas(v)) l.estado = "pronto";
+	const oito = lugaresDasCamas(v, r, 8);
+	assert.equal(oito.length, 8);
+	assert.deepEqual(oito.slice(0, 4), quatro);
+	assert.equal(new Set(oito.map((p) => `${p.x},${p.y},${p.z}`)).size, 8);
 });

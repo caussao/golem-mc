@@ -383,7 +383,8 @@ export async function replantar(ctx: Contexto, t: Toco, insiste: boolean, outra?
 			faltam = faltam.slice(0, 1);
 		}
 		if (noPlano(await ctx.corpo.estado(), t.pes[0]!) > 4) await irPara(ctx, centro(t.pes[0]!), { alcance: 3, prazo: 40 });
-		await apanhar(ctx, muda, COPA_INTEIRA + 2);
+		// Com a que precisa na mão, não corre atrás de todas as que a copa soltou.
+		if (await conta(muda) < faltam.length) await apanhar(ctx, muda, COPA_INTEIRA + 2);
 		const preciso = faltam.length - await conta(muda);
 		if (preciso > 0 && insiste) {
 			await juntarMudas(ctx, muda, preciso, { pe: t.pes[0]!, folhas: preciso * FOLHAS_POR_MUDA * 2 });

@@ -977,20 +977,22 @@ test("enquanto um procura o terreno, os outros já juntam cama, pedra e comida; 
 	await m.chefe.pedir(ana, "faz uma vila com 6 casas");
 	await m.passar(m.chefe);
 	const itens = () => m.golems.map((g) => (g.atual?.tipo === "juntar" ? g.atual.item : g.atual?.tipo));
-	assert.deepEqual(itens(), ["olhar", "white_bed", "cobblestone", "comida"]);
+	assert.deepEqual(itens(), ["olhar", "white_bed", "log", "comida"]);
 	assert.deepEqual((m.golems[1]!.atual as Extract<TarefaDeEquipe, { tipo: "juntar" }>).baus, [], "ainda não há onde deixar");
 	assert.doesNotThrow(() => lerTarefa(structuredClone(m.golems[1]!.atual!)));
-	// Quem buscava pedra acabou antes do plano: ela espera na mochila dele, e ninguém vai buscar outra igual.
+	// Quem buscava toras acabou antes do plano: elas esperam na mochila dele, e ninguém vai buscar outras.
 	m.golems[2]!.acabar();
+	m.golems[2]!.mais = { leva: { spruce_log: 30 } };
 	await m.passar(m.chefe);
-	assert.deepEqual(itens().map((i) => i ?? "nada"), ["olhar", "white_bed", "nada", "comida"]);
+	assert.deepEqual(itens().map((i) => i ?? "nada"), ["olhar", "white_bed", "cobblestone", "comida"]);
 	m.golems[0]!.acabar();
 	await m.passar(m.chefe);
 	await m.passar(m.chefe);
 	assert.equal(m.chefe.fase, "erguendo");
-	const cama = m.golems[1]!.atual as Extract<TarefaDeEquipe, { tipo: "juntar" }>, pedra = m.golems[2]!.atual as typeof cama;
-	assert.deepEqual([cama.item, cama.quantidade, pedra.item], ["white_bed", 4, "cobblestone"]);
-	assert.ok(cama.baus.length > 0 && pedra.baus.length > 0, "agora há baú");
+	const cama = m.golems[1]!.atual as Extract<TarefaDeEquipe, { tipo: "juntar" }>, toras = m.golems[2]!.atual as typeof cama;
+	assert.deepEqual([cama.item, cama.quantidade, toras.item], ["white_bed", 4, "spruce_log"]);
+	assert.equal(m.chefe.vila!.madeira, "spruce", "a vila é da árvore que já está cortada, e não da que quem olhou o terreno viu");
+	assert.ok(cama.baus.length > 0 && toras.baus.length > 0, "agora há baú");
 	assert.equal(m.golems.filter((g) => g.atual?.tipo === "erguer").length, 1);
 	assert.ok(m.golems.every((g) => g.atual), "ninguém parado");
 });

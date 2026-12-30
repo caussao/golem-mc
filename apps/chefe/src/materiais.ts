@@ -21,6 +21,12 @@ export function bruto(item: string, madeira: string): readonly [string, number] 
 	return undefined;
 }
 
+/** Quantas toras de `madeira` há nisto, contando a tábua, a laje e a escada que já saíram delas. */
+export const emToras = (itens: Iterable<readonly [string, number]>, madeira: string): number => [...itens].reduce((s, [item, n]) => {
+	const b = bruto(item, madeira);
+	return s + (b?.[0] === `${madeira}_log` ? n * b[1] : 0);
+}, 0);
+
 /** O que mais vai faltar nas obras, descontado o que já há ou está vindo. `resta`: que parte de cada uma ainda não subiu. */
 export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1): { item: string; quantidade: number } | undefined {
 	const falta = new Map<string, number>();

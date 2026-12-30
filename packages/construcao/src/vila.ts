@@ -491,46 +491,62 @@ function refazerRuas(v: Vila, relevo: Relevo): void {
 	taparBuracos(v, relevo);
 }
 
+// --- buracos da natureza ------------------------------------------------------------
+
 /** Mais largo que isto não é buraco, é vale. */
 const MAIOR_BURACO = 150;
-/** Até esta fundura se enche de terra; mais fundo, uma tampa resolve com muito menos. */
-const ENCHE_ATE = 3;
+/** Da grossura da tampa: com dois blocos, cada degrau dela encosta no do lado. Encher até o fundo levaria dez vezes mais terra. */
+const TAMPA = 2;
 
+/** Cada coluna de buraco, `"x,z"` → a altura em que se tapa, e a que buraco pertence. */
+type Buracos = Map<string, { y: number; qual: number }>;
+const BURACOS = new WeakMap<Relevo, Buracos>();
 /**
- * Os buracos da natureza dentro da vila: onde se cai e não se sai andando. Cada um vira um lote, que se tapa na altura da
- * beirada mais baixa. Poça e lago ficam. Refaz-se com as ruas: os que ninguém começou podem mudar com os vizinhos.
+ * Onde se cai e não se sai andando. Tapa-se na altura da beirada mais baixa, subindo em degraus até as mais altas; paredão
+ * fica como está. Poça e lago não são buraco.
  */
-function taparBuracos(v: Vila, relevo: Relevo): void {
+function buracosDe(relevo: Relevo): Buracos {
+	const feitos = BURACOS.get(relevo);
+	if (feitos) return feitos;
+	const saida: Buracos = new Map();
 	const { largura, fundo, colunas } = relevo;
 	const vizinhas = (i: number) => [i % largura > 0 ? i - 1 : -1, i % largura < largura - 1 ? i + 1 : -1, i - largura, i + largura].filter((j) => j >= 0 && j < colunas.length);
-	const lugar = (i: number) => ({ x: relevo.x + i % largura, z: relevo.z + Math.floor(i / largura) });
 	// De fora para dentro: de onde se sobe um bloco por vez até a beira do mapa, se sai.
 	const visto = new Set(colunas.keys().filter((i) => i % largura === 0 || i % largura === largura - 1 || i < largura || i >= largura * (fundo - 1)));
 	for (const daqui of visto) for (const i of vizinhas(daqui)) if (colunas[daqui]!.y - colunas[i]!.y <= 1) visto.add(i);
-	const area = areaDaVila(v);
-	const ocupada = new Set(v.lotes.flatMap((l) => [...Object.keys(l.pisos ?? {}), ...(l.alicerce ?? []).map((a) => `${l.origem!.x + a.x},${l.origem!.z + a.z}`)]));
-	const deAlguem = (p: { x: number; z: number }) => ocupada.has(`${p.x},${p.z}`) || v.lotes.some((l) => deFrente(l) && cruzam({ ...p, largura: 1, fundo: 1 }, l.area));
 	for (const i of colunas.keys()) {
 		if (visto.has(i)) continue;
 		const buraco = new Set([i]);
 		for (const daqui of buraco) for (const j of vizinhas(daqui)) if (!visto.has(j)) buraco.add(j);
 		for (const j of buraco) visto.add(j);
-		const y = Math.min(...[...buraco].flatMap(vizinhas).filter((j) => !buraco.has(j)).map((j) => colunas[j]!.y));
 		if (buraco.size > MAIOR_BURACO || [...buraco].some((j) => colunas[j]!.agua)) continue;
-		// Onde a beirada é mais alta, a tampa sobe até ela em degraus de um bloco. Paredão mais alto que isso fica como está.
+		const y = Math.min(...[...buraco].flatMap(vizinhas).filter((j) => !buraco.has(j)).map((j) => colunas[j]!.y));
 		const alturas = new Map([...buraco].map((j) => [j, y]));
 		for (const daqui of buraco) for (const j of vizinhas(daqui)) if (!buraco.has(j) && !colunas[j]!.ruim && colunas[j]!.y <= y + MAIOR_ATERRO) alturas.set(daqui, Math.max(alturas.get(daqui)!, colunas[j]!.y - 1));
 		for (const _ of Array(MAIOR_ATERRO)) for (const daqui of buraco) for (const j of vizinhas(daqui)) if (buraco.has(j)) alturas.set(daqui, Math.max(alturas.get(daqui)!, alturas.get(j)! - 1));
-		const pisos = [...buraco].filter((j) => colunas[j]!.y < alturas.get(j)!).map((j) => ({ ...lugar(j), y: alturas.get(j)!, estado: "dirt" })).filter((p) => cruzam({ x: p.x, z: p.z, largura: 1, fundo: 1 }, area) && !deAlguem(p));
-		if (pisos.length === 0) continue;
+		for (const [j, h] of alturas) if (colunas[j]!.y < h) saida.set(`${relevo.x + j % largura},${relevo.z + Math.floor(j / largura)}`, { y: h, qual: i });
+	}
+	BURACOS.set(relevo, saida);
+	return saida;
+}
+
+/** O que os vizinhos não taparam ao acertar a terra em volta deles. Um lote por buraco; os que ninguém começou se refazem com as ruas. */
+function taparBuracos(v: Vila, relevo: Relevo): void {
+	const buracos = buracosDe(relevo);
+	if (buracos.size === 0) return;
+	const area = areaDaVila(v, 2 * ATE_ONDE);
+	const ocupada = new Set(v.lotes.flatMap((l) => [...Object.keys(l.pisos ?? {}), ...(l.alicerce ?? []).map((a) => `${l.origem!.x + a.x},${l.origem!.z + a.z}`)]));
+	/** Ao lado de casa e de rua, a altura que a encosta delas pede. */
+	const pedidas = new Map(v.lotes.filter((l) => l.tipo !== "buraco").flatMap((l) => encostasDe(v, relevo, l).filter((e) => e.dono === l.id).map((e) => [`${e.x},${e.z}` as string, e.para] as const)));
+	const lotes = Map.groupBy([...buracos].flatMap(([k, { y, qual }]) => {
+		const [x, z] = k.split(",").map(Number) as [number, number], coluna = { x, z, largura: 1, fundo: 1 };
+		return ocupada.has(k) || !cruzam(coluna, area) || v.lotes.some((l) => deFrente(l) && cruzam(coluna, l.area)) ? [] : [{ x, z, y: pedidas.get(k) ?? y, estado: "dirt", qual }];
+	}), (p) => p.qual);
+	for (const pisos of lotes.values()) {
 		const id = v.proximo++;
 		const lote = lotePavimentado(v, relevo, id, "buraco", `buraco ${id}`, pisos, []);
-		// Embaixo da tampa, só o degrau: é nele que o bloco do lado, um abaixo, encosta.
-		const { origem } = lote;
-		lote.alicerce = lote.alicerce!.filter((a) => {
-			const [x, z] = [origem!.x + a.x, origem!.z + a.z], em = (cx: number, cz: number) => lote.pisos![`${cx},${cz}`] ?? Infinity, meu = em(x, z);
-			return meu - colunaEm(relevo, x, z)!.y <= ENCHE_ATE || (origem!.y + a.y === meu - 1 && [em(x - 1, z), em(x + 1, z), em(x, z - 1), em(x, z + 1)].some((o) => o < meu));
-		});
+		const { origem: o, pisos: alturas } = lote;
+		lote.alicerce = lote.alicerce!.filter((a) => o!.y + a.y > alturas![`${o!.x + a.x},${o!.z + a.z}`]! - TAMPA);
 		v.lotes.push(lote);
 	}
 }
@@ -547,18 +563,25 @@ function encostasDe(v: Vila, relevo: Relevo, l: Lote): Encosta[] {
 			return { x: x!, z: z!, y, folga: BEIRA_DA_RUA, dono: o.id };
 		}) : firmesDe(o.projeto!, o.origem!, ehCampo(o) ? BEIRA_DA_RUA : CORREDOR, o.id)));
 	const { x, z, largura, fundo } = l.area;
+	const buracos = buracosDe(relevo);
 	return encostas(firmes, { x: x - ATE_ONDE, z: z - ATE_ONDE, largura: largura + 2 * ATE_ONDE, fundo: fundo + 2 * ATE_ONDE }, (cx, cz) => {
 		const c = colunaEm(relevo, cx, cz);
-		return !c || c.ruim ? undefined : c.y;
-	});
+		return buracos.get(`${cx},${cz}`)?.y ?? (!c || c.ruim ? undefined : c.y);
+		// Em buraco fundo basta a tampa.
+	}).map((e) => (buracos.has(`${e.x},${e.z}`) ? { ...e, de: Math.max(colunaEm(relevo, e.x, e.z)!.y, e.para - TAMPA) } : e));
 }
 
 /** O que ainda não começou ganha terra nos vãos em volta. Refaz-se a conta sempre que o plano muda, porque os vizinhos mudam. */
 function aterrar(v: Vila, relevo: Relevo): void {
+	const buracos = buracosDe(relevo);
 	for (const l of v.lotes) {
 		if (l.estado !== "livre" || !l.projeto || !l.origem) continue;
-		const { x, z } = l.origem, comPiso = new Set(l.pisos ? Object.keys(l.pisos) : l.projeto.blocos.filter((b) => b.y === 0).map((b) => `${x + b.x},${z + b.z}`));
-		const apoio = (l.alicerce ?? []).filter((a) => comPiso.has(`${x + a.x},${z + a.z}`));
+		const { x, y, z } = l.origem, comPiso = new Set(l.pisos ? Object.keys(l.pisos) : l.projeto.blocos.filter((b) => b.y === 0).map((b) => `${x + b.x},${z + b.z}`));
+		const apoio = (l.alicerce ?? []).filter((a) => {
+			const k = `${x + a.x},${z + a.z}`;
+			// Encher um buraco fundo por baixo da praça custa caro, e quem enche cai nele.
+			return comPiso.has(k) && (!buracos.has(k) || y + a.y > (l.pisos?.[k] ?? y) - TAMPA);
+		});
 		l.alicerce = [...apoio, ...moldar(encostasDe(v, relevo, l).filter((e) => e.dono === l.id), l.projeto, l.origem).aterro];
 	}
 }
@@ -745,8 +768,9 @@ export const dormitorioPronto = (v: Vila): boolean => !v.lotes.some((l) => l.dor
  */
 export function lugaresDasCamas(v: Vila, relevo: Relevo, quantos: number): Pos[] {
 	const abrigo = v.lotes.find((l) => l.dormitorio && l.projeto && l.origem);
-	if (abrigo) return vagasEm(abrigo).slice(0, quantos);
-	const nasCasas = v.lotes.filter((l) => l.tipo === "casa" && l.estado === "pronto" && l.pedido?.modelo !== "armazem" && l.projeto && l.origem).flatMap(vagasEm);
+	const nasCasas = v.lotes.filter((l) => l.tipo === "casa" && l.estado === "pronto" && !l.dormitorio && l.pedido?.modelo !== "armazem" && l.projeto && l.origem).flatMap(vagasEm);
+	// Equipe maior que o dormitório: os últimos dormem nas casas, à medida que ficam prontas.
+	if (abrigo) return [...vagasEm(abrigo), ...nasCasas].slice(0, quantos);
 	return nasCasas.length > 0 ? nasCasas.slice(0, quantos) : camasAoRelento(v, relevo, quantos);
 }
 

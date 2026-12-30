@@ -13,9 +13,9 @@ import type { Dono } from "../../golem/src/fila.ts";
 import { SemContato } from "../../golem/src/cliente.ts";
 import type { Contato } from "./contato.ts";
 import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type OrdemDoChefe, type PedidoDaVila } from "./frases.ts";
-import { COMIDA, FERRAMENTAS } from "../../golem/src/comum.ts";
+import { COMIDA, FERRAMENTAS, TORA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
-import { oQueJuntar } from "./materiais.ts";
+import { emToras, oQueJuntar } from "./materiais.ts";
 import { CAMA, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
 import { contarFeito, emMinutos, falhasRepetidas, type Feito, MAX_FEITOS, metasDaEquipe, type Problema, type Resposta, semArmadura, soDeDia } from "./ronda.ts";
 
@@ -265,8 +265,12 @@ const CASAS_ANTES_DO_ARMAZEM = 2;
 const BAUS_CHEIOS = 100;
 /** Quantos juntam material para a mesma obra grande: um na madeira, outro na pedra. */
 const MUTIRAO = 2;
-/** O que se junta enquanto alguém ainda procura o terreno: a pedra é a do dormitório. */
-const ANTES_DO_PLANO = { pedra: 35, comida: 12 };
+/** O que se junta enquanto alguém ainda procura o terreno: as toras são as do dormitório. */
+const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16 };
+/** Com tantas toras já juntas de uma árvore, é dela que se faz a vila. */
+const TORAS_QUE_DECIDEM = 8;
+/** Com esta parte de pé, o material na mochila e ele ali, fechar o dormitório é mais seguro que atravessar o escuro até a mina. */
+const QUASE_FECHADO = 0.5;
 /** Até quando a obra a céu aberto espera por quem passou a noite na mina. */
 const ATE_O_DIA = 12 * 60_000;
 /** Pedra nunca sobra numa vila em obra, e se tira debaixo da terra. */
@@ -415,7 +419,7 @@ export class Chefe implements Central {
 			if (!r) continue;
 			const dele = this.#estado.entregas.find((e) => e.golem === c.id);
 			if (!dele && r.livre) await this.#entregarA(c, r);
-			else if (dele?.tipo === "erguer" && this.#exposto(r, loteDe(this.#vila!, dele.lote!))) {
+			else if (dele?.tipo === "erguer" && this.#exposto(r, loteDe(this.#vila!, dele.lote!)) && !this.#quaseFecha(dele, r)) {
 				// Escureceu com ele na obra: ela espera, e ele vai para onde não há zumbi.
 				const outra = this.#escolher(c, r);
 				if (!outra) continue;
@@ -1295,7 +1299,7 @@ export class Chefe implements Central {
 		}
 		let { relevo } = d;
 		const centro = { x: relevo.x + Math.floor(relevo.largura / 2), y: 0, z: relevo.z + Math.floor(relevo.fundo / 2) };
-		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: d.madeira });
+		const plano = this.#caber(pedido, relevo, { centro, dimensao: r.onde?.dimensao ?? "overworld", madeira: this.#jaCortada() ?? d.madeira });
 		const quer = pedido.casas + (pedido.torres ?? 0);
 		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira.
 		if (plano.vila && plano.cabem >= quer * (pedido.perto || pedido.onde ? 0.5 : 0.8)) {
@@ -1511,6 +1515,15 @@ export class Chefe implements Central {
 		return this.#estado.guardadas?.[golem]?.noite === true && this.#eNoite() === false && this.#estado.entregas.some((e) => e.golem === golem && e.tipo !== "equipar");
 	}
 	/** O dormitório que ainda não está de pé. Até lá, tudo o que não é cama, ferramenta e comida é para ele. */
+	/** Ele está no dormitório, com o que falta para fechá-lo na mochila. */
+	#quaseFecha(e: Entrega, r: RetratoDaEquipe): boolean {
+		const l = loteDe(this.#vila!, e.lote!), o = this.#estado.obras[e.lote!];
+		if (!l?.dormitorio || !o?.total || o.certos / o.total < QUASE_FECHADO || !r.onde) return false;
+		const { x, z, largura, fundo } = l.area, { madeira } = this.#vila!;
+		if (r.onde.x < x - 3 || r.onde.z < z - 3 || r.onde.x > x + largura + 3 || r.onde.z > z + fundo + 3) return false;
+		// Quase tudo nele é tábua, e de cada tora saem quatro.
+		return emToras(Object.entries(r.leva ?? {}), madeira) >= (o.total - o.certos) / 4;
+	}
 	#semAbrigo(): Lote | undefined { return this.#lotes().find((l) => l.dormitorio && l.estado !== "pronto"); }
 	/** O armazém que já faz falta e ainda não está de pé. */
 	#semArmazem(): Lote | undefined {
@@ -1633,7 +1646,7 @@ export class Chefe implements Central {
 	#adiantar(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		if (!this.#prepara(r) || !r.sabe.includes("juntar")) return undefined;
 		const semCama = this.#equipados().filter((x) => !x.tem?.cama && !x.tem?.camaNaMao).length;
-		const falta = [{ item: CAMA, quantidade: semCama }, { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra }, { item: COMIDA, quantidade: ANTES_DO_PLANO.comida }]
+		const falta = [{ item: CAMA, quantidade: semCama }, { item: TORA, quantidade: ANTES_DO_PLANO.toras }, { item: COMIDA, quantidade: ANTES_DO_PLANO.comida }, { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra }]
 			.find(({ item, quantidade }) => quantidade > 0 && ![...this.#estado.entregas, ...this.#estado.adiantado ?? []].some((e) => e.item === item) && !this.#castigado(c.id, `juntar ${item}`) && !(semArmadura(r) && this.#eNoite() === true && soDeDia(item, {})));
 		if (!falta) return undefined;
 		return { ...falta, adiantada: true, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: [] } };
@@ -1658,8 +1671,15 @@ export class Chefe implements Central {
 		if (fase !== "erguendo" || !this.#vila || !this.#relevo) return;
 		for (const { golem, item, quantidade } of prontas) {
 			const c = this.#contatos.find((x) => x.id === golem), r = c && this.#respondeu(c.id);
-			if (c && r && item !== COMIDA && !this.#estado.entregas.some((e) => e.golem === golem)) await this.#entregarA(c, r, this.#juntar({ item, quantidade }, this.#baus()));
+			if (c && r && item !== COMIDA && !this.#estado.entregas.some((e) => e.golem === golem)) await this.#entregarA(c, r, this.#juntar({ item: item === TORA ? `${this.#vila.madeira}_log` : item, quantidade }, this.#baus()));
 		}
+	}
+
+	/** A árvore que quem adiantava as toras já está cortando. */
+	#jaCortada(): string | undefined {
+		const quem = [...this.#estado.entregas.filter((e) => e.adiantada), ...this.#estado.adiantado ?? []].find((e) => e.item === TORA)?.golem;
+		const leva = Object.entries((quem === undefined ? undefined : this.#respondeu(quem))?.leva ?? {}).filter(([i, n]) => i.endsWith("_log") && n >= TORAS_QUE_DECIDEM);
+		return leva.sort((a, b) => b[1] - a[1])[0]?.[0].replace(/_log$/, "");
 	}
 
 	/** O que ele receberia se não estivesse com isto nas mãos. */

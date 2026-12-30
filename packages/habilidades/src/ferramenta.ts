@@ -45,8 +45,9 @@ export async function refazerPicareta(ctx: Contexto, bloco = "stone"): Promise<b
 
 /** Só tem a de madeira, e o serviço é grande: quantas pedras faltam para a de pedra, que quebra no dobro da velocidade. */
 export async function pedrasParaAfiar(ctx: Contexto, bloco: string, falta: number): Promise<number | undefined> {
-	if (falta < COMPENSA || !DE_PICARETA.test(bloco)) return undefined;
 	const tem = await tenho(ctx);
+	// As três que ele acabou de tirar para isto não diminuem o serviço.
+	if (!DE_PICARETA.test(bloco) || falta + Math.min(PEDRAS, tem.get("cobblestone") ?? 0) < COMPENSA) return undefined;
 	const picaretas = [...tem.keys()].filter((i) => i.endsWith("_pickaxe"));
 	if (picaretas.length === 0 || picaretas.some((i) => !i.startsWith("wooden_"))) return undefined;
 	const madeira = [...tem].some(([i, n]) => (i === "stick" || i.endsWith("_planks") ? n >= 2 : i.endsWith("_log")));

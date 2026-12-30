@@ -384,3 +384,28 @@ test("dormitório sob uma copa: a madeira das células com folha entra na primei
 	assert.ok(pronto, ctx.diario.join("\n"));
 	assert.equal(pedidos.filter((p) => p.itens.some((i) => i.startsWith("oak_"))).length, 1, JSON.stringify(pedidos));
 });
+
+test("tampa de um buraco fundo: fecha andando por cima do que já pôs, sem encher o buraco nem cair nele", async () => {
+	const noBuraco = (x: number, z: number) => x >= 6 && x < 11 && z >= 2 && z < 6;
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, (x, z) => (noBuraco(x, z) ? 52 : 63));
+	const ctx = m.contexto();
+	const pisos: Projeto["blocos"] = [];
+	for (let z = 0; z < 4; z++) for (let x = 0; x < 5; x++) pisos.push({ x, y: 0, z, estado: "dirt" });
+	const projeto: Projeto = { nome: "buraco 9", estilo: "vila", tamanho: { x: 5, y: 4, z: 4 }, blocos: pisos, vazios: pisos.flatMap((b) => [1, 2, 3].map((y) => ({ x: b.x, y, z: b.z }))), entrada: { x: 2, y: 1, z: 2, rumo: "south" } };
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: projeto.nome, pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto, origem: { x: 6, y: 63, z: 2 }, alicerce: [], chao: { x: 2, z: -2, largura: 13, alturas: Array.from({ length: 13 * 12 }, () => 127) } };
+	let r = "", menor = 99;
+	const meios = { salvar: () => {}, avancar: async (ps: readonly { item: string; quantidade: number }[]) => {
+		const falta = ps.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
+		m.dar(falta);
+		return falta.length === 0 ? "pronto" as const : "andou" as const;
+	} };
+	for (let i = 0; i < 40 && r !== "pronto"; i++) {
+		r = await avancarObra(ctx, obra, meios);
+		menor = Math.min(menor, m.eu.y);
+	}
+	assert.equal(r, "pronto", ctx.diario.join("\n"));
+	assert.equal(obra.certos, 20);
+	assert.ok(menor >= 63, `desceu a ${menor}`);
+	const [emCima, embaixo] = [63, 62].map((y) => pisos.filter((b) => (m.mundo.get(chave({ x: b.x + 6, y, z: b.z + 2 })) ?? "air") !== "air").length);
+	assert.deepEqual([emCima, embaixo], [20, 0]);
+});

@@ -1,6 +1,6 @@
 import type { DecisaoDoChefe } from "@golem/cerebro";
 import type { Lote } from "@golem/construcao";
-import { COMIDA, FERRAMENTAS } from "../../golem/src/comum.ts";
+import { COMIDA, FERRAMENTAS, TORA } from "../../golem/src/comum.ts";
 import type { RetratoDaEquipe } from "../../golem/src/equipe.ts";
 import { CAMA, COMIDA_POUCA, comidaNoEstoque, type Onde, semCama } from "./preparo.ts";
 
@@ -54,7 +54,7 @@ export const semArmadura = (r: RetratoDaEquipe): boolean => ARMADURA.some((p) =>
 export function soDeDia(item: string, estoque: Readonly<Record<string, number>>): boolean {
 	// Com trigo ou carne crua nos baús, a comida se faz em casa.
 	if (item === COMIDA) return !Object.entries(estoque).some(([i, n]) => n >= 3 && /^(?:wheat|potato|beef|porkchop|mutton|chicken|rabbit|cod|salmon)$/.test(i));
-	return item === CAMA || /_(?:log|wool)$|^(?:sand|leather|string)$/.test(item);
+	return item === CAMA || item === TORA || /_(?:log|wool)$|^(?:sand|leather|string)$/.test(item);
 }
 
 /** Do mais urgente ao menos. `falta` vazia: já está feito. */

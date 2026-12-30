@@ -727,8 +727,15 @@ export class Obras {
 /** Uma segunda árvore só vale a viagem se houver bastante dela. */
 const PARTE_DA_SEGUNDA = 0.25;
 
-/** A árvore que mais há por perto, pelo que ele já viu; se não viu nenhuma, olha em volta. */
-export const madeiraDaRegiao = async (ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> => (await madeirasDaRegiao(ctx, perto, dimensao))[0]!;
+/** Menos toras que isto é uma árvore solta, que não dá nem o abrigo. */
+const ARVOREDO = 12;
+
+/** A árvore mais perto de que haja mais de um pé, pelo que ele já viu: por uma floresta maior adiante ele andaria a vila inteira. Se não viu nenhuma, olha em volta. */
+export const madeiraDaRegiao = async (ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string> => {
+	const [pe] = ctx.memoria.buscar({ tipo: "recurso", chaves: MADEIRAS.map((m) => `${m}_log`), perto: { ...perto, dimensao }, limite: 40, raio: 160 })
+		.filter((l) => l.quantidade >= ARVOREDO).sort((a, b) => a.distancia - b.distancia);
+	return pe ? pe.chave.replace(/_log$/, "") : (await madeirasDaRegiao(ctx, perto, dimensao))[0]!;
+};
 
 /** As árvores de que há bastante por perto, da mais comum para a menos. Nunca vem vazia. */
 async function madeirasDaRegiao(ctx: Pick<Contexto, "corpo" | "memoria">, perto: Pos, dimensao: string): Promise<string[]> {

@@ -180,3 +180,15 @@ test("de noite e sem armadura não sobe para entregar: segue rendendo onde está
 		assert.equal(c.m.itens.get("raw_iron"), 12);
 	}
 });
+
+test("toras antes do plano: da árvore mais perto com mais de um pé, e não da floresta maior adiante; a escolha não muda no caminho", async () => {
+	const c = cena(juntar("log", 30));
+	const floresta = (chave: string, x: number, quantidade: number) => c.ctx.memoria.lembrar({ tipo: "recurso", chave, dimensao: "overworld", celula: `${x >> 4},0`, x, y: 64, z: 0, quantidade, origem: "visto" });
+	floresta("cherry_log", 4, 5);
+	floresta("birch_log", 20, 40);
+	floresta("oak_log", 60, 400);
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	assert.equal(c.t.tarefa.tipo === "abastecer" && c.t.tarefa.item, "birch_log");
+	assert.match(c.pedidos[0]!, /^birch_log 3\d$/);
+});

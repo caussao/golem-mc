@@ -464,12 +464,32 @@ test("por muito minério vale andar um pouco mais até o veio grande; por um só
 	assert.equal(await aonde(12), "14");
 });
 
-test("dois ferros a oito blocos de fundo saem antes de três a vinte e quatro, e por baixo da terra andar custa caro", () => {
-	const [e, chao] = [{ x: 0, y: 70, z: 0 }, () => 70];
-	const ate = (x: number, y: number, exposto = false) => tempoAte(e, { x, y, z: 0, exposto }, chao);
-	assert.ok(ate(8, 62) / 2 < ate(8, 46) / 3);
-	assert.ok(ate(50, 68) < ate(4, 55), "longe na superfície ainda é mais perto que fundo");
-	const la = { x: 0, y: 40, z: 0 };
-	assert.equal(tempoAte(la, { x: 10, y: 40, z: 0, exposto: false }, chao), 33);
-	assert.equal(tempoAte(la, { x: 10, y: 40, z: 0, exposto: true }, chao), 13);
+test("dois ferros a oito blocos de fundo saem antes de três a vinte, e atravessar um morro custa caro", () => {
+	const e = { x: 0, y: 70, z: 0 };
+	const plano = () => 70;
+	const ate = (x: number, y: number, altura = plano) => tempoAte(e, { x, y, z: 0, exposto: false }, altura);
+	assert.ok(ate(8, 62) / 2 < ate(8, 50) / 3);
+	assert.ok(ate(30, 69) < ate(4, 60), "longe na superfície ainda é mais perto que fundo");
+	assert.ok(ate(30, 69) * 5 < ate(30, 69, () => 85), "com um morro no meio, não");
+	assert.ok(ate(60, 69) < 30);
+});
+
+test("o veio sai todo de uma vez do mesmo lugar, e ele só então se abaixa para apanhar", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const veio = [{ x: 2, y: 64, z: 0 }, { x: 2, y: 65, z: 0 }, { x: 3, y: 64, z: 0 }, { x: 3, y: 65, z: 0 }];
+	for (const p of veio) m.mundo.set(chave(p), "coal_ore");
+	const ctx = m.contexto();
+	const feitos: string[] = [];
+	const { blocos, quebrar } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 3, soltaItem: true })),
+		quebrar: async (p: Pos) => { feitos.push("quebra"); await quebrar(p); m.dar([["coal", 1]]); },
+		entidades: async () => { feitos.push("olha o chão"); return []; },
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: veio.filter((p) => m.estado(p) === "coal_ore").map((p) => ({ ...p, id: "coal_ore", exposto: true })) }),
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "coal", 4, ["coal_ore"]);
+	assert.deepEqual(feitos.slice(0, 4), ["quebra", "quebra", "quebra", "quebra"]);
+	assert.equal(m.itens.get("coal"), 4);
 });

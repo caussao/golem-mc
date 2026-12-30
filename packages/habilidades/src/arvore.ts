@@ -74,45 +74,54 @@ export async function quebrarSeguidos(ctx: Contexto, alvos: readonly Pos[], serv
 	return ficaram;
 }
 
-/** Pula e põe um bloco sob os pés. O navegador só sabe empilhar terra e pedra; aqui serve qualquer um. */
-async function subirUm(ctx: Contexto, item: string): Promise<boolean> {
+/** Quanto tempo ele insiste em cada bloco da pilha. */
+const POR_DEGRAU_MS = 3_000;
+/**
+ * Sobe `quantos` blocos empilhando sob os pés, com o pulo preso do começo ao fim: parar em cada um dobrava o tempo. O
+ * navegador só sabe empilhar terra e pedra; aqui serve qualquer um. Devolve quantos subiu.
+ */
+export async function empilhar(ctx: Contexto, quantos: number, blocos: readonly string[]): Promise<number> {
 	const { corpo } = ctx;
 	const p = pes(await corpo.estado());
-	const teto = mais(p, 0, 2, 0);
-	if ((await corpo.blocos([teto]))[0]!.altura > 0 && !(await quebrar(ctx, teto))) return false;
+	// O corpo inteiro passa por estas células, e o pulo encosta na de cima.
+	const teto = (await corpo.blocos(Array.from({ length: quantos }, (_, i) => mais(p, 0, i + 2, 0)))).filter((b) => b.altura > 0);
+	if (teto.length > 0) await quebrarSeguidos(ctx, teto, () => true);
 	await centralizar(ctx, p);
-	await segurar(ctx, item);
-	const estado = /_(log|stem)$/.test(item) ? `${item}[axis=y]` : item;
+	const naMao = async () => {
+		const tem = await tenho(ctx);
+		const item = [...BLOCOS_COMUNS, ...blocos].find((i) => (tem.get(i) ?? 0) > 0);
+		if (item) await segurar(ctx, item);
+		return item && { item, resta: tem.get(item)! };
+	};
+	let mao = await naMao();
+	if (!mao) return 0;
+	let subiu = 0;
 	let posto = false;
-	// Segura o pulo: se o tempo de um não der, o próximo serve.
+	let desde = Date.now();
 	await corpo.teclas({ pular: true });
 	try {
-		await esperarAte(ctx, 4_000, async () => {
+		while (subiu < quantos && mao && Date.now() - desde < POR_DEGRAU_MS) {
+			const e = await corpo.estado();
+			if (noPlano(e, centro(p)) > 0.8) break;
+			const alto = e.y - p.y - subiu;
+			if (posto && (alto > 2.05 || (e.noChao && alto > 0.95))) {
+				subiu++;
+				posto = false;
+				desde = Date.now();
+				if (--mao.resta === 0) mao = await naMao();
+				continue;
+			}
+			// O servidor às vezes recusa o bloco posto no meio do pulo, e ele cai de volta: põe outra vez.
+			if (posto && e.noChao && alto < 0.5) posto = false;
 			// O servidor vê o pulo com atraso: perto do ponto mais alto (1,25), ele já tirou os pés dali.
-			if ((await corpo.estado()).y < p.y + 1.1) return false;
-			return posto = (await corpo.colocar(p, estado)).aceito;
-		});
+			if (!posto && alto >= 1.1) posto = (await corpo.colocar(mais(p, 0, subiu, 0), /_(log|stem)$/.test(mao.item) ? `${mao.item}[axis=y]` : mao.item)).aceito;
+			else await ctx.respirar(30);
+		}
 	} finally {
 		await corpo.teclas({});
 	}
-	if (!posto) return false;
-	return esperarAte(ctx, 2_500, async () => {
-		const e = await corpo.estado();
-		return e.noChao && pes(e).y === p.y + 1;
-	});
-}
-
-/** O servidor às vezes recusa o bloco posto no meio do pulo, e ele cai de volta: vale tentar mais. */
-async function subirMesmo(ctx: Contexto, item: () => Promise<string | undefined>): Promise<boolean> {
-	const y = pes(await ctx.corpo.estado()).y;
-	for (let i = 0; i < 4; i++) {
-		const qual = await item();
-		if (!qual) return false;
-		if (await subirUm(ctx, qual)) return true;
-		await ctx.respirar(400);
-		if (pes(await ctx.corpo.estado()).y > y) return true;
-	}
-	return false;
+	await esperarAte(ctx, 1_500, async () => (await corpo.estado()).noChao);
+	return Math.max(0, pes(await corpo.estado()).y - p.y);
 }
 
 /** Cava o bloco sob os pés e cai um. */
@@ -124,6 +133,9 @@ async function descerUm(ctx: Contexto): Promise<boolean> {
 		return e.noChao && pes(e).y < p.y;
 	});
 }
+
+/** Subindo isto além do primeiro que alcança, ele ainda alcança os que ficaram na altura dos pés. */
+const FAIXA = 3;
 
 /** Quantos blocos falta subir, com os pés em `pe`, para alcançar este. `undefined`: longe demais para o lado. */
 export function quantoSubir(pe: Pos, alvo: Pos): number | undefined {
@@ -168,10 +180,7 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 		const precisa = Math.max(...[...restam.values()].map((t) => quantoSubir(mais(base, 0, 1, 0), t) ?? 0));
 		if (precisa > 0 && await degraus(ctx, blocos) < precisa) await apanhar(ctx, undefined, 4);
 		const emCima = mais(base, 0, 1, 0);
-		if (await corpo.ir({ ...centro(emCima), y: emCima.y }, { alcance: 0.6, cavar: false, empilhar: false, segundos: 12 })) await aguardarTrajeto(ctx, 12);
-		const p = pes(await corpo.estado());
-		// Mais alto na mesma coluna também serve: a descida leva o que houver embaixo.
-		if (p.x !== emCima.x || p.z !== emCima.z || p.y < emCima.y) throw new Falha(`não consegui subir no pé da árvore em ${texto(base)}: estou em ${texto(p)}`);
+		if (!(await subirNoPe(ctx, emCima))) throw new Falha(`não consegui subir no pé da árvore em ${texto(base)}: estou em ${texto(await corpo.estado())}`);
 	}
 	const coluna = base ? mais(base, 0, 1, 0) : pes(await corpo.estado());
 	/** O que ficou em cima das folhas só cai quando a folha sai de baixo. */
@@ -196,21 +205,20 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 		for (;;) {
 			await quebrarAoAlcance();
 			const p = await naColuna();
-			const acima = p !== undefined && [...restam.values()].some((t) => (quantoSubir(p, t) ?? 0) > 0);
-			if (!acima || subiu >= MAIOR_PILHA) break;
-			const item = async () => {
-				const tem = await tenho(ctx);
-				return [...BLOCOS_COMUNS, ...blocos].find((i) => (tem.get(i) ?? 0) > 0);
-			};
-			if (!(await item())) {
+			const faltam = p ? [...restam.values()].map((t) => quantoSubir(p, t) ?? 0).filter((n) => n > 0) : [];
+			if (faltam.length === 0 || subiu >= MAIOR_PILHA) break;
+			// De uma vez até onde alcança o mais alto, sem passar dos de baixo: de lá de cima a mão não volta a eles.
+			const quantos = Math.min(MAIOR_PILHA - subiu, Math.max(...faltam), Math.min(...faltam) + FAIXA);
+			if (await degraus(ctx, blocos) === 0) {
 				ctx.registrar("faltou bloco para subir mais na árvore");
 				break;
 			}
-			if (!(await subirMesmo(ctx, item))) {
+			const andou = await empilhar(ctx, quantos, blocos) || await empilhar(ctx, 1, blocos);
+			if (andou === 0) {
 				ctx.registrar(`não consegui subir mais na árvore, em ${texto(await corpo.estado())}`);
 				break;
 			}
-			subiu++;
+			subiu += andou;
 		}
 	} finally {
 		// Descer cavando a pilha: pular dela perderia os blocos e, do alto, machuca.
@@ -232,6 +240,33 @@ export async function colherDoAlto(ctx: Contexto, troncos: readonly Pos[], bloco
 	const resto = [...await corpo.blocos(base ? [...naTorre, base] : naTorre)].filter((b) => serve(b.id) || (subiu > 0 && BLOCOS_COMUNS.includes(b.id)));
 	if (resto.length > 0) await quebrarSeguidos(ctx, resto, (id) => serve(id) || BLOCOS_COMUNS.includes(id));
 	return recolher();
+}
+
+/** Do chão para cima do tronco do pé. Mais alto na mesma coluna também serve: a descida leva o que houver embaixo. */
+async function subirNoPe(ctx: Contexto, emCima: Pos): Promise<boolean> {
+	const { corpo } = ctx;
+	const la = async () => { const p = pes(await corpo.estado()); return p.x === emCima.x && p.z === emCima.z && p.y >= emCima.y; };
+	for (let vez = 0; vez < 3; vez++) {
+		if (await la()) return true;
+		const p = pes(await corpo.estado());
+		// No abeto as folhas descem quase ao chão: uma só, na altura da cabeça, fecha o pulo.
+		const corpoTodo = [emCima, mais(emCima, 0, 1, 0), mais(p, 0, 2, 0), mais(p, 0, 1, 0)];
+		await quebrarSeguidos(ctx, (await corpo.blocos(corpoTodo)).filter((b) => b.altura > 0), (id) => /_(leaves|log|stem)$/.test(id));
+		if (await corpo.ir({ ...centro(emCima), y: emCima.y }, { alcance: 0.6, cavar: false, empilhar: false, segundos: 8 })) await aguardarTrajeto(ctx, 8);
+		if (await la()) return true;
+		const e = await corpo.estado();
+		if (noPlano(e, centro(emCima)) > 1.8) continue;
+		// A um passo dele, o navegador às vezes dá por feito: pula com as próprias pernas.
+		await corpo.olhar({ ...centro(emCima), y: emCima.y + 1.6 });
+		await corpo.teclas({ frente: true, pular: true });
+		try {
+			await esperarAte(ctx, 1_200, la);
+		} finally {
+			await corpo.teclas({});
+		}
+		await esperarAte(ctx, 600, async () => (await corpo.estado()).noChao);
+	}
+	return la();
 }
 
 /** A ponte recusa listas muito grandes. */

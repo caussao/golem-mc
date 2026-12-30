@@ -220,7 +220,11 @@ try {
 		await esperar(1_500);
 		const vivo = novo();
 		let antes = Date.now();
-		const relogio = setInterval(() => { const agora = Date.now(); const ms = agora - antes; antes = agora; void corpo.estado().then((e) => passarTempo(vivo, e, ms)).catch(() => {}); }, 1_000);
+		let segundos = 0;
+		const relogio = setInterval(() => { const agora = Date.now(); const ms = agora - antes; antes = agora; void Promise.all([corpo.estado(), corpo.navegacao()]).then(([e, n]) => {
+			passarTempo(vivo, e, ms);
+			if (++segundos % 5 === 0) m.anotar(`    em (${e.x.toFixed(0)} ${e.y.toFixed(0)} ${e.z.toFixed(0)})${e.naAgua ? " na água" : ""} ${n.ativa ? n.movimento : "sem trajeto"}`);
+		}).catch(() => {}); }, 1_000);
 		for (const meta of values.metas.split(",")) {
 			const [item, n] = meta.split(":") as [string, string];
 			const perfil = new Perfil();
