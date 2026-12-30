@@ -1,6 +1,7 @@
 import type { Passo } from "@golem/planejador";
 import { type Contexto, Falha } from "./contexto.ts";
-import { compactarNeve, fabricar, fundir } from "./fabricar.ts";
+import { compactarNeve, fabricar, fundir, irAoSeco } from "./fabricar.ts";
+import { sairDaAgua } from "./folego.ts";
 import { tirarDoBau } from "./guardar.ts";
 import { abrirEspaco } from "./inventario.ts";
 import { juntarMudas } from "./bosque.ts";
@@ -17,8 +18,15 @@ export function descrever(p: Passo): string {
 	}
 }
 
+/** Boiando, tudo demora de 5 a 25 vezes mais para quebrar, e dentro da água a bancada não tem onde ficar: antes do serviço, chão seco. */
+async function firmarOPe(ctx: Contexto, precisaDeLugar: boolean): Promise<void> {
+	const e = await ctx.corpo.estado();
+	if (e.naAgua && (precisaDeLugar || !e.noChao) && !await irAoSeco(ctx)) await sairDaAgua(ctx);
+}
+
 /** Um passo do plano vira ação no jogo. Só termina bem depois de conferir o resultado. */
 export async function executarPasso(ctx: Contexto, p: Passo): Promise<void> {
+	await firmarOPe(ctx, p.tipo === "fabricar" || p.tipo === "fundir");
 	await compactarNeve(ctx).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
 	// Com a mochila cheia, a bancada, a fornalha e o baú não têm onde entregar.
 	if (p.tipo === "bau") await abrirEspaco(ctx, 3, [p.item]);
