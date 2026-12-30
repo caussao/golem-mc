@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
 import { E_NOITE } from "@golem/habilidades";
 import { lerTarefa, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
+import { areaDaVila, deFrente } from "@golem/construcao";
 import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
@@ -470,6 +471,19 @@ test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto ar
 	if (obra) assert.equal(nome(obra), nomeDela, "cada um retoma a sua obra");
 });
 
+test("mutirão da cama: o guia que já chegou ao dormitório ganha mais um pouco para armar as camas; o que ficou no caminho, não", async () => {
+	for (const [x, continua] of [[4, true], [60, false]] as const) {
+		const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, -400]]);
+		noite(m.golems, true);
+		await m.passar(1);
+		assert.deepEqual(m.deitam(), ["G2"]);
+		const guia = m.golems[1]!, antes = guia.atual!.chave;
+		Object.assign(guia.onde, { x: m.cama.x + x, z: m.cama.z });
+		await m.passar(6, 30_000);
+		assert.equal(guia.atual?.chave === antes, continua, `a ${x} blocos: ${m.golems.map(oque).join()}`);
+	}
+});
+
 test("mutirão da cama: a cama que um colega acabou de pegar não conta mais no baú", async () => {
 	const m = await camasNoBau([[60, 0], [-20, 0], [0, 50], [0, -40]]);
 	m.bau.white_bed = 2;
@@ -688,4 +702,76 @@ test("de noite, quem volta da lã retoma o ferro: metade da equipe na mina enqua
 	const feitos = m.golems.map(oque);
 	assert.equal(feitos.filter((x) => x.startsWith("iron_ingot")).length, 2, feitos.join());
 	assert.ok(feitos.includes("coal 32"), feitos.join());
+});
+
+test("dormitório de pé: antes do campo e das casas, um só clareia a volta dele, e nunca quem busca cama ou comida; uma vez por vila", async () => {
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], undefined, {}, false);
+	const luz = () => m.golems.flatMap((g) => (g.atual?.tipo === "iluminar" ? [{ g, luz: g.atual.luz }] : []));
+	assert.equal(luz().length, 0, "sem dormitório não há o que clarear");
+	const cama = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
+	m.golems.find((g) => nome(g) === "dormitório")!.acabar();
+	await m.passar(m.chefe);
+	await m.passar(m.chefe);
+	// Sem carvão nenhum, primeiro o vegetal: atrás de um só, ele cavaria catorze blocos.
+	assert.equal(luz().length, 0);
+	const queima = m.golems.filter((g) => oque(g) === "charcoal 4");
+	assert.equal(queima.length, 1, m.golems.map(oque).join());
+	assert.doesNotThrow(() => lerTarefa(structuredClone(queima[0]!.atual!)));
+	m.acabar(queima[0]!);
+	await m.passar(m.chefe);
+	assert.equal(luz().length, 1, m.golems.map(oque).join());
+	assert.match(oque(cama), /^white_bed/, "a busca de cama segue");
+	assert.ok(!m.golems.some((g) => /plantacao|casa/.test(oque(g))), m.golems.map(oque).join());
+	const { g, luz: { area } } = luz()[0]!;
+	assert.deepEqual(lerTarefa(structuredClone(g.atual!)), g.atual, "a porta aceita");
+	const d = m.memoria.guardado<any>("vila").lotes.find((l: any) => l.dormitorio).area;
+	assert.deepEqual([d.x - area.x, d.z - area.z, area.largura - d.largura, area.fundo - d.fundo], [15, 15, 30, 30], "pequena, e em volta dele");
+	g.acabar();
+	for (let i = 0; i < 4; i++) { await m.passar(m.chefe); assert.equal(luz().length, 0, "uma vez basta"); }
+	assert.ok(m.golems.some((x) => /plantacao|casa/.test(oque(x))), "e agora vem o campo");
+	assert.ok(m.ditos.some((x) => /volta do dormitório está clara/.test(x)));
+});
+
+test("a volta do dormitório espera pelo que um dono pediu", async () => {
+	let resposta: unknown[] = [{ tipo: "vila", casas: 6 }];
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], "queria um lugar bonito pra gente morar", { cerebro: { mandar: async () => resposta } as unknown as Cerebro }, false);
+	for (const g of m.golems) if (nome(g) === "dormitório" || oque(g).startsWith("birch_log")) m.acabar(g);
+	await m.passar(m.chefe);
+	resposta = [{ tipo: "preparar", itens: [{ item: "coal", quantidade: 30 }] }];
+	await m.chefe.pedir(ana, "ta escuro, a gente precisa de carvao");
+	// Com o campo já na mão de um, quem acaba o carvão das tochas ainda ia à luz.
+	const g = m.golems.find((x) => oque(x) === "charcoal 4");
+	assert.ok(g && m.golems.some((x) => x.atual?.tipo === "erguer"), m.golems.map(oque).join());
+	m.acabar(g);
+	await m.passar(m.chefe);
+	await m.passar(m.chefe);
+	assert.equal(oque(g), "coal 30");
+});
+
+test("luz da vila: a ponta da rua sem obra fica de fora, e a primeira obra que sobe lá traz a luz na hora; vai antes onde há mais obras prontas", async () => {
+	const m = await comTudo(["G1"], () => false), g = m.golems[0]!;
+	const vila = m.memoria.guardado<any>("vila"), a = areaDaVila(vila, 16), [eixo, lado] = a.largura >= a.fundo ? ["x", "largura"] as const : ["z", "fundo"] as const;
+	assert.ok(a[lado] > 96 && a[lado] <= 192, `dois pedaços: ${a[lado]}`);
+	const parte = (area: any) => Number(area[eixo] + area[lado] / 2 >= a[eixo] + Math.ceil(a[lado] / 2));
+	const obras = vila.lotes.filter((l: any) => l.projeto && deFrente(l)), dormitorio = obras.find((l: any) => l.dormitorio), cheio = parte(dormitorio.area);
+	// Um Golem só vai à luz com o armazém de pé: fica do lado do dormitório.
+	obras.find((l: any) => l.nome === "armazém").area = { ...dormitorio.area };
+	const guardar = (pronto: (l: any) => boolean) => {
+		for (const l of vila.lotes) if (l.projeto) l.estado = pronto(l) ? "pronto" : "livre";
+		m.memoria.guardar("vila", vila);
+		const { luz, ...estado } = m.memoria.guardado<any>("chefe");
+		m.memoria.guardar("chefe", { ...estado, entregas: [], escura: true });
+	};
+	guardar((l) => !deFrente(l) || parte(l.area) === cheio);
+	const feitos: string[] = [];
+	const rodar = async (n: number) => { const chefe = m.novo(); for (let i = 0; i < n; i++) { await m.passar(chefe); const t = g.atual; if (t?.tipo === "iluminar") feitos.push(`luz ${parte(t.luz.area)}`); else if (t?.tipo === "erguer") feitos.push(`obra ${parte({ ...t.obra.origem, largura: 0, fundo: 0 })}`); if (t) g.acabar(); } };
+	await rodar(12);
+	const outro = 1 - cheio;
+	assert.deepEqual(feitos.slice(0, 3), [`luz ${cheio}`, `obra ${outro}`, `luz ${outro}`], feitos.join());
+	// Os dois têm obra, e o segundo tem mais.
+	feitos.length = 0;
+	const poucas = new Set(obras.filter((l: any) => parte(l.area) === cheio && !l.dormitorio && l.nome !== "armazém").map((l: any) => l.id));
+	guardar((l) => !poucas.has(l.id));
+	await rodar(1);
+	assert.deepEqual([cheio, ...feitos], [0, "luz 1"]);
 });

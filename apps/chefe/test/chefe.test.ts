@@ -1047,6 +1047,19 @@ test("enquanto um procura o terreno, os outros já juntam cama, pedra e comida; 
 	assert.ok(m.golems.every((g) => g.atual), "ninguém parado");
 });
 
+test("saiu o plano com dois longe, atrás de lã: os dois continuam onde há ovelha, e ninguém os traz de volta para outro serviço", async () => {
+	const m = montar(["A", "B", "C", "D"]);
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };
+	await m.passar(m.chefe);
+	await m.chefe.pedir(ana, "faz uma vila com 6 casas");
+	await m.passar(m.chefe);
+	for (const i of [1, 2]) Object.assign(m.golems[i]!.onde, { x: m.golems[0]!.onde.x + (i === 1 ? 400 : -400) });
+	m.golems[0]!.acabar();
+	for (let i = 0; i < 3; i++) await m.passar(m.chefe);
+	assert.equal(m.chefe.fase, "erguendo");
+	assert.deepEqual([1, 2].map((i) => { const t = m.golems[i]!.atual; return t?.tipo === "juntar" ? t.item : t?.tipo; }), ["white_bed", "white_bed"], m.golems.map(oque).join());
+});
+
 test("a vila mudou de lugar: a madeira é a de perto da praça nova, e não a que já cortavam no lugar velho", async () => {
 	const m = montar(["A", "B", "C", "D"]);
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };

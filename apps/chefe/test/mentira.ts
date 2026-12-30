@@ -144,8 +144,13 @@ export async function comPreparo(nomes: string[], frase = "faz uma vila com 6 ca
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe", "iron_axe", "iron_shovel"] };
 	await m.passar(m.chefe);
 	// O dormitório, e quem trazia o material dele: daqui em diante a vila já tem onde dormir.
+	if (comAbrigo) bau.coal = 3;
 	for (const g of comAbrigo ? m.golems : []) if ((g.atual?.tipo === "erguer" && g.atual.obra.nome === "dormitório") || (g.atual?.tipo === "juntar" && /_log$|^cobblestone$/.test(g.atual.item))) g.acabar();
 	await m.passar(m.chefe);
+	// A luz em volta dele tem o seu próprio teste.
+	const claro = comAbrigo ? m.golems.find((g) => g.atual?.tipo === "iluminar") : undefined;
+	if (claro) { claro.acabar(); await m.passar(m.chefe); }
+	delete bau.coal;
 	return { ...m, bau, acabar };
 }
 export const oque = (g: GolemDeMentira) => { const t = g.atual; return !t ? "nada" : t.tipo === "juntar" ? `${t.item} ${t.quantidade}` : t.tipo === "erguer" ? `erguer ${t.obra.campo ?? "casa"}` : t.tipo; };
@@ -160,6 +165,6 @@ export async function comTudo(nomes: string[], prontos: (l: any) => boolean, ext
 	for (const [i, g] of m.golems.entries()) { g.tem = { camaNaMao: false, semFerro: [], cama: camas[i] }; g.tarefas.clear(); g.historico.length = 0; }
 	Object.assign(m.bau, { bread: 200, iron_ingot: 64, white_bed: 12, birch_log: 2000, oak_log: 2000, cobblestone: 5000 });
 	m.memoria.guardar("vila", vila);
-	m.memoria.guardar("chefe", { ...estado, entregas: [], dormitorio: { vila: estado.vila, camas, coberto: true } });
+	m.memoria.guardar("chefe", { ...estado, entregas: [], abrigoClaro: estado.vila, dormitorio: { vila: estado.vila, camas, coberto: true } });
 	return { ...m, outro: m.novo() };
 }
