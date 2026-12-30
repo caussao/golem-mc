@@ -6,6 +6,7 @@
  *   node ferramentas/ensaio-vila.ts --vaga 200 --semente 401 --horas 5 --config-ia run/ia-plano.json
  *   … --religar 90           desliga e religa os programas aos 90 minutos; ninguém pode perder o que fazia
  *   … --frase "…"            o que o dono pede
+ *   … --continuar            o mundo e as memórias do ensaio anterior desta vaga, com o código de agora; ninguém pede nada de novo
  *
  * Vagas de 200 em diante, de cinco em cinco. Resultado em run/teste/ensaio-<vaga>/resultado.json, atualizado a cada cinco minutos.
  */
@@ -26,7 +27,7 @@ import { RAIZ } from "./servidor.ts";
 const { values } = parseArgs({ options: {
 	vaga: { type: "string", default: "200" }, golems: { type: "string", default: "4" }, semente: { type: "string", default: "401" }, horas: { type: "string", default: "5" },
 	frase: { type: "string", default: "faz uma vila completa com 8 casas, com tudo que precisa para viver bem: armazém, plantação, bosque, animais e mina" },
-	"config-ia": { type: "string" }, religar: { type: "string" },
+	"config-ia": { type: "string" }, religar: { type: "string" }, continuar: { type: "boolean", default: false },
 } });
 const vaga = Number(values.vaga);
 const nomes = Array.from({ length: Number(values.golems) }, (_, i) => (i === 0 ? "Golem" : `Golem${i + 1}`));
@@ -35,7 +36,7 @@ const pasta = join(TESTE, `ensaio-${vaga}`);
 const pastaDe = (quem: string) => join(pasta, quem.toLowerCase());
 const portaDoChefe = join(pastaDe("chefe"), "porta.json");
 await mkdir(pasta, { recursive: true });
-for (const quem of [...nomes, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
+if (!values.continuar) for (const quem of [...nomes, "chefe", "equipe"]) await rm(pastaDe(quem), { recursive: true, force: true, maxRetries: 5 });
 
 interface Entrega { chave: string; golem: string; tipo: string; texto: string }
 function ler<T>(chave: string): T | undefined {
@@ -52,7 +53,7 @@ function ler<T>(chave: string): T | undefined {
 const doChefe = () => ler<{ fase: string; entregas: Entrega[] }>("chefe");
 const daVila = () => ler<Vila>("vila");
 
-const m = await MundoDeTeste.abrir({ vaga, golems: nomes, semente: values.semente, diario: `ensaio-${vaga}`, jogadores: ["Ana"], donos: ["Ana"] });
+const m = await MundoDeTeste.abrir({ vaga, golems: nomes, semente: values.semente, diario: `ensaio-${vaga}`, jogadores: ["Ana"], donos: ["Ana"], continuar: values.continuar });
 const inicio = Date.now();
 const minuto = () => Math.round((Date.now() - inicio) / 6000) / 10;
 const programas = new Map<string, ChildProcess>();
@@ -215,11 +216,8 @@ async function relatar(fim = false) {
 	console.log(JSON.stringify({ ...curto, baus: baus && `${baus.misturados} misturados de ${baus.comCoisas}`, casos: casos.length }));
 }
 
-try {
-	const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }];
-	m.comando("clear @a", "gamemode spectator Ana", "gamerule keep_inventory true",
-		// Como no mundo de quem joga: a noite só passa com todos na cama.
-		"gamerule players_sleeping_percentage 100", "scoreboard objectives add ensaio dummy", "scoreboard objectives add idade dummy");
+/** Os quatro juntos, no campo mais perto do centro do mundo. */
+async function comecar(): Promise<void> {
 	const r = await m.perguntar("execute positioned 0 64 0 run locate biome minecraft:plains", /nearest .* at \[(-?\d+), (?:~|-?\d+), (-?\d+)\]/);
 	const [x, z] = [Number(r[1]), Number(r[2])];
 	m.comando(`forceload add ${x} ${z}`);
@@ -227,6 +225,16 @@ try {
 	m.comando(...["tp " + nomes[0] + " ~ ~ ~", "setworldspawn ~ ~ ~"].map((c) => `execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run ${c}`), "forceload remove all");
 	await esperar(8_000);
 	m.comando(...nomes.slice(1).map((n) => `tp ${n} ${nomes[0]}`), `tp Ana ${nomes[0]}`);
+}
+
+try {
+	const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }];
+	m.comando(...(values.continuar ? [] : ["clear @a"]), "gamemode spectator Ana", "gamerule keep_inventory true",
+		// Como no mundo de quem joga: a noite só passa com todos na cama.
+		"gamerule players_sleeping_percentage 100", "scoreboard objectives add ensaio dummy", "scoreboard objectives add idade dummy");
+	// As fotos do fim deixaram o primeiro no ar, de espectador.
+	if (values.continuar) m.comando(`tp ${nomes[0]} ${nomes[1] ?? nomes[0]}`, `gamemode survival ${nomes[0]}`);
+	else await comecar();
 	await esperar(3_000);
 	for (const n of nomes) {
 		await mkdir(pastaDe(n), { recursive: true });
@@ -237,8 +245,10 @@ try {
 	await ligarTodos();
 	await ate(60, async () => ((await conversar("equipe")).match(/Golem\d?: (?!desligado)/g)?.length ?? 0) === nomes.length, 3_000);
 	// Com a máquina cheia, abrir tudo gasta metade do dia: assim todo ensaio começa ao amanhecer, e dá para comparar um com o outro.
-	m.comando("time set day");
-	console.log(await conversar(values.frase));
+	if (!values.continuar) {
+		m.comando("time set day");
+		console.log(await conversar(values.frase));
+	}
 	let relatou = Date.now(), religou = false;
 	await ate(Number(values.horas) * 3600, async () => {
 		await medir().catch((e: unknown) => m.anotar(`medida falhou: ${(e as Error).message}`));
