@@ -2,7 +2,7 @@ import type { Bloco, Corpo, Entidade, Estado, Pos } from "@golem/corpo";
 import { type Contexto, distancia, mais, pes } from "./contexto.ts";
 
 /** Só atacam se provocados. */
-const NEUTROS = new Set(["enderman", "zombified_piglin"]);
+const NEUTROS = new Set(["enderman", "zombified_piglin", "polar_bear"]);
 /** Por quanto tempo quem bateu conta como inimigo, a partir do último golpe. */
 const RAIVA_MS = 30_000;
 /** De quão longe um golpe de mão ainda chega, contando o empurrão e o passo entre duas leituras. */
@@ -69,7 +69,7 @@ export class Golpes {
 		if (!quem) return;
 		if (NEUTROS.has(quem.x.tipo)) {
 			// Um jogador, um lobo ou um golem de ferro também batem.
-			if ((await ctx.corpo.entidades(6, ["player", "passive"])).some((x) => x.especie === "player" || /^(?:wolf|iron_golem|bee|polar_bear|goat|llama|trader_llama|panda|dolphin|pufferfish)$/.test(x.tipo))) return;
+			if ((await ctx.corpo.entidades(6, ["player", "passive"])).some((x) => x.especie === "player" || /^(?:wolf|iron_golem|bee|goat|llama|trader_llama|panda|dolphin|pufferfish)$/.test(x.tipo))) return;
 			if (await encostaNoQueMachuca(ctx, e)) return;
 			embravecer(ctx.corpo, quem.x, vivos, agora);
 		}
@@ -94,7 +94,7 @@ const AINDA_QUEIMA_MS = 9_000;
 const SEM_PERDER_MS = 6_000;
 /** Perdendo aos poucos, sem parar, sai uma linha a cada tanto. */
 const LINHA_A_CADA_MS = 30_000;
-const BATEM = /^(?:player|wolf|iron_golem|bee|polar_bear|goat|llama|trader_llama|panda|dolphin|pufferfish)$/;
+const BATEM = /^(?:player|wolf|iron_golem|bee|goat|llama|trader_llama|panda|dolphin|pufferfish)$/;
 
 interface Conta { de: number; ate: number; causas: Map<string, number>; desde: number; ultima: number }
 

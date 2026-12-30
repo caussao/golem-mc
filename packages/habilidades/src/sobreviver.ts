@@ -57,6 +57,7 @@ const LONGE_DO_BANDO = 56;
 const SO_NO_CHAO = new Set(["zombie", "husk", "zombie_villager", "drowned", "slime", "zombified_piglin", "piglin_brute", "vindicator"]);
 const ARQUEIROS = new Set(["skeleton", "stray", "bogged", "parched"]);
 const BANDO_QUE_ATIRA = 3;
+const PERTO_DA_URSA = 10;
 const DE_LONGE = new Set(["skeleton", "stray", "bogged", "pillager", "witch", "parched"]);
 
 /** A bruxa e o arqueiro só atacam de mais perto que isto. */
@@ -214,6 +215,8 @@ export class Reflexos {
 		if (await refugioNoColega(this.#ctx, a)) {
 			this.recuos++;
 			this.#atirador = undefined;
+			// Do lado do colega, o que falta é comer: cavar outro túnel dali só gastaria a fome.
+			this.#semSaidaAte = Date.now() + 45_000;
 			this.largar = `fugi de ${a.tipo} para o lado de um colega`;
 			return true;
 		}
@@ -474,6 +477,8 @@ export class Reflexos {
 	/** Alguém que ataca de longe já o alcança? A bruxa atira de dez blocos; a flecha, que vem de mais longe, só conta quando acerta. */
 	async #noAlvo(e: Estado, inimigos: readonly Entidade[], apanhou: boolean): Promise<boolean> {
 		for (const x of inimigos) {
+			// Quatro golpes dela matam: a hora de sair é antes do primeiro.
+			if (x.tipo === "polar_bear" && x.distancia <= PERTO_DA_URSA) return true;
 			if (!DE_LONGE.has(x.tipo)) continue;
 			if (x.distancia <= 9 && Math.abs(x.y - e.y) < 5) return true;
 			if ((apanhou || (x.tipo === "witch" && x.distancia <= 11.5)) && await naMira(this.#ctx, x, e)) return true;
@@ -489,6 +494,9 @@ export class Reflexos {
 		// Quem fere de longe e ele não alcança continua ferindo: a poção da bruxa não tem golpe que a denuncie.
 		const deLonge = new Set(vivos.filter((x) => DE_LONGE.has(x.tipo)).map((x) => x.uuid));
 		for (const [id, i] of this.#ignorar) if (i.ate < agora || (deLonge.has(id) && e.vida < i.vida - 1.5)) this.#ignorar.delete(id);
+		// Com filhote por perto, a ursa ataca quem passa, sem ninguém encostar nela.
+		const ursos = vivos.filter((x) => x.tipo === "polar_bear");
+		if (ursos.length > 1) for (const x of ursos) if (x.distancia <= PERTO_DA_URSA) embravecer(corpo, x, vivos);
 		const eraCalmo = new Set(vivos.filter((x) => !hostil(corpo, x)).map((x) => x.uuid));
 		const quem = await this.#golpes.sentir(this.#ctx, e, vivos, (id) => this.#ignorar.has(id));
 		if (quem && eraCalmo.has(quem.uuid)) this.#ctx.registrar(`${quem.tipo} me bateu: agora é inimigo`);
@@ -731,7 +739,8 @@ export class Reflexos {
 			return this.#lutar();
 		}
 		// De um bando que atira não se corre nem se levanta parede a tempo: sete esqueletos tiraram 15 de vida em 6 s.
-		if (!fechado && inimigos.filter((x) => DE_LONGE.has(x.tipo)).length >= BANDO_QUE_ATIRA && await refugioNoColega(this.#ctx, e, 40)) return true;
+		const urso = inimigos.some((x) => x.tipo === "polar_bear");
+		if (!fechado && (urso || inimigos.filter((x) => DE_LONGE.has(x.tipo)).length >= BANDO_QUE_ATIRA) && await refugioNoColega(this.#ctx, e, 40, urso ? "um urso bravo" : undefined)) return true;
 		if (!fechado) {
 			// Correndo ele é mais rápido que quase todos: cada arrancada aumenta a folga.
 			let antes: Pos | undefined;
@@ -914,7 +923,7 @@ function custoDaBriga(deles: readonly Entidade[], arma = "", vestido: readonly (
 	for (const x of deles.toSorted((a, b) => (a.vida ?? 20) - (b.vida ?? 20))) {
 		segundos += Math.ceil((x.vida ?? 20) / (golpe * 0.92)) * esperaDoGolpe(arma) / 1000;
 		// O golpe o empurra: só uma parte dos ataques dele chega.
-		custo += segundos * (ARQUEIROS.has(x.tipo) ? 1.5 : 3) * 0.35;
+		custo += segundos * (ARQUEIROS.has(x.tipo) ? 1.5 : x.tipo === "polar_bear" ? 14 : 3) * 0.35;
 	}
 	return custo * (1 - protecao);
 }
@@ -925,7 +934,7 @@ const arqueiroNoSoco = (inimigos: readonly Entidade[], arma: string | undefined,
 /** Um só ele pode enfrentar, menos o arqueiro sem ter arma. De dois em diante, só se sobrar vida no fim. */
 function contaFecha(e: Estado, inimigos: readonly Entidade[], arma: string | undefined, vestido: readonly (string | undefined | null)[]): boolean {
 	const perto = inimigos.filter((x) => x.distancia <= 9 && x.tipo !== "creeper");
-	return !arqueiroNoSoco(inimigos, arma, vestido) && (perto.length < 2 || custoDaBriga(perto, arma, vestido) < e.vida - 4);
+	return !arqueiroNoSoco(inimigos, arma, vestido) && (perto.length < 2 && perto[0]?.tipo !== "polar_bear" || custoDaBriga(perto, arma, vestido) < e.vida - 4);
 }
 
 /** Sem espada nem machado, a picareta ainda bate três vezes mais forte que a mão. */

@@ -233,6 +233,33 @@ test("não vai de /tp para o meio de um bando nem para quem está fugindo; vai a
 	assert.deepEqual(await tentar({ fundo: 58 }), ["/tp Golem2"], "uns degraus não contam");
 });
 
+test("preso no fundo da mina: vai de /tp até o colega na superfície e termina o caminho a pé; sem ninguém mais perto, diz que não chega", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const { irPara } = await import("../src/mover.ts");
+	const { SemSaida } = await import("../src/contexto.ts");
+	const tentar = async (colega: { x: number; y: number }) => {
+		const m = new MundoFalso({ x: 0.5, y: 28, z: 0.5 }, () => -100);
+		const ctx = m.contexto();
+		const ditos: string[] = [];
+		Object.assign(ctx.corpo, {
+			// Lá embaixo, nenhum trecho dá certo.
+			ir: async (p: { x: number; y: number; z: number }) => (m.eu.y < 60 ? false : (m.eu = { x: p.x, y: p.y, z: p.z }, true)),
+			falar: async (t: string) => { ditos.push(t); m.eu = { x: colega.x, y: colega.y, z: 0.5 }; }, fechar: async () => {}, parar: async () => {}, nomesAVista: async () => [],
+			entidades: async () => (ditos.length > 0 ? [{ uuid: "c", tipo: "player", especie: "player", distancia: 0.5, x: colega.x, y: colega.y, z: 0.5 }] : []),
+		});
+		Object.assign(ctx, { comandos: { kill: true, tp: true }, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, terras: [], alheias: () => new Map(), colegas: () => [{ nome: "Golem4", dimensao: "overworld", ...colega, z: 0.5 }] } });
+		const erro = await irPara(ctx, { x: 32, y: 64, z: 0 }, { cavar: false }).then(() => undefined, (x: unknown) => x);
+		return { ditos, erro, eu: m.eu };
+	};
+	const saiu = await tentar({ x: 50, y: 64 });
+	assert.deepEqual(saiu.ditos, ["/tp Golem4"]);
+	assert.equal(saiu.erro, undefined);
+	assert.ok(Math.abs(saiu.eu.x - 32) < 3, `${saiu.eu.x}`);
+	const fundo = await tentar({ x: 4, y: 28 });
+	assert.deepEqual(fundo.ditos, []);
+	assert.ok(fundo.erro instanceof SemSaida);
+});
+
 test("de noite, longe da cama e sem armadura: vai de /tp até o colega que já está no dormitório; de dia, ou sem colega lá, não", async () => {
 	const { MundoFalso } = await import("./mundo-falso.ts");
 	const { colegaNaCama } = await import("../src/jogadores.ts");

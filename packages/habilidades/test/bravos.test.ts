@@ -768,6 +768,10 @@ test("quase morto, sem comida e com um saqueador por perto: vai de /tp para o la
 	await c.agir();
 	assert.deepEqual(c.ditos, ["/tp Golem3"], c.diario.join("; "));
 	assert.match(c.reflexos.largar ?? "", /pillager/);
+	// Há outro atirador do lado do colega: não fica pulando de um para o outro.
+	c.bichos.push(bicho("pillager", -180, 0.5, 24));
+	for (let i = 0; i < 20; i++) await c.agir().catch(() => {});
+	assert.deepEqual(c.ditos, ["/tp Golem3"], "um refúgio por minuto");
 	const inteiro = cacado([bicho("pillager", 30, 0.5, 24)], { vida: 15, colegas: [{ nome: "Golem3", x: -200 }] });
 	await inteiro.agir();
 	assert.deepEqual(inteiro.ditos, [], "com vida de sobra, segue o que já fazia");
@@ -786,6 +790,23 @@ test("bando de esqueletos: vai de /tp na hora, com a vida cheia; contra um só, 
 	um.daqui(4_000, () => { um.bichos.length = 0; });
 	await um.agir().catch(() => {});
 	assert.deepEqual(um.ditos, [], um.diario.join("; "));
+});
+
+test("ursa com filhote: sai de /tp antes do primeiro golpe; urso sozinho e calmo é deixado em paz; o que bateu vira inimigo", async () => {
+	const urso = (x: number): Bicho => ({ ...bicho("polar_bear", x), vida: 30 });
+	const colegas = [{ nome: "Golem3", x: -80 }];
+	const comFilhote = cacado([urso(8), urso(11)], { vida: 20, fome: 20, colegas });
+	await comFilhote.agir();
+	assert.deepEqual(comFilhote.ditos, ["/tp Golem3"], comFilhote.diario.join("; "));
+	assert.match(comFilhote.diario.join("; "), /um urso bravo/);
+	const so = cacado([urso(6)], { vida: 20, fome: 20, colegas });
+	for (let i = 0; i < 8; i++) await so.agir();
+	assert.deepEqual([so.ditos, so.golpes], [[], []], so.diario.join("; "));
+	const bateu = cacado([urso(1.8)], { vida: 20, fome: 20, colegas });
+	await bateu.agir();
+	bateu.e.vida -= 6;
+	await bateu.agir();
+	assert.deepEqual(bateu.ditos, ["/tp Golem3"], bateu.diario.join("; "));
 });
 
 test("a flecha levada enquanto ele se fechava é do esqueleto, e não do colega ao lado", async () => {

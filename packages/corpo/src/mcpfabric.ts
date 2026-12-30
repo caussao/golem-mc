@@ -14,6 +14,8 @@ const CORES = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pi
 const MOBILIA = ["crafting_table", ...CORES.map((c) => `${c}_bed`)];
 
 /** O corpo do Golem através do mod MCPFabric. */
+const FERAS = new Set(["polar_bear"]);
+
 export class CorpoMcpFabric implements Corpo {
 	readonly #ponte: Ponte;
 	readonly #nomes: readonly string[] | undefined;
@@ -93,12 +95,14 @@ export class CorpoMcpFabric implements Corpo {
 	}
 
 	async entidades(raio: number, especies: readonly Especie[] = []): Promise<Entidade[]> {
-		const r = await this.#c("perception.entities", { radius: raio, kinds: especies });
-		return r.entities.map((e: Bruto) => ({
-			...xyz(e as Pos), uuid: e.uuid, tipo: curto(e.type), especie: e.kind, distancia: e.distance,
+		// Para o jogo o urso polar é um bicho manso, e mata em quatro golpes: aqui ele anda com os monstros.
+		const pede = especies.includes("hostile") && !especies.includes("passive") ? [...especies, "passive"] : especies;
+		const r = await this.#c("perception.entities", { radius: raio, kinds: pede });
+		return r.entities.map((e: Bruto): Entidade => ({
+			...xyz(e as Pos), uuid: e.uuid, tipo: curto(e.type), especie: FERAS.has(curto(e.type)) ? "hostile" : e.kind, distancia: e.distance,
 			...(e.health === undefined ? {} : { vida: e.health }),
 			...(e.item ? { item: { id: curto(e.item.id), quantidade: e.item.count } } : {}),
-		}));
+		})).filter((e: Entidade) => especies.length === 0 || especies.includes(e.especie));
 	}
 
 	async ir(destino: Pos, o: OpcoesIr = {}): Promise<boolean> {

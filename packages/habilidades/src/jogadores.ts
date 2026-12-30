@@ -96,6 +96,22 @@ export async function atalhoPeloColega(ctx: Contexto, destino: Pos): Promise<boo
 	return chegou;
 }
 
+/** Uma vez por minuto, para dois presos não ficarem pulando um até o outro. */
+const usouSaida = new WeakMap<Corpo, number>();
+/** Não achou por onde ir: numa mina cercada de água, ele rodou seis minutos com os colegas na superfície. Vai até quem está bem mais perto do destino. */
+export async function saidaPeloColega(ctx: Contexto, destino: Pos): Promise<boolean> {
+	const agora = Date.now();
+	if (!ctx.equipe?.colegas || !podeTp(ctx) || Math.max(atalhoFalhou.get(ctx.corpo) ?? 0, usouSaida.get(ctx.corpo) ?? 0) > agora) return false;
+	const e = await ctx.corpo.estado(), falta = caminhada(e, destino);
+	if (falta < 40) return false;
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && caminhada(c, destino) <= falta / 2 && !emApuro(ctx, c, e.dimensao)).sort((a, b) => caminhada(a, destino) - caminhada(b, destino));
+	if (!colega) return false;
+	ctx.registrar(`não acho saída daqui até (${Math.round(destino.x)} ${Math.round(destino.y)} ${Math.round(destino.z)}): vou de /tp até ${colega.nome}, que está mais perto`);
+	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
+	(chegou ? usouSaida : atalhoFalhou).set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	return chegou;
+}
+
 /** Mais que isto no escuro e sem armadura já é uma travessia. */
 const TRAVESSIA = 12;
 const JUNTO_DA_CAMA = 6;
@@ -130,18 +146,20 @@ export async function colegaNaCama(ctx: Contexto, cama: Pos): Promise<boolean> {
 }
 
 /** Quase morto, com quem atira por perto: vai para o lado do colega mais longe de `de` que não esteja ele mesmo em apuros. */
-export async function refugioNoColega(ctx: Contexto, de: Pos, longe = 60): Promise<boolean> {
-	if (!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
+export async function refugioNoColega(ctx: Contexto, de: Pos, longe = 60, quem = "quem atira"): Promise<boolean> {
+	// Com esqueleto perto dos dois colegas, ele pulou de um para o outro por 45 s, com 4 de vida, em vez de ir comer.
+	if (!ctx.equipe?.colegas || !podeTp(ctx) || Math.max(atalhoFalhou.get(ctx.corpo) ?? 0, refugiado.get(ctx.corpo) ?? 0) > Date.now()) return false;
 	const e = await ctx.corpo.estado();
 	const casa = ctx.memoria.guardado<Pos | null>("cama");
 	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && noPlano(c, de) >= longe && !emApuro(ctx, c, e.dimensao))
 		.sort((a, b) => (casa ? noPlano(a, casa) - noPlano(b, casa) : noPlano(b, de) - noPlano(a, de)));
 	if (!colega) return false;
-	ctx.registrar(`${e.vida <= 10 ? "só " : ""}${e.vida.toFixed(0)} de vida e quem atira anda por aqui: vou de /tp até ${colega.nome}`);
+	ctx.registrar(`${e.vida <= 10 ? "só " : ""}${e.vida.toFixed(0)} de vida e ${quem} anda por aqui: vou de /tp até ${colega.nome}`);
 	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
-	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	(chegou ? refugiado : atalhoFalhou).set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
 	return chegou;
 }
+const refugiado = new WeakMap<Corpo, number>();
 
 /** Pede o `/tp` uma vez e diz se chegou. */
 async function teleportar(ctx: Contexto, j: Jogador): Promise<boolean> {

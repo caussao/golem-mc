@@ -55,6 +55,21 @@ test("erros da ponte viram ErroDaPonte com código", async () => {
 	await assert.rejects(ponte(TOKEN, 100).chamar("trava"), (e: ErroDaPonte) => e.codigo === "inacessivel");
 });
 
+test("o urso polar vem com os monstros, e não com os bichos mansos", async () => {
+	const pedidos: unknown[] = [];
+	const bicho = (uuid: string, type: string, kind: string) => ({ uuid, type: `minecraft:${type}`, kind, distance: 5, x: 5, y: 64, z: 0 });
+	metodos["perception.entities"] = (p) => {
+		pedidos.push(p["kinds"]);
+		const kinds = p["kinds"] as string[];
+		return { entities: [bicho("u", "polar_bear", "passive"), bicho("v", "cow", "passive"), bicho("z", "zombie", "hostile")].filter((x) => kinds.length === 0 || kinds.includes(x.kind)) };
+	};
+	const corpo = new CorpoMcpFabric(ponte());
+	const quais = async (especies?: ("hostile" | "passive")[]) => (await corpo.entidades(14, especies)).map((x) => x.uuid);
+	assert.deepEqual(await quais(["hostile"]), ["u", "z"]);
+	assert.deepEqual(await quais(["passive"]), ["v"]);
+	assert.deepEqual(await quais(), ["u", "v", "z"]);
+});
+
 test("aceita a instância do Golem", async () => {
 	await ponte().conferir("Golem");
 });

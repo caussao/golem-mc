@@ -7,7 +7,7 @@ import { atravessarCercas } from "./cercas.ts";
 import { descerDaCopa } from "./copa.ts";
 import { sairDaAgua } from "./folego.ts";
 import { descerCavando, subirCavando } from "./galeria.ts";
-import { atalhoPeloColega, LONGE_A_PE } from "./jogadores.ts";
+import { atalhoPeloColega, LONGE_A_PE, saidaPeloColega } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 import { Freio, rumoSeguro } from "./queda.ts";
@@ -258,6 +258,15 @@ export function desvio(e: Pos & { dimensao: string }, destino: Pos, vez: number,
  * O que não deu certo há pouco fica lembrado: a tentativa seguinte contorna, e depois de algumas ele desiste na hora.
  */
 export async function irPara(ctx: Contexto, destino: Pos, o: Ida = {}): Promise<void> {
+	try {
+		await irAPe(ctx, destino, o);
+	} catch (x) {
+		if (!(x instanceof SemSaida) || !ctx.equipe?.colegas || !(await saidaPeloColega(ctx, destino))) throw x;
+		await irAPe(ctx, destino, o);
+	}
+}
+
+async function irAPe(ctx: Contexto, destino: Pos, o: Ida): Promise<void> {
 	if (ctx.equipe?.colegas && noPlano(await ctx.corpo.estado(), destino) >= LONGE_A_PE) await atalhoPeloColega(ctx, destino);
 	await levarBancada(ctx, destino);
 	const e = await ctx.corpo.estado();
