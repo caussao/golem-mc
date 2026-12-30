@@ -119,6 +119,9 @@ export async function atravessarCercas(ctx: Contexto, e: Estado, destino: Pos): 
 		const vou = cercado(c, destino);
 		// Já ao lado da porteira por fora, `passarPorteira` cuida do resto; de longe, chega até ela antes.
 		if (estou === vou || (!estou && noPlano(e, c.fora) > 48)) continue;
+		// Só cavada, a obra ainda não tem cerca: procurando a porteira, ele ficou preso num buraco de que sairia andando.
+		const [g] = await ctx.corpo.blocos([c.porteira]);
+		if (g?.carregado && !g.id.endsWith("_gate")) continue;
 		await passarPorteira(ctx, c, estou ? "sair" : "entrar");
 		return true;
 	}
