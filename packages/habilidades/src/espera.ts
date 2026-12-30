@@ -28,12 +28,16 @@ const UTEIS: readonly { item: string; soma: RegExp; chega: number; blocos: reado
 	{ item: "cobblestone", soma: /^cobblestone$/, chega: 64, blocos: ["stone"] },
 ];
 
+/** Uma vila leva centenas de pedras e troncos: em equipe, ele só se dá por satisfeito com três vezes mais. */
+const EM_EQUIPE = 3;
+
 /**
  * Enquanto a fornalha esquenta, junta ali por perto algo de que sempre precisa. `false`: não havia nada que valesse,
  * e é melhor esperar ao lado dela. `adiar` guarda o que não rendeu, para não tentar de novo a cada volta.
  */
 export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<string, number>): Promise<boolean> {
 	if (fogo.faltaMs < VALE_SAIR_MS) return false;
+	const vezes = ctx.equipe ? EM_EQUIPE : 1;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
 	const longa = fogo.faltaMs > ESPERA_LONGA_MS;
@@ -43,7 +47,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	const dentro = minas.find((t) => estaNaMina(t, e));
 	if (dentro) {
 		const tem = await tenho(ctx);
-		const faltam = UTEIS.filter((u) => faltaDe(u, tem) > 0 && (adiar.get(`mina ${u.item}`) ?? 0) <= Date.now());
+		const faltam = UTEIS.filter((u) => faltaDe(u, tem, vezes) > 0 && (adiar.get(`mina ${u.item}`) ?? 0) <= Date.now());
 		if (faltam.length === 0 || await colherAVista(ctx, dentro, faltam.flatMap((u) => u.blocos).filter((b) => b.endsWith("_ore")))) return faltam.length > 0;
 		for (const u of faltam) adiar.set(`mina ${u.item}`, Date.now() + 120_000);
 		return false;
@@ -57,7 +61,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	}) });
 	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));
 	for (const u of UTEIS) {
-		const falta = faltaDe(u, tem);
+		const falta = faltaDe(u, tem, vezes);
 		const aVista = perto.filter((b) => u.blocos.includes(b.id) && servem.has(b.id)).length;
 		if (falta <= 0 || aVista === 0 || (adiar.get(`espera ${u.item}`) ?? 0) > Date.now()) continue;
 		ctx.registrar(`enquanto a fornalha esquenta (${Math.ceil(fogo.faltaMs / 1000)} s): ${u.item}`);
@@ -74,7 +78,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	return false;
 }
 
-const faltaDe = (u: typeof UTEIS[number], tem: ReadonlyMap<string, number>) => u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
+const faltaDe = (u: typeof UTEIS[number], tem: ReadonlyMap<string, number>, vezes: number) => u.chega * vezes - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
 
 /** O mesmo objeto, com estas partes no lugar das dele. */
 const trocando = <T extends object>(de: T, partes: Partial<T>): T => new Proxy(de, {
