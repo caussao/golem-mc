@@ -47,12 +47,12 @@ export async function irAoLugar(ctx: Contexto, destino: Pos & { dimensao: string
 	}
 }
 
-/** Explora até conhecer um lugar destes e o devolve. Não vai até ele. */
-export async function procurar(ctx: Contexto, chaves: readonly string[], tipo: Tipo, vezes = 12): Promise<Lugar> {
+/** Explora até conhecer um lugar destes e o devolve. Não vai até ele. `quer`: recusa os que já se sabe que não servem. */
+export async function procurar(ctx: Contexto, chaves: readonly string[], tipo: Tipo, vezes = 12, quer: (l: Lugar) => boolean = () => true): Promise<Lugar> {
 	const conhecido = async () => ctx.memoria.buscar({
 		tipo, chaves, perto: await ctx.corpo.estado(), limite: 1,
 		// Bicho anda: o que foi visto há muito tempo não vale como achado.
-		aceitar: (l) => serve(ctx, l) && (tipo !== "mob" || Date.now() - l.vistoUltimo < 10 * 60_000),
+		aceitar: (l) => serve(ctx, l) && quer(l) && (tipo !== "mob" || Date.now() - l.vistoUltimo < 10 * 60_000),
 	})[0];
 	await observar(ctx);
 	let andou = 0;

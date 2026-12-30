@@ -242,3 +242,19 @@ test("cuidar da plantação da vila: serve para quem não a fez, e volta como pr
 		assert.equal(cuidadas.length, 2);
 	});
 });
+
+test("mochila quase cheia: antes de seguir o serviço ele vai aos baús da equipe; lotada, de mais longe", async () => {
+	const foi = async (pilhas: number, longe: number) => {
+		let guardando = false;
+		await comGerente("ajudante", 0, async (m, g, memoria) => {
+			memoria.guardar("estoque da equipe", [{ x: longe, y: 64, z: 0 }]);
+			m.fixos.inventario = Array.from({ length: pilhas }, (_, espaco) => ({ espaco, item: "granite", quantidade: 64 }));
+			// Andar leva tempo: dá para ver o que ele foi fazer.
+			m.trocar.ir = () => dormir(100, false);
+			await g.equipe.receber(lerTarefa({ chave: "j1", texto: "juntar carvão", tipo: "juntar", item: "coal", quantidade: 3, baus: [{ x: longe, y: 64, z: 0 }] }));
+			for (let i = 0; i < 40 && !guardando; i++, await dormir(15)) guardando = (await g.equipe.retrato()).atividade === "guardando nos baús da equipe";
+		});
+		return guardando;
+	};
+	assert.deepEqual(await Promise.all([foi(31, 60), foi(12, 60), foi(31, 100), foi(35, 100), foi(35, 300)]), [true, false, false, true, false]);
+});

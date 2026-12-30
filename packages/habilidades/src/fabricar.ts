@@ -209,7 +209,7 @@ export async function fabricar(ctx: Contexto, p: Extract<Passo, { tipo: "fabrica
 	const feito = await esperarAte(ctx, 1500, async () => ((await tenho(ctx)).get(receita.resultado) ?? 0) >= antes + p.vezes * receita.quantidade);
 	// Bancada é barata e leve: vai junto, a menos que já estivesse ali.
 	if (estacao?.pus) await recolher(ctx, estacao.onde, "crafting_table");
-	if (!feito) throw new Falha(`a bancada não entregou ${receita.resultado}`);
+	if (!feito) throw new Falha((await ctx.corpo.inventario()).length >= 36 ? `a mochila está cheia: não coube ${receita.resultado}` : `a bancada não entregou ${receita.resultado}`);
 	ctx.registrar(`fiz ${p.vezes * receita.quantidade} ${receita.resultado}`);
 	await arrumarBarra(ctx);
 }

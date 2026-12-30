@@ -100,15 +100,20 @@ async function alimentar(ctx: Contexto, b: Entidade, isca: string): Promise<bool
 	return false;
 }
 
+/** Até aqui ele enxerga os bichos todos: o que está preso já foi visto e recusado. */
+const JA_VISTO = 40;
+
 /** Acha um bicho solto, faz com que o siga e entra com ele no cercado. Devolve os que ficaram lá dentro. */
-async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entidade[]> {
-	const { dimensao } = await ctx.corpo.estado();
+export async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promise<Entidade[]> {
+	const inicio = await ctx.corpo.estado();
+	const { dimensao } = inicio;
 	const meus = cercas(ctx, dimensao);
 	const soltos = (await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && !meus.some((c) => cercado(c, x)));
 	let alvo: Entidade | undefined;
 	for (const s of soltos.slice(0, 6)) if (!(await emCercado(ctx, s))) { alvo = s; break; }
 	if (!alvo) {
-		const l = await procurar(ctx, [bicho], "mob");
+		// Sem isto, o que já está no cercado seria "achado" sem parar.
+		const l = await procurar(ctx, [bicho], "mob", 6, (x) => noPlano(x, inicio) > JA_VISTO && !meus.some((c) => cercado(c, x)));
 		await irPara(ctx, l, { alcance: 12 });
 		if (!(await ctx.corpo.entidades(56, ["passive"])).some((x) => x.tipo === bicho)) ctx.memoria.esgotar(l.id);
 		return [];

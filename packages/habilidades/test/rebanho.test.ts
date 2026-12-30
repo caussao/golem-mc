@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Entidade } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import type { Cerca } from "../src/cercas.ts";
+import type { Contexto } from "../src/contexto.ts";
+import { trazer } from "../src/rebanho.ts";
+import { MundoFalso } from "./mundo-falso.ts";
+
+test("só há uma galinha, já no cercado: ele vai buscar outra longe, e não acha a mesma sem parar", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const memoria = new Memoria(":memory:");
+	const ctx: Contexto = { ...w.contexto(), memoria };
+	const ditos: string[] = [];
+	ctx.registrar = (t) => void ditos.push(t);
+	const cerca: Cerca = { dimensao: "overworld", min: { x: 4, y: 63, z: -4 }, max: { x: 12, y: 66, z: 4 }, porteira: { x: 4, y: 64, z: 0 }, fora: { x: 3, y: 64, z: 0 }, dentro: { x: 5, y: 64, z: 0 } };
+	memoria.guardar("cercas", [cerca]);
+	ctx.corpo.entidades = async () => [{ uuid: "g1", tipo: "chicken", x: 8.5, y: 64, z: 0.5, distancia: 8 } as Entidade];
+	ctx.corpo.varrer = async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) as never;
+	for (const x of [8, 14, 90]) memoria.lembrar({ tipo: "mob", chave: "chicken", dimensao: "overworld", x, y: 64, z: 0 });
+	await trazer(ctx, cerca, "chicken").catch((x) => ditos.push(`parou: ${(x as Error).stack}`));
+	assert.equal(ditos.find((d) => d.startsWith("achei")), "achei chicken em (90 64 0)", ditos.join("\n"));
+	memoria.fechar();
+});

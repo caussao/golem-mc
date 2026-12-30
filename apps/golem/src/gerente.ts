@@ -38,6 +38,9 @@ const LONGE_DO_FOGO = 40;
 /** Com tantas das 36 pilhas, e os baús da equipe a até esta distância, ele para e guarda. */
 const QUASE_CHEIA = 30;
 const PERTO_DOS_BAUS = 70;
+/** Lotada, nem a bancada tem onde pôr o que faz: vale voltar de mais longe. */
+const LOTADA = 34;
+const LONGE_DOS_BAUS = 110;
 /** O que o leva embora sem passar pelo planejador. */
 const VOLTA_PARA_CASA = /^(?:voltar antes da noite|dormir)$/;
 /** Andando, isto leva uns 25 segundos; morrer e renascer na cama, uns 5. */
@@ -1136,7 +1139,8 @@ export class Gerente implements Central {
 		const baus = ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE);
 		if (!baus?.[0] || (this.#adiar.get("esvaziar") ?? 0) > Date.now()) return false;
 		const e = await ctx.corpo.estado();
-		if (e.dimensao !== "overworld" || noPlano(baus[0], e) > PERTO_DOS_BAUS || (await ctx.corpo.inventario()).length < QUASE_CHEIA) return false;
+		const pilhas = (await ctx.corpo.inventario()).length;
+		if (e.dimensao !== "overworld" || pilhas < QUASE_CHEIA || noPlano(baus[0], e) > (pilhas >= LOTADA ? LONGE_DOS_BAUS : PERTO_DOS_BAUS)) return false;
 		const daObra = new Set(this.#obras.achar(t.obra)?.projeto?.blocos.map((b) => itemDe(b.estado).item));
 		const { tarefa } = t;
 		const serve = (i: string) => daObra.has(i) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || ("item" in tarefa && tarefa.item === i)
