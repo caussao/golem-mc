@@ -294,9 +294,9 @@ const horaDaVolta = (e: Pos, perto?: Arredores) => perto?.ate !== undefined && D
 /** Um item tão acima dos pés só se pega subindo: por uma maçã na copa da vizinha ele cavava o tronco dela e perdia meio minuto. */
 const SO_SUBINDO = 2;
 
-export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
+export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores, basta = quantidade): Promise<void> {
 	try {
-		await minerar(ctx, item, quantidade, blocos, perto);
+		await minerar(ctx, item, quantidade, blocos, perto, basta);
 		// A maçã, a muda e o carvão que caíram junto também servem a alguém. Com a mochila no fim, só o que ele veio buscar.
 		const { y } = await ctx.corpo.estado();
 		if ((await ctx.corpo.inventario()).length < 30) await apanhar(ctx, (id, onde) => valeApanhar(id) && onde.y < y + SO_SUBINDO, 8);
@@ -363,6 +363,8 @@ async function replantarAoLado(ctx: Contexto): Promise<void> {
 	}
 }
 
+/** Mais longe que isto não se vai só para sobrar. */
+const SOBRA_LONGE = 24;
 /** Longe disto, ele não passa mais por aqui: replanta antes de ir. */
 const VOLTA_AQUI = 24;
 /** Pedra a esta distância ainda vale o machado. */
@@ -479,8 +481,10 @@ function nosBausPerto(ctx: Contexto, e: Estado, item: string, falta: number): nu
 	return meusBaus(ctx, e.dimensao).filter((b) => distancia(b, e) < falta * ANDANDO_POR_TRONCO).reduce((s, b) => s + (itensDoBau(b).get(item) ?? 0), 0);
 }
 
-async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
+async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores, basta = quantidade): Promise<void> {
 	const alvoTotal = ((await tenho(ctx)).get(item) ?? 0) + quantidade;
+	/** Já tem o que o pedido usa: o que falta é só para sobrar. */
+	const chega = async () => basta < quantidade && ((await tenho(ctx)).get(item) ?? 0) >= alvoTotal - quantidade + basta;
 	const haviaNosBaus = nosBausPerto(ctx, await ctx.corpo.estado(), item, Infinity);
 	const pular = new Set<string>();
 	const veio = new Map<string, Pos>();
@@ -541,7 +545,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		// Um item que chega atrasado se passa pelo do bloco seguinte, e o último fica no chão.
 		if (completo && !bloco) return solto ? undefined : apanhar(ctx, item);
 		if (!bloco) {
-			if (perto) return apanhar(ctx, item);
+			if (perto || await chega()) return apanhar(ctx, item);
 			if (saidas++ < 2 && blocos.some((b) => EM_TODA_PARTE.test(b)) && await sairDoTerreno(ctx)) continue;
 			if (await irAoLembrado(ctx, item, blocos, pular)) continue;
 			ctx.procura = { item, vezes: ctx.procura.item === item ? ctx.procura.vezes + 1 : 1 };
@@ -566,6 +570,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
 		}
+		if (!completo && noPlano(bloco, await ctx.corpo.estado()) > SOBRA_LONGE && await chega()) return apanhar(ctx, item);
 		if (ctx.equipe && !ctx.equipe.pegar(reservaDaArea((await ctx.corpo.estado()).dimensao, bloco))) {
 			// Outro Golem chegou antes: este pedaço é dele.
 			veio.delete(chave(bloco));

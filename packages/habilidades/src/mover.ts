@@ -10,7 +10,7 @@ import { descerCavando, subirCavando } from "./galeria.ts";
 import { atalhoPeloColega, LONGE_A_PE, saidaPeloColega } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
-import { Freio, rumoSeguro } from "./queda.ts";
+import { Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 import { semChegada } from "./chegada.ts";
 import { levarBancada } from "./fabricar.ts";
 import { refazerPicareta } from "./ferramenta.ts";
@@ -577,6 +577,25 @@ async function subirDegrau(ctx: Contexto, destino: Pos): Promise<boolean> {
 	return false;
 }
 
+/** Mais que isto não é coluna, é o morro. */
+const COLUNA = 40;
+/** O navegador empilha terra até onde sabe e para no alto, com o vazio dos quatro lados: desce tirando o bloco de baixo, até haver chão ao lado. */
+async function descerDaColuna(ctx: Contexto): Promise<void> {
+	const { corpo } = ctx;
+	const e = await assentar(ctx);
+	const obras = protegidas(ctx, e.dimensao);
+	for (let i = 0; i < COLUNA; i++) {
+		const p = pes(await corpo.estado());
+		const lados = await corpo.blocos(LADOS.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z), mais(p, x, -2, z)]));
+		if (lados.some((b) => temBloco(b) || b.id === "water")) break;
+		const [sob, apoio] = await corpo.blocos([mais(p, 0, -1, 0), mais(p, 0, -2, 0)]);
+		if (!sob || !apoio || !temBloco(apoio) || sob.dureza < 0 || sob.dureza > 5 || DE_ALGUEM.test(sob.id) || obras.some((c) => dentroDe(c, sob))) break;
+		if (i === 0) ctx.registrar(`no alto de uma coluna, sem chão em volta: desço por ela, de ${texto(e)}`);
+		if (!(await quebrar(ctx, sob))) break;
+		if (!(await esperarAte(ctx, 2_000, async () => { const n = await corpo.estado(); return n.noChao && pes(n).y < p.y; }))) break;
+	}
+}
+
 /**
  * Quando o navegador não acha saída: abre com as mãos a passagem para um lado e anda um bloco.
  * Resolve o que ele não sabe fazer, como quebrar a folha na altura da cabeça e descer de uma árvore.
@@ -622,7 +641,9 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		if (noPlano(await corpo.estado(), e) > 0.6) return;
 	}
 	// Nada em volta para abrir: um pulo para longe da beirada onde o corpo pode ter ficado preso.
-	const a = await rumoSeguro(ctx, e, Array.from({ length: 8 }, (_, i) => vez * 2.4 + i * (Math.PI / 4))) ?? vez * 2.4;
+	const rumos = Array.from({ length: 8 }, (_, i) => vez * 2.4 + i * (Math.PI / 4));
+	const a = await rumoSeguro(ctx, e, rumos) ?? await rumoSeguro(ctx, e, rumos, QUEDA_QUE_DOI);
+	if (a === undefined) return descerDaColuna(ctx);
 	await corpo.olhar({ x: e.x + Math.cos(a) * 5, y: e.y + 1.6, z: e.z + Math.sin(a) * 5 });
 	await corpo.teclas({ frente: true, pular: true });
 	try {

@@ -263,6 +263,18 @@ test("quem corta longe a madeira do dormitório está andando: a IA não o tira 
 	assert.ok(quem.frases.includes(`dá tp no ${colega.id}`), quem.frases.join());
 });
 
+test("quem já tem a madeira da obra e está indo buscar areia não é chamado de volta; a caminho de mais pedra, sim", async () => {
+	for (const [busca, volta] of [["sand", false], ["cobblestone", true]] as const) {
+		const m = await comPreparo(["G1", "G2", "G3", "G4"]);
+		noite(m.golems, false);
+		const quem = m.golems.find((g) => g.atual?.tipo === "erguer")!, colega = m.golems.find((g) => g !== quem)!;
+		for (const g of m.golems) g.onde = g === colega ? { ...g.onde } : { ...g.onde, x: -160, z: 100 };
+		quem.mais = { ...quem.mais, leva: { [`${m.memoria.guardado<any>("vila").madeira}_log`]: 200 }, busca };
+		for (let i = 0; i < 6; i++) await m.passar(m.chefe, 3000);
+		assert.equal(quem.frases.some((f) => f.startsWith("dá tp")), volta, `${busca}: ${quem.frases.join()}`);
+	}
+});
+
 test("antes da primeira noite a IA não tira do dormitório quem ainda caminha até a árvore; parado de verdade, ele recomeça, e o dormitório não fica sem ninguém", async () => {
 	let manda = false, veio = 0;
 	const cerebro: Pick<Cerebro, "conduzir" | "mandar"> = {

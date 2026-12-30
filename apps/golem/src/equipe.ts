@@ -94,6 +94,10 @@ export interface RetratoDaEquipe {
 	mortes?: { quando: number; como: string; onde?: Pos }[];
 	/** Ausente quando ele não sabe a hora. `falta`: ms até anoitecer. `clareia`: ms até o sol nascer. */
 	hora?: { noite: boolean; falta: number; clareia?: number };
+	/** Segura o lugar de um colega longe de casa, ou foi em casa enquanto um colega segura o seu. `noite`: até clarear. */
+	posto?: { com: string; papel: "guarda" | "fora"; noite?: true };
+	/** O que está indo buscar no mundo agora. */
+	busca?: string;
 	/** Fechado no chão, parado ou trabalhando por túnel. */
 	fechado?: boolean;
 }

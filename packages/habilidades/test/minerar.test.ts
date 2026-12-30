@@ -617,3 +617,21 @@ test("no meio da vila, toda pedra à vista é de um lote: sai do terreno e tira 
 	assert.ok(!ctx.diario.some((l) => l.startsWith("procurando")), ctx.diario.join("; "));
 	assert.ok(perto({ x: 0.5, y: 64, z: 0.5 }) < 60, `foi parar em ${m.eu.x} ${m.eu.z}`);
 });
+
+test("com a areia que a obra usa na mão, não vai a outro rio só para completar a leva; o que está ao lado, leva", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	for (let i = 0; i < 8; i++) w.mundo.set(`${2 + i % 4},63,${2 + Math.floor(i / 4)}`, "sand");
+	for (let i = 0; i < 16; i++) w.mundo.set(`${60 + i % 4},63,${Math.floor(i / 4)}`, "sand");
+	const areia = [...w.mundo.keys()].map((c) => { const [x, y, z] = c.split(",").map(Number); return { x: x!, y: y!, z: z! }; });
+	const ctx = w.contexto(), { blocos, quebrar } = ctx.corpo;
+	let pegou = 0;
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 0.5, soltaItem: true })),
+		quebrar: async (p: Pos) => { const era = w.estado(p) === "sand"; await quebrar(p); if (era) { pegou++; w.dar([["sand", 1]]); } },
+		varrer: async () => ({ dimensao: "overworld", raio: 5, pedacos: [], pontos: [], achados: areia.filter((p) => w.estado(p) === "sand").map((p) => ({ ...p, id: "sand", exposto: true })) }),
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "sand", 24, ["sand"], undefined, 6);
+	assert.equal(pegou, 8, ctx.diario.join("; "));
+	assert.ok(w.eu.x < 20, `foi até ${w.eu.x}`);
+});

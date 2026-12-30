@@ -33,16 +33,31 @@ test("contorno que para no meio ainda tenta o destino dali", async () => {
 	ctx.corpo.ir = async () => false;
 	await assert.rejects(irPara(ctx, longe, { cavar: false }), SemSaida);
 	// Agora ele consegue recuar e abrir para o lado; ali fica preso até a terceira parte do contorno falhar.
-	let pulos = 0;
-	ctx.corpo.teclas = async (q) => { if (q.pular) pulos++; };
+	// Cada vez que se desencalha, ele olha a coluna de cada um dos quatro lados.
+	let lados = 0;
+	const { blocos } = ctx.corpo;
+	ctx.corpo.blocos = async (l, ...r) => { if (l.length === 6) lados++; return blocos(l, ...r); };
 	ctx.corpo.ir = async (p) => {
-		if (w.eu.x < 0 && w.eu.z > 36 && pulos < 6) return false;
+		if (w.eu.x < 0 && w.eu.z > 36 && lados < 6 * 4) return false;
 		w.eu = { ...p };
 		return true;
 	};
 	await irPara(ctx, longe, { cavar: false });
-	assert.equal(pulos, 6);
+	assert.equal(lados, 6 * 4);
 	assert.ok(Math.hypot(w.eu.x - 100, w.eu.z) < 4, JSON.stringify(w.eu));
+});
+
+test("no alto de uma coluna de terra, com o vazio dos quatro lados, desce por ela em vez de pular", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 84, z: 0.5 });
+	for (let y = 64; y < 84; y++) w.mundo.set(`0,${y},0`, "dirt");
+	const ctx = w.contexto();
+	let pulos = 0;
+	ctx.corpo.teclas = async (q) => { if (q.pular) pulos++; };
+	ctx.corpo.ir = async () => { if (w.eu.y <= 66) throw new Error("desceu"); return false; };
+	await assert.rejects(irPara(ctx, { x: 100, y: 84, z: 0 }, { cavar: false }), /desceu/);
+	assert.ok(w.eu.y <= 66, `ficou em ${w.eu.y}`);
+	assert.ok(ctx.diario.some((l) => l.startsWith("no alto de uma coluna")), ctx.diario.join("\n"));
+	assert.equal(pulos, 0);
 });
 
 test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pelo outro, e depois de cinco desiste na hora", async () => {

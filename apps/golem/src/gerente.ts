@@ -176,6 +176,8 @@ export class Gerente implements Central {
 	#entregue = false;
 
 	#atividade = "começando";
+	/** O que está indo buscar no mundo agora. */
+	#busca: string | undefined;
 	#adiar = new Map<string, number>();
 	readonly #teimosia = new Map<string, number>();
 	/** A vontade que está sendo atendida, para a vigia saber do que desistir. */
@@ -570,7 +572,7 @@ export class Gerente implements Central {
 			const vestido = itens && await this.ctx.corpo.vestido().catch(() => undefined);
 			const cama = this.ctx.memoria.guardado<Pos | null>("cama");
 			return {
-				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade,
+				nome: this.#nome, sabe: SABE, pausado: this.#pausado, atividade: this.#pausado ? "parado" : this.#atividade, ...(this.#busca ? { busca: this.#busca } : {}),
 				livre: e !== undefined && !this.#assumido && !this.#pausado && !this.#encerrar && this.#chamados.length === 0 && !this.#seguindo && this.fila.itens.every((t) => this.#obras.espera(t)),
 				...(e ? { onde: { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z), dimensao: e.dimensao } } : {}),
 				...(e ? await this.#tarefas.sinais(e).catch(() => ({})) : {}),
@@ -1189,7 +1191,9 @@ export class Gerente implements Central {
 		const { tarefa } = t;
 		const item = "item" in tarefa ? tarefa.item : undefined;
 		const daReceita = new Set((item ? [item] : tarefa.tipo === "equipar" ? [...tarefa.itens, "white_bed"] : []).flatMap((i) => [...ingredientesDe(ctx.jogo, i)]));
-		const leva = (i: string) => daObra.has(i) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || item === i
+		// Do vidro da obra que ficou no baú um colega fazia as janelas dele, e a areia era buscada outra vez.
+		const comVidro = [...daObra].some((i) => i.includes("glass"));
+		const leva = (i: string) => daObra.has(i) || (comVidro && /^(?:glass|(?:red_)?sand)$/.test(i)) || (daObra.size > 0 && /_(?:log|planks)$|^(?:cobblestone|stone|stick)$/.test(i)) || item === i
 			|| (tarefa.tipo === "abastecer" && tarefa.item === "white_bed" && /_(?:wool|bed)$/.test(i)) || (tarefa.tipo === "cuidar" && /seed|wheat|_hoe$|bucket/.test(i))
 			|| (daReceita.has(i) && 64);
 		const servico = { lugares: ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE) ?? [], leva, voltar: /^(?:obter|abastecer|cacar|explorar)$/.test(tarefa.tipo), aoIr: () => { this.#atividade = "guardando nos baús"; } };
@@ -1537,13 +1541,18 @@ export class Gerente implements Central {
 		this.ctx.registrar(`${nome}: ${descrever(passo)}${passos.length > 1 ? ` (mais ${passos.length - 1} passos)` : ""}`);
 		// Só um passo por vez: o mundo muda, e planejar de novo custa cerca de 1 ms.
 		// Na equipe, em levas: entre uma e outra ele vê o que um colega já deixou nos baús.
-		const viagem = passo.tipo === "coletar" ? { ...passo, quantidade: Math.min(Math.max(passo.quantidade, minimo(passo.item)), emEquipe ? LEVA_DE_EQUIPE : Infinity) } : passo;
+		const viagem = passo.tipo === "coletar" ? { ...passo, basta: passo.quantidade, quantidade: Math.min(Math.max(passo.quantidade, minimo(passo.item)), emEquipe ? LEVA_DE_EQUIPE : Infinity) } : passo;
 		if (await this.ctx.oportunidades?.ver()) {
 			await this.ctx.oportunidades?.pegar();
 			// O que pegou conta: o passo foi calculado antes, e o pedido pode já estar cumprido.
 			return "andou";
 		}
-		await executarPasso(this.ctx, viagem);
+		if (viagem.tipo === "coletar") this.#busca = viagem.item;
+		try {
+			await executarPasso(this.ctx, viagem);
+		} finally {
+			this.#busca = undefined;
+		}
 		return "andou";
 	}
 

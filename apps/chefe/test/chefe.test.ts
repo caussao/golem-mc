@@ -797,6 +797,7 @@ test("baú da equipe no mato: com o dormitório de pé, manda tirar de lá, e os
 	const outro = m.novo(), ordens: Extract<TarefaDeEquipe, { tipo: "arrumar" }>[] = [];
 	for (let i = 0; i < 60; i++) {
 		await m.passar(outro);
+		if (m.golems.some((g) => g.atual?.tipo === "arrumar" && /mato/.test(g.atual.texto))) assert.ok(m.golems.every((g) => g.atual?.tipo !== "equipar"), "quem vai buscar a cama no baú não pode achá-lo fora do lugar");
 		for (const g of m.golems) { if (g.atual?.tipo === "equipar" && g.atual.camas[0]) g.tem = { ...g.tem!, cama: g.atual.camas[0], camaNaMao: false }; if (g.atual?.tipo === "arrumar" && /mato/.test(g.atual.texto)) ordens.push(g.atual); if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
 	}
 	assert.equal(ordens.length, 1, `uma vez só, e não a cada volta: ${m.golems.map((g) => g.historico.map((t) => t.texto).join("; ")).join("\n")}`);

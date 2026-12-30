@@ -349,6 +349,8 @@ const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16, carvao: 16, ferro: 12
 const TORAS_QUE_DECIDEM = 8;
 /** A esta distância do primeiro terreno, a árvore que ele começou a cortar já não é a de perto. */
 const PRACA_MUDOU = 48;
+/** Isto se acha perto da vila: não segura longe quem já tem a madeira da obra. */
+const HA_EM_CASA = /_log$|^(?:cobblestone|stone|dirt|coal)$/;
 /** O que se cava fechado no chão, e a partir de quanto vale ir aos baús assim que clareia. */
 const DA_NOITE = /^(?:cobblestone|cobbled_deepslate|coal|raw_iron|iron_ingot)$/;
 const VALE_A_IDA = 32;
@@ -1934,7 +1936,8 @@ export class Chefe implements Central {
 		if (!vila || this.donos.length === 0) return;
 		for (const e of this.#estado.entregas.filter((x) => x.tipo === "erguer")) {
 			const c = this.#contatos.find((x) => x.id === e.golem), r = c && this.#respondeu(c.id), l = loteDe(vila, e.lote!);
-			if (!c || !r?.onde || !l || r.pausado || r.fechado || this.#exposto(r) || (this.#trazidos.get(c.id) ?? 0) > this.#agora()) continue;
+			// Com a madeira toda, ele pode estar a caminho da areia: chamado, faria a mesma viagem outra vez.
+			if (!c || !r?.onde || !l || r.pausado || r.posto || r.fechado || (r.busca && !HA_EM_CASA.test(r.busca)) || this.#exposto(r) || (this.#trazidos.get(c.id) ?? 0) > this.#agora()) continue;
 			const longe = (o: RetratoDaEquipe["onde"]) => (!o || o.dimensao !== vila.dimensao ? Infinity : Math.hypot(o.x - l.area.x - l.area.largura / 2, o.z - l.area.z - l.area.fundo / 2));
 			const { toras } = this.#materialQueFalta(l), madeira = l.pedido?.madeira ?? vila.madeira;
 			if (toras === 0 || longe(r.onde) <= VOLTA_DE_TP || longe(r.onde) === Infinity || emToras([...Object.entries(r.leva ?? {}), ...Object.entries(this.#estoque())], madeira) < toras) continue;
@@ -2102,9 +2105,10 @@ export class Chefe implements Central {
 		const hora = this.#agora() - ultima > ARRUMAR_DE_NOVO && !this.#estado.entregas.some((e) => e.tipo === "arrumar");
 		// Acabou de arrumar e a mochila continua cheia: é coisa que fica com ele, e ir de novo não mudaria nada.
 		const jaFoi = this.#estado.feitos?.findLast((f) => f.golem === c.id && f.oque === "arrumar " && f.fim === "pronto");
-		// Baú no mato, já havendo teto: não espera a hora de arrumar.
+		// Baú no mato, já havendo teto: não espera a hora de arrumar, só que os colegas acabem de pegar nele o que vestem e a cama.
 		const mato = (r.tem?.relento ?? 0) > 0 && this.#eNoite() !== true && this.#lotes().some((l) => (l.dormitorio || eArmazem(l)) && l.estado === "pronto")
-			&& this.#agora() - this.#mudouBau > MUDAR_BAU_DE_NOVO && !this.#estado.entregas.some((e) => e.tipo === "arrumar");
+			&& this.#agora() - this.#mudouBau > MUDAR_BAU_DE_NOVO && !this.#estado.entregas.some((e) => e.tipo === "arrumar" || e.tipo === "equipar")
+			&& !this.#contatos.some((o) => { const x = o === c ? undefined : this.#respondeu(o.id); return x && this.#equiparPara(o, x); });
 		if (!mato && !(cheio && this.#agora() - (jaFoi?.acabou ?? -Infinity) > ARRUMAR_DE_NOVO / 2) && !(hora && sempre)) return undefined;
 		if (mato) this.#mudouBau = this.#agora();
 		return this.#arrumar(baus, false, mato);

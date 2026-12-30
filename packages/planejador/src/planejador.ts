@@ -9,7 +9,8 @@ export type Pedido =
 
 export type Passo =
 	| { tipo: "bau"; bau: string; item: string; quantidade: number }
-	| { tipo: "coletar"; item: string; quantidade: number; blocos: readonly string[]; ferramentas?: string[] }
+	/** `basta`: o que o pedido usa; o resto da quantidade é para já deixar pronto, e não vale uma viagem. */
+	| { tipo: "coletar"; item: string; quantidade: number; blocos: readonly string[]; ferramentas?: string[]; basta?: number }
 	| { tipo: "cacar"; item: string; quantidade: number; mobs: readonly string[] }
 	| { tipo: "fabricar"; receita: Receita; vezes: number; escolha: (string | null)[]; mesa: boolean }
 	| { tipo: "fundir"; receita: Receita; vezes: number; entrada: string; combustivel: string; quantidadeCombustivel: number };

@@ -171,11 +171,13 @@ export async function beirada(ctx: Contexto, e: Pos, alvo: { x: number; z: numbe
 	return maiorQueda(await olharAdiante(ctx, e, rumo), e, rumo) > QUEDA_QUE_DOI;
 }
 
-/** Dos ângulos dados, o primeiro para onde dá para correr uns passos sem cair de um lugar alto. */
-export async function rumoSeguro(ctx: Contexto, e: Pos, angulos: readonly number[]): Promise<number | undefined> {
+/**
+ * Dos ângulos dados, o primeiro para onde dá para correr uns passos sem cair de um lugar alto.
+ * Só um degrau: quem sai do que se olhou já caindo mais que isso pode estar indo para um abismo.
+ */
+export async function rumoSeguro(ctx: Contexto, e: Pos, angulos: readonly number[], limite = 1.2): Promise<number | undefined> {
 	const ver = await olharEmVolta(ctx, e);
-	// Só um degrau: quem sai do que se olhou já caindo mais que isso pode estar indo para um abismo.
-	return angulos.find((a) => maiorQueda(ver, e, { x: Math.cos(a), z: Math.sin(a) }) <= 1.2);
+	return angulos.find((a) => maiorQueda(ver, e, { x: Math.cos(a), z: Math.sin(a) }) <= limite);
 }
 
 const PASSOS = /^(?:fall|walk|jump)$/;
