@@ -4,6 +4,7 @@
  *
  *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 401 --so dormitorio
  *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 321 --em 200,-40 --so dormitorio,praca,casa,rua,campo --minutos 90
+ *   node ferramentas/prova-redondeza.ts --vaga 3 --semente 10 --em=-8,-8 --so praca,agua,casa,ruas      a casa mais perto da água, a de mais terra e a rua até elas
  *
  * Quem mede é o mundo gravado: paredes de terra e vãos de dois blocos ou mais encostados no que se construiu, caminho andável
  * da porta até a praça, camas armadas e pontos escuros.
@@ -12,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { bausDoProjeto, Cena, chaoDoLote, escurosEm, idDe, type Lote, lugaresDasCamas, type Obra, planejarVila, type Vila, voltaDoLote } from "@golem/construcao";
+import { bausDoProjeto, Cena, chaoDoLote, colunaEm, escurosEm, idDe, type Lote, lugaresDasCamas, type Obra, planejarVila, type Vila, voltaDoLote } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, colocarCama, ContextoVivo, lerRelevo, guardarNoBau, prepararLuz, Reflexos, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
@@ -70,6 +71,28 @@ function medir(w: ReturnType<typeof abrirMundo>, vila: Vila, prontos: readonly L
 		}
 	}
 	conferir("terreno em volta do que ficou pronto", paredes + vaos <= beiras * 0.02, `${paredes} paredes e ${vaos} vãos de 2 blocos ou mais em ${beiras} beiras${erradas.length ? `; ${erradas.slice(0, 8).join("; ")}` : ""}`);
+	// A dois passos de cada casa, em toda a volta: no nível do piso, e cheio por baixo.
+	const deLote = new Set(vila.lotes.filter((l) => l.projeto).flatMap((l) => l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`)));
+	for (const l of prontos.filter((o) => o.tipo === "casa")) {
+		const pes = new Set(l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`)), margem = new Map<string, number>();
+		let [agua, ocos] = [0, 0];
+		const cheio = (x: number, z: number, y: number) => { for (let i = 1; i <= 3; i++) if (/^(air|cave_air|void_air|water|lava)$/.test(idDe(w.estado({ x, y: y - i, z }) ?? "air"))) ocos++; };
+		for (const k of pes) {
+			const [x, z] = k.split(",").map(Number) as [number, number];
+			cheio(x, z, l.origem!.y);
+			for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+				const n = `${x + dx},${z + dz}`;
+				if (deLote.has(n) || margem.has(n)) continue;
+				const h = topo(x + dx, z + dz, l.origem!.y);
+				if (/^(water|lava)$/.test(idDe(w.estado({ x: x + dx, y: h, z: z + dz }) ?? ""))) { agua++; margem.set(n, 0); continue; }
+				margem.set(n, h - l.origem!.y);
+				cheio(x + dx, z + dz, h);
+			}
+		}
+		const hs = [...margem.values()], conta = (f: (h: number) => boolean) => hs.filter(f).length;
+		const [plano, um, mais] = [conta((h) => h === 0) - agua, conta((h) => Math.abs(h) === 1), conta((h) => Math.abs(h) > 1)];
+		conferir(`margem de dois blocos em volta de ${l.nome}`, mais === 0 && plano >= 0.9 * (hs.length - agua) && agua === 0 && ocos === 0, `${plano} no nível do piso, ${um} com um degrau, ${mais} com dois ou mais, ${agua} de água, em ${hs.length}; ${ocos} vazios nos três blocos de baixo`);
+	}
 	const passa = (c: Pos) => ["nada", "porta", "portao"].includes(formaDe(w.estado(c) ?? "stone")) && !/water|lava/.test(w.estado(c) ?? "");
 	const fica = (c: Pos) => passa(c) && passa({ ...c, y: c.y + 1 }) && !passa({ ...c, y: c.y - 1 }) && !["cerca"].includes(formaDe(w.estado({ ...c, y: c.y - 1 }) ?? "air"));
 	const praca = { ...vila.centro, x: vila.centro.x + 1, y: topo(vila.centro.x + 1, vila.centro.z + 1, vila.centro.y) + 1, z: vila.centro.z + 1 };
@@ -111,14 +134,20 @@ try {
 	}, relevo);
 	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ vila, relevo }));
 	const terra = (l: Lote) => voltaDoLote(vila, relevo, l).length + l.alicerce!.length;
+	/** Colunas de água a três passos do lote. */
+	const agua = ({ area: a }: Lote) => {
+		let n = 0;
+		for (let x = a.x - 3; x < a.x + a.largura + 3; x++) for (let z = a.z - 3; z < a.z + a.fundo + 3; z++) if (colunaEm(relevo, x, z)?.agua) n++;
+		return n;
+	};
 	/** De cada tipo pedido, o lote em que o terreno mais atrapalha. */
 	const escolhidos: Lote[] = [];
 	for (const q of values.so.split(",")) {
-		const serve = (l: Lote) => !escolhidos.includes(l) && (q === "tudo" || (q === "dormitorio" ? l.dormitorio === true : q === "campo" ? l.tipo === "plantacao" || l.tipo === "bosque" : q === "casa" ? l.tipo === "casa" && !l.dormitorio : l.tipo === q));
-		const achados = vila.lotes.filter(serve).sort((a, b) => terra(b) - terra(a));
-		escolhidos.push(...(q === "tudo" ? achados : achados.slice(0, 1)));
+		const serve = (l: Lote) => !escolhidos.includes(l) && (q === "tudo" || (q === "ruas" ? l.tipo === "rua" : q === "agua" ? l.tipo === "casa" && !l.dormitorio : q === "dormitorio" ? l.dormitorio === true : q === "campo" ? l.tipo === "plantacao" || l.tipo === "bosque" : q === "casa" ? l.tipo === "casa" && !l.dormitorio : l.tipo === q));
+		const achados = vila.lotes.filter(serve).sort((a, b) => (q === "agua" ? agua(b) - agua(a) : terra(b) - terra(a)));
+		escolhidos.push(...(q === "tudo" || q === "ruas" ? achados : achados.slice(0, 1)));
 	}
-	linha(`vila em ${vila.centro.x} ${vila.centro.y} ${vila.centro.z}, eixo ${vila.eixo}; a erguer: ${escolhidos.map((l) => `${l.nome} (tirar ${voltaDoLote(vila, relevo, l).length}, pôr ${l.alicerce!.length})`).join(", ")}`);
+	linha(`vila em ${vila.centro.x} ${vila.centro.y} ${vila.centro.z}, eixo ${vila.eixo}; a erguer: ${escolhidos.map((l) => `${l.nome} (tirar ${voltaDoLote(vila, relevo, l).length}, pôr ${l.alicerce!.length}, água perto ${agua(l)})`).join(", ")}`);
 	const meio = (l: Lote): Pos => ({ x: l.area.x + l.area.largura / 2, y: l.y, z: l.area.z + l.area.fundo / 2 });
 	/** Sempre do mesmo canto, para comparar o antes e o depois. */
 	const retrato = async (l: Lote, quando: string) => {

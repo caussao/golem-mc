@@ -76,6 +76,19 @@ test("achou uma ovelha e quer outra: não volta aonde já olhou; minutos depois,
 	memoria.fechar();
 });
 
+test("achou uma ovelha longe, do lado de lá: a próxima ele procura por ali, e não do outro lado da vila", async () => {
+	const memoria = new Memoria(":memory:");
+	const { ctx, passou } = andarilho(memoria);
+	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
+	for (let i = 0; i < 2; i++) await explorar(ctx, [], "sheep", false);
+	await ctx.corpo.ir({ x: 40, y: 64, z: 240 }, {});
+	acabarBusca(ctx, "sheep");
+	await explorar(ctx, [], "sheep", false);
+	const p = passou.at(-1)!;
+	assert.ok(Math.hypot(p.x - 40, p.z - 240) < 110, JSON.stringify(p));
+	memoria.fechar();
+});
+
 test("minério e árvore: não volta aonde ele ou um colega já passou os olhos", async () => {
 	const memoria = new Memoria(":memory:");
 	const { ctx, passou } = andarilho(memoria);

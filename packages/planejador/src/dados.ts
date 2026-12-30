@@ -28,11 +28,13 @@ export class Jogo {
 	readonly receitas: readonly Receita[];
 	readonly #porResultado = new Map<string, Receita[]>();
 	#itens: Set<string> | undefined;
+	readonly #tinta: readonly Receita[];
 	readonly #classe: ReadonlyMap<string, Classe>;
 	readonly #incorreto: ReadonlyMap<Nivel, ReadonlySet<string>>;
 
 	constructor(todas: Receita[], classe: ReadonlyMap<string, Classe>, incorreto: ReadonlyMap<Nivel, ReadonlySet<string>>) {
 		const receitas = this.receitas = todas.filter((r) => !soRepinta(r));
+		this.#tinta = todas.filter((r) => r.resultado.endsWith("_wool") && r.grade.some((g) => g?.some((i) => i.endsWith("_dye"))));
 		this.#classe = classe;
 		this.#incorreto = incorreto;
 		for (const r of receitas) {
@@ -44,6 +46,11 @@ export class Jogo {
 
 	receitasDe(item: string): readonly Receita[] {
 		return this.#porResultado.get(item) ?? [];
+	}
+
+	/** Como pintar lã de outra cor. O planejador não conta com isto: ele mandaria caçar atrás da tinta. */
+	tingir(la: string): Receita | undefined {
+		return this.#tinta.find((r) => r.resultado === la);
 	}
 
 	/** Existe alguma receita que faça ou use o item. */

@@ -166,6 +166,28 @@ test("camas: o colega que achou lã no caminho já tem a sua, e ele junta uma a 
 	assert.match(c.ctx.diario.join("\n"), /1 colega\(s\) já têm cama ou lã/);
 });
 
+test("camas: com uma pronta e a noite chegando, entrega o que tem em vez de ir longe atrás de outra", async () => {
+	const com = async (faltam: number, la = 0) => {
+		const c = cena(juntar("white_bed", 4), (m, p) => {
+			if (p.tipo !== "ter") return;
+			if (p.item.endsWith("_bed")) m.itens.delete("white_wool");
+			m.itens.set(p.item, p.quantidade);
+		});
+		c.m.dar([["chest", 1], ["white_bed", 1], ["white_wool", la]]);
+		// O dia dele tem dez minutos e meio de luz.
+		c.ctx.memoria.guardar("amanheceu", Date.now() - 10.5 * 60_000 + faltam * 60_000);
+		await c.ate();
+		return c;
+	};
+	const tarde = await com(1.5);
+	assert.deepEqual(tarde.pedidos.filter((p) => /wool|bed/.test(p)), []);
+	assert.match(tarde.ctx.diario.join("\n"), /entrego 1 de 4 white_bed: a noite vem aí/);
+	const comLa = await com(1.5, 3);
+	assert.deepEqual(comLa.pedidos.filter((p) => /wool|bed/.test(p)), ["white_bed 2"], "a lã de mais uma já está com ele");
+	assert.match(comLa.ctx.diario.join("\n"), /entrego 2 de 4/);
+	assert.ok((await com(6)).pedidos.some((p) => p.includes("_bed")), "com dia pela frente, segue juntando");
+});
+
 test("carne crua e a fornalha que ele lembrava já não está lá: faz a sua e assa", async () => {
 	const pedidos: string[] = [];
 	const c = cena(juntar("comida", 4), (m, p) => {

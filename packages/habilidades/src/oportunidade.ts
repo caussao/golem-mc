@@ -43,6 +43,8 @@ const BICHOS: Readonly<Record<string, string>> = { cow: "beef", mooshroom: "beef
 const PERTO_DO_BICHO = 9;
 /** Enquanto a equipe não tem cama para todos, toda ovelha a esta distância interessa. */
 const PERTO_DA_LA = 40;
+/** Faltando cama, com isto de comida ele passa reto pelos outros bichos. */
+const CARNE_COM_PRESSA = 4;
 const OLHA_A_CADA_MS = 2_500;
 /** Depois de um desvio que não deu em nada, ele segue o caminho um pouco antes de olhar de novo. */
 const DESCANSO_MS = 6_000;
@@ -118,7 +120,8 @@ export class Oportunidades {
 			return true;
 		}
 		// À noite ele não sai atrás de ovelha; de dia, enquanto falta cama a alguém, vale um desvio bem maior.
-		if (eNoite(this.#ctx) !== true && faltamCamas(this.#ctx, e.dimensao) > 0) {
+		const querLa = eNoite(this.#ctx) !== true && faltamCamas(this.#ctx, e.dimensao) > 0;
+		if (querLa) {
 			for (const x of await corpo.entidades(PERTO_DA_LA, ["passive"])) {
 				if (x.tipo !== "sheep" || Math.abs(x.y - e.y) > 10 || !this.#novo(x.uuid) || semLa(x.uuid)) continue;
 				if (intocavel(this.#ctx, e.dimensao, x) || noMeuCercado(this.#ctx, e.dimensao, x) || await emCercado(this.#ctx, x)) continue;
@@ -130,7 +133,8 @@ export class Oportunidades {
 		if (bichos.length === 0) return false;
 		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
 		const la = [...tem].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : i.endsWith("_bed") ? 3 : 0), 0);
-		const chega = await this.#carneQueChega();
+		// Cada vaca no caminho custa uns quinze segundos do único dia que ele tem para achar as ovelhas.
+		const chega = Math.min(await this.#carneQueChega(), querLa ? CARNE_COM_PRESSA : Infinity);
 		for (const b of bichos) {
 			if (comida >= chega && !(b.tipo === "sheep" && la < 3 && !this.#ctx.memoria.guardado("cama"))) continue;
 			if (intocavel(this.#ctx, e.dimensao, b) || noMeuCercado(this.#ctx, e.dimensao, b) || await emCercado(this.#ctx, b)) continue;

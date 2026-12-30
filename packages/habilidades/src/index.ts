@@ -31,6 +31,7 @@ export * from "./sobreviver.ts";
 export * from "./oficina.ts";
 export * from "./subsolo.ts";
 export * from "./terreno.ts";
+export * from "./tingir.ts";
 export * from "./area.ts";
 export * from "./toca.ts";
 export * from "./obra.ts";

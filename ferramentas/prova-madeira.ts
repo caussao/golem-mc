@@ -144,6 +144,7 @@ try {
 		const inicio = await m.corpo.estado();
 		const centro = { x: Math.floor(inicio.x), y: Math.floor(inicio.y), z: Math.floor(inicio.z) };
 		const antes = arvores(await gravado(), centro);
+		const haviaTronco = new Set([...antes.values()].flatMap((a) => a.troncos.map(chaveDe)));
 		const soltasAntes = new Set([...antes.values()].filter((a) => a.solta).flatMap((a) => a.troncos.map(chaveDe)));
 
 		const memoria = new Memoria(":memory:");
@@ -177,7 +178,8 @@ try {
 		await esperar(1_500);
 		const w = await gravado();
 		const depois = arvores(w, centro);
-		const soltas = [...depois.values()].filter((a) => a.solta && a.troncos.some((t) => !soltasAntes.has(chaveDe(t))));
+		// Uma árvore nascida depois, na beira do mapa que ele abriu andando, não é obra dele.
+		const soltas = [...depois.values()].filter((a) => a.solta && a.troncos.some((t) => haviaTronco.has(chaveDe(t)) && !soltasAntes.has(chaveDe(t))));
 		// Um pé é o tronco mais baixo de uma árvore plantada que ele cortou.
 		const havia = new Map([...antes.values()].filter((a) => !a.solta).map((a) => [a, a.troncos.reduce((p, t) => (t.y < p.y ? t : p))]));
 		const cortadas = [...havia].filter(([a]) => a.troncos.some((t) => !/_log/.test(w.estado(t) ?? "")));
@@ -194,6 +196,9 @@ try {
 		linha(`  caminhadas: ${[...relogio.idas].map(([e, i]) => `${e} ${i.vezes} em ${(i.ms / 1000).toFixed(0)} s`).join(", ")}`);
 		linha(`  mais pedidos: ${relogio.maisChamadas(14)}`);
 		linha(`  ${cortadas.length} árvores cortadas, ${pela.length} pela metade, ${soltas.length} grupos de tronco no ar (${soltas.reduce((n, a) => n + a.troncos.length, 0)} troncos${soltas.length > 0 ? `, como ${chaveDe(soltas[0]!.troncos[0]!)}` : ""}); ${plantadas.length} pés com muda, ${h.tocos(ctx, e, 500).length} anotados`);
+		for (const a of [...antes.values()].filter((x) => x.troncos.some((p) => soltas.some((s) => s.troncos.some((q) => chaveDe(p) === chaveDe(q)))))) {
+			linha(`  ficou no ar: ${a.troncos.map((p) => `${chaveDe(p)}${/_log/.test(w.estado(p) ?? "") ? "" : " (tirou)"}`).join("; ")}`);
+		}
 		linha(`  no chão: ${noChao(/_log$/)} troncos, ${noChao(/_sapling$/)} mudas; vida mínima ${vidaMinima}; andou ${andado.toFixed(0)}; ${machado}; ${falas} falas`);
 	}
 } catch (x) {

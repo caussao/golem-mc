@@ -84,6 +84,12 @@ test("quem passa a trinta e cinco blocos de uma ovelha a pega, enquanto falta ca
 	contarCamas(b!, tem({ white_wool: 3 }));
 	trocar();
 	assert.equal(await olhar(), false, "ninguém mais precisa");
+	bichos(a!, [{ tipo: "cow", x: 5 }]);
+	a!.m.dar([["beef", 5]]);
+	assert.equal(await olhar(), true, "com todos servidos, a vaca no caminho vale");
+	contarCamas(b!, tem({}));
+	trocar();
+	assert.equal(await olhar(), false, "faltando cama, ele já tem o que comer e passa reto");
 }));
 
 test("atrás de comida, a ovelha um pouco mais longe ganha da vaca, até todos terem cama", () => equipe(["Ana", "Bia"], async ([a, b], trocar) => {

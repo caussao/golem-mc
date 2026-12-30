@@ -303,6 +303,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let voltas = 0;
 	let conferiu = false;
 	let subidas = 0;
+	let descidas = 0;
 	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
 	let direto = false;
 	for (;;) {
@@ -336,12 +337,17 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 				continue;
 			}
 		}
-		if (falhas >= 2 && falhas % 2 === 0 && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
+		// Rodando por cima do minério, os trechos dão certo e ele não desce: depois de um tempo, cava.
+		const rodando = descidas < 2 && (voltas >= 2 || Date.now() - avancou > (direto ? 2 : 1) * SUBIR_MS) && (alturaEm(e.dimensao, destino) ?? destino.y) > destino.y + 1;
+		if ((rodando || falhas >= 2 && falhas % 2 === 0) && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
+			descidas++;
 			// Em cima da própria obra não se abre escada: a descida começa do lado de fora.
 			if (await sairDeCima(ctx, e, destino)) continue;
 			ctx.registrar(`desço cavando de ${texto(e)} até ${texto(destino)}`);
 			if (await descerCavando(ctx, destino)) {
 				falhas = 0;
+				voltas = 0;
+				avancou = Date.now();
 				continue;
 			}
 		}

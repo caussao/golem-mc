@@ -949,6 +949,8 @@ export interface OpcoesDaCaca {
 /** Até onde o jogo dele mostra os bichos com folga: entre um ponto e outro da busca não fica rebanho escondido. */
 const VE_BICHO = 100;
 
+const quantasLas = (itens: ReadonlyMap<string, number>) => [...itens].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : 0), 0);
+
 /** Caça até conseguir `quantidade` a mais do item. */
 export async function cacar(ctx: Contexto, item: string, quantidade: number, mobs: readonly string[], { paraMim = false, aoRedor }: OpcoesDaCaca = {}): Promise<void> {
 	const tinha = await tenho(ctx);
@@ -1017,6 +1019,8 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			continue;
 		}
 		if (aoRedor) return;
+		// Três lãs de cores diferentes também fecham uma cama, com tinta: quem pediu decide antes de ele ir mais longe.
+		if (ctx.equipe && item.endsWith("_wool") && quantasLas(await tenho(ctx)) >= Math.max(3, quantasLas(tinha) + 1)) return;
 		const l = bichoLembrado(ctx, item, mobs, e, (x) => noPlano(x, e) < LONGE_DEMAIS && vale(x) && !pular.has(`lugar${x.id}`));
 		if (l) {
 			lembrado = l;

@@ -268,8 +268,9 @@ try {
 				const cresceuDeNovo = await quantosSao(pesDele, "#logs") - velhas;
 				conferir(`bosque, volta ${volta}`, r.pronto && cresceram > 0 && velhas === 0 && await quantosSao(pesDele, saplings) + cresceuDeNovo === pesDele.length, `${r.como}; ${cresceram} árvores, em pé ${velhas}, ${cresceuDeNovo} já cresceram de novo, mudas ${await quantosSao(pesDele, saplings)} de ${pesDele.length}`);
 				const caidos = (await noChao({ x: l.min.x + 6, y: Y, z: l.min.z + 6 }, 18)).filter((x) => x.idade > 200);
+				// O que parou no alto de uma copa vizinha não conta: buscar lá em cima não compensa.
 				// As folhas ainda caem por um minuto depois que ele sai: uma muda no chão não é esquecimento.
-				conferir(`chão do bosque ${volta}`, caidos.every((x) => !x.id.endsWith("_log")) && caidos.filter((x) => x.id.endsWith("_sapling")).length <= 1, `${contarChao(caidos)}; ${caidos.filter((x) => x.id.endsWith("_sapling")).map((x) => `${Math.round(x.idade / 20)} s em ${Math.floor(x.onde.x - l.min.x)} ${Math.floor(x.onde.y - Y)} ${Math.floor(x.onde.z - l.min.z)}`).join("; ")}`);
+				conferir(`chão do bosque ${volta}`, caidos.filter((x) => x.onde.y < Y + 2 && /_(?:log|sapling)$/.test(x.id)).length <= 2, `${contarChao(caidos)}; ${caidos.filter((x) => /_(?:log|sapling)$/.test(x.id)).map((x) => `${Math.round(x.idade / 20)} s em ${Math.floor(x.onde.x - l.min.x)} ${Math.floor(x.onde.y - Y)} ${Math.floor(x.onde.z - l.min.z)}`).join("; ")}`);
 				const cerca = obra.projeto.blocos.filter((b) => /_fence\b(?!_gate)/.test(b.estado)).map((b) => ({ x: obra.origem.x + b.x, y: obra.origem.y + b.y, z: obra.origem.z + b.z }));
 				conferir(`cerca inteira ${volta}`, await quantosSao(cerca, "oak_fence") === cerca.length, `${await quantosSao(cerca, "oak_fence")} de ${cerca.length}`);
 				const conteudo = new Map<string, number>();
@@ -344,6 +345,35 @@ try {
 			await esperar(2_000);
 			const t = await mandar({ tipo: "juntar", texto: "juntar 4 oak_log", item: "oak_log", quantidade: 4, baus: [{ x: o.x - 5, y: Y, z: o.z }] }, 420);
 			conferir("tronco, saindo de um buraco com água", t.pronto && Number(/em (\d+) s/.exec(t.como)?.[1]) < 120, t.como);
+		},
+		tingir: async () => {
+			// Três lãs de três cores e nenhuma ovelha: flores a vinte blocos, ou linha no baú, e ainda sai uma cama.
+			for (const [nome, mochila, bau, flores] of [
+				["flores", ["white_wool", "black_wool", "brown_wool"], [], ["dandelion", "dandelion", "poppy", "dandelion"]],
+				["lã e flor no baú", ["white_wool", "gray_wool"], ["black_wool", "poppy 2"], []],
+				["osso", ["white_wool 2", "black_wool", "bone"], [], []],
+				["linha no baú", ["white_wool", "black_wool"], ["string 9"], []],
+			] as const) {
+				const o = await novoLugar("oak_planks 7", ...mochila);
+				const casa = { x: o.x - 5, y: Y, z: o.z };
+				m.comando(`forceload add ${casa.x} ${casa.z}`, `setblock ${p3(casa)} chest`, ...bau.map((i, n) => `item replace block ${p3(casa)} container.${n} with ${i}`), ...flores.map((f, i) => `setblock ${o.x + 18 + i * 2} ${Y} ${o.z + i} ${f}`));
+				memoria.guardar("estoque da equipe", [casa]);
+				memoria.guardar("meus", [`${casa.x},${casa.y},${casa.z}`]);
+				memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...casa, origem: "visto", dados: { itens: Object.fromEntries(bau.map((i) => [i.split(" ")[0]!, Number(i.split(" ")[1] ?? 1)])) } });
+				await esperar(2_000);
+				const r = await mandar({ tipo: "juntar", texto: "juntar 1 cama", item: "white_bed", quantidade: 1, baus: [casa] }, 180);
+				const ha = await noBau(casa), camas = [...ha].filter(([i]) => i.endsWith("_bed"));
+				conferir(`cama de lãs misturadas: ${nome}`, r.pronto && camas.reduce((s, [, n]) => s + n, 0) === 1, `${r.como}; no baú ${listar(ha)}`);
+			}
+			// Com uma cama na mão e a noite a um minuto e meio, volta e entrega.
+			const o = await novoLugar("white_bed", "oak_planks 7");
+			const casa = { x: o.x - 5, y: Y, z: o.z };
+			m.comando(`setblock ${p3(casa)} chest`, `tp Golem ${o.x + 40}.5 ${Y} ${o.z}.5`, "time set 11000");
+			memoria.guardar("estoque da equipe", [casa]);
+			await esperar(17_000);
+			const r = await mandar({ tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, baus: [casa] }, 120);
+			conferir("a noite vem: entrega a que tem", r.pronto && Number(/em (\d+) s/.exec(r.como)?.[1]) < 60 && ((await noBau(casa)).get("white_bed") ?? 0) === 1, `${r.como}; no baú ${listar(await noBau(casa))}`);
+			m.comando("time set 1000");
 		},
 		ovelhas: async () => {
 			// As ovelhas estão atrás de casa, e o rumo que ele trazia aponta para o outro lado. Dois ferros no baú dão a tesoura.

@@ -25,7 +25,7 @@ export const TETO_DA_BUSCA = 300;
 const DE_VIAGEM = 400;
 /** Depois disto o mundo já mudou, e vale olhar de novo. */
 const BUSCA_VALE_MS = 20 * 60_000;
-interface Busca { de: Pos; dimensao: string; desde: number; olhados: [number, number][] }
+interface Busca { de: Pos; dimensao: string; desde: number; olhados: [number, number][]; /** Já achou um há pouco, e quer mais. */ achou?: true }
 const nomeDaBusca = (item: string) => `busca:${item}`;
 
 function buscaDe(ctx: Pick<Contexto, "memoria">, item: string, dimensao: string): Busca | undefined {
@@ -37,7 +37,7 @@ const ACHOU_VALE_MS = 5 * 60_000;
 /** Achou: por uns minutos ele não volta aonde já olhou, porque quem quer quatro camas procura ovelha três vezes seguidas. Depois começa do zero. */
 export function acabarBusca(ctx: Pick<Contexto, "memoria">, item: string): void {
 	const b = ctx.memoria.guardado<Busca | null>(nomeDaBusca(item));
-	if (b) ctx.memoria.guardar(nomeDaBusca(item), { ...b, desde: Math.min(b.desde, Date.now() - BUSCA_VALE_MS + ACHOU_VALE_MS) });
+	if (b) ctx.memoria.guardar(nomeDaBusca(item), { ...b, achou: true, desde: Math.min(b.desde, Date.now() - BUSCA_VALE_MS + ACHOU_VALE_MS) });
 }
 /** Até onde vale ir por uma lembrança: quanto mais ele já olhou em volta, mais longe. */
 export const longeQueVale = (ctx: Pick<Contexto, "memoria">, item: string, dimensao: string) => 200 + 100 * (buscaDe(ctx, item, dimensao)?.olhados.length ?? 0);
@@ -89,15 +89,16 @@ async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: strin
 	if (mata && await olhar(mata, `procurando ${item} em ${mata.chave}, em`)) return;
 	const mar = (p: { x: number; z: number }) => memoria.buscar({ tipo: "bioma", chaves: MARES, perto: { ...p, y: 64, dimensao: e.dimensao }, limite: 1, raio: 40 }).length > 0;
 	let parado = 0;
-	for (const [raio, pontos] of VOLTAS) {
-		const volta = Array.from({ length: pontos }, (_, i) => ({ x: b.de.x + Math.cos((i * 2 * Math.PI) / pontos) * raio, z: b.de.z + Math.sin((i * 2 * Math.PI) / pontos) * raio }))
-			.filter((p) => !(anotado && jaVisto(ctx, e.dimensao, p)) && !mar(p));
+	const voltas = VOLTAS.map(([raio, pontos]) => Array.from({ length: pontos }, (_, i) => ({ x: b.de.x + Math.cos((i * 2 * Math.PI) / pontos) * raio, z: b.de.z + Math.sin((i * 2 * Math.PI) / pontos) * raio, raio }))
+		.filter((p) => !(anotado && jaVisto(ctx, e.dimensao, p)) && !mar(p)));
+	// Onde pasta uma ovelha pastam outras: quem acabou de achar olha em volta dali, em vez de cruzar a vila para fechar a volta de perto.
+	for (const volta of b.achou ? [voltas.flat()] : voltas) {
 		for (;;) {
 			// Bicho só se vê de perto: passar por ali conta pouco, mas ajuda a escolher.
-			const custo = (q: { x: number; z: number }) => noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0);
+			const custo = (q: { x: number; z: number }) => noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0) + (b.achou ? noPlano(q as Pos, b.de) / 2 : 0);
 			const [p] = volta.filter((q) => !olhado(q, 40)).sort((q, r) => custo(q) - custo(r));
 			if (!p) break;
-			if (await olhar(p, `procurando ${item} a ${raio} blocos de casa, em`)) return;
+			if (await olhar(p, `procurando ${item} a ${p.raio} blocos de casa, em`)) return;
 			if (++parado >= 3) throw new SemSaida(`não consegui sair de ${texto(e)} para procurar ${item}`);
 		}
 	}

@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -74,6 +74,15 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 			t.semCama = sem;
 		}
 		meios.salvar();
+		// Com a lã da próxima já na mochila, fazê-la leva segundos.
+		const temLa = [...itens].some(([i, n]) => i.endsWith("_wool") && n >= 3);
+		if (item !== COMIDA && tem > 0 && tem < t.meta && !temLa && await anoiteceNaVolta(ctx, baus)) {
+			ctx.registrar(`entrego ${tem} de ${quantidade} ${item}: a noite vem aí, e longe de casa elas não servem a ninguém`);
+			t.entregando = true;
+			t.feito = 0;
+			meios.salvar();
+			return "andou";
+		}
 		if (tem < t.meta) {
 			const buscar = async (): Promise<Avanco> => {
 				if (item !== COMIDA) {
@@ -81,6 +90,7 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 					// A lã que alguém já deixou nos baús vem antes de qualquer ovelha.
 					const la = qual.replace("_bed", "_wool");
 					if (await buscarLaGuardada(ctx, itens, la)) return "andou";
+					if ((itens.get(la) ?? 0) < 3 && await juntarCores(ctx)) return "andou";
 					// Madeira há em toda parte; a ovelha pode estar longe, e o dia é curto.
 					if ((itens.get(la) ?? 0) < 3) return meios.juntar!({ tipo: "ter", item: la, quantidade: 3 });
 					return meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + 1 });
@@ -124,6 +134,32 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		meios.salvar();
 	}
 	return "pronto";
+}
+
+/** Depois de não conseguir pintar, quando vale tentar de novo. */
+const semTinta = new WeakMap<object, number>();
+/** Fecha uma cama com lãs de cores diferentes. Não dar certo não segura a caçada. */
+async function juntarCores(ctx: Contexto): Promise<boolean> {
+	if ((semTinta.get(ctx.memoria) ?? 0) > Date.now()) return false;
+	try {
+		return await completarCor(ctx);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		semTinta.set(ctx.memoria, Date.now() + 3 * 60_000);
+		ctx.registrar(`não pintei a lã: ${x.message}`);
+		return false;
+	}
+}
+
+const ANOITECENDO_MS = 2 * 60_000;
+/** Andando, com subidas e desvios. */
+const MS_POR_BLOCO = 300;
+/** Falta pouco para a noite, contando o caminho até os baús. */
+async function anoiteceNaVolta(ctx: Contexto, baus: readonly Pos[]): Promise<boolean> {
+	const falta = faltaParaNoite(ctx);
+	if (falta === undefined) return false;
+	const e = await ctx.corpo.estado();
+	return falta < ANOITECENDO_MS + Math.min(...baus.map((b) => distancia(b, e)), 300) * MS_POR_BLOCO;
 }
 
 async function buscarLaGuardada(ctx: Contexto, itens: ReadonlyMap<string, number>, la: string): Promise<boolean> {

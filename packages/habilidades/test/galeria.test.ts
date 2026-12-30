@@ -276,6 +276,35 @@ test("continua a mesma galeria na visita seguinte", async () => {
 	m.memoria.fechar();
 });
 
+for (const recusa of [true, false]) test(`rodando por cima do minério sem descer (${recusa ? "o navegador recusa ir direto" : "diz que vai e não vai"}): em pouco tempo cava a escada até ele`, async (t) => {
+	const m = new Mina();
+	m.eu = { x: 0.5, y: 64, z: 0.5 };
+	m.itens = [{ item: "iron_pickaxe", quantidade: 1, espaco: 0 }];
+	const ctx = m.contexto();
+	lembrarSuperficie("overworld", 0, 0, 64);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	let porCima = 0;
+	const { ir } = ctx.corpo;
+	let lado = 1;
+	// Cada trecho dá certo, em um lugar de cima diferente, e nenhum desce.
+	ctx.corpo.ir = async (p, o) => {
+		// Lá de baixo ele abre sozinho o que falta de pedra.
+		if (m.eu.y < 56 && p.y === 52) { m.eu = { x: p.x + 0.5, y: p.y, z: p.z + 0.5 }; return true; }
+		// O degrau que ele mesmo cavou, ele desce.
+		if (m.eu.y < 60 || Math.hypot(p.x - m.eu.x, p.y - m.eu.y, p.z - m.eu.z) < 3) return ir.call(ctx.corpo, p, o);
+		if (p.y < 60 && recusa) return false;
+		porCima++;
+		t.mock.timers.tick(4000);
+		m.eu = { x: 4.5 + 2 * lado, y: 64, z: 9 * (lado = -lado) + 0.5 };
+		return true;
+	};
+	await irPara(ctx, { x: 12, y: 52, z: 0 }).catch((x) => m.diario.push(String(x)));
+	assert.ok(m.diario.some((l) => l.startsWith("desço cavando de")), m.diario.join("; "));
+	assert.ok(porCima <= 8, `${porCima} trechos por cima; ${m.diario.join("; ")}`);
+	assert.ok(m.eu.y < 60, JSON.stringify(m.eu));
+	m.memoria.fechar();
+});
+
 test("no fundo do túnel o navegador não acha a saída: sobe em escada na direção do lugar, e de lá segue andando", async () => {
 	const m = new Mina();
 	m.eu = { x: 0.5, y: 50, z: 0.5 };
