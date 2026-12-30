@@ -48,7 +48,7 @@ async function fotografar(de: Pos, para: Pos, qual: string): Promise<void> {
 
 /** O que o servidor gravou em volta do que ficou pronto. */
 function medir(w: ReturnType<typeof abrirMundo>, vila: Vila, prontos: readonly Lote[], comLuz: boolean): void {
-	const NADA = /^(air|cave_air|void_air)$|_leaves$|_log$|(short|tall)_grass$|fern$|flower|torch$|^snow$|bush$|litter$|vine|dandelion|poppy|tulip|daisy|bluet|orchid|allium|cornflower|lily|_sapling$|_fence$|_fence_gate$|petals|mushroom$/;
+	const NADA = /^(air|cave_air|void_air)$|_leaves$|_log$|(short|tall)_grass$|fern$|flower|torch$|^snow$|bush$|litter$|vine|dandelion|poppy|tulip|daisy|bluet|orchid|allium|cornflower|lily|_sapling$|_fence$|_fence_gate$|petals|mushroom$|mushroom_block$|_stem$|^bee_nest$/;
 	// Beiral e parede são da obra: aqui se mede só o chão.
 	const daObra = new Set(prontos.flatMap((l) => l.projeto!.blocos.filter((b) => b.y > 0).map((b) => `${l.origem!.x + b.x},${l.origem!.y + b.y},${l.origem!.z + b.z}`)));
 	const topo = (x: number, z: number, y: number) => { for (let i = y + 14; i > y - 14; i--) if (!daObra.has(`${x},${i},${z}`) && !NADA.test(idDe(w.estado({ x, y: i, z }) ?? "air"))) return i; return y - 14; };
@@ -91,7 +91,7 @@ function medir(w: ReturnType<typeof abrirMundo>, vila: Vila, prontos: readonly L
 		}
 		const hs = [...margem.values()], conta = (f: (h: number) => boolean) => hs.filter(f).length;
 		const [plano, um, mais] = [conta((h) => h === 0) - agua, conta((h) => Math.abs(h) === 1), conta((h) => Math.abs(h) > 1)];
-		conferir(`margem de dois blocos em volta de ${l.nome}`, mais === 0 && plano >= 0.9 * (hs.length - agua) && agua === 0 && ocos === 0, `${plano} no nível do piso, ${um} com um degrau, ${mais} com dois ou mais, ${agua} de água, em ${hs.length}; ${ocos} vazios nos três blocos de baixo`);
+		conferir(`margem de dois blocos em volta de ${l.nome}`, mais === 0 && plano >= 0.9 * (hs.length - agua) && agua === 0 && ocos === 0, `${plano} no nível do piso, ${um} com um degrau, ${mais} com dois ou mais, ${agua} de água, em ${hs.length}; ${ocos} vazios nos três blocos de baixo${mais ? `; fora: ${[...margem].filter(([, h]) => Math.abs(h) > 1).slice(0, 8).map(([k, h]) => `${k} a ${h}`).join("; ")}` : ""}`);
 	}
 	const passa = (c: Pos) => ["nada", "porta", "portao"].includes(formaDe(w.estado(c) ?? "stone")) && !/water|lava/.test(w.estado(c) ?? "");
 	const fica = (c: Pos) => passa(c) && passa({ ...c, y: c.y + 1 }) && !passa({ ...c, y: c.y - 1 }) && !["cerca"].includes(formaDe(w.estado({ ...c, y: c.y - 1 }) ?? "air"));
@@ -139,17 +139,24 @@ try {
 	const relevo = await lerRelevo(ctx, centro, 72, 30, 24);
 	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ centro, relevo }));
 	linha(`olhei de ${centro.x} ${centro.y} ${centro.z}: ${relevo.colunas.filter((c) => c.ruim).length} de ${relevo.colunas.length} colunas não servem, ${relevo.colunas.filter((c) => c.agua).length} são água`);
-	const vila = planejarVila({
+	const planejar = (centro: Pos): Vila => planejarVila({
 		centro, dimensao: e.dimensao, madeira: "oak", casas: ["cabana", "campo", "pedra", "cabana"].map((estilo) => ({ estilo: estilo as "cabana" })), uteis: [{ campo: "bosque" }, { modelo: "armazem" }],
 	}, relevo);
-	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ vila, relevo }));
-	const terra = (l: Lote) => voltaDoLote(vila, relevo, l).length + l.alicerce!.length;
 	/** Colunas de água a três passos do lote. */
 	const agua = ({ area: a }: Lote) => {
 		let n = 0;
 		for (let x = a.x - 3; x < a.x + a.largura + 3; x++) for (let z = a.z - 3; z < a.z + a.fundo + 3; z++) if (colunaEm(relevo, x, z)?.agua) n++;
 		return n;
 	};
+	const molhada = (v: Vila) => Math.max(0, ...v.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio).map(agua));
+	let vila = planejar(centro);
+	// Para a prova da água, o centro vizinho que deixa uma casa mais colada nela: é o caso difícil.
+	if (values.so.split(",").includes("agua")) for (const dx of [-24, -12, 0, 12, 24]) for (const dz of [-24, -12, 0, 12, 24]) try {
+		const outra = planejar({ x: centro.x + dx, y: centro.y, z: centro.z + dz });
+		if (molhada(outra) > molhada(vila)) vila = outra;
+	} catch { /* Ali não cabe vila. */ }
+	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ vila, relevo }));
+	const terra = (l: Lote) => voltaDoLote(vila, relevo, l).length + l.alicerce!.length;
 	/** De cada tipo pedido, o lote em que o terreno mais atrapalha. */
 	const escolhidos: Lote[] = [];
 	for (const q of values.so.split(",")) {

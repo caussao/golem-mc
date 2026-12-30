@@ -9,7 +9,8 @@ import { centralizar, irPara } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado } from "./subsolo.ts";
-import { refugioNoColega } from "./jogadores.ts";
+import { colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
+import type { LugarDeDormir } from "./mutirao.ts";
 import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
 
@@ -94,7 +95,7 @@ export class Reflexos {
 	/** Onde renasceu: um buraco ali seria uma armadilha para a próxima vez. */
 	#berco: Pos | undefined;
 	/** Quem decide se ele pode largar o serviço para passar a noite debaixo da terra. Sem isto, nunca. */
-	readonly #naTerra: (() => boolean | "cama") | undefined;
+	readonly #naTerra: (() => boolean | "cama" | LugarDeDormir) | undefined;
 	/** Onde estava na última vez que olhou em volta: daí sai para que lado vai. */
 	#passada: Pos | undefined;
 	/** Creepers atrás da parede por quem já esperou. */
@@ -102,7 +103,7 @@ export class Reflexos {
 	/** Com esta vida ou menos ele recua. Cai quando não há como se curar: esconder-se só adiaria o problema. */
 	#limite = VIDA_CRITICA;
 
-	constructor(ctx: Contexto, { noiteNaTerra, recomecar }: { noiteNaTerra?: () => boolean | "cama"; recomecar?: (de: Pos) => Promise<boolean> } = {}) {
+	constructor(ctx: Contexto, { noiteNaTerra, recomecar }: { noiteNaTerra?: () => boolean | "cama" | LugarDeDormir; recomecar?: (de: Pos) => Promise<boolean> } = {}) {
 		this.#ctx = ctx;
 		this.#recomecar = recomecar;
 		this.#naTerra = noiteNaTerra;
@@ -140,6 +141,7 @@ export class Reflexos {
 			this.#saiuAte = Date.now() + 1_500;
 			if (await this.#sairDoQueMachuca(e)) return true;
 		}
+		if (await this.#aoDormitorio(e)) return true;
 		if (await this.#quaseMorto(e)) return true;
 		if (await this.#fugirDoBando(e)) return true;
 		if (await this.#ficarEmCasa(e)) return true;
@@ -293,11 +295,23 @@ export class Reflexos {
 		this.#ctx.equipe?.pegar(this.#chaveDoApuro);
 	}
 
+	/** Chamado para o dormitório, com um colega já lá e perigo por aqui: vai de `/tp` antes que outro reflexo cave ou corra. */
+	async #aoDormitorio(e: Estado): Promise<boolean> {
+		const lugar = this.#naTerra?.();
+		if (typeof lugar !== "object" || distancia(lugar.cama, e) <= QUASE_NA_CAMA) return false;
+		const { corpo } = this.#ctx;
+		if (e.vida > QUASE_MORTO && !(await corpo.entidades(MONSTRO_NO_CAMINHO, ["hostile"])).some((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8)) return false;
+		await acertarRelogio(this.#ctx);
+		return colegaNaCama(this.#ctx, lugar.cama);
+	}
+
 	/** Indo para a cama, o primeiro monstro no caminho encerra a viagem: fecha-se ali e só tenta outra vez quando clarear. */
-	async #largarACama(e: Estado): Promise<boolean> {
+	async #largarACama(e: Estado, lugar?: LugarDeDormir): Promise<boolean> {
 		const { corpo, memoria } = this.#ctx;
-		const cama = memoria.guardado<Pos | null>("cama");
+		// A do dormitório só vira a dele quando ele chega lá.
+		const cama = lugar?.cama ?? memoria.guardado<Pos | null>("cama");
 		if (cama && distancia(cama, e) <= QUASE_NA_CAMA) return false;
+		if (lugar && quemEstaNaCama(this.#ctx, lugar.cama, e.dimensao)) return false;
 		if (Date.now() < this.#desistiuDaCama) return true;
 		if (!(await corpo.entidades(MONSTRO_NO_CAMINHO, ["hostile"])).some((x) => hostil(corpo, x) && Math.abs(x.y - e.y) < 8)) return false;
 		await acertarRelogio(this.#ctx);
@@ -311,11 +325,12 @@ export class Reflexos {
 	async #entrarNoChao(e: Estado, aVista = false): Promise<boolean> {
 		const naTerra = this.#naTerra?.();
 		if (!naTerra || Date.now() < this.#semCavarAte) return false;
-		if (naTerra === "cama" && !(await this.#largarACama(e))) return false;
+		const chamado = typeof naTerra === "object" ? naTerra : undefined;
+		if ((chamado || naTerra === "cama") && !(await this.#largarACama(e, chamado))) return false;
 		await acertarRelogio(this.#ctx);
 		if (eNoite(this.#ctx) !== true || !e.noChao && !e.naAgua || await armadurado(this.#ctx)) return false;
 		// Com cama ao pé, a noite acaba em segundos se todos deitarem: dá esse tempo antes de sumir no chão.
-		if (naTerra !== "cama" && (noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && !(await emCasa(this.#ctx, e)) && await temCama(this.#ctx, e)) return false;
+		if (naTerra === true && (noiteHa(this.#ctx) ?? Infinity) < ESPERA_PELA_CAMA_MS && !(await emCasa(this.#ctx, e)) && await temCama(this.#ctx, e)) return false;
 		try {
 			if (await noiteAdentro(this.#ctx, e, { perdas: this.#perdas, aVista, longeDe: this.#berco })) return true;
 		} catch (x) {

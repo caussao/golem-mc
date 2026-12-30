@@ -407,6 +407,8 @@ export class Chefe implements Central {
 	#mutirao: Mutirao | undefined;
 	/** Quantas vezes já se tentou nesta noite. */
 	#tentativas = 0;
+	/** Quem já foi à frente nesta noite e não conseguiu: na outra vez vai outro, se houver. */
+	readonly #naoChegou = new Set<string>();
 	#semMutirao = "";
 	/** Quando ninguém lê a hora: até quando vale o "é noite" que um deles disse. */
 	#escuroAte = 0;
@@ -955,6 +957,7 @@ export class Chefe implements Central {
 		if (this.#mutirao) return this.#seguirMutirao(this.#mutirao, noite);
 		if (!noite && falta > MUTIRAO_ANTES) {
 			this.#tentativas = 0;
+			this.#naoChegou.clear();
 			this.#semMutirao = "";
 			return;
 		}
@@ -999,7 +1002,7 @@ export class Chefe implements Central {
 			const bau = doBau > 0 ? [...baus].sort((a, b) => ate(a, onde) - ate(b, onde))[0]! : undefined, resto = ate(bau ?? onde, la!);
 			const colega = resto > MUTIRAO_A_PE ? equipe.find((o) => o.c !== c && ate(o.r.onde!, la!) <= PERTO_DO_DORMITORIO && Math.abs(o.r.onde!.y - la!.y) < 4) : undefined;
 			return [{ c, r, precisa, colega, anda: (bau ? ate(bau, onde) : 0) + (colega ? PERTO_DO_DORMITORIO : resto) }];
-		}).sort((a, b) => a.anda - b.anda);
+		}).sort((a, b) => Number(this.#naoChegou.has(a.c.id)) - Number(this.#naoChegou.has(b.c.id)) || a.anda - b.anda);
 		if (!melhor) return `faltam camas: ${semNada.length} sem nenhuma, e ${noBau} nos baús`;
 		if (melhor.anda > (noite && clareia < NOITE_NO_COMECO ? MUTIRAO_LONGE : MUTIRAO_LONGE * 1.5)) return `o mais perto, ${melhor.r.nome}, teria de andar ${Math.round(melhor.anda)} blocos no escuro`;
 		// A dele por último: armada antes, ela diria que já acabou.
@@ -1053,6 +1056,7 @@ export class Chefe implements Central {
 	}
 	/** Quem ficou de fora volta a se fechar. Duas tentativas por noite chegam. */
 	async #desfazerMutirao(porque: string): Promise<void> {
+		if (this.#mutirao && !this.#mutirao.dentro) this.#naoChegou.add(this.#mutirao.guia);
 		this.#mutirao = undefined;
 		this.#sonoDepoisDe = this.#agora() + (this.#tentativas < TENTATIVAS_POR_NOITE ? MUTIRAO_DE_NOVO : NOITE_TODA);
 		this.#registrar(`o mutirão da cama não deu certo: ${porque}`);

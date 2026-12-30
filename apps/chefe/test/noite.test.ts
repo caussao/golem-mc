@@ -480,7 +480,9 @@ test("mutirão da cama antes de escurecer: armadas as camas, o guia arruma os ba
 	noite(m.golems, false, 100_000);
 	await m.passar(1);
 	assert.equal(oque(guia), "arrumar");
-	for (const g of m.golems) g.acabar();
+	// Dois com a armadura toda: a hora não os seguraria.
+	for (const g of m.golems) { g.acabar(); g.tem = { ...g.tem!, semFerro: g === m.golems[0] || g === m.golems[2] ? [] : [...ARMADURA] }; }
+	m.bau.bread = 0;
 	noite(m.golems, false, 60_000);
 	await m.passar(3);
 	assert.equal(m.deitam().length, 0, "ainda há dia para trabalhar");
@@ -494,7 +496,7 @@ test("mutirão da cama antes de escurecer: armadas as camas, o guia arruma os ba
 	assert.ok(m.golems.every((g) => g === guia || m.lugar(g)!.junto === "G2"));
 	// Os dois minutos contam da chamada, e não de quando o guia chegou.
 	noite(m.golems, true);
-	await m.passar(1, 110_000);
+	await m.passar(1, 118_000);
 	assert.equal(m.deitam().length, 4);
 	// Acordaram, e a hora que eles contam ainda é a da noite.
 	for (const g of m.golems) { g.tem = { ...g.tem!, cama: m.lugar(g)!.cama }; g.acabar(); }
@@ -515,6 +517,14 @@ test("mutirão da cama: não dá em dois minutos, tenta mais uma vez e não insi
 	}
 	assert.equal(vezes, 2);
 	assert.equal(m.deitam().length, 0, "voltam a se fechar");
+
+	const outro = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
+	noite(outro.golems, true);
+	await outro.passar(1);
+	assert.deepEqual(outro.deitam(), ["G2"]);
+	outro.golems[1]!.acabar("não achei caminho");
+	for (let i = 0; i < 40 && !outro.deitam().includes("G1"); i++) await outro.passar(1);
+	assert.deepEqual(outro.deitam(), ["G1"], "na segunda vez vai outro à frente");
 
 	const tarde = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
 	noite(tarde.golems, true);

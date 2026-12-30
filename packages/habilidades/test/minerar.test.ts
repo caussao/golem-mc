@@ -4,8 +4,8 @@ import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave, Falha } from "../src/contexto.ts";
 import { Memoria } from "@golem/memoria";
 import { longeQueVale } from "../src/explorar.ts";
-import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, semOsDoFundo, tempoAte } from "../src/minerar.ts";
 import { lembrarSuperficie } from "../src/mover.ts";
+import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, noFundo, semOsDoFundo, tempoAte } from "../src/minerar.ts";
 import { proteger, protegerArea } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -36,6 +36,14 @@ test("um veio gigante não prende a busca", async () => {
 	const corpo = { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, id: "iron_ore" }) as Bloco) } as unknown as Corpo;
 	await conhecerVeio({ corpo }, { x: 0, y: 0, z: 0 }, ["iron_ore"], veio);
 	assert.ok(veio.size >= 128 && veio.size < 1000);
+});
+
+test("tronco no chão de um mundo plano é árvore; sob o morro, sob o mar ou onde ninguém viu o chão, é escora", () => {
+	lembrarSuperficie("overworld", 900, 0, -60);
+	lembrarSuperficie("overworld", 901, 0, 70);
+	lembrarSuperficie("overworld", 902, 0, 35);
+	const em = (cx: number, y: number, meu = 64) => noFundo("overworld", { x: cx * 16 + 8, y, z: 8 }, meu);
+	assert.deepEqual([em(900, -60, -60), em(901, 70), em(901, 20), em(902, 15), em(903, -30, -30)], [false, false, true, true, true]);
 });
 
 test("areia enterrada no leito do lago não conta; minério embaixo do lago conta", async () => {

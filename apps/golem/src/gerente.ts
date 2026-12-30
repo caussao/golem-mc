@@ -220,8 +220,13 @@ export class Gerente implements Central {
 		const reflexos = new Reflexos(this.ctx, {
 			recomecar: (de) => this.#recomecarNaCama(de),
 			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
-			noiteNaTerra: () => this.#elos !== undefined && !this.#seguindo && !this.#assumido && !this.#pausado && !this.#plantado
-				&& (/^dormir(?: aqui)?$/.test(this.#atividade) || this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa.tipo === "dormir" ? "cama" : true),
+			noiteNaTerra: () => {
+				if (!this.#elos || this.#seguindo || this.#assumido || this.#pausado || this.#plantado) return false;
+				const t = this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa;
+				// No mutirão a noite dos quatro depende de ele chegar: o chefe só o manda quando é perto, e o tira de lá se demorar.
+				if (t?.tipo === "dormir" && t.lugar) return false;
+				return t?.tipo === "dormir" || /^dormir(?: aqui)?$/.test(this.#atividade) ? "cama" : true;
+			},
 		});
 		this.ctx.usarReflexo(async () => {
 			const antes = reflexos.recuos;

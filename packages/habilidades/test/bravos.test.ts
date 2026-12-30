@@ -883,3 +883,47 @@ test("um esqueleto e nenhuma arma: não troca soco por flecha, sai da mira e fec
 	await zumbi.agir();
 	assert.ok(zumbi.golpes.length > 0, "um zumbi sozinho ele enfrenta na mão");
 });
+
+test("chamado para o dormitório com um colega já lá: com monstro no caminho vai de /tp e não cava; se o /tp falha, ou não há ninguém lá, fecha-se", async () => {
+	const chamar = async ({ colega = true, chega = true, vida = 20, hora = 0 } = {}) => {
+		const c = noite([bicho("zombie", 56)], { dirt: 20, stone_pickaxe: 1 });
+		const memoria = c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void };
+		// A cama de antes fica longe: a nova só entra na memória quando ele chega.
+		memoria.guardar("cama", { x: 300, y: 64, z: 0 });
+		Object.assign(c.e, { x: 40.5, vida });
+		if (hora) c.hora(hora);
+		const ditos: string[] = [];
+		const { entidades } = c.ctx.corpo;
+		Object.assign(c.ctx, { comandos: { kill: true, tp: true }, equipe: { tem: true, terras: [], pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(),
+			colegas: () => (colega ? [{ nome: "Golem2", dimensao: "overworld", x: 2, y: 64, z: 0 }] : []) } });
+		Object.assign(c.ctx.corpo, {
+			nomesAVista: async () => [],
+			falar: async (t: string) => { ditos.push(t); if (chega) c.e.x = 2.5; },
+			entidades: async (r: number, especies?: readonly string[]) => (especies?.[0] === "player"
+				? (c.e.x < 10 ? [{ uuid: "g2", tipo: "player", especie: "player", x: 1, y: 64, z: 0.5, distancia: 1.5 }] : []) : entidades.call(c.ctx.corpo, r, especies as never)),
+			navegacao: async () => ({ ativa: false }),
+		});
+		c.amanhece(60_000);
+		const r = new Reflexos(c.ctx, { noiteNaTerra: () => ({ cama: { x: 0, y: 64, z: 0 }, armar: [], junto: "Golem2" }) });
+		await c.respirar(250);
+		await r.agir();
+		return { ditos, cavou: c.cavados.length > 0, la: c.e.x < 10 };
+	};
+	assert.deepEqual(await chamar(), { ditos: ["/tp Golem2"], cavou: false, la: true });
+	assert.deepEqual((await chamar({ vida: 5 })).ditos, ["/tp Golem2"], "ferido também");
+	const falhou = await chamar({ chega: false });
+	assert.deepEqual([falhou.ditos, falhou.cavou], [["/tp Golem2"], true], "o /tp não deu certo");
+	const sozinho = await chamar({ colega: false });
+	assert.deepEqual([sozinho.ditos, sozinho.cavou], [[], true], "ninguém lá");
+});
+
+test("chamado para armar a cama nova, já no dormitório e com zumbi por perto: não cava ali, mesmo com a cama antiga longe", async () => {
+	const c = noite([bicho("zombie", 21)], { dirt: 20, stone_pickaxe: 1 });
+	(c.ctx.memoria as unknown as { guardar: (n: string, v: unknown) => void }).guardar("cama", { x: 300, y: 64, z: 0 });
+	Object.assign(c.e, { x: 5.5 });
+	c.amanhece(6_000);
+	const r = new Reflexos(c.ctx, { noiteNaTerra: () => ({ cama: { x: 0, y: 64, z: 0 }, armar: [{ x: 0, y: 64, z: 0 }], junto: "Golem2" }) });
+	await c.respirar(250);
+	await r.agir();
+	assert.deepEqual(c.cavados, []);
+});

@@ -784,6 +784,11 @@ async function sairDoTerreno(ctx: Contexto): Promise<boolean> {
 
 type Alvo = Pos & { id: string; exposto: boolean };
 const NIVEL_DO_MAR = 62;
+/** Bem abaixo do chão, onde tronco é escora. Fundo de mar não desce de zero: chão conhecido lá embaixo é mundo plano, com árvore em cima. */
+export function noFundo(dimensao: string, b: Pos, y: number): boolean {
+	const chao = alturaEm(dimensao, b);
+	return b.y < (chao !== undefined && chao < 0 ? chao : Math.max(chao ?? y, dimensao === "overworld" ? NIVEL_DO_MAR : -64)) - 25;
+}
 /** Minérios iguais a esta distância saem na mesma viagem. */
 const RAIO_DO_VEIO = 4;
 /** Medido em jogo com picareta de pedra: andar leva um quarto de segundo por bloco, e abrir caminho na pedra, três segundos. */
@@ -852,7 +857,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : LEITO.test(b.id) ? 45 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		// No mar a altura é a do fundo: debaixo dele também há mina.
-		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < Math.max(alturaEm(v.dimensao, b) ?? e.y, v.dimensao === "overworld" ? NIVEL_DO_MAR : -64) - 25;
+		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && noFundo(v.dimensao, b, e.y);
 		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !(pena > 0 && recusado(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		todos.splice(0, Infinity, ...servem);
 		const emOrdem = (await semOsDoFundo(ctx, servem)).map((b) => ({ b, c: custo(b) })).sort((x, y) => x.c - y.c);
