@@ -93,6 +93,17 @@ test("caminho perdido na descida, que manda andar para o vazio: para na beira e 
 	assert.ok(m.e.z < 0.1, `parou na quina: ${m.e.z}`);
 });
 
+test("o caminho insiste em descer um paredão: não pula nem na quinta vez, e conta cada uma", async () => {
+	const m = encosta((z) => (z < -4 ? 66 : z < 0 ? 64 : 48)), freio = new Freio();
+	for (let vez = 0; vez < 5; vez++) {
+		await aguardarTrajeto(m.ctx, 10, { freio });
+		assert.ok(m.e.y === 64 && m.quedas.every((q) => q <= 2), `na vez ${vez + 1} caiu ${m.quedas.join(", ")}`);
+		await freio.preparar(m.ctx);
+		await m.ctx.corpo.ir({ x: 0.5, y: 48, z: 9 });
+	}
+	assert.ok(freio.abismos >= 3, `contou ${freio.abismos}`);
+});
+
 test("a queda que não machuca segue sem parar", async () => {
 	for (const chao of [(z: number) => 70 - Math.max(0, Math.min(6, Math.floor(z / 2))), (z: number) => (z < 0 ? 66 : 63)]) {
 		const m = encosta(chao);

@@ -313,6 +313,8 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
 	let espremido = 0;
+	/** Os paredões já contados como caminho perdido. */
+	let abismos = 0;
 	let melhor = Infinity;
 	let avancou = Date.now();
 	let obras: ReturnType<typeof protegidas> | undefined;
@@ -465,8 +467,9 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			const deNovo = emBlocoBaixo(aqui) || (degrau !== undefined && distancia(degrau, aqui) < 2);
 			degrau = aqui;
 			if (deNovo && !(await subirDegrau(ctx, destino)) && ++falhas >= 2) await desencalhar(ctx, destino, falhas);
-		} else if (motivo === "escada" || motivo === "freio") continue;
+		} else if (motivo === "escada" || (motivo === "freio" && (freio.abismos < 2 || freio.abismos === abismos))) continue;
 		else if (motivo !== "reached") {
+			abismos = freio.abismos;
 			if (espremido < VEZES_ESPREMIDO && await darPassagem(ctx, destino, espremido++)) continue;
 			falhas++;
 			if (falhas >= 2) await desencalhar(ctx, destino, falhas);

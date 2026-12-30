@@ -192,7 +192,7 @@ type Leitura = Estado & { quando: number };
 
 /** Os últimos passos de cada corpo: numa queda grande, é o que diz o que ele fazia. */
 const rastros = new WeakMap<object, { quando: number; texto: string }[]>();
-const PASSOS_NO_RASTRO = 16;
+const PASSOS_NO_RASTRO = 40;
 export const rastroDe = (corpo: object, agora = Date.now()): string => (rastros.get(corpo) ?? []).filter((r) => agora - r.quando < 8_000).map((r) => `${((r.quando - agora) / 1000).toFixed(1)}s ${r.texto}`).join("; ");
 
 /** Um por viagem: quem espera o corpo andar mostra a ele cada estado que lê. */
@@ -209,6 +209,11 @@ export class Freio {
 	#recusado: Pos | undefined;
 	/** Onde parou em uma beira há pouco. */
 	#beiras: Leitura[] = [];
+	/** Quantas vezes o caminho o levou à beira de um paredão. */
+	abismos = 0;
+	/** A quina do último: a meio bloco dela, quem recomeça correndo já passou antes da primeira leitura. */
+	#paredao: { quina: Pos; rumo: { x: number; z: number } } | undefined;
+	#corpo: object | undefined;
 	/** Até quando deixa o navegador em paz, no chão. */
 	#deixar = 0;
 
@@ -222,7 +227,8 @@ export class Freio {
 	 * corre quase um bloco, e o degrau seguinte pode estar a menos que isso.
 	 */
 	async preparar(ctx: Contexto): Promise<void> {
-		if (!this.#descendo || Date.now() < this.#deixar) return;
+		const perto = this.#paredao && this.#juntoDoParedao(await ctx.corpo.estado());
+		if (!perto && (!this.#descendo || Date.now() < this.#deixar)) return;
 		this.#segurando = true;
 		await ctx.corpo.teclas({ agachar: true });
 	}
@@ -240,10 +246,11 @@ export class Freio {
 	 */
 	async ver(ctx: Contexto, estado: Estado, movimento = ""): Promise<boolean> {
 		this.#agachou = false;
-		const r = rastros.get(ctx.corpo) ?? [], passo = { quando: Date.now(), texto: `${estado.x.toFixed(1)} ${estado.y.toFixed(1)} ${estado.z.toFixed(1)} ${movimento}${estado.noChao ? "" : " no ar"}` };
-		rastros.set(ctx.corpo, [...r, passo].slice(-PASSOS_NO_RASTRO));
+		this.#corpo = ctx.corpo;
+		this.#passo = movimento;
 		const freou = await this.#olhar(ctx, estado, movimento);
-		if (freou) passo.texto += ", freou";
+		this.#passo = "";
+		if (freou) this.#anotar("freou");
 		await this.soltar(ctx);
 		// O jogo leva um instante para levantá-lo, e agachado ele não abre baú, bancada nem fornalha.
 		return this.#agachou && await ctx.respirar(120) || freou;
@@ -255,18 +262,20 @@ export class Freio {
 		const e = this.#ler(estado);
 		if (e.naAgua) return false;
 		if (e.noChao) {
+			if (PASSOS.test(movimento) && this.#juntoDoParedao(e)) return this.#descerDevagar(ctx, this.#paredao!.rumo);
 			if (movimento === "fall") {
 				this.#desceuEm = e.quando;
 				if (this.#descendo && e.quando >= this.#deixar) return this.#descerDevagar(ctx, this.#descendo);
 			}
 			// Ele risca o passo do caminho sem conferir a altura. Descendo, pode estar mais alto do que pensa, e o passo
 			// seguinte, que seria plano, sai para o vazio.
-			if (e.quando - this.#desceuEm > 3_000 || e.quando < this.#deixar || !PASSOS.test(movimento) || !antes) return false;
+			if (e.quando - this.#desceuEm > 3_000 || !PASSOS.test(movimento) || !antes) return false;
 			const andou = Math.hypot(e.x - antes.x, e.z - antes.z);
 			if (andou < 0.1) return false;
 			const rumo = { x: (e.x - antes.x) / andou, z: (e.z - antes.z) / andou };
 			// Plano ou subindo, só o abismo bem na frente é sinal de caminho perdido: ao lado de um poço se passa correndo.
-			if (movimento !== "fall" ? maiorQueda(await olharAdiante(ctx, e, rumo), e, rumo) < ABISMO : await quedaAdiante(ctx, e, rumo) <= this.#correndo(e)) return false;
+			// Em paz com o navegador, também: do paredão ninguém o deixa correr.
+			if (movimento !== "fall" || e.quando < this.#deixar ? maiorQueda(await olharAdiante(ctx, e, rumo), e, rumo) < ABISMO : await quedaAdiante(ctx, e, rumo) <= this.#correndo(e)) return false;
 			return this.#descerDevagar(ctx, rumo);
 		}
 		// Descendo de degrau em degrau, às vezes nenhuma leitura o pega com o pé no chão.
@@ -276,6 +285,10 @@ export class Freio {
 		const andou = antes ? Math.hypot(e.x - antes.x, e.z - antes.z) : 0;
 		if (andou > 0.04) this.#descendo = { x: (e.x - antes!.x) / andou, z: (e.z - antes!.z) / andou };
 		return true;
+	}
+
+	#juntoDoParedao(e: Pos): boolean {
+		return this.#paredao !== undefined && noPlano(this.#paredao.quina, e) < 2.5 && Math.abs(this.#paredao.quina.y - e.y) < 1.5;
 	}
 
 	/** Terceira vez na mesma beira em pouco tempo: o caminho é por ali mesmo, e parar de novo o prenderia no lugar. */
@@ -290,7 +303,12 @@ export class Freio {
 		return e.vida <= 6 ? Math.min(2.1, this.#limite) : this.#limite;
 	}
 
+	#passo = "";
+	#anotar(texto: string): void {
+		if (this.#corpo) rastros.set(this.#corpo, [...(rastros.get(this.#corpo) ?? []), { quando: Date.now(), texto }].slice(-PASSOS_NO_RASTRO));
+	}
 	#ler(e: Estado): Leitura {
+		this.#anotar(`${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)} ${this.#passo}${e.noChao ? "" : " no ar"}`);
 		if (e.noChao || e.naAgua) this.#pico = e.y;
 		return this.#anterior = { ...e, quando: Date.now() };
 	}
@@ -306,6 +324,7 @@ export class Freio {
 		this.#agachou = true;
 		try {
 			await corpo.teclas({ agachar: true });
+			this.#passo = "devagar";
 			let parado = 0;
 			for (let antes = this.#anterior!, fim = Date.now() + 20_000; Date.now() < fim;) {
 				if (await ctx.respirar(40)) return true;
@@ -329,7 +348,11 @@ export class Freio {
 				if (parado < 2) continue;
 				const ver = await olharEmVolta(ctx, e);
 				// Parado por outro motivo, como o degrau de uma subida: agachar só atrapalha.
-				if (!naBeira(ver, e, rumo) || this.#insistiu(e)) {
+				const borda = naBeira(ver, e, rumo);
+				const la = borda ? ondePousar(ver, { x: e.x + rumo.x * 0.4, y: e.y + 0.01, z: e.z + rumo.z * 0.4, vx: 0, vy: 0, vz: 0 }, e.y) : undefined;
+				// Por um degrau alto se passa, se não há outro caminho. Por um paredão, não: já custou 18 blocos de queda.
+				const abismo = borda && !(la && (la.macio || e.y - la.y < ABISMO));
+				if (!borda || (!abismo && this.#insistiu(e))) {
 					this.#deixar = Date.now() + 4_000;
 					return false;
 				}
@@ -342,9 +365,13 @@ export class Freio {
 					await ctx.respirar(400);
 					return true;
 				};
-				if (n.movimento !== "fall") return await sairDaBeira();
+				if (abismo) {
+					this.abismos++;
+					this.#paredao = { quina: { x: e.x, y: e.y, z: e.z }, rumo };
+					this.#anotar("abismo à frente: volto");
+				}
+				if (abismo || n.movimento !== "fall") return await sairDaBeira();
 				if (!(this.#recusado && noPlano(this.#recusado, e) < 1 && this.#recusado.y === e.y)) {
-					const la = ondePousar(ver, { x: e.x + rumo.x * 0.4, y: e.y + 0.01, z: e.z + rumo.z * 0.4, vx: 0, vy: 0, vz: 0 }, e.y);
 					if (!la || (!la.macio && e.y - la.y > this.#limite)) {
 						this.#recusado = { x: e.x, y: e.y, z: e.z };
 						return await sairDaBeira();
@@ -370,6 +397,7 @@ export class Freio {
 	/** `freou`: a navegação já está parada, e é daqui que se guia a queda inteira. */
 	async #cair(ctx: Contexto, e: Leitura, pico: number, freou = false): Promise<boolean> {
 		const { corpo } = ctx;
+		this.#passo = "caindo";
 		const ver = await olharEmVolta(ctx, e);
 		let alvo: Pos | undefined;
 		try {
