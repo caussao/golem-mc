@@ -1,4 +1,5 @@
 import type { Bloco, Pilha, Pos } from "@golem/corpo";
+import { espreitar } from "./caverna.ts";
 import { Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
@@ -179,6 +180,7 @@ async function andar(ctx: Contexto, para: Pos): Promise<boolean> {
 
 /** Um passo da galeria: na horizontal ou um degrau abaixo. Nunca cava sob os próprios pés. */
 async function passo(ctx: Contexto, de: Pos, rumo: number, desce: boolean): Promise<Pos | undefined> {
+	await espreitar(ctx);
 	const [dx, dz] = RUMOS[rumo % 4]!;
 	const para = mais(de, dx, desce ? -1 : 0, dz);
 	const celulas = [...(desce ? [mais(para, 0, 2, 0)] : []), mais(para, 0, 1, 0), para];

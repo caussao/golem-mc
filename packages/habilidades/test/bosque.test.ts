@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { projetoDoCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { anotarToco, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantarPendentes, replantarTocos, tocos } from "../src/index.ts";
+import { anotarToco, apanhar, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantar, replantarPendentes, replantarTocos, tocos } from "../src/index.ts";
 import { Memoria, Quadro } from "@golem/memoria";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -135,6 +135,53 @@ test("em equipe, antes do dormitório não tira folha por muda: o pé fica anota
 	for (const c of [a, b]) assert.equal(tocos(c, { ...m.eu, dimensao: "overworld" }, 100).length, 0);
 	for (const x of [a.memoria, b.memoria, qa, qb]) x.fechar();
 	rmSync(pasta, { recursive: true, force: true });
+});
+
+test("a muda parada em cima da copa vizinha fica lá: ele só vai atrás das que estão no chão", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const pe = { x: 4, y: 64, z: 0 };
+	const caidas = new Map<string, Pos>([["copa", { x: 7.5, y: 70, z: 0.5 }]]);
+	const foi: Pos[] = [];
+	const { ir } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		entidades: async (_: number, tipos: readonly string[] = []) => (tipos.includes("item") ? [...caidas].map(([uuid, p]) => ({ uuid, tipo: "item", especie: "misc", ...p, distancia: 5, item: { id: "spruce_sapling", quantidade: 1 } })) : []),
+		ir: async (p: Pos, o: object) => {
+			foi.push(p);
+			for (const [u, c] of caidas) if (Math.hypot(c.x - p.x, c.z - p.z) < 1 && c.y < 66) { caidas.delete(u); m.dar([["spruce_sapling", 1]]); }
+			return ir(p, o);
+		},
+	});
+	anotarToco(ctx, "overworld", "spruce_log", [pe]);
+	const [t] = tocos(ctx, { ...m.eu, dimensao: "overworld" }, 50);
+	assert.equal(await replantar(ctx, t!, false), false);
+	assert.ok(foi.every((p) => p.y < 67), JSON.stringify(foi));
+	caidas.set("chao", { x: 5.5, y: 64, z: 1.5 });
+	assert.equal(await replantar(ctx, t!, false), true, ctx.diario.join("\n"));
+	assert.equal(m.estado(pe), "spruce_sapling");
+	assert.ok(caidas.has("copa") && foi.every((p) => p.y < 67));
+	ctx.memoria.fechar();
+});
+
+test("a muda que parou na linha da cerca: chega ao lado dela, sem tentar entrar no bloco da cerca", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	ctx.memoria.guardar("protegidas", [{ dimensao: "overworld", min: { x: 5, y: 63, z: -5 }, max: { x: 15, y: 70, z: 5 } }]);
+	for (let z = -5; z <= 5; z++) m.mundo.set(`5,64,${z}`, "oak_fence");
+	let caida: Pos | undefined = { x: 5.1, y: 64, z: 2.5 };
+	const { ir } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		entidades: async (_: number, tipos: readonly string[] = []) => (caida && tipos.includes("item") ? [{ uuid: "a", tipo: "item", especie: "misc", ...caida, distancia: 5, item: { id: "oak_sapling", quantidade: 1 } }] : []),
+		ir: async (p: Pos, o: object) => {
+			const foi = await ir(p, o);
+			if (caida && Math.hypot(caida.x - m.eu.x, caida.z - m.eu.z) < 1.3) { caida = undefined; m.dar([["oak_sapling", 1]]); }
+			return foi;
+		},
+	});
+	await apanhar(ctx, "oak_sapling", 12);
+	assert.equal(m.itens.get("oak_sapling"), 1);
+	assert.equal(m.estado({ x: 5, y: 64, z: 2 }), "oak_fence");
+	ctx.memoria.fechar();
 });
 
 test("cuidar do bosque também replanta os pés cortados fora dele", async () => {

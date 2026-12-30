@@ -30,6 +30,7 @@ export class GolemDeMentira implements Contato {
 	arruma = false;
 	dorme = false;
 	vistoria = false;
+	mutirao = false;
 	/** O que mais ele conta de si. */
 	mais: Partial<RetratoDaEquipe> = {};
 
@@ -44,7 +45,7 @@ export class GolemDeMentira implements Contato {
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : []), ...(this.vistoria ? ["vistoriar"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : []), ...(this.vistoria ? ["vistoriar"] : []), ...(this.mutirao ? ["mutirao"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
 			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque, ...this.mais,
 		});
 	}

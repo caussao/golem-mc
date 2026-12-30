@@ -1,7 +1,7 @@
 import { lerEstado, type Obra } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { replantarPendentes } from "./bosque.ts";
-import { type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
+import { andarReto, type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { aliviar } from "./estoque.ts";
@@ -118,6 +118,8 @@ async function olharTerra(ctx: Contexto, l: Lavoura): Promise<Servico> {
 	return oQueFazer(l, (p) => vistos.get(chave(p)), await tenho(ctx));
 }
 
+const noCampo = (l: Lavoura, { x, z }: Pos) => x > l.min.x && x < l.min.x + l.largura && z > l.min.z && z < l.min.z + l.fundo;
+
 /** Percorre a terra parando onde alcança mais alvos de cada vez. */
 async function percorrer(ctx: Contexto, l: Lavoura, alvos: readonly Pos[], agir: (perto: Pos[]) => Promise<boolean>): Promise<void> {
 	let falta = [...alvos];
@@ -134,7 +136,8 @@ async function percorrer(ctx: Contexto, l: Lavoura, alvos: readonly Pos[], agir:
 		}
 		if (!melhor) return;
 		const posto = melhor.p;
-		if (!(await pisar(ctx, mais(posto, 0, 1, 0)))) {
+		// O navegador às vezes recusa a terra arada. Dentro da cerca é tudo plano: ele vai reto.
+		if (!(await pisar(ctx, mais(posto, 0, 1, 0))) && !(noCampo(l, await ctx.corpo.estado()) && await andarReto(ctx, mais(posto, 0, 1, 0)))) {
 			ruins.add(chave(posto));
 			if (ruins.size > 12) throw new SemSaida(`não consigo andar na plantação em ${texto(l.min)}`);
 			continue;

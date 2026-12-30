@@ -350,7 +350,7 @@ try {
 			// Três lãs de três cores e nenhuma ovelha: flores a vinte blocos, ou linha no baú, e ainda sai uma cama.
 			for (const [nome, mochila, bau, flores] of [
 				["flores", ["white_wool", "black_wool", "brown_wool"], [], ["dandelion", "dandelion", "poppy", "dandelion"]],
-				["lã e flor no baú", ["white_wool", "gray_wool"], ["black_wool", "poppy 2"], []],
+				["lã e flor no baú", ["white_wool", "gray_wool"], ["black_wool", "poppy 3"], []],
 				["osso", ["white_wool 2", "black_wool", "bone"], [], []],
 				["linha no baú", ["white_wool", "black_wool"], ["string 9"], []],
 			] as const) {

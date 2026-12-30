@@ -1,6 +1,6 @@
 import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
-import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger, tenho } from "@golem/habilidades";
+import { acertarRelogio, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, proteger, tenho } from "@golem/habilidades";
 import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
 import type { Obras } from "./obras.ts";
@@ -38,7 +38,8 @@ export type TarefaDeEquipe = {
 	/** `soEsvaziar`: vários de uma vez, cada um só com a própria mochila. */
 	| { tipo: "arrumar"; baus: Pos[]; soEsvaziar?: true }
 	/** Todos na cama ao mesmo tempo, para a noite passar. */
-	| { tipo: "dormir" }
+	/** `lugar`: a cama dele no dormitório, as que ele arma antes (a dele por último) e o colega até quem ir de /tp. */
+	| { tipo: "dormir"; lugar?: { cama: Pos; armar: Pos[]; junto?: string } }
 	| { tipo: "olhar"; centro: Pos; raio: number }
 	/** Colher, semear, cuidar dos bichos num campo já pronto. A obra vai junto: quem cuida pode não ser quem fez. */
 	| { tipo: "cuidar"; obra: ObraDaEquipe & { campo: CampoDaVila } }
@@ -46,7 +47,7 @@ export type TarefaDeEquipe = {
 	| { tipo: "vistoriar"; obra: ObraDaEquipe }
 );
 /** O que este Golem aceita. O chefe só entrega o que estiver aqui: uma tarefa nova entra nesta lista e em `lerTarefa`. */
-export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar"] as const;
+export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar", "mutirao"] as const;
 
 export interface EntregaDoGolem {
 	chave: string;
@@ -83,8 +84,8 @@ export interface RetratoDaEquipe {
 	leva?: Record<string, number>;
 	/** Quando morreu e como, no último dia do jogo ou pouco mais. */
 	mortes?: { quando: number; como: string; onde?: Pos }[];
-	/** Ausente quando ele não sabe a hora. `falta`: ms até anoitecer. */
-	hora?: { noite: boolean; falta: number };
+	/** Ausente quando ele não sabe a hora. `falta`: ms até anoitecer. `clareia`: ms até o sol nascer. */
+	hora?: { noite: boolean; falta: number; clareia?: number };
 	/** Fechado no chão, parado ou trabalhando por túnel. */
 	fechado?: boolean;
 }
@@ -158,7 +159,7 @@ export class TarefasDaEquipe {
 			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo });
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
 		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus, ...(t.soEsvaziar ? { soEsvaziar: true } : {}) });
-		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir" });
+		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir", ...(t.lugar ? { lugar: t.lugar } : {}) });
 		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
 		this.#fila.salvar();
@@ -227,7 +228,7 @@ export class TarefasDaEquipe {
 		return {
 			corpo: { vida: Math.round(e.vida), fome: e.fome }, ...(itens ? { leva: Object.fromEntries(itens) } : {}),
 			mortes: mortes.map((a) => ({ quando: a.quando, como: a.texto, ...ondeFoi(a.quando) })),
-			...(noite === undefined ? {} : { hora: { noite, falta: faltaParaNoite(this.#ctx, agora) ?? 0 } }),
+			...(noite === undefined ? {} : { hora: { noite, falta: faltaParaNoite(this.#ctx, agora) ?? 0, clareia: faltaClarear(this.#ctx, agora) ?? 0 } }),
 			fechado: await fechadoNoChao(this.#ctx, e).catch(() => false),
 		};
 	}
@@ -255,6 +256,7 @@ const objeto = (x: unknown, nome: string): Record<string, unknown> => (typeof x 
 const lista = (x: unknown, nome: string, max: number): unknown[] => (Array.isArray(x) && x.length <= max ? x : recusar(`${nome} não é uma lista de até ${max}`));
 const palavra = (x: unknown, nome: string, max = 120): string => (typeof x === "string" && x.length > 0 && x.length <= max && !/\p{Cc}/u.test(x) ? x : recusar(`${nome} não é um texto de até ${max} letras`));
 const inteiro = (x: unknown, nome: string, min: number, max: number): number => (Number.isInteger(x) && (x as number) >= min && (x as number) <= max ? x as number : recusar(`${nome} não é um inteiro de ${min} a ${max}`));
+const JOGADOR = /^\w{3,16}$/;
 const ID = /^[a-z0-9_]+$/;
 const id = (x: unknown, nome: string) => { const p = palavra(x, nome, 64); return ID.test(p) ? p : recusar(`${nome} não é um id do jogo`); };
 
@@ -348,7 +350,10 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.longe === true ? { longe: true } : {}) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
 		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
-		case "dormir": return { ...base, tipo: "dormir" };
+		case "dormir": {
+			const l = o.lugar === undefined ? undefined : objeto(o.lugar, "lugar de dormir");
+			return { ...base, tipo: "dormir", ...(l ? { lugar: { cama: lugar(l.cama, "cama"), armar: lista(l.armar, "camas por armar", 16).map((c) => lugar(c, "cama")), ...(l.junto === undefined ? {} : { junto: JOGADOR.test(palavra(l.junto, "colega", 16)) ? l.junto as string : recusar("o colega não tem nome de jogador") }) } } : {}) };
+		}
 		case "olhar": return { ...base, tipo: "olhar", centro: lugar(o.centro, "centro"), raio: inteiro(o.raio, "raio", 1, 96) };
 		default: return recusar("não sei fazer esse tipo de tarefa");
 	}

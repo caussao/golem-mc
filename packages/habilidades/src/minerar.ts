@@ -4,11 +4,12 @@ import { anotarToco, comPressa, lugaresDaMuda, mudaDe, replantar, replantarTocos
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
+import { CavernaCheia, cavernaRecusada, comVigia, cruzamCaverna, garantirEspada, naCaverna, penaDaCaverna, recusarCaverna } from "./caverna.ts";
 import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { acabarBusca, explorar, longeQueVale, matasDe } from "./explorar.ts";
 import { fabricar } from "./fabricar.ts";
-import { DE_PICARETA, fazerComOQueTem, machadoQueFalta, pedrasParaAfiar, refazerPicareta, usosDePicareta } from "./ferramenta.ts";
+import { DE_PICARETA, fazerComOQueTem, machadoQueFalta, pedrasParaAfiar, refazerPicareta, TRONCOS_DA_TROCA, usosDePicareta } from "./ferramenta.ts";
 import { tomarFolego } from "./folego.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
@@ -130,7 +131,7 @@ const APANHAR_MS = 60_000;
 const NAO_VALE = /^(?:stone|(?:cobbled_)?deepslate|cobblestone|andesite|diorite|granite|tuff|(?:red_)?sand(?:stone)?|gravel|dirt|coarse_dirt|grass_block|netherrack|clay_ball|flint|rotten_flesh|poisonous_potato|spider_eye|pointed_dripstone|snowball|moss_block|ink_sac|egg|feather|kelp|seagrass|\w*grass|leaf_litter|pink_petals|wildflowers|dandelion|poppy|cornflower|azure_bluet|oxeye_daisy|\w+_leaves|stick|\w+_seeds)$/;
 export const valeApanhar = (item: string) => !NAO_VALE.test(item);
 
-/** Entre ele e o item há uma construção: não se abre parede nem cerca por uma muda. */
+/** Entre ele e o item há uma construção: não se abre parede nem cerca por uma muda. A que parou encostada na cerca ele pega do bloco ao lado. */
 async function porObra(ctx: Contexto, alvo: Pos): Promise<boolean> {
 	const e = await ctx.corpo.estado();
 	return cruza(protegidas(ctx, e.dimensao), e, alvo, 0);
@@ -154,7 +155,7 @@ export async function apanhar(ctx: Contexto, item: string | ((id: string, onde: 
 			if (item === undefined || !cabeNaMochila(await ctx.corpo.inventario(), alvo.item.id)) continue;
 		}
 		// Dá tempo de abrir uma parede de pedra com a mão, uns 10 s por bloco; menos que isso recomeçaria sem fim.
-		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false, ...(await porObra(ctx, alvo) ? { cavar: false } : {}) })) {
+		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false, ...(await porObra(ctx, alvo) ? { cavar: false, alcance: 1 } : {}) })) {
 			const motivo = await aguardarTrajeto(ctx, 40);
 			// Um item preso não faz perder os outros; dois seguidos dizem que o preso é ele.
 			if (motivo === "preso" && ++presos >= 2) return;
@@ -368,7 +369,8 @@ async function garantirMachado(ctx: Contexto, falta: number): Promise<void> {
 	if (!qual) return;
 	const e = await ctx.corpo.estado();
 	const tem = await tenho(ctx);
-	if (qual === "wooden_axe" && [...tem.keys()].some((i) => i.endsWith("_pickaxe"))) {
+	// Buscar as três pedras leva uns 20 s: por poucos troncos, o de madeira sai na frente.
+	if (qual === "wooden_axe" && falta >= TRONCOS_DA_TROCA && [...tem.keys()].some((i) => i.endsWith("_pickaxe"))) {
 		const pedras = (await ctx.corpo.varrer(1, ["stone"], 200)).achados.filter((b) => b.exposto && distancia(b, e) <= PEDRA_DO_MACHADO);
 		if (pedras.length >= 3) {
 			await minerar(ctx, "cobblestone", 3 - (tem.get("cobblestone") ?? 0), ["stone"], { onde: e, raio: PEDRA_DO_MACHADO });
@@ -500,6 +502,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	const achados: Alvo[] = [];
 	let contou = Date.now();
 	let picaretas = 0;
+	if (!perto) await garantirEspada(ctx, blocos, async (n) => minerar(ctx, "cobblestone", n, ["stone"], { onde: await ctx.corpo.estado(), raio: PEDRA_DO_MACHADO }));
 	for (;;) {
 		if (horaDaVolta(await ctx.corpo.estado(), perto)) return apanhar(ctx, item);
 		let paraAfiar = await pedrasParaAfiar(ctx, blocos[0] ?? "", alvoTotal - ((await tenho(ctx)).get(item) ?? 0));
@@ -598,7 +601,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			try {
 				// O que passa do pedido só vale a pena se for rápido.
 				if (DE_PICARETA.test(bloco.id) && await usosDePicareta(ctx) < distancia(bloco, e) * 2) await refazerPicareta(ctx, bloco.id);
-				await chegarPerto(ctx, bloco, e, completo ? 30 : 150, [...veio.values()]);
+				const chegar = () => chegarPerto(ctx, bloco, e, completo ? 30 : 150, [...veio.values()]);
+				await (bloco.id.endsWith("_ore") && await penaDaCaverna(ctx) > 0 ? comVigia(ctx, bloco, chegar) : chegar());
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
@@ -607,6 +611,12 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				// O resto do veio está atrás da mesma pedra: insistir nele dava outra volta de um minuto.
 				if (bloco.id.endsWith("_ore") && Date.now() - partida > 15_000) for (const [c, b] of veio) if (distancia(b, bloco) < RAIO_DO_VEIO * 2) { veio.delete(c); pular.add(c); }
 				ctx.registrar(x.message);
+				if (x instanceof CavernaCheia) {
+					recusarCaverna(ctx, e.dimensao, ...[...veio.values()].filter((b) => distancia(b, bloco) < RAIO_DO_VEIO * 2));
+					veio.clear();
+					if (!completo && ++falhas > 12) throw x;
+					continue;
+				}
 				const canto = `${bloco.id} ${Math.floor(bloco.x / 16)},${Math.floor(bloco.z / 16)}`;
 				// Uma tentativa longa custa o mesmo que várias curtas: o vizinho dele não merece outras três.
 				semChegar.set(canto, (semChegar.get(canto) ?? 0) + (Date.now() - partida > 45_000 ? 2 : 1));
@@ -761,14 +771,16 @@ export function tempoAte(e: Pos, b: Pos & { exposto: boolean }, fechados: number
 	return CHEGAR_S + sobe + plano * ANDAR_S + desce * porBloco;
 }
 
-/** Quantos blocos fechados há em linha reta até cada um. */
-async function fechadosAte(ctx: Contexto, e: Pos, alvos: readonly Pos[]): Promise<Map<string, number>> {
+/** Quantos blocos fechados há em linha reta até cada um, e se há uma caverna no meio. */
+async function fechadosAte(ctx: Contexto, e: Pos, alvos: readonly Pos[]): Promise<Map<string, { fechados: number; caverna: boolean }>> {
 	const linhas = alvos.map((b) => (vaiReto(e, b) ? linha(e, b) : []));
 	const todos = linhas.flat();
 	const fechado: boolean[] = [];
 	for (let i = 0; i < todos.length; i += 400) fechado.push(...(await ctx.corpo.blocos(todos.slice(i, i + 400))).map((b) => b.altura > 0 && !b.id.endsWith("_leaves")));
 	let n = 0;
-	return new Map(alvos.map((b, i) => [chave(b), linhas[i]!.filter(() => fechado[n++]).length]));
+	const vistas = linhas.map((l) => l.map((p) => ({ p, fechado: fechado[n++]! })));
+	const cavernas = await cruzamCaverna(ctx, vistas);
+	return new Map(alvos.map((b, i) => [chave(b), { fechados: vistas[i]!.filter((c) => c.fechado).length, caverna: cavernas[i]! }]));
 }
 
 /** O que é natural e está no terreno da vila, ou onde um colega já trabalha, não se colhe. Quem planeja precisa saber: senão conta com a árvore que não pode cortar. */
@@ -783,6 +795,9 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
 	const daEquipe = terraDaEquipe(ctx, e.dimensao);
+	const recusado = cavernaRecusada(ctx, e.dimensao);
+	/** Sem armadura, o veio que dá para uma caverna custa isto a mais por peça. */
+	const pena = blocos[0]?.endsWith("_ore") ? await penaDaCaverna(ctx) : 0;
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
@@ -797,24 +812,30 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		// No mar a altura é a do fundo: debaixo dele também há mina.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < Math.max(alturaEm(v.dimensao, b) ?? e.y, v.dimensao === "overworld" ? NIVEL_DO_MAR : -64) - 25;
-		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
+		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !(pena > 0 && recusado(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		todos.splice(0, Infinity, ...servem);
-		const melhores = (await semOsDoFundo(ctx, servem))
-			.map((b) => ({ b, c: custo(b) }))
-			.sort((x, y) => x.c - y.c).slice(0, 24);
+		const emOrdem = (await semOsDoFundo(ctx, servem)).map((b) => ({ b, c: custo(b) })).sort((x, y) => x.c - y.c);
+		// Os da caverna ao lado encheriam a lista: metade dela é de enterrados.
+		const enterrados = pena > 0 ? new Set(emOrdem.filter((x) => !x.b.exposto).slice(0, 12)) : undefined;
+		const melhores = enterrados ? emOrdem.filter((x, i) => i < 12 || enterrados.has(x)) : emOrdem.slice(0, 24);
 		// Debaixo d'água e sem pé, um bloco demora até 25 vezes mais: vale andar bem mais por um seco.
 		const naAgua = await encostadosNaAgua(ctx, melhores.map((x) => x.b));
 		for (const x of melhores) if (naAgua.has(chave(x.b))) x.c += 60;
 		let melhor = melhores.sort((x, y) => x.c - y.c)[0];
+		let arriscado = false;
 		// Cavar até um minério sozinho custa o mesmo que cavar até um veio de oito: ganha o de menos segundos por peça.
-		if (falta > 1 && melhores[0]?.b.id.endsWith("_ore")) {
+		if ((falta > 1 || pena > 0) && melhores[0]?.b.id.endsWith("_ore")) {
 			const fechados = await fechadosAte(ctx, e, melhores.map((x) => x.b));
-			const segundos = ({ b }: { b: Alvo }) => (tempoAte(e, b, fechados.get(chave(b)) ?? 0, (p) => alturaEm(v.dimensao, p)) + foraDeMao(b) / 4 + (naAgua.has(chave(b)) ? 15 : 0))
+			const abertos = pena > 0 ? await naCaverna(ctx, melhores.filter((x) => x.b.exposto).map((x) => x.b)) : new Set<string>();
+			const daCaverna = melhores.filter((x) => abertos.has(chave(x.b)));
+			const temCaverna = (b: Alvo) => pena > 0 && (fechados.get(chave(b))!.caverna || daCaverna.some((o) => distancia(o.b, b) < RAIO_DO_VEIO));
+			const segundos = ({ b }: { b: Alvo }) => (temCaverna(b) ? pena : 0) + (tempoAte(e, b, fechados.get(chave(b))!.fechados, (p) => alturaEm(v.dimensao, p)) + foraDeMao(b) / 4 + (naAgua.has(chave(b)) ? 15 : 0))
 				/ Math.min(falta, servem.filter((o) => distancia(o, b) < RAIO_DO_VEIO).length);
 			melhor = melhores.map((x) => ({ x, s: segundos(x) })).sort((a, b) => a.s - b.s)[0]!.x;
+			arriscado = temCaverna(melhor.b);
 		}
 		// Se o melhor está longe, uma varredura maior pode achar algo mais barato.
-		if (melhor && (arredores || melhor.c < raio * 16 || raio === 7)) {
+		if (melhor && (arredores || (melhor.c < raio * 16 && !arriscado) || raio === 7)) {
 			const perto = afastar && foraDeMao(melhor.b) > 0 ? [...obras].sort((x, y) => distancia(x.min, e) - distancia(y.min, e))[0] : undefined;
 			if (!perto) return melhor.b;
 			await afastarDaObra(ctx, perto, e);

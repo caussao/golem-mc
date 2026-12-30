@@ -1,4 +1,5 @@
 import type { Estado, OpcoesIr, Pos } from "@golem/corpo";
+import { espreitar } from "./caverna.ts";
 import { type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, SemSaida, texto } from "./contexto.ts";
 import { arrumarBarra, espacoSemDesgaste } from "./inventario.ts";
 import { quebrar, temBloco, vizinhos } from "./minerar.ts";
@@ -78,6 +79,7 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarD
 	const pulo = new PuloInutil();
 	for (;;) {
 		if (await ctx.respirar(70)) return "reflexo";
+		await espreitar(ctx);
 		const [n, e] = await Promise.all([ctx.corpo.navegacao(), ctx.corpo.estado()]);
 		if (!n.ativa) return n.estado;
 		const cavando = n.movimento === "dig";
@@ -224,7 +226,14 @@ const eBeco = (onde: Pos, destino: Pos) => noPlano(onde, destino) > LONGE || Mat
 export const esquecerBecos = (ctx: Pick<Contexto, "corpo">): void => void becos.delete(ctx.corpo);
 
 const becosAte = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos) => (becos.get(ctx.corpo) ?? [])
-	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64 && !jaPassou(b, e));
+	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64 && noCaminho(b.onde, e, destino) && !jaPassou(b, e));
+/** Travou perto da reta que ele vai fazer agora. Vindo de outro lado o caminho é outro, e a volta seria à toa. */
+function noCaminho(p: Pos, e: Pos, destino: Pos): boolean {
+	const [dx, dz] = [destino.x - e.x, destino.z - e.z], l = dx * dx + dz * dz;
+	const t = l === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - e.x) * dx + (p.z - e.z) * dz) / l));
+	return Math.hypot(e.x + dx * t - p.x, e.z + dz * t - p.z) <= FORA_DA_RETA;
+}
+const FORA_DA_RETA = 20;
 /** Quase no destino e fora de onde travou, como quem saiu do túnel e está na praça: aquele beco ficou para trás. */
 const jaPassou = (b: Beco, e: Pos) => distancia(b.onde, e) > PERTO_DO_BECO && noPlano(e, b.destino) <= LONGE && Math.abs(e.y - b.destino.y) <= OUTRA_ALTURA;
 const PERTO_DO_BECO = 8;
@@ -304,6 +313,8 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	let conferiu = false;
 	let subidas = 0;
 	let descidas = 0;
+	/** Trechos andados desde que chegou mais perto. */
+	let trechos = 0;
 	/** O último trecho ia direto ao destino: abrindo caminho na pedra, ele demora a se aproximar. */
 	let direto = false;
 	for (;;) {
@@ -315,6 +326,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			falhas = 0;
 			voltas = 0;
 			vistos = [];
+			trechos = 0;
 			avancou = Date.now();
 		}
 		const perto = noPlano(e, destino) <= TRECHO;
@@ -338,7 +350,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			}
 		}
 		// Rodando por cima do minério, os trechos dão certo e ele não desce: depois de um tempo, cava.
-		const rodando = descidas < 2 && (voltas >= 2 || Date.now() - avancou > (direto ? 2 : 1) * SUBIR_MS) && (alturaEm(e.dimensao, destino) ?? destino.y) > destino.y + 1;
+		const rodando = descidas < 2 && (voltas >= 2 || trechos >= 3 && Date.now() - avancou > (direto ? 2 : 1) * SUBIR_MS) && (alturaEm(e.dimensao, destino) ?? destino.y) > destino.y + 1;
 		if ((rodando || falhas >= 2 && falhas % 2 === 0) && o.cavar !== false && !e.naAgua && destino.y < e.y - 3 && noPlano(e, destino) < 24) {
 			descidas++;
 			// Em cima da própria obra não se abre escada: a descida começa do lado de fora.
@@ -381,6 +393,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			const deDono = inteira && cruza(obras.filter((x) => x.dono), e, c.p);
 			if (await ctx.corpo.ir(c.p, { ...o, ...(inteira ? { cavar: false } : {}), ...(deDono ? { empilhar: false } : {}), alcance: c.alcance, segundos: 60 })) {
 				partiu = true;
+				trechos++;
 				direto = eDestino;
 				break;
 			}

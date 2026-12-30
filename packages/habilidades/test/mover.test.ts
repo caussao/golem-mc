@@ -77,6 +77,17 @@ test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pe
 	assert.ok(pedidos.length > 0);
 });
 
+test("travou vindo do norte e agora vem do leste: é outro caminho, e ele vai direto", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 64, z: -30.5 });
+	const ctx = w.contexto(), { ir } = ctx.corpo;
+	const destino = { x: 0, y: 64, z: 0 };
+	ctx.corpo.ir = async (p, o) => { if (w.eu.z < -20) throw new SemSaida("travou"); return ir.call(ctx.corpo, p, o); };
+	await assert.rejects(irPara(ctx, destino, { cavar: false }), SemSaida);
+	w.eu = { x: 45.5, y: 64, z: 0.5 };
+	await irPara(ctx, destino, { cavar: false });
+	assert.ok(!ctx.diario.some((l) => l.includes("contorno por")), ctx.diario.join("; "));
+});
+
 test("travou no túnel e agora está na praça, a dez blocos do baú: vai direto, sem a volta de cem blocos", async () => {
 	const w = new MundoFalso({ x: 40.5, y: 40, z: 0.5 }, () => -100);
 	const ctx = w.contexto();

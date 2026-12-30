@@ -96,6 +96,28 @@ test("colhe só o que está maduro e replanta com as sementes que vieram", async
 	assert.equal(contar(m, /age=7/), 0);
 });
 
+test("o navegador recusa a terra arada: ele anda reto dentro da cerca, colhe e replanta tudo", async () => {
+	const { m, ctx, campo, cuidar } = await plantar();
+	await cuidar(true);
+	const l = lavouraDe(campo);
+	const pes = celulasDe(l).map((p) => chave(mais(p, 0, 1, 0))).filter((c) => m.mundo.get(c)?.startsWith("wheat"));
+	for (const c of pes.slice(0, 12)) m.mundo.set(c, "wheat[age=7]");
+	const { ir, teclas } = ctx.corpo;
+	let recusou = 0;
+	const naTerra = () => m.eu.x > l.min.x && m.eu.x < l.min.x + l.largura && m.eu.z > l.min.z && m.eu.z < l.min.z + l.fundo;
+	ctx.corpo.ir = async (p, o) => (naTerra() && o?.cavar === false ? (recusou++, false) : ir.call(ctx.corpo, p, o));
+	ctx.corpo.teclas = async (t) => {
+		await teclas.call(ctx.corpo, t);
+		const [dx, dz] = [m.mira.x - m.eu.x, m.mira.z - m.eu.z], d = Math.hypot(dx, dz);
+		if (t.frente && d > 0) m.eu = { ...m.eu, x: m.eu.x + (dx / d) * Math.min(d, 0.9), z: m.eu.z + (dz / d) * Math.min(d, 0.9) };
+	};
+	await cuidar(false);
+	assert.ok(recusou > 0);
+	assert.equal(m.itens.get("wheat"), 12);
+	assert.equal(contar(m, /^wheat/), 8 + 24);
+	assert.equal(contar(m, /age=7/), 0);
+});
+
 test("consertar a cerca não arranca o trigo nem tapa o poço", async () => {
 	const { m, campo, ctx, cuidar } = await plantar();
 	await cuidar(true);

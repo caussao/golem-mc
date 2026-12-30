@@ -1,7 +1,7 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, olharTerreno, procurar, servicoEsperaODia, tenho } from "@golem/habilidades";
+import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, irParaACama, olharTerreno, procurar, prontoParaDeitar, servicoEsperaODia, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear, TORA } from "./comum.ts";
@@ -132,6 +132,11 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 		}
 		case "guardar": await guardarTudo(ctx, (i) => (tarefa.menos?.includes(i) ? Infinity : ficaComigo(i))); return "pronto";
 		case "dormir": {
+			// O chefe só chama os outros depois que este passo termina: as camas estão armadas, e ele, ao lado da sua.
+			if (tarefa.lugar && !(await prontoParaDeitar(ctx, tarefa.lugar))) {
+				await irParaACama(ctx, tarefa.lugar);
+				return "andou";
+			}
 			// Chamado pouco antes de escurecer: vai para o lado da cama e espera ali.
 			const cama = ctx.memoria.guardado<Pos | null>("cama"), falta = faltaParaNoite(ctx) ?? Infinity;
 			const espera = eNoite(ctx) === false && falta < ESPERA_ESCURECER;

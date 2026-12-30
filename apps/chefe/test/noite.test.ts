@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
 import { E_NOITE } from "@golem/habilidades";
+import { lerTarefa } from "../../golem/src/equipe.ts";
 import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
@@ -417,4 +418,96 @@ test("um só atrás de ferro, por mais armadura que falte", async () => {
 		for (const g of m.golems) if (g.atual && !oque(g).startsWith("iron_ingot")) g.acabar();
 	}
 	assert.ok(vistos > 0);
+});
+
+/** O caso do ensaio 210: dormitório de pé, quatro camas no baú, ninguém com cama armada, e anoitece. */
+async function camasNoBau(onde: number[][]) {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], (l) => l.tipo !== "casa");
+	const vila = m.memoria.guardado<any>("vila"), [cama] = m.golems.map((g) => g.tem!.cama!) as [{ x: number; y: number; z: number }];
+	for (const [i, g] of m.golems.entries()) {
+		g.tem = { camaNaMao: false, semFerro: [...ARMADURA] };
+		g.dorme = g.mutirao = g.arruma = true;
+		g.onde = { ...g.onde, x: vila.centro.x + onde[i]![0]!, z: vila.centro.z + onde[i]![1]! };
+	}
+	Object.assign(m.bau, { white_bed: 0, iron_ingot: 0 });
+	const passar = async (n: number, ms = 2000) => { for (let i = 0; i < n; i++) { for (const g of m.golems) if (g.atual && g.atual.tipo !== "dormir") g.andar(0); await m.passar(m.outro, ms); } };
+	const lugar = (g: GolemDeMentira) => (g.atual?.tipo === "dormir" ? g.atual.lugar : undefined);
+	const deitam = () => m.golems.filter((g) => g.atual?.tipo === "dormir").map((g) => g.id);
+	noite(m.golems, false);
+	await passar(4);
+	m.bau.white_bed = 4;
+	return { ...m, vila, passar, lugar, deitam, cama };
+}
+const chave = (p: { x: number; z: number }) => `${p.x},${p.z}`;
+
+test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto arma as quatro, e só então os outros vão até ele de /tp", async () => {
+	const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, -400]]);
+	const obra = m.golems.find((g) => g.atual?.tipo === "erguer"), nomeDela = obra && nome(obra);
+	noite(m.golems, true);
+	for (const g of m.golems) g.mais = { ...g.mais, fechado: true };
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G2"], m.golems.map(oque).join());
+	const guia = m.golems[1]!, seu = m.lugar(guia)!;
+	assert.equal(new Set(seu.armar.map(chave)).size, 4, "as quatro");
+	assert.deepEqual(seu.armar.at(-1), seu.cama, "a dele por último");
+	assert.deepEqual(lerTarefa(structuredClone(guia.atual!)), guia.atual, "a porta aceita");
+	await m.passar(1, 30_000);
+	assert.deepEqual(m.deitam(), ["G2"], "ninguém vai antes de haver onde deitar");
+	guia.andar();
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G1", "G2", "G3", "G4"]);
+	const outros = m.golems.filter((g) => g !== guia).map((g) => m.lugar(g)!);
+	assert.ok(outros.every((l) => l.junto === "G2" && l.armar.length === 0));
+	assert.equal(new Set([seu, ...outros].map((l) => chave(l.cama))).size, 4, "cada um na sua");
+	noite(m.golems, false);
+	for (const g of m.golems) { g.mais = { ...g.mais, fechado: false }; g.tem = { ...g.tem!, cama: m.lugar(g)!.cama }; g.acabar(); }
+	m.bau.white_bed = 0;
+	for (let i = 0; i < 3; i++) await m.passar(1);
+	assert.equal(m.deitam().length, 0);
+	if (obra) assert.equal(nome(obra), nomeDela, "cada um retoma a sua obra");
+});
+
+test("mutirão da cama: não dá em dois minutos, tenta mais uma vez e não insiste; nem com pouca noite pela frente, nem com cama de menos", async () => {
+	const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
+	noite(m.golems, true);
+	let vezes = 0, antes = false;
+	for (let i = 0; i < 250; i++) {
+		await m.passar(1);
+		const g = m.golems.find((x) => (m.lugar(x)?.armar.length ?? 0) > 0);
+		if (g && !antes) { vezes++; g.andar(); }
+		antes = g !== undefined;
+	}
+	assert.equal(vezes, 2);
+	assert.equal(m.deitam().length, 0, "voltam a se fechar");
+
+	const tarde = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
+	noite(tarde.golems, true);
+	for (const g of tarde.golems) g.mais = { ...g.mais, hora: { noite: true, falta: 0, clareia: 2.5 * 60_000 } };
+	for (let i = 0; i < 5; i++) await tarde.passar(1);
+	assert.equal(tarde.deitam().length, 0, "clareia logo");
+
+	const tres = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
+	tres.bau.white_bed = 3;
+	noite(tres.golems, true);
+	for (let i = 0; i < 5; i++) await tres.passar(1);
+	assert.equal(tres.deitam().length, 0, "três camas para quatro não passam a noite");
+});
+
+test("mutirão da cama: longe do baú, vale o colega ao lado do dormitório; e quem falha com o guia lá dentro tenta de novo", async () => {
+	const m = await camasNoBau([[60, 0], [70, 0], [0, 150], [0, 90]]);
+	// O baú ficou longe: só um tem as camas, na mochila, e outro está ao lado do dormitório.
+	m.bau.white_bed = 0;
+	m.golems[2]!.mais = { ...m.golems[2]!.mais, leva: { white_bed: 4 } };
+	m.golems[2]!.tem = { ...m.golems[2]!.tem!, camaNaMao: true };
+	Object.assign(m.golems[0]!.onde, { x: m.cama.x + 3, z: m.cama.z });
+	noite(m.golems, true);
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G3"], m.golems.map(oque).join());
+	assert.equal(m.lugar(m.golems[2]!)!.junto, "G1");
+	m.golems[2]!.andar();
+	await m.passar(1);
+	assert.equal(m.deitam().length, 4);
+	m.golems[3]!.acabar("creeper perto demais da cama");
+	await m.passar(2);
+	assert.equal(m.deitam().length, 4, "os outros ficam na cama, e ele tenta de novo");
 });

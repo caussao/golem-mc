@@ -1,0 +1,67 @@
+import type { Pos } from "@golem/corpo";
+import { centro, chave, type Contexto, distancia, Falha, mais, noPlano, texto } from "./contexto.ts";
+import { colocar, marcarMeu } from "./fabricar.ts";
+import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
+import { tenho } from "./inventario.ts";
+import { chegarPerto } from "./jogadores.ts";
+import { quebrar, temBloco } from "./minerar.ts";
+import { centralizar, irPara } from "./mover.ts";
+
+/** A cama dele no dormitório, as que ele arma (cada uma pelo pé, a dele por último) e o colega que já está lá ou perto. */
+export interface LugarDeDormir { cama: Pos; armar: Pos[]; junto?: string }
+
+/** Daqui para cima, no escuro, vale o `/tp`. */
+const A_PE = 12;
+const eCama = (i: string) => i.endsWith("_bed");
+const nivel = (a: Pos, b: Pos) => Math.abs(a.y - b.y) < 3;
+
+/** Já está ao lado da cama, com todas armadas. */
+export async function prontoParaDeitar(ctx: Contexto, o: LugarDeDormir): Promise<boolean> {
+	const minha = ctx.memoria.guardado<Pos | null>("cama");
+	return minha != null && chave(minha) === chave(o.cama) && distancia(o.cama, await ctx.corpo.estado()) <= 4 && (await porArmar(ctx, o.armar)).length === 0;
+}
+
+/** De longe não se vê: conta como por armar. */
+async function porArmar(ctx: Contexto, camas: readonly Pos[]): Promise<Pos[]> {
+	if (camas.length === 0) return [];
+	const vistas = await ctx.corpo.blocos(camas);
+	return camas.filter((_, i) => !eCama(vistas[i]!.id));
+}
+
+/** Pega nos baús as camas que faltam, vai ao dormitório e arma todas. Os outros só precisam chegar e deitar. */
+export async function irParaACama(ctx: Contexto, o: LugarDeDormir): Promise<void> {
+	await buscarCamas(ctx, (await porArmar(ctx, o.armar)).length);
+	const e = await ctx.corpo.estado(), longe = noPlano(o.cama, e) > A_PE || !nivel(o.cama, e);
+	if (longe && o.junto) await chegarPerto(ctx, { nome: o.junto, uuid: `nome:${o.junto.toLowerCase()}` }, 3, true);
+	for (const pe of await porArmar(ctx, o.armar)) await armar(ctx, pe);
+	const faltam = await porArmar(ctx, o.armar);
+	if (faltam.length > 0) throw new Falha(`não consegui armar a cama em ${texto(faltam[0]!)}`);
+	await irPara(ctx, centro(o.cama), { alcance: 2, prazo: 60 + distancia(o.cama, await ctx.corpo.estado()) });
+	ctx.memoria.guardar("cama", o.cama);
+	marcarMeu(ctx, o.cama, true);
+}
+
+async function buscarCamas(ctx: Contexto, quantas: number): Promise<void> {
+	const naMao = async () => [...await tenho(ctx)].reduce((s, [i, n]) => s + (eCama(i) ? n : 0), 0);
+	const e = await ctx.corpo.estado();
+	let faltam = quantas - await naMao();
+	for (const bau of meusBaus(ctx, e.dimensao).sort((a, b) => distancia(a, e) - distancia(b, e))) for (const [item, n] of itensDoBau(bau)) {
+		if (faltam <= 0) return;
+		if (!eCama(item) || n <= 0) continue;
+		await tirarDoBau(ctx, bau, item, Math.min(n, faltam));
+		faltam = quantas - await naMao();
+	}
+	if (faltam > 0) throw new Falha(`faltam ${faltam} camas nos baús`);
+}
+
+/** Sem clicar nela: de noite o clique o deitaria antes de armar as outras. */
+async function armar(ctx: Contexto, pe: Pos): Promise<void> {
+	const cama = [...(await tenho(ctx)).keys()].find(eCama), lado = mais(pe, 1, 0, 0);
+	if (!cama) throw new Falha("acabaram as camas da mochila");
+	await irPara(ctx, centro(lado), { alcance: 0.6, prazo: 60 + noPlano(await ctx.corpo.estado(), pe) });
+	await centralizar(ctx, lado);
+	for (const b of await ctx.corpo.blocos([pe, mais(pe, 0, 0, -1)])) if (temBloco(b) && !/chest|barrel|shulker|_bed$/.test(b.id)) await quebrar(ctx, b);
+	if (!(await colocar(ctx, pe, cama, `${cama}[facing=north]`))) return;
+	marcarMeu(ctx, pe, true);
+	ctx.registrar(`armei uma cama em ${texto(pe)}`);
+}

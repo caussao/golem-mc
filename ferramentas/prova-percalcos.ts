@@ -5,6 +5,7 @@
  *   node ferramentas/prova-percalcos.ts --cena barranco   a tocha no fundo, três vezes seguidas
  *   node ferramentas/prova-percalcos.ts --cena caca       bichos em fila, cada vez mais longe de casa
  *   node ferramentas/prova-percalcos.ts --cena paredao    segundos por pedra, com cada picareta
+ *   node ferramentas/prova-percalcos.ts --cena caverna    ferro exposto numa caverna cheia, e ferro enterrado
  *   node ferramentas/prova-percalcos.ts --cena mesa       quanto custa cada volta na bancada
  *   node ferramentas/prova-percalcos.ts --cena inicio     do zero até o ferro, com o tempo de cada passo
  *   node ferramentas/prova-percalcos.ts --cena forno      junta comida para a equipe com uma fornada no fogo
@@ -233,6 +234,48 @@ try {
 			for (const l of perfil.linhas(32)) { m.anotar(l); console.log(`      ${l}`); }
 		}
 		clearInterval(relogio);
+	}
+	if (values.cena === "caverna") {
+		const [cx, cz0] = values.em.split(",").map(Number) as [number, number];
+		m.comando("difficulty normal", "gamerule spawn_mobs false");
+		for (let vez = 1; vez <= Number(values.vezes); vez++) {
+			// Cada vez em um lugar: o que ele recusou na outra não conta nesta.
+			const cz = cz0 + (vez - 1) * 80;
+			await corpo.renascer().catch(() => undefined);
+			await esperar(1_500);
+			const y = Math.floor((await altura(cx, cz)).y);
+			m.comando("kill @e[type=!player]");
+			// Nenhum outro ferro por perto, e um morro de pedra com a caverna no meio.
+			for (let b = -60; b < y; b += 12) for (const o of ["iron_ore", "deepslate_iron_ore"]) m.comando(`fill ${cx - 24} ${b} ${cz - 24} ${cx + 47} ${Math.min(y + 14, b + 11)} ${cz + 31} stone replace ${o}`);
+			m.comando(`fill ${cx - 8} ${y} ${cz - 14} ${cx + 34} ${y + 14} ${cz + 24} air`, `fill ${cx - 8} ${y - 3} ${cz - 14} ${cx + 34} ${y - 1} ${cz + 24} stone`,
+				`fill ${cx + 3} ${y} ${cz - 12} ${cx + 32} ${y + 11} ${cz + 22} stone`,
+				`fill ${cx + 8} ${y} ${cz - 6} ${cx + 20} ${y + 4} ${cz + 5} cave_air`, `fill ${cx + 21} ${y} ${cz - 2} ${cx + 22} ${y + 1} ${cz + 1} iron_ore`,
+				`fill ${cx + 14} ${y} ${cz + 13} ${cx + 15} ${y + 1} ${cz + 16} iron_ore`,
+				"clear Golem", "effect clear Golem", `tp Golem ${cx}.5 ${y} ${cz}.5`, "effect give Golem instant_health 1 10", "effect give Golem saturation 1 20",
+				"give Golem stone_pickaxe 2", "give Golem cobblestone 24", "give Golem oak_log 4", "give Golem stick 4", "give Golem bread 6");
+			await esperar(3_000);
+			for (const [tipo, x, z] of [["zombie", 16, 0], ["zombie", 18, 3], ["zombie", 17, -4], ["skeleton", 19, 0], ["skeleton", 18, -2], ["spider", 15, 3], ["creeper", 14, -2]] as const) m.comando(`summon ${tipo} ${cx + x} ${y} ${cz + z}`);
+			await esperar(500);
+			const ctx = novo();
+			let [vida, perdeu, menor] = [20, 0, 20];
+			const relogio = setInterval(() => void corpo.estado().then((e) => { if (e.vida < vida) perdeu += vida - e.vida; vida = e.vida; menor = Math.min(menor, vida); passarTempo(ctx, e, 250); }).catch(() => {}), 250);
+			const t = Date.now();
+			const ferros = async () => (await tenho(ctx)).get("raw_iron") ?? 0;
+			let fim = "";
+			while (!fim && await ferros() < 12) {
+				if (Date.now() - t > Number(values.minutos) * 60_000) { fim = "acabou o prazo"; break; }
+				await coletar(ctx, "raw_iron", 12 - await ferros(), ["iron_ore", "deepslate_iron_ore"]).catch((x: unknown) => {
+					if (x instanceof Error && x.name === "Morreu") fim = `MORREU: ${x.message}`;
+					else if (x instanceof Falha) m.anotar(x.message);
+					else if (!(x instanceof Error && x.name === "Interrompida")) throw x;
+				});
+				if ((await corpo.estado()).vida <= 0) fim ||= "MORREU";
+			}
+			clearInterval(relogio);
+			const [n, s] = [await ferros(), (Date.now() - t) / 1000];
+			dizer(!fim && n >= 12, `caverna ${vez}: ${n} ferros em ${s.toFixed(0)} s, perdeu ${perdeu.toFixed(0)} de vida (mínima ${menor.toFixed(0)}), espada: ${[...(await tenho(ctx)).keys()].find((i) => i.endsWith("_sword")) ?? "nenhuma"}${fim ? `; ${fim}` : ""}`);
+			if (fim.startsWith("MORREU")) await corpo.renascer().catch(() => undefined);
+		}
 	}
 	if (values.cena === "paredao") {
 		const [cx, cz] = values.em.split(",").map(Number) as [number, number];

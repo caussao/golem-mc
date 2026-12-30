@@ -19,7 +19,7 @@ import { avancarObra, colocarCama, ContextoVivo, lerRelevo, guardarNoBau, prepar
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { formaDe } from "../packages/construcao/src/blocos.ts";
-import { MundoDeTeste, TESTE } from "./jogo-de-teste.ts";
+import { ate, MundoDeTeste, TESTE } from "./jogo-de-teste.ts";
 import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
@@ -121,7 +121,15 @@ function medir(w: ReturnType<typeof abrirMundo>, vila: Vila, prontos: readonly L
 try {
 	await esperar(4_000);
 	const [cx, cz] = (values.em ?? "0,0").split(",").map(Number) as [number, number];
-	m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "gamerule advance_weather false", "gamerule log_admin_commands false", "time set day", "kill @e[type=!player]", `execute positioned ${cx} ~ ${cz} positioned over motion_blocking_no_leaves run tp Golem ~ ~1 ~`);
+	m.comando("gamerule spawn_mobs false", "gamerule advance_time false", "gamerule advance_weather false", "gamerule log_admin_commands false", "time set day", "kill @e[type=!player]", `forceload add ${cx} ${cz}`);
+	// Onde o mapa ainda não carregou, o teleporte falha calado.
+	if (!await ate(60, async () => {
+		m.comando(`execute positioned ${cx} ~ ${cz} positioned over motion_blocking_no_leaves run tp Golem ~ ~1 ~`);
+		await esperar(1_000);
+		const q = await m.posicao("Golem");
+		return Math.hypot(q.x - cx, q.z - cz) < 8;
+	}, 1_000)) throw new Error(`não cheguei a ${cx} ${cz}`);
+	m.comando("forceload remove all");
 	await esperar(12_000);
 	const memoria = new Memoria(":memory:");
 	const ctx = new ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar: (t) => m.anotar(t) });
@@ -129,6 +137,8 @@ try {
 	const e = await m.corpo.estado();
 	const centro = { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) };
 	const relevo = await lerRelevo(ctx, centro, 72, 30, 24);
+	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ centro, relevo }));
+	linha(`olhei de ${centro.x} ${centro.y} ${centro.z}: ${relevo.colunas.filter((c) => c.ruim).length} de ${relevo.colunas.length} colunas não servem, ${relevo.colunas.filter((c) => c.agua).length} são água`);
 	const vila = planejarVila({
 		centro, dimensao: e.dimensao, madeira: "oak", casas: ["cabana", "campo", "pedra", "cabana"].map((estilo) => ({ estilo: estilo as "cabana" })), uteis: [{ campo: "bosque" }, { modelo: "armazem" }],
 	}, relevo);

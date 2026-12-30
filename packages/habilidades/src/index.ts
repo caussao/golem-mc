@@ -33,6 +33,7 @@ export * from "./subsolo.ts";
 export * from "./terreno.ts";
 export * from "./tingir.ts";
 export * from "./area.ts";
+export * from "./mutirao.ts";
 export * from "./toca.ts";
 export * from "./obra.ts";
 export * from "./oportunidade.ts";

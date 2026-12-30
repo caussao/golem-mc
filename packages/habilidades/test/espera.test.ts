@@ -14,6 +14,7 @@ async function escolha(achados: (Pos & { id: string; exposto: boolean })[], tem:
 	const memoria = new Memoria(":memory:");
 	const corpo = {
 		estado: async () => ({ x: 1, y: 64, z: 0, dimensao: "overworld", vida: 20, vidaMaxima: 20, fome: 20, noChao: true }),
+		vestido: async () => [],
 		inventario: async () => tem.map(([item, quantidade], espaco) => ({ item, quantidade, espaco })),
 		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: ditos.length > 0 ? [] : achados }),
 		blocos: async (ps: readonly (Pos & { id?: string })[]) => ps.map((p) => ({ ...p, id: p.id ?? "air", soltaItem: true }) as unknown as Bloco),

@@ -53,6 +53,7 @@ test("muita madeira por cortar e nenhum machado: faz um com os primeiros troncos
 	const cortar = async (itens: Record<string, number>, quantos: number, atraso = 200) => {
 		/** Quantos troncos tirou só com a mão. */
 		let naMao = 0;
+		let foiPorPedra = false;
 		const o = await oficina(itens, async (ctx) => {
 			const troncos = [5, 9].flatMap((x) => [64, 65, 66, 67, 68].map((y) => ({ x, y, z: 3 })));
 			const dePe = new Set(troncos.map((p) => `${p.x},${p.y},${p.z}`));
@@ -62,7 +63,7 @@ test("muita madeira por cortar e nenhum machado: faz um com os primeiros troncos
 			const k = (p: { x: number; y: number; z: number }) => `${p.x},${p.y},${p.z}`;
 			Object.assign(ctx.corpo, {
 				blocos: async (ps: typeof troncos, f?: boolean) => (await blocos(ps, f)).map((b) => (dePe.has(k(b)) ? { ...b, id: "oak_log", estado: "oak_log[axis=y]", ar: false, altura: 1 } : b)),
-				varrer: async (raio: number, procurar: string[] = []) => (procurar.includes("oak_log") ? { ...await varrer(raio), achados: troncos.filter((p) => dePe.has(k(p))).map((p) => ({ ...p, id: "oak_log", exposto: true })) } : procurar.includes("crafting_table") ? varrer(raio) : { ...await varrer(raio), achados: [] }),
+				varrer: async (raio: number, procurar: string[] = []) => (foiPorPedra ||= procurar.includes("stone"), procurar.includes("oak_log") ? { ...await varrer(raio), achados: troncos.filter((p) => dePe.has(k(p))).map((p) => ({ ...p, id: "oak_log", exposto: true })) } : procurar.includes("crafting_table") ? varrer(raio) : { ...await varrer(raio), achados: [] }),
 				quebrar: async (p: typeof troncos[number]) => {
 					if (!dePe.delete(k(p))) return quebrar(p);
 					const semMachado = !(await ctx.corpo.inventario()).some((i) => i.item.endsWith("_axe"));
@@ -76,9 +77,10 @@ test("muita madeira por cortar e nenhum machado: faz um com os primeiros troncos
 			await coletar(ctx, "oak_log", quantos, ["oak_log"]);
 			return true;
 		});
-		return { naMao, pedra: o.tem("stone_axe"), madeira: o.tem("wooden_axe") };
+		return { naMao, pedra: o.tem("stone_axe"), madeira: o.tem("wooden_axe"), foiPorPedra };
 	};
-	assert.deepEqual(await cortar({ cobblestone: 3 }, 8), { naMao: 2, pedra: 1, madeira: 0 });
-	assert.deepEqual(await cortar({}, 7), { naMao: 3, pedra: 0, madeira: 1 });
-	assert.deepEqual(await cortar({ cobblestone: 3 }, 4, 0), { naMao: 5, pedra: 0, madeira: 0 }, "por uma árvore só não vale");
+	assert.deepEqual(await cortar({ cobblestone: 3 }, 8), { naMao: 2, pedra: 1, madeira: 0, foiPorPedra: false });
+	assert.deepEqual(await cortar({}, 7), { naMao: 3, pedra: 0, madeira: 1, foiPorPedra: false });
+	assert.deepEqual(await cortar({ wooden_pickaxe: 1 }, 7), { naMao: 3, pedra: 0, madeira: 1, foiPorPedra: false }, "por sete troncos não se vai buscar pedra");
+	assert.deepEqual(await cortar({ cobblestone: 3 }, 4, 0), { naMao: 5, pedra: 0, madeira: 0, foiPorPedra: false }, "por uma árvore só não vale");
 });

@@ -57,7 +57,7 @@ export async function pedrasParaAfiar(ctx: Contexto, bloco: string, falta: numbe
 /** Com menos troncos que isto por cortar, o machado não se paga: na mão são 3 s em cada, no de madeira 1,5 s e no de pedra 0,75 s. */
 const TRONCOS_DO_MACHADO = 6;
 /** Trocar o de madeira pelo de pedra poupa bem menos. */
-const TRONCOS_DA_TROCA = 24;
+export const TRONCOS_DA_TROCA = 24;
 
 /** O machado que valeria fazer antes de cortar tantos troncos. `undefined`: o que ele tem basta. */
 export async function machadoQueFalta(ctx: Contexto, falta: number): Promise<"stone_axe" | "wooden_axe" | undefined> {

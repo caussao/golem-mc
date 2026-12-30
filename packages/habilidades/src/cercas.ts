@@ -69,11 +69,33 @@ export async function pisar(ctx: Contexto, p: Pos, segundos = 15): Promise<boole
 	return la();
 }
 
+/** Vai reto, sem o navegador nem pulo. Só para onde se sabe que o chão é plano e livre, como dentro da cerca de uma plantação. */
+export async function andarReto(ctx: Contexto, p: Pos, segundos = 6): Promise<boolean> {
+	const falta = async () => noPlano(await ctx.corpo.estado(), meio(p));
+	const fim = Date.now() + segundos * 1000;
+	let antes = await falta(), parado = 0;
+	try {
+		while (antes >= 0.5 && Date.now() < fim && parado < 5) {
+			await ctx.corpo.olhar(mais(meio(p), 0, 1.6, 0));
+			await ctx.corpo.teclas({ frente: true });
+			await ctx.respirar(100);
+			const agora = await falta();
+			parado = agora > antes - 0.05 ? parado + 1 : 0;
+			antes = agora;
+		}
+	} finally {
+		await ctx.corpo.teclas({});
+	}
+	return antes < 0.75;
+}
+
 /** Passa pela porteira para o outro lado e a fecha. */
 export async function passarPorteira(ctx: Contexto, c: Cerca, sentido: "entrar" | "sair"): Promise<void> {
 	const [de, para] = sentido === "entrar" ? [c.fora, c.dentro] : [c.dentro, c.fora];
 	const passou = async () => cercado(c, await ctx.corpo.estado()) === (sentido === "entrar");
-	if (noPlano(await ctx.corpo.estado(), meio(de)) > 1.5) await irPara(ctx, meio(de), { alcance: 1, prazo: 90 });
+	// Lá dentro é plano: se o navegador recusa, dá para ir reto até a porteira.
+	const deDentro = async () => sentido === "sair" && (await pisar(ctx, de) || await andarReto(ctx, de));
+	if (noPlano(await ctx.corpo.estado(), meio(de)) > 1.5 && !(await deDentro())) await irPara(ctx, meio(de), { alcance: 1, prazo: 90 });
 	for (let i = 0; i < 3 && !(await passou()); i++) {
 		if (await pisar(ctx, de)) await abrirPorteira(ctx, c);
 		await pisar(ctx, para);

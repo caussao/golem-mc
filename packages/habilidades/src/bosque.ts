@@ -145,12 +145,16 @@ async function cortar(ctx: Contexto, pe: Bloco, outros: readonly Pos[]): Promise
  * Deixa o bosque em dia: corta as árvores crescidas, tira mudas das folhas delas e planta nos lugares vazios.
  * `comecar`: só fica pronto com muda em todos os lugares.
  */
+/** O que parou tão acima do pé está em cima de uma copa: indo buscar, ele cavava o tronco da vizinha para subir. Desce quando as folhas caírem. */
+const NA_COPA = 3;
+
 export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra, comecar = false): Promise<"pronto" | "andou" | "esperando"> {
 	const cerca = cercaDe(o);
 	lembrarCerca(ctx, cerca);
 	// As mudas deixam de ser lixo na mochila.
 	ctx.memoria.guardar("bosque", true);
 	const pes = pesDoBosque(o);
+	const noChao = (item: string, p: Pos) => valeApanhar(item) && p.y < pes[0]!.y + NA_COPA;
 	const olhar = async () => oQueFazerNoBosque(await ctx.corpo.blocos(pes));
 	if (noPlano(await ctx.corpo.estado(), cerca.fora) > 60) await irPara(ctx, cerca.fora, { alcance: 3 });
 	let s = await olhar();
@@ -201,7 +205,7 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 			if (s.cortar.length > 0) {
 				ctx.registrar(`cortei ${cortadas} de ${s.cortar.length} árvores do bosque`);
 				// Folha que caiu enquanto ele cortava as outras também deu muda.
-				await apanhar(ctx, (i, p) => valeApanhar(i) && cercado(cerca, p), 18);
+				await apanhar(ctx, (i, p) => noChao(i, p) && cercado(cerca, p), 18);
 			}
 			for (const pe of (await olhar()).plantar) {
 				if (await total() === 0 && s.cortar.length > 0) await juntarMudas(ctx, s.cortar[0]!.id.replace(/_(log|stem)$/, "_sapling"), 1, { pe, folhas: FOLHAS_POR_MUDA * 2 });
@@ -210,7 +214,7 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 				await plantar(ctx, pe, mudas);
 			}
 			// Enquanto ele plantava, caíram as últimas.
-			if (s.cortar.length > 0) await apanhar(ctx, (i, p) => valeApanhar(i) && cercado(cerca, p), 18);
+			if (s.cortar.length > 0) await apanhar(ctx, (i, p) => noChao(i, p) && cercado(cerca, p), 18);
 			s = await olhar();
 		} finally {
 			await arrumarBarra(ctx).catch(() => undefined);
@@ -221,7 +225,7 @@ export async function cuidarDoBosque(ctx: Contexto, o: Campo, meios: MeiosDaObra
 	if (comecar && s.plantar.length > 0) return "andou";
 	await sairDoCampo(ctx, cerca);
 	// A copa passa por cima da cerca: parte do que ela soltou caiu do lado de fora.
-	await apanhar(ctx, (i, p) => valeApanhar(i) && !cercado(cerca, p), 20);
+	await apanhar(ctx, (i, p) => noChao(i, p) && !cercado(cerca, p), 20);
 	await replantarPendentes(ctx);
 	// As mudas vão junto: quem cuidar da próxima vez as acha no baú.
 	return entregarColheita(ctx, meios);
@@ -376,7 +380,7 @@ export async function replantar(ctx: Contexto, t: Toco, insiste: boolean, outra?
 			ctx.memoria.esgotar(t.id);
 			return true;
 		}
-		const caidas = (await ctx.corpo.entidades(PERTO_DO_TOCO, ["item"])).filter((x) => x.item?.id === muda && noPlano(x, t.pes[0]!) < COPA_INTEIRA + 2);
+		const caidas = (await ctx.corpo.entidades(PERTO_DO_TOCO, ["item"])).filter((x) => x.item?.id === muda && noPlano(x, t.pes[0]!) < COPA_INTEIRA + 2 && x.y < t.pes[0]!.y + NA_COPA);
 		if (await conta(muda) + caidas.length < faltam.length && !insiste) {
 			if (!outra) return false;
 			muda = outra;
@@ -384,7 +388,7 @@ export async function replantar(ctx: Contexto, t: Toco, insiste: boolean, outra?
 		}
 		if (noPlano(await ctx.corpo.estado(), t.pes[0]!) > 4) await irPara(ctx, centro(t.pes[0]!), { alcance: 3, prazo: 40 });
 		// Com a que precisa na mão, não corre atrás de todas as que a copa soltou.
-		if (await conta(muda) < faltam.length) await apanhar(ctx, muda, COPA_INTEIRA + 2);
+		if (await conta(muda) < faltam.length) await apanhar(ctx, (id, p) => id === muda && p.y < t.pes[0]!.y + NA_COPA, COPA_INTEIRA + 2);
 		const preciso = faltam.length - await conta(muda);
 		if (preciso > 0 && insiste) {
 			await juntarMudas(ctx, muda, preciso, { pe: t.pes[0]!, folhas: preciso * FOLHAS_POR_MUDA * 2 });

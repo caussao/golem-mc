@@ -79,7 +79,17 @@ try {
 	// O arnês deixa um só pular a noite; aqui todos têm de estar na cama, como numa partida.
 	m.comando("gamerule players_sleeping_percentage 100", "difficulty normal", "scoreboard objectives add mortes deathCount", ...nomes.flatMap((n) => [`scoreboard players set ${n} mortes 0`, `clear ${n}`]), "time set 0", "weather clear");
 	const [ex, ez] = (values.em ?? "0,0").split(",").map(Number) as [number, number];
-	if (values.em) m.comando(`execute positioned ${ex} ~ ${ez} positioned over motion_blocking_no_leaves run tp @a ~ ~1 ~`);
+	if (values.em) {
+		m.comando(`forceload add ${ex} ${ez}`);
+		// Onde o mapa ainda não carregou, o teleporte falha calado.
+		if (!await ate(60, async () => {
+			m.comando(`execute positioned ${ex} ~ ${ez} positioned over motion_blocking_no_leaves run tp @a ~ ~1 ~`);
+			await esperar(1_000);
+			const q = await m.posicao("Golem");
+			return Math.hypot(q.x - ex, q.z - ez) < 8;
+		}, 1_000)) throw new Error(`não cheguei a ${ex} ${ez}`);
+		m.comando("forceload remove all");
+	}
 	await esperar(10_000);
 	for (const n of nomes) {
 		const ponte = await Ponte.daConfiguracao(join(m.pastas.get(n)!, "config", "mcpfabric.config.json"));
@@ -96,7 +106,7 @@ try {
 			.map((c) => ({ ...c, c: colunaEm(relevo, c.x, c.z) })).filter(({ c }) => c && !c.ruim && !c.agua).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0]!;
 		const bau = { x: chao.x, y: chao.c!.y + 1, z: chao.z };
 		m.comando(`setblock ${bau.x} ${bau.y - 1} ${bau.z} dirt`, `setblock ${bau.x} ${bau.y} ${bau.z} chest`, `setblock ${bau.x} ${bau.y + 1} ${bau.z} air`);
-		for (const x of memorias) x.guardar("meus", [`${bau.x},${bau.y},${bau.z}`]);
+		for (const x of memorias) { x.guardar("meus", [`${bau.x},${bau.y},${bau.z}`]); x.guardar("estoque da equipe", [bau]); }
 		/** Contado no servidor: camas prontas, e as que a lã de cada mochila já dá. */
 		const contar = async () => {
 			const textos = [(await m.perguntar(`data get block ${bau.x} ${bau.y} ${bau.z} Items`, /has the following block data: (.*)|Found no elements|is not a block entity/))[1] ?? ""];

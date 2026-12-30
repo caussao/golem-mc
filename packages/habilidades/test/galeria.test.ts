@@ -115,6 +115,7 @@ class Mina {
 		};
 		const dentro: Partial<Corpo> = {
 			estado: async () => ({ ...this.eu, vida: this.vida, vidaMaxima: 20, fome: this.fome, ar: 300, dimensao: "overworld", noChao: true, naAgua: false, usando: false, espaco: this.mao }) as Estado,
+			vestido: async () => [],
 			inventario: async () => this.itens.filter((p) => p !== undefined).map((p) => ({ ...p })),
 			blocos: async (ps) => { assert.ok(ps.length <= 512); return ps.map(bloco); },
 			varrer: async (raio, procurar = [], limite = 64) => {

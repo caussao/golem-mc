@@ -16,7 +16,7 @@ import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type 
 import { COMIDA, FERRAMENTAS, TORA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
 import { bruto, emToras, oQueJuntar } from "./materiais.ts";
-import { CAMA, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
+import { CAMA, camasNoEstoque, comidaNoEstoque, type Falta, ferroDe, LINGOTE, lugaresDeDormir, maximoErguendo, type Onde, oQuePreparar, paraEquipar, semCama, COMIDA_POUCA } from "./preparo.ts";
 import { contarFeito, emMinutos, falhasRepetidas, type Feito, MAX_FEITOS, metasDaEquipe, type Problema, type Resposta, semArmadura, soDeDia } from "./ronda.ts";
 
 /** Os prazos, em ms. Os testes encurtam. */
@@ -46,6 +46,7 @@ const EVITAR_DELA = 30 * 60_000;
 
 type Fase = "sem-vila" | "olhando" | "erguendo" | "pronta";
 /** Uma tarefa nas mãos de um Golem. */
+interface Mutirao { guia: string; camas: Map<string, Pos>; desde: number; dentro: boolean }
 interface Entrega {
 	chave: string;
 	golem: string;
@@ -238,6 +239,20 @@ const FUNDO = 15;
 /** Faltando isto para anoitecer, todos voltam: a noite são nove minutos, e com todos deitados ela dura segundos. O bastante para vir de até tão longe. */
 const HORA_DE_DEITAR = 90_000;
 const LONGE_DA_CAMA = 250;
+/** Para buscar as camas no baú e armá-las antes de escurecer; e o que tem de sobrar da noite para ainda valer. */
+const MUTIRAO_ANTES = 2.5 * 60_000;
+const RESTO_DA_NOITE = 3 * 60_000;
+/** No primeiro minuto da noite a rua ainda está quase vazia. */
+const NOITE_NO_COMECO = 8.5 * 60_000;
+/** Do baú ao dormitório: até aqui a pé; acima disto, de /tp até quem está ao lado dele. */
+const MUTIRAO_A_PE = 40;
+const PERTO_DO_DORMITORIO = 8;
+/** O que o guia anda, no escuro, ao todo. */
+const MUTIRAO_LONGE = 100;
+const MUTIRAO_GUIA = 2.5 * 60_000;
+const MUTIRAO_TODOS = 2 * 60_000;
+const MUTIRAO_DE_NOVO = 60_000;
+const TENTATIVAS_POR_NOITE = 2;
 /** Quem perdeu vida há tão pouco ainda está na briga. */
 const EM_BRIGA = 20_000;
 /** Quanto se espera a noite passar: mais que os 3 min que cada um fica na cama. Se um jogador está acordado, ela não passa, e só se tenta outra noite. */
@@ -383,6 +398,11 @@ export class Chefe implements Central {
 	#obraDela = -Infinity;
 	#avisoDela = -Infinity;
 	#sonoDepoisDe = 0;
+	/** Todos para a cama de noite: `guia` leva as camas e arma todas; com ele lá dentro, os outros vão até ele. */
+	#mutirao: Mutirao | undefined;
+	/** Quantas vezes já se tentou nesta noite. */
+	#tentativas = 0;
+	#semMutirao = "";
 	/** Quando ninguém lê a hora: até quando vale o "é noite" que um deles disse. */
 	#escuroAte = 0;
 	readonly #inicio: number;
@@ -454,6 +474,7 @@ export class Chefe implements Central {
 		await this.#seguirRonda();
 		await this.#matarAFome();
 		await this.#dormirJuntos();
+		await this.#mutiraoDaCama();
 		await this.#aoClarear();
 		await this.#voltarComMaterial();
 		for (const c of this.#contatos) {
@@ -920,6 +941,111 @@ export class Chefe implements Central {
 		await this.#entregarA(c, r, this.#juntar({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO }, baus));
 	}
 
+	/**
+	 * A noite em claro custa a cada um dez minutos fechado no chão; com todos na cama, passa em segundos. Quem está mais perto pega nos
+	 * baús as camas que faltam e arma todas no dormitório; com ele lá dentro, os outros vão até ele de /tp, de qualquer buraco, sem andar no escuro.
+	 */
+	async #mutiraoDaCama(): Promise<void> {
+		const agora = this.#agora(), { entregas, fase } = this.#estado, noite = this.#eNoite() === true, falta = this.#faltaParaNoite();
+		if (this.#mutirao) return this.#seguirMutirao(this.#mutirao, noite);
+		if (!noite && falta > MUTIRAO_ANTES) {
+			this.#tentativas = 0;
+			this.#semMutirao = "";
+			return;
+		}
+		const clareia = Math.min(...this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora?.clareia ?? []));
+		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || (noite && clareia < RESTO_DA_NOITE) || entregas.some((e) => e.tipo === "dormir")) return;
+		const plano = this.#planejarMutirao(noite, clareia);
+		if (typeof plano === "string") {
+			if (plano && plano !== this.#semMutirao) this.#registrar(`a noite não vai passar na cama: ${plano}`);
+			this.#semMutirao = plano;
+			return;
+		}
+		const { guia, camas, armar, junto } = plano;
+		this.#tentativas++;
+		this.#mutirao = { guia: guia.id, camas, desde: agora, dentro: false };
+		await this.#mandarDormir(guia, { cama: camas.get(guia.id)!, armar, ...(junto ? { junto } : {}) }, armar.length > 0 ? `leva ${armar.length === 1 ? "a cama que falta" : `as ${armar.length} camas que faltam`} ao dormitório; os outros vão até ele` : "vai na frente; os outros vão até ele");
+	}
+	/** Um texto: por que não dá. Vazio: ainda não é preciso. */
+	#planejarMutirao(noite: boolean, clareia: number): { guia: Contato; camas: Map<string, Pos>; armar: Pos[]; junto?: string } | string {
+		const vila = this.#vila, lugares = this.#dormitorio();
+		if (!vila || this.#semAbrigo() || lugares.length === 0) return "o dormitório ainda não está de pé";
+		const equipe = this.#contatos.filter((c) => this.#vistos.has(c.id) && !this.#caidos.has(c.id)).map((c) => ({ c, r: this.#respondeu(c.id)! }));
+		// Quem não respondeu nesta volta responde na outra.
+		if (equipe.length === 0 || equipe.some(({ r }) => !r)) return "";
+		for (const { c, r } of equipe) {
+			if (r.pausado || !(r.livre || this.#estado.entregas.some((e) => e.golem === c.id))) return `${r.nome} está com um dono`;
+			if (!r.sabe.includes("mutirao") || !r.onde || r.onde.dimensao !== vila.dimensao) return `${r.nome} não pode vir`;
+		}
+		const camas = new Map<string, Pos>();
+		for (const { c, r } of equipe) if (r.tem?.cama && this.#onde.junto(r.tem.cama)) camas.set(c.id, r.tem.cama);
+		const sem = equipe.filter(({ c }) => !camas.has(c.id));
+		// Antes de escurecer, com as camas armadas, "deitar cedo" chama a todos; e quem tem armadura ainda trabalha no escuro.
+		if (!noite && (sem.length === 0 || equipe.filter(({ r }) => semArmadura(r)).length * 3 < equipe.length)) return "";
+		const livres = lugares.filter((p) => ![...camas.values()].some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 1.5));
+		if (livres.length < sem.length) return "não há lugar para todas as camas no dormitório";
+		for (const [i, { c }] of sem.entries()) camas.set(c.id, livres[i]!);
+		const naMao = (r: RetratoDaEquipe) => Object.entries(r.leva ?? {}).reduce((s, [i, n]) => s + (i.endsWith("_bed") ? n : 0), 0);
+		const semNada = sem.filter(({ r }) => naMao(r) === 0), noBau = camasNoEstoque(this.#estoque()), baus = this.#baus(), [la] = lugares;
+		const ate = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z);
+		const [melhor] = equipe.flatMap(({ c, r }) => {
+			const onde = r.onde!, precisa = sem.some((x) => x.c === c), doBau = Math.max(0, semNada.length - Math.max(0, naMao(r) - Number(precisa)));
+			if (doBau > noBau || (doBau > 0 && baus.length === 0)) return [];
+			const bau = doBau > 0 ? [...baus].sort((a, b) => ate(a, onde) - ate(b, onde))[0]! : undefined, resto = ate(bau ?? onde, la!);
+			const colega = resto > MUTIRAO_A_PE ? equipe.find((o) => o.c !== c && ate(o.r.onde!, la!) <= PERTO_DO_DORMITORIO && Math.abs(o.r.onde!.y - la!.y) < 4) : undefined;
+			return [{ c, r, precisa, colega, anda: (bau ? ate(bau, onde) : 0) + (colega ? PERTO_DO_DORMITORIO : resto) }];
+		}).sort((a, b) => a.anda - b.anda);
+		if (!melhor) return `faltam camas: ${semNada.length} sem nenhuma, e ${noBau} nos baús`;
+		if (melhor.anda > (noite && clareia < NOITE_NO_COMECO ? MUTIRAO_LONGE : MUTIRAO_LONGE * 1.5)) return `o mais perto, ${melhor.r.nome}, teria de andar ${Math.round(melhor.anda)} blocos no escuro`;
+		// A dele por último: armada antes, ela diria que já acabou.
+		const armar = semNada.filter((x) => x.c !== melhor.c).map((x) => camas.get(x.c.id)!);
+		if (melhor.precisa) armar.push(camas.get(melhor.c.id)!);
+		return { guia: melhor.c, camas, armar, ...(melhor.colega ? { junto: melhor.colega.r.nome } : {}) };
+	}
+	async #seguirMutirao(m: Mutirao, noite: boolean): Promise<void> {
+		const agora = this.#agora(), { entregas } = this.#estado, sua = entregas.find((e) => e.golem === m.guia && e.tipo === "dormir");
+		if (!m.dentro) {
+			if (!sua) return this.#desfazerMutirao(`${this.#nome(m.guia)} parou no caminho`);
+			// O primeiro passo dele só termina com as camas armadas e ele ao lado da sua.
+			if ((this.#respondeu(m.guia)?.entregas.find((d) => d.chave === sua.chave)?.passos ?? 0) === 0) {
+				if (agora - m.desde > MUTIRAO_GUIA) await this.#desfazerMutirao(`${this.#nome(m.guia)} não chegou ao dormitório`);
+				return;
+			}
+			m.dentro = true;
+			m.desde = agora;
+		}
+		if (!noite) {
+			// Todos já acordaram, ou ainda não escureceu e eles esperam ao lado da cama.
+			if (this.#faltaParaNoite() > MUTIRAO_ANTES) { this.#mutirao = undefined; return; }
+			m.desde = agora;
+		} else if (agora - m.desde > MUTIRAO_TODOS) return this.#desfazerMutirao("em dois minutos não estavam todos na cama");
+		for (const c of this.#contatos) {
+			const r = this.#respondeu(c.id), cama = m.camas.get(c.id);
+			if (!r || !cama || r.pausado || entregas.some((e) => e.golem === c.id && e.tipo === "dormir")) continue;
+			const armada = r.tem?.cama && Math.hypot(r.tem.cama.x - cama.x, r.tem.cama.z - cama.z) < 1.5;
+			await this.#mandarDormir(c, { cama, armar: r.tem?.camaNaMao && !armada ? [cama] : [], ...(c.id === m.guia ? {} : { junto: this.#nome(m.guia) }) }, `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
+		}
+	}
+	async #mandarDormir(c: Contato, lugar: { cama: Pos; armar: Pos[]; junto?: string }, porque: string): Promise<void> {
+		const r = this.#respondeu(c.id)!, e = this.#estado.entregas.find((x) => x.golem === c.id);
+		if (e) {
+			if (e.tipo === "erguer") (this.#estado.guardadas ??= {})[c.id] = { lote: e.lote!, ate: this.#agora() + NOITE_TODA };
+			this.#devolver(e, "é noite: todos vão dormir", false);
+			await c.soltar(e.chave).catch(() => undefined);
+		}
+		await this.#entregarA(c, r, { porque, tarefa: { tipo: "dormir", texto: "dormir até amanhecer", lugar, vila: this.#cercas() } });
+	}
+	/** Quem ficou de fora volta a se fechar. Duas tentativas por noite chegam. */
+	async #desfazerMutirao(porque: string): Promise<void> {
+		this.#mutirao = undefined;
+		this.#sonoDepoisDe = this.#agora() + (this.#tentativas < TENTATIVAS_POR_NOITE ? MUTIRAO_DE_NOVO : NOITE_TODA);
+		this.#registrar(`o mutirão da cama não deu certo: ${porque}`);
+		for (const e of this.#estado.entregas.filter((x) => x.tipo === "dormir")) {
+			this.#devolver(e, porque, false);
+			await this.#contatos.find((x) => x.id === e.golem)?.soltar(e.chave).catch(() => undefined);
+		}
+	}
+
 	/** Com cama para todos e todos por perto, a noite passa em segundos em vez de dez minutos de monstro. */
 	async #dormirJuntos(): Promise<void> {
 		const agora = this.#agora(), { entregas, fase } = this.#estado;
@@ -1258,6 +1384,12 @@ export class Chefe implements Central {
 			if (d.estado === "pronto") {
 				this.#concluir(e, d, r);
 				await soltar(e.chave);
+			} else if (e.tipo === "dormir" && this.#mutirao && d.estado === "falhou") {
+				// Com o guia lá dentro, quem não conseguiu tenta de novo enquanto houver tempo.
+				if (this.#mutirao.dentro) {
+					this.#devolver(e, `${r.nome}: ${d.motivo ?? "não deitou"}`, false);
+					await soltar(e.chave);
+				} else await this.#desfazerMutirao(`${r.nome}: ${d.motivo ?? "não chegou à cama"}`);
 			} else if (e.tipo === "dormir" && (d.estado === "falhou" || this.#agora() - e.mudou > SONO)) {
 				// Um jogador acordado, ou monstro por perto: a noite não passa, e a equipe volta ao trabalho.
 				this.#sonoDepoisDe = this.#agora() + SONO_DE_NOVO;
@@ -1606,7 +1738,7 @@ export class Chefe implements Central {
 		if (!escolha) return;
 		const { tarefa, ...resto } = escolha;
 		const agora = this.#agora();
-		if (tarefa.tipo !== "olhar" && this.#vila && await this.#trazer(c, r)) return;
+		if (tarefa.tipo !== "olhar" && !(tarefa.tipo === "dormir" && tarefa.lugar) && this.#vila && await this.#trazer(c, r)) return;
 		// O relógio na chave: se o estado do chefe se perder, ela não repete a de uma entrega antiga.
 		const chave = `${agora.toString(36)}.${++this.#estado.feitas}`;
 		const e: Entrega = { ...resto, chave, golem: c.id, tipo: tarefa.tipo, texto: tarefa.texto, quando: agora, passos: 0, mudou: agora, ...(tarefa.tipo === "erguer" && tarefa.obra.volta ? { volta: true as const } : {}) };

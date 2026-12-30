@@ -25,7 +25,8 @@ export type Tarefa =
 	| { tipo: "reparar"; nome?: string }
 	/** Colher e replantar o que está maduro, alimentar os bichos do cercado ou cavar na mina. `aumentar`: só na mina, corredores mais compridos. */
 	| { tipo: "cuidar"; de: TipoDeCampo; aumentar?: true }
-	| { tipo: "dormir" }
+	/** `junto`: a cama marcada para ele, as que ele arma antes, e o colega até quem ir de /tp. Só o chefe pede assim. */
+	| { tipo: "dormir"; lugar?: { cama: { x: number; y: number; z: number }; armar: { x: number; y: number; z: number }[]; junto?: string } }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. `longe`: por perto já não deu, então olha terreno novo antes. */
 	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true }
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
