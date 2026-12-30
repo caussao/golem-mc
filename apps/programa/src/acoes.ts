@@ -5,6 +5,7 @@ import type { ArquivoDaPorta } from "../../golem/src/porta.ts";
 import type { Camera } from "./cameras.ts";
 import { type Casa, mudarModo } from "./casa.ts";
 import { CHAVE, escreverConfig, type IA, iaDoGolem, lerIA, nomeValido, salvarEscolhas } from "./configuracao.ts";
+import { Construcoes, type OpcoesDasConstrucoes } from "./construcoes.ts";
 import { type De, gastos, type Periodo, usoDeCada } from "./gastos.ts";
 import { acesso, guardarChave, temChave, testar } from "./ia.ts";
 import type { Acoes } from "./tela.ts";
@@ -26,8 +27,8 @@ export function lerEndereco(texto: unknown): string {
 const valoresDe = ({ modelos, esforco, prazos, tetos }: ConfigIA) => ({ modelos, esforco, prazos, tetos });
 
 /** O que a janela pode pedir. `abrir` mostra um endereço em outra janela; `chave` só muda nos testes. */
-export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: string) => void, chave = CHAVE): Acoes {
-	const { dados } = casa.pastas;
+export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: string) => void, chave = CHAVE, cerebro?: OpcoesDasConstrucoes["cerebro"]): Acoes {
+	const { dados, raiz } = casa.pastas;
 	const texto = (v: unknown) => (typeof v === "string" ? v : undefined);
 	const olhar = () => { if (casa.propria) cameras.esconder(casa.escolhas.esconder); };
 	// Desde já: pode haver jogos de teste abertos antes de ligar o primeiro Golem.
@@ -44,7 +45,19 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 		const { ia } = JSON.parse(readFileSync(join(dados, "golem.json"), "utf8")) as { ia?: unknown };
 		return lerConfigIA(ia ?? { ligada: false });
 	};
+	const obras = new Construcoes({
+		pasta: casa.pastas.construcoes ?? join(raiz, "construcoes"), dados, jar: () => casa.jar, ia: () => (casa.propria ? iaDoGolem(casa.escolhas.ia, chave).config : iaDaPessoa()), ...(cerebro ? { cerebro } : {}),
+	});
+	const qual = (id: unknown): string => { if (typeof id !== "string") throw new Error("falta dizer qual construção"); return id; };
 	return {
+		"GET /construcoes": () => obras.listar(),
+		"GET /construcao": ({ id }) => obras.abrir(qual(id)),
+		"GET /construcao/foto": ({ id, vista }) => obras.foto(qual(id), qual(vista)),
+		// Desenhar leva minutos: a tela acompanha pela lista.
+		"POST /construcao/pedir": ({ id, frase }) => obras.pedir(frase, texto(id)),
+		"POST /construcao/cancelar": () => obras.cancelar(),
+		"POST /construcao/desfazer": ({ id }) => obras.desfazer(qual(id)),
+		"POST /construcao/apagar": ({ id }) => obras.apagar(qual(id)),
 		"GET /estado": async () => {
 			const { dono, amigos = [], ia, esconder, modpack } = casa.escolhas;
 			return { ...await casa.estado(), dono, amigos, esconder, modpack, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };

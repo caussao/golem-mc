@@ -9,7 +9,7 @@ const HISTORICO = 300;
 const BATIDA_MS = 15_000;
 interface Evento { id: number; e: string }
 
-/** O que cada rota faz. Recebe o corpo do pedido (ou os parâmetros do endereço) e devolve o que a tela mostra. Um `Buffer` é uma foto em JPEG. */
+/** O que cada rota faz. Recebe o corpo do pedido (ou os parâmetros do endereço) e devolve o que a tela mostra. Um `Buffer` é uma foto, em JPEG ou PNG. */
 export type Acoes = Record<`${"GET" | "POST"} /${string}`, (corpo: Record<string, unknown>) => unknown>;
 
 export interface Tela {
@@ -51,7 +51,7 @@ export async function abrirTela(acoes: Acoes, porta: number, antes: readonly Avi
 		if (typeof corpo !== "object" || corpo === null || Array.isArray(corpo)) throw new Recusa(400, "o pedido precisa ser um objeto");
 		try {
 			const r = await acao(corpo as Record<string, unknown>) ?? {};
-			if (Buffer.isBuffer(r)) res.writeHead(200, { "content-type": "image/jpeg", "content-length": r.length }).end(r);
+			if (Buffer.isBuffer(r)) res.writeHead(200, { "content-type": r[0] === 0x89 ? "image/png" : "image/jpeg", "content-length": r.length }).end(r);
 			else json(res, 200, r);
 		} catch (e) {
 			// São erros já escritos para a pessoa, como "o endereço precisa ser https".

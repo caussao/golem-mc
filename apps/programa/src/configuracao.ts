@@ -98,7 +98,7 @@ export function lerIA(bruto: unknown): IA {
 	return ia;
 }
 
-export interface Pastas { raiz: string; dados: string; casa: string }
+export interface Pastas { raiz: string; dados: string; casa: string; /** Onde ficam as construções, se não for na raiz. */ construcoes?: string }
 
 /** O que muda quando o mundo é de outra pessoa. */
 export interface Lugar { guard: boolean; uuidDoDono?: string; jar?: string }

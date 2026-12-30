@@ -92,3 +92,20 @@ test("projetar: com a oficina de verdade, a planta de estilo passa inteira", asy
 	assert.deepEqual(await p, JSON.parse(JSON.stringify(real)));
 	assert.ok(paraPng(desenhar(gerar(real), "planta")).length > 100);
 });
+
+test("projetar: mudar uma obra manda como ela é, com imagens se for desenhada bloco a bloco", async (t) => {
+	const s = await servidor(t, fluxo(planta("mudada")), fluxo({ boa: true }));
+	await criar(s.baseURL, { jogo, oficina }).projetar({ ...pedido, frase: "põe uma chaminé", atual: { planta: planta("antiga") } });
+	assert.match(textoDe(s.pedidos[0]!.corpo.messages[0]!.content), /planta_atual.*antiga/s);
+
+	const recebidos: unknown[] = [];
+	const cheia: Oficina = { ...oficina, gerar: (p, sobre) => { recebidos.push(sobre); return projeto(p.nome, "tnt"); }, validar: () => ["defeito antigo"], problemasNovos: () => [] };
+	const outra = await servidor(t, fluxo(planta("asas")), fluxo({ boa: true }));
+	// O dinamite já estava lá: só o que a mudança trouxe é conferido.
+	const pronta = projeto("dragão", "tnt");
+	assert.deepEqual(await criar(outra.baseURL, { jogo, oficina: cheia }).projetar({ ...pedido, frase: "asas azuis", livre: true, atual: { pronta } }), planta("asas"));
+	assert.deepEqual(recebidos[0], { base: pronta, livre: true });
+	const blocos = outra.pedidos[0]!.corpo.messages[0]!.content as unknown as { type: string }[];
+	assert.equal(blocos.filter((b) => b.type === "image").length, 3);
+	assert.match(textoDe(blocos), /obra_pronta.*dragão.*camadas/s);
+});

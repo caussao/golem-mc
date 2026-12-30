@@ -34,6 +34,7 @@
 [data-tom="inicio"] { --tom: #6fae45; }
 [data-tom="cameras"] { --tom: #3fb3bd; }
 [data-tom="tarefas"] { --tom: #e0893a; }
+[data-tom="construcoes"] { --tom: #5b8def; }
 [data-tom="ia"] { --tom: #a673dc; }
 [data-tom="gastos"] { --tom: #e2b13c; }
 .g0 { --dele: #6fae45; }
@@ -261,6 +262,34 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 }
 .barras { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
 
+/* Construções: um quadro de fotos, e ao clicar uma delas abre com o que dá para pedir. */
+#construcoes h2 { margin-bottom: .5rem; }
+#grupos { display: flex; flex-wrap: wrap; gap: 1.1rem .7rem; }
+.grupo { flex: 1 1 100%; min-width: 0; }
+.grupo.so-um { flex: 0 1 16rem; }
+.cartoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: .7rem; }
+.cartao { display: grid; gap: .4rem; align-content: start; padding: .4rem .4rem .5rem; text-align: left; font-weight: 600; min-width: 0; }
+.cartao:hover { background: var(--fresta); border-color: var(--tom); }
+.cartao small { color: var(--apagada); font-weight: 400; }
+.cartao > span { padding-inline: .2rem; overflow-wrap: anywhere; }
+.retrato { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--fresta); }
+.retrato.desenho { object-fit: contain; padding: .5rem; }
+.pedido { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: end; }
+#construcoes textarea { display: block; width: 100%; font: inherit; color: inherit; resize: vertical; min-height: 4.2rem; border-radius: 0; }
+#andamento { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .6rem .8rem; background: var(--fresta); border-left: 4px solid var(--tom); }
+#andamento.errado { border-left-color: var(--papoula); }
+#andamento.certo { border-left-color: var(--folha); }
+#andamento p { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+#uma { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: .9rem; align-items: start; }
+#uma > header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+#uma-nome { margin: 0 !important; font-size: 1.4rem; }
+#uma-foto { aspect-ratio: 16 / 9; }
+#uma-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: .5rem; margin-top: .6rem; }
+#uma-fotos .cartao { font-weight: 400; }
+#uma-materiais { columns: 2; column-gap: 1.2rem; }
+#uma-materiais li { display: flex; justify-content: space-between; gap: .6rem; padding: .15rem 0; break-inside: avoid; }
+#uma-materiais b { font-weight: 600; }
+
 #entrada { max-width: 34rem; margin: 12vh auto; }
 
 @media (min-width: 1400px) {
@@ -280,7 +309,8 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 }
 @media (max-width: 820px) {
 	:root { font-size: 15px; }
-	.aba, #tarefas { grid-template-columns: minmax(0, 1fr); }
+	.aba, #tarefas, #uma { grid-template-columns: minmax(0, 1fr); }
+	.cartoes { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
 	#inicio > :first-child, #tarefas > .alta { grid-row: auto; grid-column: 1; }
 	main { padding: .7rem; }
 	.topo { padding: .5rem .7rem; }
@@ -290,7 +320,8 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 	#falar.varios #para { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
-	nav .botao { flex-direction: column; gap: .1rem; font-size: .85rem; }
+	nav { gap: .15rem; }
+	nav .botao { flex: 1 1 auto; min-width: 0; padding-inline: .1rem; flex-direction: column; gap: .1rem; font-size: .78rem; }
 	#diario { height: 24rem; }
 }
 </style>
@@ -324,6 +355,7 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 			<button type="button" class="botao" data-aba="inicio" data-tom="inicio"><span data-i="casa g"></span>Início</button>
 			<button type="button" class="botao" data-aba="cameras" data-tom="cameras"><span data-i="camera g"></span>Câmeras</button>
 			<button type="button" class="botao" data-aba="tarefas" data-tom="tarefas"><span data-i="lista g"></span>Tarefas</button>
+			<button type="button" class="botao" data-aba="construcoes" data-tom="construcoes"><span data-i="planta g"></span>Construções</button>
 			<button type="button" class="botao" data-aba="ia" data-tom="ia"><span data-i="brilho g"></span>IA</button>
 			<button type="button" class="botao" data-aba="gastos" data-tom="gastos"><span data-i="moeda g"></span>Gastos</button>
 		</nav>
@@ -483,6 +515,57 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 					<h2 id="t-decisoes"><span data-i="brilho g"></span>O que a IA decidiu</h2>
 					<ul id="decisoes" class="linhas"></ul>
 				</section>
+			</div>
+		</div>
+
+		<div id="construcoes" class="aba larga" hidden>
+			<div id="andamento" role="status" hidden>
+				<span id="andamento-i"></span><p id="andamento-texto"></p>
+				<button id="andamento-ver" type="button" class="botao" hidden>Ver</button>
+				<button id="andamento-parar" type="button" class="botao" hidden>Cancelar</button>
+			</div>
+			<div id="todas" class="coluna">
+				<section class="placa" aria-labelledby="t-criar">
+					<h2 id="t-criar"><span data-i="planta g"></span>Criar uma nova</h2>
+					<form id="criar" class="pedido">
+						<textarea id="criar-frase" class="campo" aria-labelledby="t-criar" maxlength="600" rows="2" placeholder="uma ponte de pedra com lampiões, para passar por cima do rio"></textarea>
+						<button class="botao principal"><span data-i="certo"></span>Criar</button>
+					</form>
+				</section>
+				<section class="placa" aria-label="Construções"><div id="grupos"></div></section>
+			</div>
+			<div id="uma" hidden>
+				<header>
+					<button id="uma-voltar" type="button" class="botao">Voltar</button>
+					<h2 id="uma-nome" tabindex="-1"></h2><span id="uma-tamanho" class="apagada"></span>
+				</header>
+				<section class="placa" aria-label="Fotos"><img id="uma-foto" class="retrato" alt=""><div id="uma-fotos" role="group" aria-label="Outros lados"></div></section>
+				<div class="coluna">
+					<section class="placa vao" aria-labelledby="t-mudar">
+						<h2 id="t-mudar"><span data-i="brilho g"></span>O que mudar</h2>
+						<form id="mudar" class="vao">
+							<textarea id="mudar-frase" class="campo" aria-labelledby="t-mudar" maxlength="600" rows="3" placeholder="telhado de pedra e uma chaminé"></textarea>
+							<div class="fila">
+								<button class="botao principal"><span data-i="certo"></span>Mudar</button>
+								<button id="uma-desfazer" type="button" class="botao">Desfazer a última</button>
+							</div>
+						</form>
+						<p id="uma-copia" class="apagada">Esta fica como está: a mudança vira uma cópia, em Minhas.</p>
+						<ul id="uma-pedidos" class="linhas"></ul>
+					</section>
+					<section class="placa vao" aria-labelledby="t-erguer">
+						<h2 id="t-erguer"><span data-i="picareta g"></span>No jogo</h2>
+						<p id="uma-texto"></p>
+						<p id="uma-impede" class="apagada"></p>
+						<button id="uma-erguer" type="button" class="botao"><span data-i="casa"></span>Pedir para um Golem erguer</button>
+					</section>
+					<section class="placa" aria-labelledby="t-materiais">
+						<h2 id="t-materiais"><span data-i="bau g"></span>Materiais</h2>
+						<ul id="uma-materiais"></ul>
+						<button id="uma-mais" type="button" class="botao">Ver todos</button>
+					</section>
+					<div><button id="uma-apagar" type="button" class="botao">Apagar</button></div>
+				</div>
 			</div>
 		</div>
 
@@ -774,6 +857,7 @@ function irPara(nome) {
 	if (nome === "gastos") abrirGastos();
 	if (nome === "tarefas") verDecisoes();
 	if (nome === "cameras") verCameras();
+	if (nome === "construcoes") verConstrucoes();
 }
 for (const b of todos("[data-aba]")) b.addEventListener("click", () => irPara(b.dataset.aba));
 for (const b of todos("[data-ir]")) b.addEventListener("click", () => irPara(b.dataset.ir));
@@ -1578,6 +1662,143 @@ aoClicar($("ia-religar"), async () => {
 	resultado("O Golem está religando com a IA nova. O mundo continua aberto.", "certo");
 });
 
+/* Construções */
+/** A que está aberta. Sem ela, a tela mostra todas. */
+let aberta;
+/** As fotos já buscadas, pela construção, o lado e a hora da última mudança. */
+const fotos = new Map();
+function porFoto(img, id, vista, quando = 0) {
+	const qual = `${id} ${vista} ${quando}`;
+	if (img.dataset.qual === qual) return;
+	img.dataset.qual = qual;
+	img.classList.toggle("desenho", id.startsWith("minhas/"));
+	if (!fotos.has(qual)) fotos.set(qual, fetch(`/construcao/foto?id=${encodeURIComponent(id)}&vista=${vista}`, { headers: { authorization: `Bearer ${token}` } })
+		.then(async (r) => { if (!r.ok) throw new Error("sem foto"); return URL.createObjectURL(await r.blob()); }));
+	fotos.get(qual).then((url) => { if (img.dataset.qual === qual) img.src = url; }, () => { fotos.delete(qual); delete img.dataset.qual; });
+}
+function cartaoDaConstrucao(c) {
+	const b = novo("button", undefined, "placa cartao"), img = novo("img", undefined, "retrato"), nome = novo("span", c.nome);
+	b.type = "button";
+	img.alt = "";
+	porFoto(img, c.id, c.vista, c.quando);
+	if (c.quando) nome.append(novo("br"), novo("small", quandoFoi(c.quando)));
+	b.append(img, nome);
+	b.addEventListener("click", () => abrirConstrucao(c.id));
+	return b;
+}
+let construcoes, prontaVista;
+async function verConstrucoes() {
+	try { construcoes = await chamar("/construcoes"); } catch (e) { return avisar(explicar(e)); }
+	const { grupos, minhas, trabalho: t } = construcoes;
+	seMudou("construcoes", [minhas, grupos], () => {
+		const vazia = novo("p", "As que você pedir ou mudar aparecem aqui.", "apagada");
+		$("grupos").replaceChildren(...[{ titulo: "Minhas", itens: minhas }, ...grupos].map(({ titulo, itens }) => {
+			const g = novo("section", undefined, `grupo${itens.length === 1 && titulo !== "Minhas" ? " so-um" : ""}`), cartoes = novo("div", undefined, "cartoes");
+			cartoes.append(...itens.map(cartaoDaConstrucao));
+			g.append(novo("h2", titulo), itens.length ? cartoes : vazia);
+			return g;
+		}));
+	});
+	const fazendo = !!t && !t.fim;
+	$("andamento").hidden = !t || (!fazendo && prontaVista === t.desde);
+	if (t) {
+		const passou = Math.round(((t.fim ?? Date.now()) - t.desde) / 1000);
+		const tempo = passou < 60 ? `${passou} s` : `${Math.floor(passou / 60)} min ${passou % 60} s`;
+		seMudou("andamento-i", fazendo ? "brilho g" : t.pronta ? "certo g" : "alerta g", (i) => $("andamento-i").replaceChildren(icone(i)));
+		$("andamento").className = fazendo ? "" : t.pronta ? "certo" : "errado";
+		$("andamento-texto").textContent = fazendo ? `A IA está desenhando ${t.id ? `a mudança em ${t.nome}` : "a construção nova"}: “${t.frase}”. Costuma levar de 1 a 5 minutos; já foram ${tempo}.`
+			: t.pronta ? `Ficou pronta em ${tempo}: “${t.frase}”.` : t.motivo;
+		$("andamento-ver").hidden = !t.pronta || t.pronta === aberta?.id;
+		$("andamento-parar").hidden = !fazendo;
+		// Mudou a que está na tela: ela se mostra de novo sozinha.
+		if (t.pronta && t.pronta === aberta?.id) seMudou("uma-pronta", t.desde, () => abrirConstrucao(t.pronta, false));
+	}
+	for (const f of ["criar", "mudar"]) $(f).querySelector(".principal").disabled = fazendo;
+	$("uma-desfazer").disabled = $("uma-apagar").disabled = fazendo && t.id === aberta?.id;
+}
+async function abrirConstrucao(id, focar = true) {
+	let c;
+	try { c = await chamar(`/construcao?id=${encodeURIComponent(id)}`); } catch (e) { return avisar(explicar(e)); }
+	const outra = aberta?.id !== id;
+	aberta = c;
+	const minha = id.startsWith("minhas/"), quando = c.pedidos.at(-1)?.quando;
+	$("todas").hidden = true;
+	$("uma").hidden = false;
+	$("uma-nome").textContent = c.nome;
+	$("uma-tamanho").textContent = `${c.tamanho.x} × ${c.tamanho.z} blocos, ${c.tamanho.y} de altura`;
+	$("uma-texto").textContent = c.texto;
+	const mostrar = (v) => {
+		porFoto($("uma-foto"), id, v.id, quando);
+		$("uma-foto").alt = `${c.nome}, ${v.titulo.toLowerCase()}`;
+		for (const b of $("uma-fotos").children) b.setAttribute("aria-pressed", b.dataset.vista === v.id);
+	};
+	$("uma-fotos").replaceChildren(...c.vistas.map((v) => {
+		const b = novo("button", undefined, "botao cartao"), img = novo("img", undefined, "retrato");
+		b.type = "button";
+		b.dataset.vista = v.id;
+		img.alt = "";
+		porFoto(img, id, v.id, quando);
+		b.append(img, novo("span", v.titulo));
+		b.addEventListener("click", () => mostrar(v));
+		return b;
+	}));
+	mostrar(c.vistas[0]);
+	$("uma-copia").hidden = minha;
+	$("uma-desfazer").hidden = !c.desfaz;
+	$("uma-apagar").hidden = !minha;
+	$("uma-apagar").textContent = "Apagar";
+	$("uma-pedidos").replaceChildren(...c.pedidos.map((p) => {
+		const li = novo("li"), texto = novo("span", p.frase, "texto");
+		texto.append(novo("small", quandoFoi(p.quando)));
+		li.append(texto);
+		return li;
+	}));
+	$("uma-impede").textContent = c.impede ?? "";
+	$("uma-impede").hidden = !c.impede;
+	$("uma-erguer").hidden = !c.frase;
+	const lista = (todos) => $("uma-materiais").replaceChildren(...c.materiais.slice(0, todos ? undefined : 10).map((m) => { const li = novo("li", m.nome); li.append(novo("b", numero(m.quantidade))); return li; }));
+	lista(false);
+	$("uma-mais").hidden = c.materiais.length <= 10;
+	$("uma-mais").onclick = () => { lista(true); $("uma-mais").hidden = true; };
+	if (outra) $("mudar-frase").value = "";
+	if (focar) { scrollTo(0, 0); $("uma-nome").focus({ preventScroll: true }); }
+	verConstrucoes();
+}
+function fecharConstrucao() {
+	aberta = undefined;
+	$("uma").hidden = true;
+	$("todas").hidden = false;
+	verConstrucoes();
+}
+$("uma-voltar").addEventListener("click", fecharConstrucao);
+for (const f of ["criar", "mudar"]) $(f).addEventListener("submit", async (e) => {
+	e.preventDefault();
+	const frase = $(`${f}-frase`).value.trim();
+	if (!frase) return $(`${f}-frase`).focus();
+	try {
+		await chamar("/construcao/pedir", { frase, ...(f === "mudar" ? { id: aberta.id } : {}) });
+		$(`${f}-frase`).value = "";
+		scrollTo(0, 0);
+	} catch (erro) { avisar(explicar(erro)); }
+	verConstrucoes();
+});
+$("andamento-ver").addEventListener("click", () => { const t = construcoes.trabalho; prontaVista = t.desde; abrirConstrucao(t.pronta); });
+aoClicar($("andamento-parar"), async () => { await chamar("/construcao/cancelar", {}); await esperar(300); await verConstrucoes(); });
+aoClicar($("uma-desfazer"), async () => { await chamar("/construcao/desfazer", { id: aberta.id }); await abrirConstrucao(aberta.id, false); });
+$("uma-apagar").addEventListener("click", async () => {
+	if ($("uma-apagar").textContent === "Apagar") return void ($("uma-apagar").textContent = "Apagar mesmo?");
+	try { await chamar("/construcao/apagar", { id: aberta.id }); fecharConstrucao(); } catch (e) { avisar(explicar(e)); }
+});
+// Só escreve o pedido: quem manda é a pessoa.
+$("uma-erguer").addEventListener("click", () => {
+	const { frase } = aberta;
+	irPara("inicio");
+	if (estado?.golems.length > 1) $("para").value = estado.golems[0].nome;
+	desenharSugestoes();
+	$("frase").value = frase;
+	$("frase").focus();
+});
+
 /* Gastos */
 let de = "golem";
 let periodo = "hoje";
@@ -1670,6 +1891,7 @@ else {
 	setInterval(() => { if (token && !document.hidden && aba === "tarefas") verDecisoes(); }, 10000);
 	setInterval(() => { if (token && !document.hidden && aba === "gastos") abrirGastos(true); }, 5000);
 	setInterval(() => { if (token && !document.hidden && aba === "cameras") verCameras(); }, 3000);
+	setInterval(() => { if (token && !document.hidden && aba === "construcoes") verConstrucoes(); }, 1500);
 	setInterval(verMundos, 2000);
 	for (let i = 0; i < 4; i++) filmar();
 }

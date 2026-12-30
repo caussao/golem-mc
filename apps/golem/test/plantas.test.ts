@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
+import { escreverGuardada } from "@golem/construcao";
 import { Plantas } from "../src/plantas.ts";
 import { comGerente, donos } from "./mundo.ts";
 
@@ -41,6 +42,14 @@ test("acha a planta pelo nome falado, e o nome nunca vira caminho", () => comPas
 	for (const outro of ["leia-me", "leia-me.txt", ""]) assert.equal(await p.achar(outro), undefined, outro);
 	await assert.rejects(p.abrir("castelo"), /castelo\.schem.*Tenho: Forte do João/);
 	assert.deepEqual(await new Plantas(join(pasta, "nada")).nomes(), []);
+	// As pedidas no programa: uma pasta para cada, e só com o arquivo dela dentro.
+	const minhas = join(pasta, "minhas"), muro = { nome: "Muro", estilo: "rustico", tamanho: { x: 1, y: 1, z: 1 }, blocos: [{ x: 0, y: 0, z: 0, estado: "stone" }], vazios: [], entrada: { x: 0, y: 1, z: -1, rumo: "south" } } as const;
+	await mkdir(join(minhas, "chale-mudado"), { recursive: true });
+	await mkdir(join(minhas, "vazia"));
+	await writeFile(join(minhas, "chale-mudado", "construcao.json"), escreverGuardada({ projeto: { ...muro, blocos: [...muro.blocos], vazios: [] } }));
+	const q = new Plantas(join(pasta, "nada"), minhas);
+	assert.deepEqual(await q.nomes(), ["chale-mudado"]);
+	assert.deepEqual(await q.abrir("chalé mudado"), muro);
 }));
 
 test("um dono pede a planta guardada; a que não existe ou não dá para fazer é recusada com o motivo", () => comPasta(async (pasta) => {

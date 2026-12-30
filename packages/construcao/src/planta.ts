@@ -20,14 +20,23 @@ const temEixo = (id: string) => /_(log|stem|wood|hyphae|pillar)$|^(bamboo_block|
 const DO_JOGO = new Set(["shape", "open", "waterlogged", "powered", "lit", "snowy", "persistent", "distance", "in_wall", "north", "east", "south", "west", "up", "hinge", "occupied"]);
 const COM_FRENTE = /(^|_)chest$|(^|_)campfire$|_shelf$|^(furnace|smoker|blast_furnace|barrel|stonecutter|loom|lectern|anvil|grindstone|bell|chiseled_bookshelf|ladder|jack_o_lantern|carved_pumpkin)$/;
 
-/** Elementos → blocos. Lança erro legível, uma linha por problema, quando a planta não faz sentido. */
-export function gerar(planta: Planta): Projeto {
+/**
+ * Elementos → blocos. Lança erro legível, uma linha por problema, quando a planta não faz sentido.
+ * `base`: uma obra já desenhada, nas coordenadas dela; os elementos são postos por cima. `livre`: fonte, ponte ou estátua, que não precisam de porta.
+ */
+export function gerar(planta: Planta, { base, livre = false }: { base?: Projeto; livre?: boolean } = {}): Projeto {
 	const erros: string[] = [];
 	const errar = (e: string) => { if (!erros.includes(e)) erros.push(e); };
 	const parar = () => { if (erros.length > 0) throw new Error(erros.slice(0, 20).join("\n")); };
 	const paleta = new Map(Array.isArray(planta.paleta) ? planta.paleta.map((p) => [p.nome, p.bloco] as const) : Object.entries(planta.paleta));
 	const celulas = new Map<string, Celula>();
 	const ver = (x: number, y: number, z: number) => celulas.get(chaveDe(x, y, z));
+	const daBase = new Set<Celula>();
+	for (const b of base?.blocos ?? []) {
+		const c: Celula = { ...b, de: "bloco" };
+		celulas.set(chaveDe(b.x, b.y, b.z), c);
+		daBase.add(c);
+	}
 
 	/** Nome da paleta ou id do jogo → estado só com as propriedades que importam. */
 	const resolver = (ref: string): { id: string; props: Record<string, string> } | undefined => {
@@ -304,6 +313,21 @@ export function gerar(planta: Planta): Projeto {
 		vazio(e) {
 			for (let i = 0; i < e.largura; i++) for (let j = 0; j < e.altura; j++) for (let k = 0; k < e.profundidade; k++) celulas.delete(chaveDe(e.x + i, e.y + j, e.z + k));
 		},
+		trocar(e) {
+			const de = resolver(e.de)?.id, para = resolver(e.para);
+			if (!de || !para) return;
+			let quantos = 0;
+			for (const c of celulas.values()) {
+				if (idDe(c.estado) !== de || c.x < e.x || c.y < e.y || c.z < e.z || c.x >= e.x + e.largura || c.y >= e.y + e.altura || c.z >= e.z + e.profundidade) continue;
+				// Escada por escada, laje por laje: a peça continua virada para o mesmo lado.
+				const { props } = lerEstado(c.estado);
+				const mesma = formaDe(c.estado) === formaDe(para.id), novo = mesma ? escreverEstado(para.id, { ...para.props, ...props }) : estadoDe(e.para);
+				if (novo === undefined) return;
+				c.estado = novo;
+				quantos++;
+			}
+			if (quantos === 0) errar(`não há ${de} para trocar na caixa em ${lugar(e)}`);
+		},
 	};
 
 	for (const [n, e] of planta.elementos.entries()) {
@@ -331,7 +355,8 @@ export function gerar(planta: Planta): Projeto {
 		else if (parede) por(e.x, e.y, e.z, escreverEstado("wall_torch", { facing: oposto(parede) }), "luz");
 		else errar(`a luz em ${lugar(e)} não tem parede ao lado nem bloco embaixo`);
 	}
-	const entrada = portas.find((p) => p.externa && p.y === 1);
+	const entrada = base ? { ...base.entrada, x: base.entrada.x + PASSO[base.entrada.rumo].x, z: base.entrada.z + PASSO[base.entrada.rumo].z }
+		: portas.find((p) => p.externa && p.y === 1) ?? (livre ? daFrente([...celulas.values()]) : undefined);
 	if (!entrada) errar("falta a porta de entrada: uma porta em y=1, numa parede entre o interior e o lado de fora");
 	parar();
 
@@ -343,7 +368,7 @@ export function gerar(planta: Planta): Projeto {
 	}
 	// Quem começa em y=1 sem piso ganha um bloco enterrado: o terreno ali pode ter um buraco. Peitoril se segura na parede.
 	for (const c of [...celulas.values()]) {
-		if (c.y !== 1 || c.de === "janela" || ver(c.x, 0, c.z) || formaDe(c.estado) === "nada") continue;
+		if (c.y !== 1 || daBase.has(c) || c.de === "janela" || ver(c.x, 0, c.z) || formaDe(c.estado) === "nada") continue;
 		const id = idDe(c.estado);
 		por(c.x, 0, c.z, formaDe(c.estado) === "cheio" && !temEixo(id) && !CAI.test(id) ? c.estado : "cobblestone", "piso");
 	}
@@ -359,6 +384,7 @@ export function gerar(planta: Planta): Projeto {
 	const vazios = new Map<string, Pos>();
 	const livrar = (x: number, y: number, z: number) => { if (y > 0 && !ver(x + mx, y, z + mz)) vazios.set(chaveDe(x, y, z), { x, y, z }); };
 	for (const c of arInterno(blocos, tamanho)) livrar(c.x, c.y, c.z);
+	for (const c of base?.vazios ?? []) livrar(c.x - mx, c.y, c.z - mz);
 	// O miolo das paredes conta mesmo que o telhado tenha um furo: é assim que `validar` descobre o furo.
 	for (const c of corpos) if (c.altura >= 3) for (let x = c.x + 1; x < c.x + c.largura - 1; x++) for (let z = c.z + 1; z < c.z + c.profundidade - 1; z++) for (let y = c.y; y < c.y + c.altura; y++) livrar(x - mx, y, z - mz);
 	const frente = PASSO[oposto(entrada!.rumo)];
@@ -369,7 +395,14 @@ export function gerar(planta: Planta): Projeto {
 		nome: planta.nome, estilo: planta.estilo, tamanho, blocos, vazios: [...vazios.values()],
 		entrada: { x: entrada!.x + frente.x - mx, y: 1, z: entrada!.z + frente.z - mz, rumo: entrada!.rumo },
 	};
+	if (base) return projeto;
 	return girar(projeto, [0, 1, 2, 3].find((v) => virar(entrada!.rumo, v) === "south")!);
+}
+
+/** Sem porta, a entrada é o meio do lado da frente: é de lá que se olha para ela. */
+function daFrente(l: readonly Celula[]): { x: number; z: number; rumo: Rumo } {
+	const [a, b] = l.reduce(([p, q], c) => [Math.min(p, c.x), Math.max(q, c.x)], [Infinity, -Infinity]);
+	return { x: Math.floor((a + b) / 2), z: l.reduce((m, c) => Math.min(m, c.z), Infinity), rumo: "south" };
 }
 
 /** Células de ar que não se alcança de fora sem abrir porta nem quebrar nada. */

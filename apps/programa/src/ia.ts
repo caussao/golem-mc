@@ -21,7 +21,7 @@ export function guardarChave(chave: unknown, arquivo = CHAVE): void {
 	gravar(arquivo, `${limpa}\n`);
 }
 
-const PORQUE: Record<string, string> = {
+export const PORQUE: Record<string, string> = {
 	"desligada": "a IA está desligada", "sem-acesso": "o serviço não aceitou o acesso", "teto": "o limite de gasto não deixou",
 	"prazo": "demorou mais do que o tempo máximo", "fora-do-ar": "o serviço está fora do ar ou no limite", "recusada": "a IA não quis responder", "resposta-invalida": "a resposta veio em um formato errado",
 };

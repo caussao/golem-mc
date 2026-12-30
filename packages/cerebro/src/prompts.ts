@@ -1,4 +1,4 @@
-import { GUIA_DA_PLANTA, type Planta } from "@golem/construcao";
+import { emLetras, GUIA_DA_PLANTA, type Planta } from "@golem/construcao";
 import type { PedidoAoChefe, PedidoDeFala, PedidoDeProjeto, PedidoDeRevisao, QuadroDaEquipe, Situacao } from "./contrato.ts";
 
 /*
@@ -220,6 +220,9 @@ O que chega:
 - madeira_da_regiao: a árvore que há por perto. Use essa espécie se o dono não escolheu outra.
 - planta_anterior e problemas: a sua planta não passou na conferência. Corrija cada problema e devolva a planta inteira, sem mexer no que estava bom.
 - planta_anterior com imagens: a sua planta passou na conferência. As imagens mostram como ela fica: dois cantos vistos de cima e a planta baixa. Veja se tem cara do que foi pedido, se a fachada tem profundidade e ritmo, se o telhado tem beiral e proporção, se as janelas estão alinhadas e se dá para viver dentro. Se algo está feio, vazio ou estranho, devolva boa false e a planta inteira melhorada. Se está bom, devolva boa true, sem planta.
+- livre: a obra não precisa ser uma casa. Fonte, ponte, muro, torre de vigia ou estátua não precisam de porta, cama, baú, bancada nem fornalha. Se for casa, valem todas as regras.
+- planta_atual: esta obra já existe, e a frase diz o que mudar nela. Devolva a planta inteira com a mudança feita por completo e o resto igual, com o mesmo nome, a menos que a frase peça outro.
+- obra_pronta: esta obra já existe, desenhada bloco a bloco, e a frase diz o que mudar nela. Devolva só os elementos da mudança: eles são postos por cima dela, nas mesmas coordenadas, e o que você não citar fica como está. Use trocar para mudar cor ou material, bloco para somar, e vazio antes, para tirar o que atrapalha. As imagens mostram como ela é. Em alturas, cada linha é um z, a partir de 0, com o y do bloco mais alto de cada x. Em camadas, cada letra é um bloco da legenda, no x da posição dela. O que somar tem de encostar no que já existe. O nome continua o mesmo, a menos que a frase peça outro. planta_anterior, quando vier, são os elementos da mudança que você mandou.
 
 Regras:
 - Tudo é coletado e posto à mão: use blocos comuns na superfície, poucos tipos e nada de enfeite caro. Nada de TNT, lava ou fogo solto.
@@ -275,6 +278,8 @@ export const dadosDaRevisao = (p: PedidoDeRevisao) => dados({
 
 const doProjeto = (p: PedidoDeProjeto) => ({
 	quem_pediu: p.de, frase: cortar(p.frase, 1000), pedido: p.pedido, madeira_da_regiao: p.madeiraDaRegiao, preferencias: linhas(p.preferencias, 30),
+	...(p.livre ? { livre: true } : {}),
+	...(p.atual === undefined ? {} : "planta" in p.atual ? { planta_atual: p.atual.planta } : { obra_pronta: { nome: p.atual.pronta.nome, ...emLetras(p.atual.pronta) } }),
 });
 export const dadosDoProjeto = (p: PedidoDeProjeto) => dados(doProjeto(p));
 export const dadosDaCorrecao = (p: PedidoDeProjeto, planta: Planta, problemas: readonly string[]) => dados({ ...doProjeto(p), planta_anterior: planta, problemas: linhas(problemas, 20) });

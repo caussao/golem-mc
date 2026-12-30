@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, type Projeto, validar, type Vista } from "@golem/construcao";
+import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, problemasNovos, type Projeto, validar, type Vista } from "@golem/construcao";
 import { type Acertar, Caixa } from "./caixa.ts";
 import { fetchCompativel, lerChave } from "./compativel.ts";
 import { fetchDoPlano } from "./plano.ts";
@@ -26,8 +26,9 @@ const VISTAS: readonly (readonly [Vista, string])[] = [["nordeste", "Vista do ca
 
 /** O que transforma e confere uma planta. Trocável nos testes. */
 export interface Oficina {
-	gerar(p: Planta): Projeto;
+	gerar(p: Planta, sobre?: { base?: Projeto; livre?: boolean }): Projeto;
 	validar(p: Projeto): string[];
+	problemasNovos?(p: Projeto, antes: Projeto): string[];
 	desenhar(p: Projeto, v: Vista): Parameters<typeof paraPng>[0];
 	paraPng(i: Parameters<typeof paraPng>[0]): Buffer;
 }
@@ -71,7 +72,7 @@ export class CerebroClaude implements Cerebro {
 	#falhas = 0;
 	#esperarAte = 0;
 
-	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, programa, agora = Date.now, oficina = { gerar, validar, desenhar, paraPng } }: OpcoesDoCerebro) {
+	constructor({ config, jogo, arquivoDeGasto, registrar = () => {}, baseURL, programa, agora = Date.now, oficina = { gerar, validar, problemasNovos, desenhar, paraPng } }: OpcoesDoCerebro) {
 		this.#config = config;
 		this.#jogo = jogo;
 		this.#registrar = registrar;
@@ -120,24 +121,22 @@ export class CerebroClaude implements Cerebro {
 		let projeto: Projeto | undefined;
 		let problemas: string[] = [];
 		for (let i = 0; ; i++) {
-			const dados: string = i === 0 ? dadosDoProjeto(p) : dadosDaCorrecao(p, planta!, problemas);
+			const texto = i === 0 ? dadosDoProjeto(p) : dadosDaCorrecao(p, planta!, problemas);
+			const dados = p.atual && "pronta" in p.atual && this.#config.servico?.imagens !== false ? [...this.#imagens(p.atual.pronta), { type: "text" as const, text: texto }] : texto;
 			planta = await this.#perguntar<Planta>({ ...desenhista, esquema: ESQUEMA_PLANTA, dados, serve: ePlanta }, ate);
-			({ projeto, problemas } = this.#conferirPlanta(planta, p.frase));
+			({ projeto, problemas } = this.#conferirPlanta(planta, p));
 			if (projeto) break;
 			this.#registrar(`IA (arquiteto): a planta tem ${problemas.length} ${problemas.length === 1 ? "problema" : "problemas"}: ${problemas.slice(0, 3).join("; ")}`);
 			if (i === MAX_CORRECOES) throw new SemIA("resposta-invalida", "a planta continuou com problemas");
 		}
 		if (this.#config.servico?.imagens === false) return planta;
 		try {
-			const imagens = VISTAS.flatMap(([vista, titulo]): Anthropic.ContentBlockParam[] => [
-				{ type: "text", text: titulo },
-				{ type: "image", source: { type: "base64", media_type: "image/png", data: this.#oficina.paraPng(this.#oficina.desenhar(projeto, vista)).toString("base64") } },
-			]);
+			const imagens = this.#imagens(projeto);
 			const visita = await this.#perguntar<{ boa: boolean; planta?: Planta }>({
 				...desenhista, esquema: esquemaDaVisita(ESQUEMA_PLANTA), dados: [...imagens, { type: "text", text: dadosDaVisita(p, planta) }], serve: eVisita,
 			}, ate);
 			if (visita.boa || !visita.planta) return planta;
-			const nova = this.#conferirPlanta(visita.planta, p.frase);
+			const nova = this.#conferirPlanta(visita.planta, p);
 			if (nova.projeto) return visita.planta;
 			this.#registrar(`IA (arquiteto): a versão revista não serve (${nova.problemas[0]}); fica a anterior`);
 		} catch (erro) {
@@ -147,10 +146,23 @@ export class CerebroClaude implements Cerebro {
 		return planta;
 	}
 
-	#conferirPlanta(planta: Planta, frase: string): { projeto?: Projeto; problemas: string[] } {
+	#imagens(projeto: Projeto): Anthropic.ContentBlockParam[] {
+		return VISTAS.flatMap(([vista, titulo]): Anthropic.ContentBlockParam[] => [
+			{ type: "text", text: titulo },
+			{ type: "image", source: { type: "base64", media_type: "image/png", data: this.#oficina.paraPng(this.#oficina.desenhar(projeto, vista)).toString("base64") } },
+		]);
+	}
+
+	#conferirPlanta(planta: Planta, { frase, atual, livre }: PedidoDeProjeto): { projeto?: Projeto; problemas: string[] } {
+		const base = atual && "pronta" in atual ? atual.pronta : undefined;
 		try {
-			const projeto = this.#oficina.gerar(planta);
-			const problemas = [...this.#oficina.validar(projeto), ...blocosProibidos(projeto, frase, this.#jogo)];
+			const projeto = this.#oficina.gerar(planta, { ...(base ? { base } : {}), ...(livre ? { livre } : {}) });
+			// Do que já estava na obra a pessoa gostou: só se confere o que mudou.
+			const havia = new Set(base?.blocos.map((b) => b.estado));
+			const problemas = [
+				...(base && this.#oficina.problemasNovos ? this.#oficina.problemasNovos(projeto, base) : this.#oficina.validar(projeto)),
+				...blocosProibidos(base ? { ...projeto, blocos: projeto.blocos.filter((b) => !havia.has(b.estado)) } : projeto, frase, this.#jogo),
+			];
 			return problemas.length > 0 ? { problemas } : { projeto, problemas };
 		} catch (erro) {
 			return { problemas: [(erro as Error).message] };

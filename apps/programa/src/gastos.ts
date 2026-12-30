@@ -54,11 +54,12 @@ export function resumir(chamadas: readonly Chamada[]): Resumo {
 
 /** O teste da tela guarda o gasto à parte: o arquivo do Golem é regravado por ele enquanto está ligado. */
 export const GASTO_DO_TESTE = "teste-ia.json";
+export const GASTO_DAS_CONSTRUCOES = "construcoes-ia.json";
 
 /** Onde cada um anota o que gastou. O chefe também usa a IA, para as frases que não entendeu. */
 export const usoDeCada = (dados: string): [nome: string, arquivo: string][] => [
 	...nomesDosGolems(MAX_GOLEMS).map((n, i): [string, string] => [n, arquivoDeUso(join(pastaDoGolem(dados, i), "gasto.json"))]),
-	["Chefe", arquivoDeUso(join(pastaDoChefe(dados), "gasto.json"))], ["Botão Testar", arquivoDeUso(join(dados, GASTO_DO_TESTE))],
+	["Chefe", arquivoDeUso(join(pastaDoChefe(dados), "gasto.json"))], ["Construções", arquivoDeUso(join(dados, GASTO_DAS_CONSTRUCOES))], ["Botão Testar", arquivoDeUso(join(dados, GASTO_DO_TESTE))],
 ];
 
 export function arquivosDeUso(de: De, { dados, raiz }: { dados: string; raiz: string }): string[] {

@@ -37,8 +37,9 @@ export interface Movel extends Lugar { tipo: "movel"; bloco: string; rumo: Rumo 
 export interface Luz extends Lugar { tipo: "luz" }
 export interface BlocoAvulso extends Lugar { tipo: "bloco"; bloco: string; largura?: number; altura?: number; profundidade?: number }
 export interface Vazio extends Area { tipo: "vazio"; altura: number }
+export interface Troca extends Area { tipo: "trocar"; altura: number; de: string; para: string }
 
-export type Elemento = Piso | Paredes | Divisoria | Telhado | Porta | JanelaDaPlanta | EscadaInterna | Pilar | Chamine | Varanda | Movel | Luz | BlocoAvulso | Vazio;
+export type Elemento = Piso | Paredes | Divisoria | Telhado | Porta | JanelaDaPlanta | EscadaInterna | Pilar | Chamine | Varanda | Movel | Luz | BlocoAvulso | Vazio | Troca;
 
 /** Descrição de uma obra em elementos, como o Arquiteto (IA) ou um estilo pronto a escreve. */
 export interface Planta {
@@ -85,6 +86,7 @@ export const ESQUEMA_PLANTA: Record<string, unknown> = objeto({
 				caso("luz", { ...xyz }),
 				caso("bloco", { ...xyz, bloco }, { largura: inteiro(), altura: inteiro(), profundidade: inteiro() }),
 				caso("vazio", { ...area, altura: inteiro() }),
+				caso("trocar", { ...area, altura: inteiro(), de: bloco, para: bloco }),
 			],
 		},
 	},

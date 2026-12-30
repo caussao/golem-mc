@@ -101,6 +101,8 @@ export interface OpcoesGerente {
 	intervaloRevisao?: number;
 	/** Pasta com os arquivos `.schem` que os donos podem pedir pelo nome. */
 	plantas?: string;
+	/** Pasta das construções pedidas no programa. */
+	construcoes?: string;
 	/** Com raio-X ou só o que ele vê. Dito aqui, vale mais do que a última ordem do dono. */
 	percepcao?: Percepcao;
 	/** A do arquivo de configuração. A ordem do dono vale até alguém mudar o arquivo. */
@@ -275,7 +277,7 @@ export class Gerente implements Central {
 		});
 		this.fila = new Fila(o.memoria);
 		this.donos = o.donos;
-		this.#plantas = new Plantas(o.plantas);
+		this.#plantas = new Plantas(o.plantas, o.construcoes);
 		this.#obras = new Obras({
 			ctx: this.ctx, ferramentas: o.obras, cerebro: o.cerebro, principal: o.donos[0], plantas: this.#plantas,
 			// Só tira do lugar quem está à toa ou cuidando da própria vida.

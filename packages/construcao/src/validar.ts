@@ -75,6 +75,19 @@ export function validar(p: Projeto): string[] {
 	return problemas;
 }
 
+/** O que uma mudança estragou: o que já estava assim na obra de antes não conta. */
+export function problemasNovos(p: Projeto, antes: Projeto): string[] {
+	const tipo = (frase: string) => frase.replace(/ em (?:\d+ lugares, como )?\(.*?\)| \(.*?\)/, "");
+	const quantos = (frase: string) => Number(/ em (\d+) lugares/.exec(frase)?.[1] ?? 1);
+	// O oco de antes também é cômodo agora: nas desenhadas bloco a bloco ninguém o anotou, e trocar uma cor acusava o corpo do dragão de escuro.
+	const cheios = new Set(antes.blocos.map((b) => `${b.x},${b.y},${b.z}`));
+	// O que se põe antes do zero empurra a obra toda, e a entrada vai junto.
+	const [dx, dy, dz] = [p.entrada.x - antes.entrada.x, p.entrada.y - antes.entrada.y, p.entrada.z - antes.entrada.z];
+	const vazios = p.vazios.map((v) => ({ x: v.x - dx, y: v.y - dy, z: v.z - dz })).filter((v) => !cheios.has(`${v.x},${v.y},${v.z}`));
+	const havia = new Map(validar({ ...antes, vazios }).map((f) => [tipo(f), quantos(f)]));
+	return validar(p).filter((f) => quantos(f) > (havia.get(tipo(f)) ?? 0));
+}
+
 /** O que está solto, incompleto ou não existe em sobrevivência. */
 function pecas(celulas: readonly Celula[], ver: (c: Pos) => Celula | undefined, forma: (c: Pos) => Forma): string[] {
 	const achados = new Map<string, Pos[]>();

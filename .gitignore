@@ -27,3 +27,6 @@ logs/
 .claude/settings.local.json
 Thumbs.db
 .DS_Store
+
+# As construções que a pessoa pede no programa
+construcoes/minhas/

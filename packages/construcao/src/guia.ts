@@ -53,6 +53,7 @@ Valem na ordem da lista: o que vem depois cobre o que veio antes. Ordem que func
 - bloco: um bloco, ou uma caixa cheia com largura, altura e profundidade. Serve para vigas, contrafortes e detalhes.
   Paredes redondas ou em outro formato são feitas com ele: um anel de caixas de 1 de espessura, fechado em toda a altura, com os cantos encostando de lado e não só na diagonal, antes das portas e janelas. O telhado delas são camadas de caixas cada vez menores.
 - vazio: apaga uma caixa.
+- trocar: dentro da caixa, todo bloco de um tipo (de) vira outro (para), no mesmo lugar e virado para o mesmo lado. É o jeito de mudar a cor ou o material de algo que já existe; troque escada por escada e laje por laje.
 
 # Regras
 O desenho é conferido por código e volta com a lista de defeitos se algo falhar:

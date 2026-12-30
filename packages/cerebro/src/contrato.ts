@@ -1,4 +1,4 @@
-import type { PedidoDeObra, Planta, TipoDeCampo } from "@golem/construcao";
+import type { PedidoDeObra, Planta, Projeto, TipoDeCampo } from "@golem/construcao";
 
 /** O que liga a IA ao resto do programa. Quem está fora deste pacote só conhece estes tipos. */
 
@@ -192,6 +192,10 @@ export interface PedidoDeProjeto {
 	/** Espécie de árvore mais comum por perto. */
 	madeiraDaRegiao: string;
 	preferencias: readonly string[];
+	/** Mudar uma obra que já existe: em `planta`, os elementos dela; em `pronta`, a que foi desenhada bloco a bloco. */
+	atual?: { planta: Planta } | { pronta: Projeto };
+	/** Pode não ser uma casa: fonte, ponte, estátua. */
+	livre?: boolean;
 }
 
 export interface PedidoDeRevisao {

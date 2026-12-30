@@ -1,21 +1,29 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { lerSchem, type Projeto } from "@golem/construcao";
+import { lerGuardada, lerSchem, type Projeto } from "@golem/construcao";
 import { semAcento } from "@golem/memoria";
 
 const FIM = /\.schem$/i;
 /** Como o nome chega de uma frase: minúsculo, sem acento e sem pontuação. */
 const simples = (t: string) => semAcento(t).replace(/[^a-z0-9]+/g, " ").trim();
 
-/** Os arquivos `.schem` que a pessoa pôs na pasta. Só abre o que está lá dentro: o nome nunca vira caminho. */
+/** Os arquivos `.schem` que a pessoa pôs na pasta e as construções que ela pediu no programa. Só abre o que está lá dentro: o nome nunca vira caminho. */
 export class Plantas {
 	readonly #pasta: string | undefined;
-	constructor(pasta: string | undefined) { this.#pasta = pasta; }
+	/** Uma pasta por construção, com o `construcao.json` dentro. */
+	readonly #minhas: string | undefined;
+	constructor(pasta: string | undefined, minhas?: string) { this.#pasta = pasta; this.#minhas = minhas; }
+
+	async #doPrograma(): Promise<string[]> {
+		if (!this.#minhas) return [];
+		const tudo = await readdir(this.#minhas, { withFileTypes: true }).catch(() => []);
+		return tudo.filter((e) => e.isDirectory() && existsSync(join(this.#minhas!, e.name, "construcao.json"))).map((e) => e.name).sort();
+	}
 
 	async nomes(): Promise<string[]> {
-		if (!this.#pasta) return [];
-		const tudo = await readdir(this.#pasta, { withFileTypes: true }).catch(() => []);
-		return tudo.filter((e) => e.isFile() && FIM.test(e.name)).map((e) => e.name.replace(FIM, "")).sort();
+		const tudo = this.#pasta ? await readdir(this.#pasta, { withFileTypes: true }).catch(() => []) : [];
+		return [...tudo.filter((e) => e.isFile() && FIM.test(e.name)).map((e) => e.name.replace(FIM, "")).sort(), ...await this.#doPrograma()];
 	}
 
 	async achar(nome: string): Promise<string | undefined> {
@@ -32,7 +40,8 @@ export class Plantas {
 	async abrir(nome: string): Promise<Projeto> {
 		const certo = await this.achar(nome);
 		if (!certo) throw new Error(await this.faltando(nome));
-		const [arquivo] = (await readdir(this.#pasta!)).filter((a) => FIM.test(a) && a.replace(FIM, "") === certo);
-		return lerSchem(await readFile(join(this.#pasta!, arquivo!)), certo);
+		const [arquivo] = this.#pasta ? (await readdir(this.#pasta).catch(() => [])).filter((a) => FIM.test(a) && a.replace(FIM, "") === certo) : [];
+		if (!arquivo) return lerGuardada(await readFile(join(this.#minhas!, certo, "construcao.json"), "utf8")).projeto;
+		return lerSchem(await readFile(join(this.#pasta!, arquivo)), certo);
 	}
 }
