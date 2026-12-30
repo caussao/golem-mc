@@ -805,17 +805,25 @@ test("camas da equipe: uma ao lado da outra, e quem armou a sua longe a leva par
 test("a cama que a casa em obra pede não faz a obra ir e voltar do mesmo Golem", async () => {
 	const m = await comPreparo(["G1", "G2"]);
 	for (const g of m.golems) if (g.atual) g.acabar();
-	Object.assign(m.bau, { bread: 64, iron_ingot: 64 });
+	await m.passar(m.chefe);
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 8 });
 	const vila = m.memoria.guardado<any>("vila");
-	for (const l of vila.lotes) if (l.nome === "armazém" || l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "mina") l.estado = "pronto";
+	for (const l of vila.lotes) if (l.nome === "armazém") l.estado = "livre"; else if (l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "mina") l.estado = "pronto";
 	m.memoria.guardar("vila", vila);
 	const outro = m.novo();
 	for (let i = 0; i < 6; i++) {
 		await m.passar(outro);
-		for (const g of m.golems) { if (g.atual?.tipo === "equipar") g.tem = { camaNaMao: false, semFerro: [], cama: g.atual.camas[0]! }; if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
+		for (const g of m.golems) { if (g.atual?.tipo === "equipar" && g.atual.camas[0]) g.tem = { camaNaMao: false, semFerro: [], cama: g.atual.camas[0]! }; if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
 	}
+	assert.ok(m.golems.every((g) => g.tem?.cama), "os dois já têm a sua");
+	assert.ok(m.golems.every((g) => g.atual?.tipo === "erguer"), m.golems.map(oque).join());
+	const comCama = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && g.atual.obra.projeto.blocos.some((b) => /_bed\b/.test(b.estado));
+	assert.equal(m.golems.filter(comCama).length, 1, `um no armazém, que não pede cama, e o outro numa casa, que pede: ${m.golems.map((g) => (g.atual?.tipo === "erguer" ? g.atual.obra.nome : oque(g))).join()}`);
+	// Sem cama no baú, e um chefe que não se lembra de ter recebido uma há pouco.
 	for (const k of Object.keys(m.bau)) if (k.endsWith("_bed")) delete m.bau[k];
+	const terceiro = m.novo();
+	m.golems.find((g) => !comCama(g))!.andar(5);
 	const antes = m.golems.map((g) => g.historico.length);
-	for (let i = 0; i < 10; i++) await m.passar(outro);
+	for (let i = 0; i < 10; i++) await m.passar(terceiro);
 	assert.ok(m.golems.every((g, i) => g.historico.length - antes[i]! <= 2), `${m.golems.map((g, i) => g.historico.length - antes[i]!).join()} tarefas em 10 voltas`);
 });
