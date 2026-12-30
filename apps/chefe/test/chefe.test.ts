@@ -1080,6 +1080,39 @@ test("a vila mudou de lugar: a madeira é a de perto da praça nova, e não a qu
 	assert.equal(m.chefe.vila!.madeira, "birch");
 });
 
+test("no alto da montanha olha antes a planície que conhece; se lá não couber, fica no alto mesmo", async () => {
+	for (const cabeEmbaixo of [true, false]) {
+		const m = montar(["A", "B"]);
+		await m.passar(m.chefe);
+		await m.chefe.pedir(ana, "faz uma vila com 4 casas");
+		await m.passar(m.chefe);
+		const olha = () => m.golems.find((g) => g.atual?.tipo === "olhar")!, entrega = (g: GolemDeMentira) => [...g.tarefas.values()].find((x) => x.entrega.estado === "fazendo" && x.tarefa.tipo === "olhar")!.entrega;
+		let g = olha();
+		const e = entrega(g);
+		g.acabar();
+		for (const c of e.relevo!.colunas) c.y += 60;
+		e.planos = [{ x: 90, y: 118, z: 5 }, { x: 10, y: 68, z: 120 }];
+		await m.passar(m.chefe);
+		await m.passar(m.chefe);
+		g = olha();
+		assert.deepEqual((g.atual as Extract<TarefaDeEquipe, { tipo: "olhar" }>).centro, { x: 10, y: 68, z: 120 });
+		const outra = entrega(g);
+		g.acabar();
+		if (!cabeEmbaixo) for (const c of outra.relevo!.colunas) c.ruim = true;
+		outra.planos = [];
+		for (let i = 0; i < 40 && m.chefe.fase !== "erguendo"; i++) {
+			await m.passar(m.chefe);
+			const h = m.golems.find((x) => x.atual?.tipo === "olhar");
+			if (!h || h === undefined) continue;
+			const de = entrega(h);
+			h.acabar();
+			for (const c of de.relevo!.colunas) c.ruim = true;
+		}
+		assert.equal(m.chefe.fase, "erguendo");
+		assert.equal(m.chefe.vila!.centro.y > 100, !cabeEmbaixo, `${m.chefe.vila!.centro.y}`);
+	}
+});
+
 test("terreno demorado: depois da madeira e da pedra vêm carvão e ferro, e quem morreu a caminho de um lugar vai olhar outro", async () => {
 	const m = montar(["A", "B", "C", "D"]);
 	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe"] };

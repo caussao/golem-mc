@@ -5,7 +5,7 @@ import {
 	colunaEm, juntarRelevos, materiais, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { type Caixa, E_NOITE } from "@golem/habilidades";
+import { type Caixa, E_NOITE, PLANALTO } from "@golem/habilidades";
 import { anotarDito, type Memoria, ultimosDitos } from "@golem/memoria";
 import type { Aviso, Central, Retrato, RetratoDaObra } from "../../golem/src/central.ts";
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
@@ -1697,17 +1697,20 @@ export class Chefe implements Central {
 		const quer = pedido.casas + (pedido.torres ?? 0);
 		// Quem disse o lugar quer ali: um pouco menor serve. Sem lugar, só vale quase inteira, e fora de encosta enquanto há outro para olhar.
 		const mandou = pedido.perto || pedido.onde, coube = plano.cabem >= quer * (mandou ? 0.5 : QUASE_INTEIRA), sobe = plano.vila ? subida(plano.vila) : 0;
-		if (plano.vila && coube && (mandou || sobe <= ENCOSTA)) {
+		// No alto da montanha cada viagem por areia, água e bicho desce e sobe tudo de novo: antes, olha o que se conhece lá embaixo.
+		const alto = !mandou && (plano.vila?.centro.y ?? 0) > PLANALTO + 10 && (d.planos ?? []).some((p) => p.y <= PLANALTO && [...this.#estado.olhados ?? [], centro].every((o) => Math.hypot(o.x - p.x, o.z - p.z) >= 40));
+		if (plano.vila && coube && (mandou || (sobe <= ENCOSTA && !alto))) {
 			this.#vila = plano.vila;
 			if (plano.cabem < quer) this.#falar(`aqui cabem ${plano.cabem} das ${quer} casas e torres. Faço essas primeiro; dá para pedir mais depois.`);
 		} else {
 			// Aqui não cabe tudo. Se nenhum outro lugar servir, vale o em que coube mais.
 			const valor = plano.cabem / quer - Math.max(0, sobe - ENCOSTA) / 100;
 			if (plano.vila && valor > (this.#menor?.valor ?? -Infinity)) this.#menor = { vila: plano.vila, cabem: plano.cabem, relevo, valor };
-			const outro = this.#outroTerreno(d, { ...centro, y: r.onde?.y ?? 64 });
+			const planos = alto ? d.planos!.filter((p) => p.y <= PLANALTO) : d.planos;
+			const outro = this.#outroTerreno({ ...d, ...(planos ? { planos } : {}) }, { ...centro, y: r.onde?.y ?? 64 });
 			if (outro) {
-				if (this.#estado.olhados!.length === 1) this.#falar(`${coube ? "aqui é encosta demais para uma vila" : "aqui não cabe a vila inteira"}. Vou procurar um terreno melhor por perto.`);
-				this.#registrar(`${plano.motivo ?? (coube ? `a vila subiria ${sobe} blocos` : `cabem só ${plano.cabem} de ${quer}`)}; próximo terreno: (${outro.x} ${outro.z})`);
+				if (this.#estado.olhados!.length === 1) this.#falar(`${alto ? "aqui é no alto da montanha, longe de areia, água e bicho" : coube ? "aqui é encosta demais para uma vila" : "aqui não cabe a vila inteira"}. Vou procurar um terreno melhor por perto.`);
+				this.#registrar(`${plano.motivo ?? (alto ? `a vila ficaria a ${plano.vila!.centro.y} de altura` : coube ? `a vila subiria ${sobe} blocos` : `cabem só ${plano.cabem} de ${quer}`)}; próximo terreno: (${outro.x} ${outro.z})`);
 				return;
 			}
 			const menor = this.#menor;
@@ -1737,11 +1740,11 @@ export class Chefe implements Central {
 	#pontas(): Pos[] {
 		return pontasDaRua(this.#vila!, this.#relevo!).filter((p) => (this.#estado.semCaminho?.[`${p.x},${p.z}`] ?? 0) < this.#agora());
 	}
-	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. Um dia depois do dormitório basta ninguém ter fome: o armazém e a mina não esperam para sempre. */
 	/** Com obra para todos, a rua não precisa crescer ainda. */
 	#temObraParaTodos(): boolean {
 		return this.#estado.fase === "erguendo" && this.#lotes().filter((l) => (deFrente(l) || l.solto) && l.estado === "livre").length > this.#equipados().length;
 	}
+	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. Um dia depois do dormitório basta ninguém ter fome: o armazém e a mina não esperam para sempre. */
 	#podePassear(): boolean {
 		if (this.#temObraParaTodos() || this.#eNoite() === true || this.#faltaParaNoite() < VAI_ANOITECER) return false;
 		const equipe = this.#equipados();

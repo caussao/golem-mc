@@ -195,6 +195,8 @@ export async function lerRelevo(ctx: Contexto, c: Pos, raio: number, acima?: num
 	return mapa;
 }
 
+/** Acima disto, areia, argila, cana e quase todo bicho ficam lá embaixo, e cada viagem sobe e desce a montanha. */
+export const PLANALTO = 85;
 /** Os lugares já vistos que parecem mais planos em volta de `c`, os melhores primeiro e longe uns dos outros. */
 export function lugaresPlanos(dimensao: string, c: Pos, ate = 110, quantos = 6): Pos[] {
 	const [cx, cz, n] = [Math.floor(c.x / 16), Math.floor(c.z / 16), Math.ceil(ate / 16)];
@@ -208,7 +210,7 @@ export function lugaresPlanos(dimensao: string, c: Pos, ate = 110, quantos = 6):
 		const vizinhos = [em(1, 0), em(-1, 0), em(0, 1), em(0, -1)];
 		if (longe > ate || vizinhos.some((v) => v === undefined)) continue;
 		const desnivel = Math.max(...vizinhos.map((v) => Math.abs(v! - y)));
-		if (desnivel <= 8) lugares.push({ p, nota: desnivel * 12 + longe });
+		if (desnivel <= 8) lugares.push({ p, nota: desnivel * 12 + longe + Math.max(0, y - PLANALTO) * 2 });
 	}
 	const saida: Pos[] = [];
 	for (const { p } of lugares.sort((a, b) => a.nota - b.nota)) if (saida.length < quantos && saida.every((s) => noPlano(s, p) >= 32)) saida.push(p);

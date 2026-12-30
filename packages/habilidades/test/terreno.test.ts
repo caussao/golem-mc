@@ -17,6 +17,14 @@ test("lugares planos: ficam de fora o mar, a encosta e o que ele nunca viu", () 
 	assert.deepEqual(lugaresPlanos("nunca-vista", { x: 0, y: 64, z: 0 }), []);
 });
 
+test("lugares planos: entre o alto da montanha e a planície um pouco mais longe, a planície vem antes", () => {
+	const d = "teste-planalto";
+	for (let x = -3; x <= 8; x++) for (let z = -3; z <= 3; z++) lembrarSuperficie(d, x, z, x < 3 ? 120 : 68);
+	const lugares = lugaresPlanos(d, { x: 8, y: 120, z: 8 }, 220, 8);
+	assert.equal(lugares[0]!.y, 68, JSON.stringify(lugares));
+	assert.ok(lugares.some((p) => p.y === 120), "sem nada melhor, o alto ainda serve");
+});
+
 test("com a base no subsolo, a obra vai na superfície em cima dela", async () => {
 	const w = new MundoFalso({ x: 0, y: 40, z: 0 }, () => 80);
 	const memoria = new Memoria(":memory:");
