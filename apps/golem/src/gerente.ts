@@ -951,7 +951,9 @@ export class Gerente implements Central {
 			}
 			if (this.#destravar) return await this.#sairDaqui();
 			// Uma que ficou longe e espera o dia não segura a de casa.
-			const prontas = fornadas(ctx).filter((f) => f.faltaMs <= 0);
+			// Mandado dormir, só a que está ali ao lado: por uma no fundo da mina, os outros três esperaram na cama a noite inteira.
+			const aDormir = this.fila.itens.some((x) => x.equipe !== undefined && x.tarefa.tipo === "dormir"), aqui = await ctx.corpo.estado();
+			const prontas = fornadas(ctx).filter((f) => f.faltaMs <= 0 && !(aDormir && distancia(f.onde, aqui) > PERTO_DA_ESTACAO));
 			const naMina = prontas.length > 0 && this.#obras.cavando(await ctx.corpo.estado());
 			for (const f of naMina ? [] : prontas) {
 				if ((this.#adiar.get(`fornada ${texto(f.onde)}`) ?? 0) < Date.now() && !(await this.#esperaClarear(f))) return await this.#buscar(f);

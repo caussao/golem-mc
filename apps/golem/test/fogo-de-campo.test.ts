@@ -44,6 +44,25 @@ test("à noite, a fornada que ficou longe espera, e a de casa é buscada", async
 	assert.ok(!diario.includes("busquei a fornada de cooked_mutton"));
 });
 
+test("mandado dormir pelo chefe, não vai antes buscar a fornada que ficou no fundo da mina", async () => {
+	const buscou = async (mandado: boolean) => {
+		const memoria = new Memoria(":memory:");
+		memoria.guardar("amanheceu", Date.now() - 60_000);
+		memoria.guardar("fornadas", [fornada("iron_ingot", 0, 60, false)]);
+		const mundo = mundoVazio();
+		let foi: boolean | undefined;
+		mundo.trocar.blocos = () => [{ x: 60, y: 64, z: 0, id: "furnace", estado: "furnace", carregado: true, ar: false, altura: 1, dureza: 3.5 }];
+		mundo.fixos.janela = { aberta: true, tipo: "furnace", tamanho: 3, itens: [] };
+		await comGerente("ajudante", 0, async (_, g) => {
+			if (mandado) g.equipe.receber({ chave: "v/d1", tipo: "dormir", texto: "dormir até amanhecer" });
+			await dormir(1_200);
+		}, { corpo: mundo.corpo, memoria, jogo, registrar: (t) => { if (t.includes("dormir")) foi ??= mundo.acoes.includes("ir"); } });
+		// Sem cama ele desiste da ordem logo, e aí sim pode ir: vale o que fez até ali.
+		return foi ?? mundo.acoes.includes("ir");
+	};
+	assert.deepEqual([await buscou(false), await buscou(true)], [true, false]);
+});
+
 const FERRAMENTAS = { stone_pickaxe: 1, stone_sword: 1, stone_axe: 1, stone_shovel: 1, crafting_table: 1, torch: 16, oak_log: 16, coal: 16, cobblestone: 64 };
 const cacou = (d: string[]) => d.some((l) => l === "vontade: comida");
 const fezFornalha = (d: string[]) => d.some((l) => l.includes("fabricar 1 furnace") && l.startsWith("assar carne"));

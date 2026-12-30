@@ -159,6 +159,8 @@ export async function colocarCama(ctx: Contexto, lugares: readonly Pos[]): Promi
 		if (vaos.some((b) => !b.carregado || temBloco(b) || b.id.endsWith("_bed") || b.id === "water" || b.id === "lava") || !chao.every((b) => temBloco(b))) continue;
 		try {
 			await porCama(ctx, mais(pe, 1, 0, 0));
+			// De noite ele se deita ao marcá-la, e ao levantar ela pode não ter voltado ao lugar.
+			if (ctx.memoria.guardado<Pos | null>("cama") == null) throw new Falha("a cama não voltou ao lugar");
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
 			continue;
@@ -196,6 +198,18 @@ export async function deitadoEm(ctx: Contexto, cama: Pos): Promise<boolean> {
 	return p.y - cama.y > 0.5 && p.y - cama.y < 0.75 && noPlano(p, centro(cama)) < 1.6;
 }
 
+/** Um baú encostado na cabeceira o segura na diagonal, em cima do lugar da cama, e ela não volta: ele contorna pela quina livre. */
+async function sairDaCama(ctx: Contexto, destino: Pos): Promise<void> {
+	const p = pes(await ctx.corpo.estado());
+	if (p.x !== destino.x && p.z !== destino.z) {
+		const quinas = [{ ...destino, x: p.x }, { ...destino, z: p.z }];
+		const b = await ctx.corpo.blocos(quinas.flatMap((q) => [q, mais(q, 0, 1, 0)]));
+		const livre = quinas.find((_, i) => b[2 * i]?.altura === 0 && b[2 * i + 1]?.altura === 0);
+		if (livre) await centralizar(ctx, livre);
+	}
+	await centralizar(ctx, destino);
+}
+
 /** Só o jogo tira alguém da cama, e a tela dela não obedece à ponte: ele a desarma embaixo de si e arma de novo igual. */
 export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<void> {
 	const { corpo } = ctx;
@@ -203,7 +217,7 @@ export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<voi
 	await corpo.quebrar(cama);
 	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) return ctx.registrar("não consegui levantar da cama");
 	const [rumo, x, z] = RUMOS.find(([r]) => antes!.estado.includes(`facing=${r}`)) ?? RUMOS[3];
-	await centralizar(ctx, pes(dePe));
+	await sairDaCama(ctx, pes(dePe));
 	// Sem clicar nela: de noite, isso o deitaria outra vez.
 	const armou = await colocar(ctx, antes!.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, id, `${id}[facing=${rumo}]`);
 	const minha = ctx.memoria.guardado<Pos | null>("cama");
