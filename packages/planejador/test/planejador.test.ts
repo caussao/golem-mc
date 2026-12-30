@@ -239,3 +239,14 @@ test("lã: com quatro linhas na mão, faz dela em vez de ir atrás de ovelha", (
 	assert.deepEqual(passos.map((p) => p.tipo), ["fabricar"]);
 	assert.deepEqual(new Planejador(jogo).planejar({ tipo: "ter", item: "white_wool", quantidade: 2 }, situacao({})).map((p) => p.tipo), ["cacar"]);
 });
+
+test("carne para assar, sem carvão: um tronco vira tábua; não vai atrás de bambu nem faz carvão vegetal", { skip: !existsSync(JAR) && "sem o jar do Minecraft" }, async () => {
+	const jogo = await Jogo.doJar(JAR);
+	for (const oak of [20, 80, 300]) for (const n of [4, 14]) {
+		const s = situacao({ mutton: n, furnace: 1, crafting_table: 1, stone_pickaxe: 1 }, { distancia: (f) => (f.item === "oak_log" ? oak : undefined) });
+		const passos = new Planejador(jogo).planejar({ tipo: "ter", item: "cooked_mutton", quantidade: n }, s);
+		const colhe = passos.flatMap((p) => (p.tipo === "coletar" ? [`${p.item} ${p.quantidade}`] : []));
+		assert.deepEqual(colhe, [`oak_log ${n === 4 ? 1 : 3}`], JSON.stringify(passos.map((p) => p.tipo)));
+		assert.ok(!passos.some((p) => p.tipo === "fabricar" && /bamboo|_wood$/.test(p.receita.resultado)));
+	}
+});

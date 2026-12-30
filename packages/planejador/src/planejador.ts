@@ -302,8 +302,11 @@ class Busca {
 
 	/** O resto da ida até a árvore, que o preço por unidade divide por oito: por uma tábua que falta não se vai a 180 blocos havendo outra madeira ao lado. */
 	#viagemDaMadeira(item: string, n: number): number {
-		const tronco = item.endsWith("_planks") ? item.replace("_planks", "_log") : item;
-		if (!tronco.endsWith("_log") || !this.#fontes.has(tronco) || (item !== tronco && this.#disponivel(tronco) * 4 >= n)) return 0;
+		// Bambu não tem tronco: sem isto a viagem até ele saía de graça, e para assar carne ele foi buscá-lo a 200 blocos.
+		if (item === "bamboo_planks") return this.#disponivel("bamboo_block") * 2 + this.#disponivel("bamboo") * 2 / 9 >= n ? 0 : this.#custoDe("bamboo") * 7;
+		if (item === "charcoal") return Math.min(...[...this.#fontes.keys()].filter((i) => i.endsWith("_log")).map((i) => (this.#disponivel(i) >= n ? 0 : this.#custoDe(i) * 7)));
+		const [, tipo, forma] = /^(?:stripped_)?(\w+?)_(planks|log|wood)$/.exec(item) ?? [], tronco = `${tipo}_log`;
+		if (!this.#fontes.has(tronco) || (item !== tronco && this.#disponivel(tronco) * (forma === "planks" ? 4 : 0.75) >= n)) return 0;
 		return this.#custoDe(tronco) * 7;
 	}
 
