@@ -56,11 +56,13 @@ async function chegarAoBau(ctx: Contexto, onde: Pos): Promise<"pronto" | "falta-
 const PESADA = 22;
 /** Mais longe do que isto, a volta até os baús custa mais do que ajuda. */
 const PERTO_DO_ESTOQUE = 120;
+/** Tão abaixo dos baús, ele já está na mina: subir só para isso custa a viagem toda. */
+const NO_FUNDO = 20;
 
 /** Antes de sair para buscar algo: com a mochila pesada, deixa nos baús comuns o que não vai usar. `leva`: o que é do serviço dele. */
 export async function aliviar(ctx: Contexto, lugares: readonly Pos[], leva: (item: string) => boolean): Promise<void> {
 	const e = await ctx.corpo.estado();
-	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || (await ctx.corpo.inventario()).length < PESADA) return;
+	if (!lugares[0] || distancia(e, lugares[0]) > PERTO_DO_ESTOQUE || lugares[0].y - e.y > NO_FUNDO || (await ctx.corpo.inventario()).length < PESADA) return;
 	const fica = (i: string) => (leva(i) ? Infinity : carrego(i));
 	const sobra = async () => [...(await tenho(ctx))].some(([i, n]) => n > fica(i));
 	const antes = (await ctx.corpo.inventario()).length;
