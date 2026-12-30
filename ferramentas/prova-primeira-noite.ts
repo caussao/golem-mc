@@ -7,6 +7,8 @@
  *   node ferramentas/prova-primeira-noite.ts --vaga 290 --parte la                      três camas prontas, uma lã no baú e duas com quem está a 300 blocos: a quarta tem de sair antes da noite
  *   node ferramentas/prova-primeira-noite.ts --vaga 3 --parte buraco --semente 401     ergue a praça e tapa os buracos da natureza dentro da vila
  *
+ *   Com --dois, na parte camas: o quarto também procura lã, para o lado contrário.
+ *
  * Os Golems recebem as mesmas tarefas que o chefe daria. Quem mede são o relógio, o placar de mortes e o mundo gravado pelo servidor.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -24,7 +26,7 @@ import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" }, noites: { type: "string", default: "cedo,natural,cercada" } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" }, dois: { type: "boolean", default: false }, noites: { type: "string", default: "cedo,natural,cercada" } } });
 const dormir = values.parte === "dormir", repartida = values.parte === "la", equipe = dormir || repartida || values.parte === "camas";
 const nomes = equipe ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
 const pasta = join(TESTE, "primeira-noite");
@@ -133,7 +135,9 @@ try {
 		const serve = { baus: [bau] };
 		const tarefas = [
 			{ tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve }, repartida ? { tipo: "juntar", texto: "juntar 32 pedras", item: "cobblestone", quantidade: 32, ...serve } : { tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, ...serve },
-			{ tipo: "juntar", texto: "juntar comida", item: "comida", quantidade: 24, ...serve }, { tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve },
+			{ tipo: "juntar", texto: "juntar comida", item: "comida", quantidade: 24, ...serve },
+			// Como o chefe faz no primeiro dia: o segundo começa pelo lado contrário.
+			values.dois ? { tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, rumo: { ...bau, x: bau.x - 100 }, ...serve } : { tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve },
 		];
 		const fins = nomes.map(async (n, i) => linha(`  ${n}, ${tarefas[i]!.texto}: ${(await mandar(n, tarefas[i]!, Number(values.minutos) * 60)).como}`));
 		if (repartida) {

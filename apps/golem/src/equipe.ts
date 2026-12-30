@@ -31,7 +31,8 @@ export type TarefaDeEquipe = {
 	| { tipo: "erguer"; obra: ObraDaEquipe }
 	| { tipo: "iluminar"; luz: LuzDaEquipe }
 	/** `longe`: outros já procuraram por perto e não acharam. */
-	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[]; longe?: true }
+	/** `rumo`: por onde começar a procurar, para dois atrás da mesma coisa não olharem o mesmo lado. */
+	| { tipo: "juntar"; item: string; quantidade: number; baus: Pos[]; longe?: true; rumo?: Pos }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
 	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
@@ -160,7 +161,7 @@ export class TarefasDaEquipe {
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
 		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus, ...(t.soEsvaziar ? { soEsvaziar: true } : {}) });
 		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir", ...(t.lugar ? { lugar: t.lugar } : {}) });
-		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
+		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}), ...(t.rumo ? { rumo: t.rumo } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
 		trabalho.equipe = t.chave;
 		this.#fila.salvar();
 		this.#registros.push({ chave: t.chave, estado: "fazendo", passos: 0, trabalho: trabalho.id, ...(trabalho.obra === undefined ? {} : { obra: trabalho.obra }) });
@@ -347,7 +348,7 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 			const obra = lerObra(o.obra);
 			return { ...base, tipo: "cuidar", obra: { ...obra, campo: obra.campo ?? recusar("só se cuida de um campo") } };
 		}
-		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.longe === true ? { longe: true } : {}) };
+		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
 		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map((b) => lugar(b, "baú")), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
 		case "dormir": {

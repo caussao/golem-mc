@@ -618,3 +618,31 @@ test("quem volta de manhã com uma cama só das quatro: dois minutos depois algu
 	for (let i = 0; i < 12; i++) { for (const g of m.golems) if (g.atual && !oque(g).startsWith("white_bed")) g.acabar(); await m.passar(m.outro, 10_000); }
 	assert.match(buscam(), /^white_bed [23]/, m.golems.map(oque).join());
 });
+
+test("lã no primeiro dia: o segundo só sai com quatro na equipe, teto encaminhado, duas camas por buscar e dia pela frente, e nunca no lugar do ferro", async () => {
+	const quem = async (falta: number, leva: Record<string, number>, nomes = ["G1", "G2", "G3", "G4"], semFerro: string[] = []) => {
+		// Sem casa por erguer, nenhuma outra cama é pedida.
+		const m = await comTudo(nomes, (l) => l.tipo === "casa");
+		for (const g of m.golems) { g.tem = { camaNaMao: false, semFerro }; g.mais = { ...g.mais, leva }; }
+		m.bau.white_bed = m.bau.iron_ingot = 0;
+		noite(m.golems, false, falta);
+		for (let i = 0; i < 2; i++) await m.passar(m.outro);
+		return m.golems.filter((g) => oque(g).startsWith("white_bed")).map(oque).join();
+	};
+	assert.equal(await quem(8 * 60_000, {}), "white_bed 4,white_bed 4");
+	assert.equal(await quem(8 * 60_000, {}, ["G1", "G2", "G3"]), "white_bed 3");
+	assert.equal(await quem(2.5 * 60_000, {}), "white_bed 4", "o segundo já não traria nenhuma");
+	assert.equal(await quem(8 * 60_000, { white_wool: 9 }), "white_bed 4", "ao primeiro só falta uma");
+	assert.equal(await quem(8 * 60_000, {}, undefined, [...FERRAMENTAS, ...ARMADURA]), "white_bed 4", "falta ferro: ele vem antes da segunda lã");
+});
+
+test("de noite, quem volta da lã retoma o ferro: metade da equipe na mina enquanto faltar armadura, e as tochas primeiro", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], () => true);
+	for (const g of m.golems) g.tem = { ...g.tem!, semFerro: [...ARMADURA] };
+	m.bau.iron_ingot = m.bau.coal = m.bau.cobblestone = 0;
+	noite(m.golems, true);
+	for (let i = 0; i < 4; i++) { for (const g of m.golems) if (g.atual?.tipo === "equipar") m.acabar(g); await m.passar(m.outro); }
+	const feitos = m.golems.map(oque);
+	assert.equal(feitos.filter((x) => x.startsWith("iron_ingot")).length, 2, feitos.join());
+	assert.ok(feitos.includes("coal 32"), feitos.join());
+});

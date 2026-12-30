@@ -28,7 +28,7 @@ export type Tarefa =
 	/** `junto`: a cama marcada para ele, as que ele arma antes, e o colega até quem ir de /tp. Só o chefe pede assim. */
 	| { tipo: "dormir"; lugar?: { cama: { x: number; y: number; z: number }; armar: { x: number; y: number; z: number }[]; junto?: string } }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. `longe`: por perto já não deu, então olha terreno novo antes. */
-	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true }
+	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true; rumo?: { x: number; y: number; z: number } }
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
 	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[]; soEsvaziar?: true }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */

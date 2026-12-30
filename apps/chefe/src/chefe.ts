@@ -251,6 +251,13 @@ const PERTO_DO_DORMITORIO = 8;
 /** O que o guia anda, no escuro, ao todo. */
 const MUTIRAO_LONGE = 100;
 const MUTIRAO_GUIA = 2.5 * 60_000;
+/** Com três, tirar um da obra ou da madeira atrasaria o único teto da noite. */
+const EQUIPE_COM_DOIS_NA_LA = 4;
+/** Com menos dia do que isto, o segundo atrás de lã não chegaria a trazer nenhuma. */
+const DA_PARA_BUSCAR_LA = 3 * 60_000;
+const PRIMEIRO_DIA = 10 * 60_000;
+/** A volta mais curta de quem procura. */
+const RUMO_DA_LA = 100;
 /** Quanto falta para escurecer quando os outros são chamados, quando o guia volta e quando ainda vale soltá-lo. */
 const MUTIRAO_CHAMA = 15_000;
 const MUTIRAO_GUIA_VOLTA = 45_000;
@@ -1309,6 +1316,10 @@ export class Chefe implements Central {
 		const { leva = {} } = this.#respondeu(c.id) ?? {};
 		const comeco = pode.find((f) => (leva[f.item] ?? 0) + (f.item === LINGOTE ? leva.raw_iron ?? 0 : 0) >= COMECADO);
 		if (comeco) return comeco;
+		// O que um dono pediu vem antes, e o ferro também: o segundo atrás de lã sai da madeira ou da pedra, nunca do ferro nem da comida.
+		const la = pode.some((p) => p.item === LINGOTE) || this.#estado.pedidos?.some((p) => p.item === pode[0]?.item) ? undefined : this.#segundaLa(c);
+		const comida = !this.#semAbrigo() && (la || this.#estado.entregas.filter((e) => e.item === CAMA).length > 1) ? pode.find((f) => f.item === COMIDA) : undefined;
+		if (comida ?? la) return comida ?? la;
 		// Havendo mais gente livre para o resto, cada um segue no que já sabe onde fica.
 		const ultimo = this.#estado.feitos?.findLast((f) => f.golem === c.id && f.fim === "pronto" && f.oque.startsWith("juntar "))?.oque;
 		const livres = this.#contatos.filter((o) => this.#respondeu(o.id)?.livre && !this.#estado.entregas.some((e) => e.golem === o.id)).length;
@@ -1947,11 +1958,37 @@ export class Chefe implements Central {
 	#juntarPara(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		const baus = r.sabe.includes("juntar") ? this.#baus() : [];
 		const falta = baus.length > 0 ? this.#falta(c) : undefined;
-		return falta && this.#juntar(falta, baus);
+		return falta && this.#juntar(falta, baus, c);
 	}
-	#juntar(falta: Falta, baus: Pos[]): Escolha {
+	/** Quem já está atrás de cama, se é um só. */
+	#umAtrasDeLa(c: Contato): { golem: string; quantidade?: number } | undefined {
+		const todos = [...this.#estado.entregas, ...this.#estado.adiantado ?? []].filter((e) => e.item === CAMA);
+		return todos.length === 1 && todos[0]!.golem !== c.id ? todos[0] : undefined;
+	}
+	/** No primeiro dia, achar doze lãs a tempo é sorte demais para um só: enquanto faltarem duas camas, um segundo procura do outro lado. */
+	#segundaLa(c: Contato): Falta | undefined {
+		const um = this.#umAtrasDeLa(c), { comecou } = this.#estado;
+		if (!um || this.#equipados().length < EQUIPE_COM_DOIS_NA_LA || !this.#abrigoAndando(c) || this.#eNoite() === true || this.#faltaParaNoite() < DA_PARA_BUSCAR_LA || (comecou !== undefined && this.#agora() - comecou > PRIMEIRO_DIA) || (this.#chegou.get(CAMA) ?? -Infinity) + MAIS_FERRO > this.#agora() || this.#castigado(c.id, `juntar ${CAMA}`) || this.#noEscuro(c, CAMA)) return undefined;
+		const leva = Object.entries(this.#respondeu(um.golem)?.leva ?? {}).reduce((n, [i, q]) => n + (i.endsWith("_bed") ? q : i.endsWith("_wool") ? q / 3 : 0), 0);
+		const faltam = this.#equipados().filter((r) => !r.tem?.cama && !r.tem?.camaNaMao).length - camasNoEstoque(this.#estoque()) - Math.floor(leva);
+		return faltam >= 2 ? { item: CAMA, quantidade: Math.min(um.quantidade!, faltam) } : undefined;
+	}
+	/** Já há plano sem teto por começar: o dormitório está de pé ou nas mãos de alguém. Antes do plano, ainda não há o que erguer. */
+	#abrigoAndando(c: Contato): boolean {
+		const abrigo = this.#semAbrigo();
+		return !abrigo || this.#estado.entregas.some((e) => e.lote === abrigo.id && e.golem !== c.id);
+	}
+	/** Para que lado mandar o segundo: o contrário de onde o primeiro está. No começo os dois estão juntos, e quem procura sozinho começa pelo leste. */
+	#rumoDaLa(c: Contato): { rumo?: Pos } {
+		const um = this.#umAtrasDeLa(c), eu = this.#respondeu(c.id)?.onde, de = this.#vila?.centro ?? eu, la = um && this.#respondeu(um.golem)?.onde;
+		if (!de || !la) return {};
+		const x = la.x - de.x, z = la.z - de.z, n = Math.hypot(x, z);
+		const [dx, dz] = n < 24 ? [1, 0] : [x / n, z / n];
+		return { rumo: { x: Math.round(de.x - dx * RUMO_DA_LA), y: Math.round(de.y), z: Math.round(de.z - dz * RUMO_DA_LA) } };
+	}
+	#juntar(falta: Falta, baus: Pos[], c?: Contato): Escolha {
 		const { item } = falta, quantidade = Math.ceil(falta.quantidade);
-		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), vila: this.#cercas() } };
+		return { item, quantidade, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), item, quantidade, baus, ...this.#longe(item), ...(c && item === CAMA ? this.#rumoDaLa(c) : {}), vila: this.#cercas() } };
 	}
 
 	/** A mochila cheia não pega mais nada do chão, e baú bagunçado ninguém acha nada. `sempre`: ele não tem mais o que fazer. */
@@ -1992,7 +2029,10 @@ export class Chefe implements Central {
 	#debaixoDaTerra(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		if (!this.#prepara(r) || !r.sabe.includes("juntar")) return undefined;
 		const estoque = this.#estoque(), baus = this.#baus();
-		const falta = [{ item: "coal", quantidade: 32, chega: CARVAO }, { item: "cobblestone", quantidade: 64, chega: MUITA_PEDRA }, { item: LINGOTE, quantidade: 12, chega: JA_CHEGA }]
+		// Quem volta da lã de noite retoma o ferro: com um só na mina, a equipe passava o dia seguinte sem armadura.
+		const naMina = this.#estado.entregas.filter((e) => e.item === LINGOTE && e.golem !== c.id), equipe = this.#equipados();
+		const ferro = naMina.length < Math.floor(equipe.length / 2) ? ferroDe(equipe.flatMap((x) => x.tem?.semFerro ?? [])) - naMina.reduce((n, e) => n + e.quantidade!, 0) : 0;
+		const falta = [{ item: "coal", quantidade: 32, chega: CARVAO }, { item: LINGOTE, quantidade: 12, chega: ferro }, { item: "cobblestone", quantidade: 64, chega: MUITA_PEDRA }, { item: LINGOTE, quantidade: 12, chega: JA_CHEGA }]
 			.find(({ item, chega }) => (estoque[item] ?? 0) < chega && !this.#castigado(c.id, `juntar ${item}`) && (item !== "coal" || !this.#estado.entregas.some((e) => e.item === item)));
 		return falta && baus.length > 0 ? this.#juntar({ item: falta.item, quantidade: falta.quantidade }, baus) : undefined;
 	}
@@ -2001,10 +2041,13 @@ export class Chefe implements Central {
 	#adiantar(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		if (!this.#prepara(r) || !r.sabe.includes("juntar")) return undefined;
 		const semCama = this.#equipados().filter((x) => !x.tem?.cama && !x.tem?.camaNaMao).length;
-		const falta = [{ item: CAMA, quantidade: semCama }, { item: TORA, quantidade: ANTES_DO_PLANO.toras }, { item: COMIDA, quantidade: ANTES_DO_PLANO.comida }, { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra }]
+		const dois = this.#equipados().length >= EQUIPE_COM_DOIS_NA_LA && semCama >= 2;
+		const toras = { item: TORA, quantidade: ANTES_DO_PLANO.toras }, comida = { item: COMIDA, quantidade: ANTES_DO_PLANO.comida };
+		// O segundo atrás de lã sai da madeira, e não da comida.
+		const falta = this.#segundaLa(c) ?? [{ item: CAMA, quantidade: semCama }, ...(dois ? [comida, toras] : [toras, comida]), { item: "cobblestone", quantidade: ANTES_DO_PLANO.pedra }]
 			.find(({ item, quantidade }) => quantidade > 0 && ![...this.#estado.entregas, ...this.#estado.adiantado ?? []].some((e) => e.item === item) && !this.#castigado(c.id, `juntar ${item}`) && !(semArmadura(r) && this.#eNoite() === true && soDeDia(item, {})));
 		if (!falta) return undefined;
-		return { ...falta, adiantada: true, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: [] } };
+		return { ...falta, adiantada: true, tarefa: { tipo: "juntar", texto: textoDeJuntar(falta), ...falta, baus: [], ...(falta.item === CAMA ? this.#rumoDaLa(c) : {}) } };
 	}
 	/** Saiu o plano: quem adiantava cama ou pedra segue com ela, agora com baú onde deixar; os outros recebem obra, com o que juntaram na mochila. */
 	async #depoisDoPlano(): Promise<void> {

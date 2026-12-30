@@ -29,9 +29,9 @@ test("atrás de madeira, procura primeiro na mata certa que ainda não visitou",
 });
 
 /** Um Golem que chega na hora aonde manda; devolve por onde passou. */
-function andarilho(memoria: Memoria) {
+function andarilho(memoria: Memoria, x = 0.5) {
 	const passou: { x: number; z: number }[] = [];
-	const e = { x: 0.5, y: 64, z: 0.5, dimensao: "overworld", noChao: true, vida: 20, naAgua: false };
+	const e = { x, y: 64, z: 0.5, dimensao: "overworld", noChao: true, vida: 20, naAgua: false };
 	const ctx = {
 		memoria, registrar: () => {}, respirar: async () => false, comandos: {}, evitar: new Map(),
 		corpo: {
@@ -104,4 +104,17 @@ test("minério e árvore: não volta aonde ele ou um colega já passou os olhos"
 	for (let i = 0; i < 3; i++) await explorar(ctx, [], "oak_log");
 	assert.ok(passou.length >= 3 && passou.every((p) => p.x < 40), JSON.stringify(passou));
 	memoria.fechar();
+});
+
+test("dois atrás de ovelha: o que fica mais perto do colega que já saiu é dele", async () => {
+	// Longe dos outros testes: a altura do chão já visto vale para o programa todo.
+	const lado = async (x: number, daqui: number) => {
+		const memoria = new Memoria(":memory:"), a = andarilho(memoria, daqui);
+		Object.assign(a.ctx, { equipe: { colegas: () => [{ nome: "Bia", dimensao: "overworld", x: daqui + x, y: 64, z: 0, quando: Date.now() }] } });
+		await explorar(a.ctx, [], "sheep", false).catch(() => undefined);
+		memoria.fechar();
+		return a.passou.at(-1)!.x - daqui;
+	};
+	assert.ok(await lado(70, 5000) < 40, "ela foi para o leste");
+	assert.ok(await lado(-70, 9000) > -40, "ela foi para o oeste");
 });

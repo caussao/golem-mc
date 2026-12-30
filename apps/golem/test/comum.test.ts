@@ -299,3 +299,22 @@ test("chamado antes de escurecer, vai para o lado da cama, espera, e só deita q
 	assert.equal(await passo(), "pronto", c.ctx.diario.join("\n"));
 	assert.equal(deitou, 1);
 });
+
+test("camas: dois atrás de lã, o segundo começa pelo seu lado, uma vez só, e volta assim que a equipe tem para todos", async () => {
+	let dela = 0, meio: { x: number; z: number } | undefined;
+	const c = cena({ ...juntar("white_bed", 4), rumo: { x: -100, y: 64, z: 0 } } as Tarefa, (m, p) => {
+		if (p.tipo !== "ter") return;
+		meio ??= { x: m.eu.x, z: m.eu.z };
+		if (p.item.endsWith("_bed")) { m.itens.delete("white_wool"); dela = 3; }
+		m.itens.set(p.item, p.quantidade);
+	});
+	const { memoria } = c.ctx, naCelula = memoria.naCelula.bind(memoria);
+	memoria.naCelula = ((d: string, tipo: "recurso", nome: string) => (nome === "Bia" ? [{ chave: "camas-da-equipe", dados: { conta: JSON.stringify({ camas: dela, las: {} }) } }] : naCelula(d, tipo, nome))) as typeof memoria.naCelula;
+	Object.assign(c.ctx, { equipe: { nome: "Ana", pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), terras: [], colegas: () => ["Bia", "Caio", "Duda"].map((nome) => ({ nome })) } });
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	assert.ok(meio!.x < -80, `procurou a partir de ${meio!.x}`);
+	assert.deepEqual(c.pedidos.filter((p) => /wool|_bed/.test(p)), ["white_wool 3", "white_bed 1"], "com as três da Bia, a dele chega");
+	assert.equal(c.ctx.diario.filter((l) => l.includes("começo por")).length, 1);
+	assert.equal([...c.m.itens].filter(([i, n]) => i.endsWith("_bed") && n > 0).length, 0, "a que fez vai para o baú");
+});

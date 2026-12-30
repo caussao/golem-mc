@@ -1,4 +1,4 @@
-import { abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
+import { abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, faltamCamas, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -73,9 +73,23 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 			}
 			t.semCama = sem;
 		}
-		meios.salvar();
 		// Com a lã da próxima já na mochila, fazê-la leva segundos.
 		const temLa = [...itens].some(([i, n]) => i.endsWith("_wool") && n >= 3);
+		// Dois saem atrás de lã no primeiro dia: assim que o que um achou chega para todos, os dois voltam.
+		if (item !== COMIDA) {
+			const falta = faltamCamas(ctx);
+			// A lã que já dá outra cama ele fecha antes de voltar.
+			if ((t.faltavam ??= falta) > 0 && falta === 0 && !temLa) {
+				if (tem === 0) throw new Falha("os colegas já têm cama ou lã para todos");
+				ctx.registrar("já há cama ou lã para todos: volto com o que tenho");
+				t.entregando = true;
+				t.feito = 0;
+				t.tarefa = { ...t.tarefa, quantidade: Math.min(quantidade, tem) } as typeof t.tarefa;
+				meios.salvar();
+				return "andou";
+			}
+		}
+		meios.salvar();
 		if (item !== COMIDA && tem > 0 && tem < t.meta && !temLa && await anoiteceNaVolta(ctx, baus)) {
 			ctx.registrar(`entrego ${tem} de ${quantidade} ${item}: a noite vem aí, e longe de casa elas não servem a ninguém`);
 			t.entregando = true;
@@ -91,6 +105,16 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 					const la = qual.replace("_bed", "_wool");
 					if (await buscarLaGuardada(ctx, itens, la)) return "andou";
 					if ((itens.get(la) ?? 0) < 3 && await juntarCores(ctx)) return "andou";
+					const e = await ctx.corpo.estado(), rumo = t.tarefa.tipo === "abastecer" ? t.tarefa.rumo : undefined;
+					if (rumo && !t.tomouRumo) {
+						t.tomouRumo = true;
+						meios.salvar();
+						if (tem === 0 && !(itens.get(la)! > 0) && distancia({ ...rumo, y: e.y }, e) > PERTO_DO_RUMO) {
+							ctx.registrar(`um colega procura ovelha do outro lado: começo por (${Math.round(rumo.x)} ${Math.round(rumo.z)})`);
+							await irPara(ctx, { ...rumo, y: e.y }, { alcance: 16, prazo: 60 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
+							return "andou";
+						}
+					}
 					// Madeira há em toda parte; a ovelha pode estar longe, e o dia é curto.
 					if ((itens.get(la) ?? 0) < 3) return meios.juntar!({ tipo: "ter", item: la, quantidade: 3 });
 					return meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + 1 });
@@ -151,6 +175,7 @@ async function juntarCores(ctx: Contexto): Promise<boolean> {
 	}
 }
 
+const PERTO_DO_RUMO = 30;
 const ANOITECENDO_MS = 2 * 60_000;
 /** Andando, com subidas e desvios. */
 const MS_POR_BLOCO = 300;

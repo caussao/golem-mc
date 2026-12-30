@@ -96,7 +96,9 @@ async function darAVolta(ctx: Contexto, item: string, e: Pos & { dimensao: strin
 	for (const volta of b.achou ? [voltas.flat()] : voltas) {
 		for (;;) {
 			// Bicho só se vê de perto: passar por ali conta pouco, mas ajuda a escolher.
-			const custo = (q: { x: number; z: number }) => noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0) + (b.achou ? noPlano(q as Pos, b.de) / 2 : 0);
+			// O que fica mais perto de um colega que já anda longe de casa é dele: dois atrás de ovelha davam a mesma volta.
+			const fora = (ctx.equipe?.colegas?.() ?? []).filter((c) => c.dimensao === e.dimensao && noPlano(c, b.de) > 40);
+			const custo = (q: { x: number; z: number }) => (fora.some((c) => noPlano(c, q as Pos) < noPlano(q as Pos, e)) ? 80 : 0) + noPlano(q as Pos, e) + (jaVisto(ctx, e.dimensao, q) ? 80 : 0) + (b.achou ? noPlano(q as Pos, b.de) / 2 : 0);
 			const [p] = volta.filter((q) => !olhado(q, 40)).sort((q, r) => custo(q) - custo(r));
 			if (!p) break;
 			if (await olhar(p, `procurando ${item} a ${p.raio} blocos de casa, em`)) return;
