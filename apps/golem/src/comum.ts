@@ -1,5 +1,6 @@
-import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, irPara, itensDoBau, meusBaus, recolher, tenho, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, recolher, tenho, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
+import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
 import type { Andamento } from "./fila.ts";
 import type { Avanco, Meios } from "./tarefas.ts";
@@ -35,7 +36,16 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		if (tem < t.meta) {
 			const qual = item === COMIDA ? await qualComida(ctx, itens) : (await daCorQueHouver(ctx, item)).item;
 			const passo = Math.min(t.meta - tem, item === COMIDA ? FORNADA : 1);
-			const r = await meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + passo });
+			const r = await meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + passo }).catch(async (x) => {
+				// Metade nos baús serve a alguém hoje; na mochila dele, a ninguém.
+				const juntou = contar(await tenho(ctx), serve) - (t.meta! - quantidade);
+				if (!(x instanceof Falha || x instanceof SemPlano) || juntou * 2 < quantidade) throw x;
+				ctx.registrar(`entrego ${juntou} de ${quantidade} ${item}: ${x.message}`);
+				t.entregando = true;
+				t.feito = 0;
+				meios.salvar();
+				return "andou" as const;
+			});
 			return r === "pronto" ? "andou" : r;
 		}
 		t.entregando = true;

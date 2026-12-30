@@ -2,7 +2,7 @@ import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import { abastecer, aliviar, cacarBichos, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
-import type { Pedido } from "@golem/planejador";
+import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar } from "./comum.ts";
 import { daCorQueHouver, qualquerCor } from "./cores.ts";
 import type { Andamento, Dono } from "./fila.ts";
@@ -130,7 +130,13 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			if (!t.entregando) {
 				t.meta ??= tarefa.quantidade + ((await tenho(ctx)).get(tarefa.item) ?? 0);
 				meios.salvar();
-				const r = await meios.juntar({ tipo: "ter", item: tarefa.item, quantidade: t.meta });
+				const r = await meios.juntar({ tipo: "ter", item: tarefa.item, quantidade: t.meta }).catch(async (x) => {
+					// Não acha o resto, mas já tem boa parte: entrega. Na mochila dele, o próximo começaria do zero.
+					const juntou = ((await tenho(ctx)).get(tarefa.item) ?? 0) - (t.meta! - tarefa.quantidade);
+					if (!(x instanceof Falha || x instanceof SemPlano) || juntou * 2 < tarefa.quantidade) throw x;
+					ctx.registrar(`entrego ${juntou} de ${tarefa.quantidade} ${tarefa.item}: ${x.message}`);
+					return "pronto" as const;
+				});
 				if (r !== "pronto") return r;
 				t.entregando = true;
 				meios.salvar();

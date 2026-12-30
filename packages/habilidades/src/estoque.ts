@@ -29,7 +29,7 @@ export async function abastecer(ctx: Contexto, item: string, quantidade: number,
 		await guardarNoBau(ctx, onde, new Map([...(await tenho(ctx)).keys()].map((i) => [i, i === item ? Infinity : carrego(i)])), () => false);
 		const sobrou = ((await tenho(ctx)).get(item) ?? 0) - fica;
 		if (sobrou <= 0) {
-			ctx.registrar(`deixei ${quantidade} ${item} no estoque, em ${texto(onde)}`);
+			ctx.registrar(`deixei ${Math.min(tem, quantidade)} ${item} no estoque, em ${texto(onde)}`);
 			return "pronto";
 		}
 	}

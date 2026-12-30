@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tarefa } from "@golem/cerebro";
 import type { Janela } from "@golem/corpo";
+import { Falha } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import type { Pedido } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
@@ -105,4 +106,31 @@ test("com a mochila pesada, passa nos baús da equipe antes de sair: fica com o 
 	leve.m.dar([["birch_log", 5], ["chest", 1]]);
 	await leve.ate();
 	assert.doesNotMatch(leve.ctx.diario.join("\n"), /esvaziei/, "leve, ele nem passa lá");
+});
+
+test("não acha o resto: entrega o que já juntou se for metade ou mais; com menos, segue tentando", async () => {
+	const com = (tem: number) => cena(juntar("birch_log", 40), (m, p) => {
+		if (p.tipo === "ter" && p.item === "birch_log") { m.itens.set("birch_log", tem); throw new Falha("explorei bastante e não achei birch_log"); }
+		if (p.tipo === "ter") m.itens.set(p.item, p.quantidade);
+	});
+	const boa = com(25);
+	boa.m.dar([["chest", 1]]);
+	await boa.ate();
+	assert.equal(boa.m.itens.get("birch_log") ?? 0, 0);
+	assert.match(boa.ctx.diario.join("\n"), /entrego 25 de 40 birch_log.*\n(?:.*\n)*.*deixei 25 birch_log no estoque/);
+	const pouca = com(9);
+	await assert.rejects(pouca.ate(), /explorei bastante/);
+	assert.equal(pouca.m.itens.get("birch_log"), 9);
+});
+
+test("camas: consegue duas de três, falta lã para a última: entrega as duas", async () => {
+	const c = cena(juntar("white_bed", 3), (m, p) => {
+		if (p.tipo !== "ter") return;
+		if (p.item.endsWith("_bed") && (m.itens.get(p.item) ?? 0) >= 2) throw new Falha("não achei sheep para caçar");
+		m.itens.set(p.item, p.quantidade);
+	});
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	assert.equal(c.m.itens.get("white_bed") ?? 0, 0);
+	assert.match(c.ctx.diario.join("\n"), /entrego 2 de 3 white_bed/);
 });
