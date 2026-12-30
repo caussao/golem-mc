@@ -2,6 +2,8 @@ import type { Caixa2, Obra, Rumo } from "@golem/construcao";
 import type { Bloco, Pilha, Pos } from "@golem/corpo";
 import { COMIDAS, type Pedido, Planejador, SemPlano } from "@golem/planejador";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, Interrompida, mais, noPlano, olhos, pes, texto } from "./contexto.ts";
+import type { ElosDaEquipe } from "./equipe.ts";
+import { aliviar } from "./estoque.ts";
 import { executarPasso } from "./executar.ts";
 import { buscarFornada, colocar, fundir, marcarMeu } from "./fabricar.ts";
 import { fornadas, mesmaFornalha } from "./fornadas.ts";
@@ -11,7 +13,8 @@ import { ALCANCE, apanhar, conhecerVeio, quebrar, temBloco, vizinhos } from "./m
 import { aguardarTrajeto, DE_ALGUEM, irPara } from "./mover.ts";
 import type { MeiosDaObra } from "./obra.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
-import { abrigar, recuperar } from "./sobreviver.ts";
+import { abrigar, eNoite, recuperar } from "./sobreviver.ts";
+import { armadurado } from "./vestir.ts";
 
 /**
  * A mina da vila: uma escada em caracol que desce de dentro da casa da boca e, em cada altura boa, um corredor
@@ -29,9 +32,9 @@ export interface Galeria {
 	letras: string;
 	/** O trecho já decidido e ainda por cavar. */
 	plano: string;
-	/** De onde saem os ramais e o comprimento do da esquerda e do da direita; -1, por fazer. */
+	/** De onde saem os ramais e o comprimento do da esquerda e do da direita. Por fazer é negativo: -1 sem começar, -4 com três blocos abertos. */
 	nos: [onde: number, esquerda: number, direita: number][];
-	/** Quanto já se abriu do ramal que está por fazer. */
+	/** Como se guardava antes o ramal deixado pela metade. */
 	meio?: number;
 	/** Onde está a última tocha. */
 	luz: number;
@@ -54,6 +57,8 @@ export interface Andamento {
 	adotada?: true;
 	/** Os baús da casa encheram. */
 	cheia?: true;
+	/** O serviço em que ele parou: volta a ele se ninguém o pegou. */
+	minha?: string;
 }
 /** `subsolo`: numa vila, onde ela pode cavar sem passar embaixo do que é dos outros. */
 export type Mina = Obra & { mina?: Andamento; subsolo?: Caixa2[] };
@@ -122,9 +127,24 @@ function bocaDa(o: Obra): { topo: Pos; rumo: string; giro: number } {
 
 /** `rumo`: para onde os corredores crescem. Sem ele, para os fundos da casa. */
 export function comecarMina(o: Mina, rumo?: Rumo): Andamento {
-	const galeria = (y: number): Galeria => ({ y, ate: COMPRIMENTO, letras: "", plano: "", nos: [], luz: -LUZ_NO_CORREDOR });
-	return o.mina ??= { rumo: rumo ? letraDe(rumo) : bocaDa(o).rumo, escada: "", plano: "", luz: 3 - LUZ_NA_ESCADA, barrados: 0, tochas: [], galerias: [galeria(FERRO), galeria(DIAMANTE)] };
+	const m = o.mina ??= doZero(rumo ? letraDe(rumo) : bocaDa(o).rumo);
+	for (const g of m.galerias) {
+		const no = g.nos.find((n) => n.includes(-1));
+		if (g.meio && no) no[no.indexOf(-1)] = porFazer(g.meio);
+		delete g.meio;
+	}
+	return m;
 }
+const galeriaNova = (y: number): Galeria => ({ y, ate: COMPRIMENTO, letras: "", plano: "", nos: [], luz: -LUZ_NO_CORREDOR });
+const doZero = (rumo: string): Andamento => ({ rumo, escada: "", plano: "", luz: 3 - LUZ_NA_ESCADA, barrados: 0, tochas: [], galerias: [galeriaNova(FERRO), galeriaNova(DIAMANTE)] });
+
+const porFazer = (abertos: number) => -abertos - 1;
+/** Quantos blocos deste ramal já estão abertos. */
+const abertosEm = (n: number) => (n < 0 ? -n - 1 : n);
+const acabou = (g: Galeria) => g.fim === true && g.nos.every(([, e, d]) => e >= 0 && d >= 0);
+/** Os ramais por fazer de um corredor, na ordem em que ele os abre. */
+const ramaisPorFazer = (g: Galeria) => g.nos.flatMap((no) => ([1, 2] as const).filter((lado) => no[lado] < 0).map((lado) => ({ no, lado })));
+const nomeDoRamal = (i: number, onde: number, lado: number) => `r${i}:${onde}:${lado}`;
 
 /** Mais corredor em cada andar, para uma mina que já ficou pronta. */
 export function alongarMina(o: Mina, blocos = COMPRIMENTO): void {
@@ -135,7 +155,7 @@ export function alongarMina(o: Mina, blocos = COMPRIMENTO): void {
 }
 
 /** Os dois corredores já têm o comprimento combinado. */
-export const minaAcabada = (o: Mina): boolean => o.mina !== undefined && o.mina.galerias.every((g) => g.fim);
+export const minaAcabada = (o: Mina): boolean => o.mina !== undefined && o.mina.galerias.every(acabou);
 
 /** Quanto já se cavou, para contar a uma pessoa. */
 export function descreverMina(o: Mina): string {
@@ -147,64 +167,100 @@ export function descreverMina(o: Mina): string {
 }
 
 interface No { p: Pos; pai: No | undefined; alto: number }
+/** O que os túneis precisam saber da casa. Vai junto no recado aos outros. */
+interface Base { topo: Pos; piso: number; meio: Pos; atras: number; subsolo?: Caixa2[] }
+function baseDe(o: Mina): Base {
+	const { x, z } = o.projeto!.tamanho;
+	return { topo: bocaDa(o).topo, piso: o.origem!.y, meio: mais(o.origem!, (x - 1) / 2, 0, (z - 1) / 2), atras: Math.max(x, z) / 2, ...(o.subsolo ? { subsolo: o.subsolo } : {}) };
+}
 
 /** Tudo o que já está aberto, e como se anda por ali. */
 class Tuneis {
+	/** O nome desta mina nas reservas e nos recados: a mesma para todos. */
+	readonly nome: string;
 	readonly topo: No;
-	readonly nos: No[];
+	readonly nos: No[] = [];
 	readonly abertas = new Set<string>();
+	/** Onde outro Golem cava agora ou vai cavar em seguida: ali não se põe pedra nem se abre caminho. */
+	readonly outras = new Set<string>();
+	/** O que cada um dos outros está fazendo. */
+	readonly ocupadas = new Map<string, string>();
+	/** O corredor que só não anda por causa de um ramal que outro ainda abre. */
+	readonly paradas = new Set<Galeria>();
+	/** O que ele reservou. */
+	servico: string | undefined;
 	/** Onde se pisa: minério ali fica, senão a volta teria um buraco. */
 	readonly pisos = new Set<string>();
 	/** O passo que está sendo aberto: ali não vai pedra. */
 	abrindo = new Set<string>();
-	/** O pé da escada e a ponta de cada corredor. */
-	pe: No;
+	/** Do topo ao pé da escada, a ponta de cada corredor e o corredor todo. */
+	degraus: No[] = [];
 	readonly pontas = new Map<Galeria, No>();
-	/** A ponta do ramal deixado pela metade. */
-	readonly ramais = new Map<Galeria, No>();
+	readonly corredores = new Map<Galeria, No[]>();
+	/** A ponta de cada ramal deixado pela metade. */
+	readonly ramais = new Map<string, No>();
 	/** Onde já se viu que não há passagem. */
 	readonly becos = new Set<string>();
-	readonly #pontasDosBecos: Pos[] = [];
+	#pontasDosBecos: Pos[] = [];
 	/** Tirou um veio: as paredes e as tochas daqui precisam de uma olhada. */
 	mexeu = false;
 	/** O piso da casa. Do que há acima dele cuida a obra. */
 	readonly piso: number;
-	readonly #lote: { meio: Pos; rumo: string; atras: number };
-	readonly #subsolo: readonly Caixa2[] | undefined;
+	readonly base: Base;
+	readonly dimensao: string;
+	readonly m: Andamento;
+	readonly #porLugar = new Map<string, No>();
 
-	constructor(o: Mina, m: Andamento) {
-		const { topo } = bocaDa(o);
-		this.topo = this.pe = { p: topo, pai: undefined, alto: ALTO_DO_CORREDOR };
-		this.nos = [this.topo];
-		this.piso = o.origem!.y;
-		const { x, z } = o.projeto!.tamanho;
-		this.#lote = { meio: mais(o.origem!, (x - 1) / 2, 0, (z - 1) / 2), rumo: m.rumo, atras: Math.max(x, z) / 2 };
-		this.#subsolo = o.subsolo;
-		const degraus = [this.topo];
-		for (const l of m.escada) degraus.push(this.pe = this.abrir(seguir(this.pe.p, l), this.pe, ALTO_DA_ESCADA));
+	constructor(base: Base, dimensao: string, m: Andamento) {
+		this.base = base;
+		this.piso = base.piso;
+		this.dimensao = dimensao;
+		this.m = m;
+		this.nome = `mina:${dimensao}:${chave(base.topo)}`;
+		this.topo = { p: base.topo, pai: undefined, alto: ALTO_DO_CORREDOR };
+		this.nos.push(this.topo);
+		this.#porLugar.set(chave(base.topo), this.topo);
+		this.refazer();
+	}
+	get pe(): No { return this.degraus.at(-1)!; }
+
+	/** Relê o andamento. Um túnel nunca some: o que ele já conhecia continua valendo. */
+	refazer(): void {
+		const { m } = this;
+		for (const x of [this.pontas, this.corredores, this.ramais, this.becos]) x.clear();
+		this.#pontasDosBecos = [];
+		const degraus = this.degraus = [this.topo];
+		for (const l of m.escada) degraus.push(this.abrir(seguir(this.pe.p, l), this.pe, ALTO_DA_ESCADA));
 		for (const beco of m.becos ?? []) this.fechar(beco, degraus);
-		for (const g of m.galerias) {
+		for (const [i, g] of m.galerias.entries()) {
 			if (g.saida === undefined) continue;
 			const corredor = [degraus[g.saida]!];
 			for (const l of g.letras) corredor.push(this.abrir(seguir(corredor.at(-1)!.p, l), corredor.at(-1), ALTO_DO_CORREDOR));
 			this.pontas.set(g, corredor.at(-1)!);
-			for (const [onde, ...lados] of g.nos) for (const [i, n] of lados.entries()) {
-				const parado = n < 0 && lados.indexOf(-1) === i ? g.meio ?? 0 : 0;
-				let no = corredor[onde]!;
-				for (let k = 0; k < Math.max(n, parado); k++) no = this.abrir(seguir(no.p, virar(m.rumo, i === 0 ? -1 : 1)), no, ALTO_DO_CORREDOR);
-				if (parado > 0) this.ramais.set(g, no);
+			this.corredores.set(g, corredor);
+			for (const no of g.nos) for (const lado of [1, 2] as const) {
+				let ponta = corredor[no[0]]!;
+				for (let k = 0; k < abertosEm(no[lado]); k++) ponta = this.abrir(seguir(ponta.p, virar(m.rumo, lado === 1 ? -1 : 1)), ponta, ALTO_DO_CORREDOR);
+				if (no[lado] < -1) this.ramais.set(nomeDoRamal(i, no[0], lado), ponta);
 			}
 		}
 	}
 
+	/** Não há bloco ali, e devia haver: não é túnel de ninguém. */
+	furada(p: Pos, b: Bloco | undefined): boolean {
+		return p.y <= this.piso && !this.abertas.has(chave(p)) && !this.outras.has(chave(p)) && !this.abrindo.has(chave(p)) && !temBloco(b);
+	}
+	/** Ele vai cavar para cá. Quem parou antes dele pode ter deixado este passo pela metade: não é furo. */
+	rumarPara(de: No, letra: string, alto: number): void {
+		this.abrindo = new Set(celulasDe(seguir(de.p, letra), alto).map(chave));
+	}
 	/** Continua aberto, e dali se volta, mas a escada não passa mais por lá. */
 	fechar(beco: string, escada: readonly No[]): void {
 		let no = this.topo;
 		for (const [i, l] of [...beco].entries()) {
 			const p = seguir(no.p, l);
-			const ja = this.nos.find((n) => chave(n.p) === chave(p));
-			no = ja ?? this.abrir(p, no, ALTO_DA_ESCADA);
-			if (ja === undefined || escada[i + 1] !== ja) this.becos.add(chave(p));
+			no = this.abrir(p, no, ALTO_DA_ESCADA);
+			if (escada[i + 1] !== no) this.becos.add(chave(p));
 		}
 		this.#pontasDosBecos.push(no.p);
 	}
@@ -215,9 +271,34 @@ class Tuneis {
 	abrir(p: Pos, pai: No | undefined, alto: number): No {
 		for (const c of celulasDe(p, alto)) this.abertas.add(chave(c));
 		this.pisos.add(chave(mais(p, 0, -1, 0)));
+		const ja = this.#porLugar.get(chave(p));
+		if (ja) return ja;
 		const no = { p, pai, alto };
+		this.#porLugar.set(chave(p), no);
 		this.nos.push(no);
 		return no;
+	}
+	/** Com quem está cada serviço, e por onde cada um vai passar. */
+	ocupar(alheias: Iterable<readonly [chave: string, quem: string]>, deles: readonly Andamento[]): void {
+		const { m } = this;
+		this.outras.clear();
+		this.ocupadas.clear();
+		const marcar = (p: Pos, letras: string, alto: number) => {
+			for (const l of letras) for (const c of celulasDe(p = seguir(p, l), alto)) this.outras.add(chave(c));
+		};
+		for (const [c, quem] of alheias) {
+			if (!c.startsWith(`${this.nome}/`)) continue;
+			const servico = c.slice(this.nome.length + 1);
+			this.ocupadas.set(servico, quem);
+			const [, tipo, i, onde, lado] = /^([rg])(\d+)(?::(\d+):(\d))?$/.exec(servico) ?? [];
+			const g = m.galerias[Number(i)];
+			if (servico === "escada") for (const x of deles) if (x.escada === m.escada) marcar(this.pe.p, x.plano, ALTO_DA_ESCADA);
+			if (!g) continue;
+			const corredor = this.corredores.get(g);
+			if (tipo === "g") for (const x of deles) if (corredor && x.galerias[Number(i)]?.letras === g.letras) marcar(corredor.at(-1)!.p, x.galerias[Number(i)]!.plano, ALTO_DO_CORREDOR);
+			const no = corredor?.[Number(onde)];
+			if (tipo === "r" && no) marcar(no.p, virar(m.rumo, lado === "1" ? -1 : 1).repeat(RAMAL), ALTO_DO_CORREDOR);
+		}
 	}
 	/** O ponto do túnel em que ele está. */
 	em(e: Pos, raio = 2.5): No | undefined {
@@ -238,8 +319,9 @@ class Tuneis {
 	}
 	/** Embaixo do lote ou além dele, para o rumo em que a mina cresce. */
 	noLote(p: Pos): boolean {
-		if (this.#subsolo) return this.#subsolo.some((c) => p.x >= c.x && p.x < c.x + c.largura && p.z >= c.z && p.z < c.z + c.fundo);
-		const { meio, rumo, atras } = this.#lote;
+		const { subsolo, meio, atras } = this.base;
+		if (subsolo) return subsolo.some((c) => p.x >= c.x && p.x < c.x + c.largura && p.z >= c.z && p.z < c.z + c.fundo);
+		const { rumo } = this.m;
 		const [[fx, fz], [lx, lz]] = [LADO[rumo]!, LADO[virar(rumo, 1)]!];
 		const [x, z] = [p.x - meio.x, p.z - meio.z];
 		return x * fx + z * fz >= -atras && Math.abs(x * lx + z * lz) <= LARGURA;
@@ -257,7 +339,7 @@ class Tuneis {
 			if (this.becos.has(chave(p))) return undefined;
 			const celulas = celulasDe(p, alto);
 			if (celulas.every((c) => this.abertas.has(chave(c)))) continue;
-			if (!this.noLote(p)) return undefined;
+			if (!this.noLote(p) || celulas.some((c) => this.outras.has(chave(c)))) return undefined;
 			for (const c of celulas) {
 				if (c.y > this.piso) continue;
 				const b = ver(c);
@@ -267,13 +349,74 @@ class Tuneis {
 				if (v.y > this.piso) continue;
 				const b = ver(v);
 				if (!b?.carregado || LIQUIDO.test(b.id)) return undefined;
-				const minha = this.abertas.has(chave(v));
+				const minha = this.abertas.has(chave(v)) || this.outras.has(chave(v));
 				if (minha && ![antes, de].some((q) => q.x === v.x && q.z === v.z && Math.abs(q.y - v.y) <= ALTO_DA_ESCADA)) return undefined;
 				if (!minha && !temBloco(b)) furos++;
 			}
 		}
 		return furos;
 	}
+}
+
+/** Como cada um conta aos outros o que cavou: um lugar por Golem, que só ele escreve. O nome não é palavra que alguém procure. */
+const RECADO = "mina:tuneis";
+type Elo = ElosDaEquipe & { readonly nome?: string; pulsar?(ctx: Pick<Contexto, "memoria">, intervalo?: number): void };
+interface Recado { base: Base; m: Andamento }
+const recadosEm = (ctx: Pick<Contexto, "memoria">, perto: Pos & { dimensao: string }, raio: number): Recado[] =>
+	ctx.memoria.buscar({ tipo: "recurso", chaves: [RECADO], perto, raio, limite: 40 }).map((l) => JSON.parse(String(l.dados.mina)) as Recado);
+
+/** Junta ao andamento o que outro contou. O que já foi cavado só cresce, então a ordem das notícias não importa. `true`: era novidade. */
+function juntar(m: Andamento, x: Andamento): boolean {
+	const antes = JSON.stringify(m);
+	// Quem voltou de mais um beco está adiante, mesmo com a escada mais curta.
+	const adiante = (x.becos?.length ?? 0) - (m.becos?.length ?? 0) || x.escada.length - m.escada.length;
+	if (adiante > 0) {
+		Object.assign(m, { rumo: x.rumo, escada: x.escada, plano: x.plano, luz: x.luz, barrados: 0 });
+		if (x.becos) m.becos = [...x.becos];
+	}
+	if (x.fundo && adiante >= 0) m.fundo = true;
+	for (const [i, dele] of x.galerias.entries()) {
+		const g = m.galerias[i] ??= galeriaNova(dele.y);
+		if (dele.saida !== undefined) g.saida ??= dele.saida;
+		if (dele.letras.length > g.letras.length) Object.assign(g, { letras: dele.letras, plano: dele.plano, luz: dele.luz });
+		if (dele.ate > g.ate) {
+			g.ate = dele.ate;
+			delete g.fim;
+		}
+		if (dele.fim && dele.ate === g.ate) g.fim = true;
+		for (const no of dele.nos) {
+			const meu = g.nos.find(([onde]) => onde === no[0]);
+			if (!meu) g.nos.push([...no]);
+			else for (const lado of [1, 2] as const) if (no[lado] >= 0 ? no[lado] > meu[lado] : meu[lado] < 0 && no[lado] < meu[lado]) meu[lado] = no[lado];
+		}
+		g.nos.sort((a, b) => a[0] - b[0]);
+	}
+	const ja = new Set(m.tochas.map(chave));
+	m.tochas.push(...x.tochas.filter((p) => !ja.has(chave(p))));
+	return JSON.stringify(m) !== antes;
+}
+
+/** Fica sabendo do que os outros cavaram e de onde estão cavando. */
+function escutar(ctx: Contexto, t: Tuneis): void {
+	const equipe: Elo | undefined = ctx.equipe;
+	if (!equipe) return;
+	// As reservas primeiro: quem solta uma já contou até onde foi.
+	const alheias = [...equipe.alheias()];
+	equipe.pulsar?.(ctx, 0);
+	const deles = recadosEm(ctx, { ...t.topo.p, dimensao: t.dimensao }, 1).map((r) => r.m);
+	if (deles.map((x) => juntar(t.m, x)).some(Boolean)) t.refazer();
+	t.ocupar(alheias, deles);
+}
+
+/** Conta aos outros até onde a mina foi. Também serve a quem está sozinho: na espera da fornalha, diz o que é parede dela. */
+function avisar(ctx: Contexto, t: Tuneis): void {
+	const equipe: Elo | undefined = ctx.equipe;
+	const { minha: _, cheia: __, adotada: ___, ...m } = t.m;
+	ctx.memoria.lembrar({
+		tipo: "recurso", chave: RECADO, dimensao: t.dimensao, ...t.topo.p, celula: `${chave(t.topo.p)} ${equipe?.nome ?? ""}`,
+		dados: { mina: JSON.stringify({ base: t.base, m } satisfies Recado) },
+	});
+	equipe?.pulsar?.(ctx, 0);
 }
 
 /** Lê estas células de uma vez só, em partes: a ponte recusa listas muito grandes. */
@@ -387,8 +530,9 @@ async function irAte(ctx: Contexto, t: Tuneis, no: No): Promise<void> {
 		de = t.topo;
 	}
 	const rota = t.rota(de, no);
+	escutar(ctx, t);
 	const ver = await ler(ctx, rota.flatMap((n) => [...celulasDe(n.p, n.alto), ...voltaDe(celulasDe(n.p, n.alto))]));
-	const furo = (n: No) => voltaDe(celulasDe(n.p, n.alto)).find((v) => v.y <= t.piso && !t.abertas.has(chave(v)) && !temBloco(ver(v)));
+	const furo = (n: No) => voltaDe(celulasDe(n.p, n.alto)).find((v) => t.furada(v, ver(v)));
 	const dentro = (n: No) => celulasDe(n.p, n.alto).find((c) => c.y <= t.piso && (ver(c)?.altura ?? 0) > 0);
 	for (let i = 1, ultimo = 0; i < rota.length; i++) {
 		const ruim = rota[i] === t.topo ? undefined : dentro(rota[i]!) ?? furo(rota[i]!);
@@ -416,7 +560,7 @@ async function apoiosPara(ctx: Contexto, t: Tuneis, p: Pos): Promise<Pos[]> {
 			return r;
 		}
 		for (const v of vizinhos(c)) {
-			if (veio.has(chave(v)) || !ver(v) || t.abertas.has(chave(v)) || t.abrindo.has(chave(v)) || v.y > t.piso) continue;
+			if (veio.has(chave(v)) || !ver(v) || t.abertas.has(chave(v)) || t.outras.has(chave(v)) || t.abrindo.has(chave(v)) || v.y > t.piso) continue;
 			veio.set(chave(v), c);
 			fila.push(v);
 		}
@@ -426,7 +570,10 @@ async function apoiosPara(ctx: Contexto, t: Tuneis, p: Pos): Promise<Pos[]> {
 
 /** Fecha com pedra o que ficou aberto em volta. `false`: sobrou água, lava ou um vão no piso. */
 async function tapar(ctx: Contexto, t: Tuneis, celulas: readonly Pos[]): Promise<boolean> {
-	const buracos = async () => (await ctx.corpo.blocos(celulas)).filter((b) => b.y <= t.piso && !t.abertas.has(chave(b)) && !temBloco(b));
+	const buracos = async () => {
+		escutar(ctx, t);
+		return (await ctx.corpo.blocos(celulas)).filter((b) => t.furada(b, b));
+	};
 	let faltam = await buracos();
 	for (let vez = 0; vez < 2 && faltam.length > 0; vez++) {
 		for (const b of faltam) {
@@ -434,7 +581,8 @@ async function tapar(ctx: Contexto, t: Tuneis, celulas: readonly Pos[]): Promise
 			const material = BLOCOS_COMUNS.find((i) => (tem.get(i) ?? 0) > 0);
 			if (!material) break;
 			for (const p of await apoiosPara(ctx, t, b)) await colocar(ctx, p, material);
-			await colocar(ctx, b, material);
+			// Teia, líquen e veia de sculk não têm corpo, mas ocupam o lugar da pedra.
+			if (!(await colocar(ctx, b, material)) && !b.ar && !LIQUIDO.test(b.id) && await quebrar(ctx, b)) await colocar(ctx, b, material);
 		}
 		faltam = await buracos();
 	}
@@ -449,19 +597,23 @@ async function colherVeio(ctx: Contexto, t: Tuneis, inicio: Bloco, de: Pos): Pro
 	const veio = new Map<string, Pos>();
 	await conhecerVeio(ctx, inicio, [raso, `deepslate_${raso}`], veio);
 	let levou = 0;
+	const reserva = `${t.nome}/veio:`;
 	while (veio.size > 0) {
 		const e = await ctx.corpo.estado();
 		const [alvo] = [...veio.values()].sort((a, b) => distancia(olhos(e), centro(a)) - distancia(olhos(e), centro(b)));
 		veio.delete(chave(alvo!));
 		const [[visto], volta] = await Promise.all([ctx.corpo.blocos([alvo!], true), ctx.corpo.blocos(vizinhos(alvo!))]);
 		const b = visto?.soltaItem === false && await trocarPicareta(ctx, true) ? (await ctx.corpo.blocos([alvo!], true))[0] : visto;
-		if (!b || !MINERIO.test(b.id) || b.soltaItem === false || t.pisos.has(chave(b)) || b.y > t.piso || !t.noLote(b) || volta.some((v) => LIQUIDO.test(v.id)) || distancia(de, b) > 14) continue;
+		if (!b || !MINERIO.test(b.id) || b.soltaItem === false || t.pisos.has(chave(b)) || b.y > t.piso || !t.noLote(b) || volta.some((v) => LIQUIDO.test(v.id)) || distancia(de, b) > 14 || t.outras.has(chave(b)) || t.outras.has(chave(mais(b, 0, 1, 0)))) continue;
+		// Um colega pode estar tirando o mesmo veio pelo outro lado: o que está com ele fica para ele.
+		if (ctx.equipe && !ctx.equipe.pegar(`${reserva}${b.x >> 2},${b.y >> 2},${b.z >> 2}`)) continue;
 		if (distancia(olhos(e), centro(b)) > ALCANCE) {
 			if (!(await ctx.corpo.ir(centro(b), { alcance: 2.5, cavar: true, empilhar: false, segundos: 20 }))) continue;
 			await aguardarTrajeto(ctx, 20);
 		}
 		if (await quebrar(ctx, b)) levou++;
 	}
+	ctx.equipe?.soltarTodas(reserva);
 	if (levou === 0) return false;
 	ctx.registrar(`tirei ${levou} de ${raso} em ${texto(inicio)}`);
 	await ctx.respirar(300);
@@ -478,10 +630,14 @@ async function passo(ctx: Contexto, t: Tuneis, de: No, letra: string, alto: numb
 	const volta = voltaDe(celulas);
 	const { dimensao } = await ctx.corpo.estado();
 	const proibido = (p: Pos) => intocavel(ctx, dimensao, p);
-	const novas = () => celulas.filter((c) => c.y <= t.piso && !t.abertas.has(chave(c)));
+	const novas = () => celulas.filter((c) => c.y <= t.piso && !t.abertas.has(chave(c)) && !t.outras.has(chave(c)));
 	let limpo = false;
 	// O que já tinha aberto volta a ser parede.
-	const desistir = async () => void await tapar(ctx, t, novas());
+	const desistir = async () => {
+		t.abrindo = new Set();
+		await tapar(ctx, t, novas());
+		return undefined;
+	};
 	for (let vez = 0, esperas = 0; vez < 40 && !limpo; vez++) {
 		const ver = await ler(ctx, [...celulas, ...volta]);
 		if (t.custo(de.p, letra, alto, ver, proibido) === undefined) {
@@ -545,12 +701,14 @@ async function remendar(ctx: Contexto, m: Andamento, t: Tuneis): Promise<void> {
 	const e = await ctx.corpo.estado();
 	const aqui = t.em(e);
 	if (!aqui) return;
-	const perto = t.nos.filter((n) => n !== t.topo && distancia(n.p, e) <= PERTO_DO_VEIO);
+	escutar(ctx, t);
+	// Do ramal em que outro está, cuida ele.
+	const perto = t.nos.filter((n) => n !== t.topo && distancia(n.p, e) <= PERTO_DO_VEIO && !t.outras.has(chave(n.p)));
 	const ver = await ler(ctx, perto.flatMap((n) => [...celulasDe(n.p, n.alto), ...voltaDe(celulasDe(n.p, n.alto))]));
 	const tochas = new Set(m.tochas.map(chave));
 	for (const n of perto) {
 		const volta = voltaDe(celulasDe(n.p, n.alto));
-		const furos = volta.filter((v) => v.y <= t.piso && !t.abertas.has(chave(v)) && !temBloco(ver(v)));
+		const furos = volta.filter((v) => t.furada(v, ver(v)));
 		const apagada = tochas.has(chave(n.p)) && !celulasDe(n.p, n.alto).some((c) => ver(c)?.id.endsWith("torch"));
 		if (furos.length === 0 && !apagada) continue;
 		await irAte(ctx, t, n);
@@ -612,53 +770,123 @@ async function trecho(ctx: Contexto, m: Andamento, t: Tuneis, de: Pos): Promise<
 	return opcoes.find((l) => t.custo(de, l, ALTO_DO_CORREDOR, ver, (p) => intocavel(ctx, dimensao, p)) !== undefined);
 }
 
-/** Um degrau, um passo de corredor ou um ramal inteiro. */
-async function umPouco(ctx: Contexto, o: Mina, m: Andamento, t: Tuneis, g: Galeria): Promise<void> {
-	if (g.saida === undefined) return descer(ctx, o, m, t, g);
-	const ponta = t.pontas.get(g) ?? t.pe;
-	const no = g.nos.at(-1);
-	const lado = no ? no.indexOf(-1) : -1;
-	if (no && lado > 0) {
-		const letra = virar(m.rumo, lado === 1 ? -1 : 1);
-		let aqui: No | undefined = t.ramais.get(g) ?? ponta;
-		await irAte(ctx, t, aqui);
-		for (g.meio ??= 0; g.meio < RAMAL; g.meio++) {
-			if (await aperto(ctx)) return;
-			aqui = await passo(ctx, t, aqui, letra, ALTO_DO_CORREDOR);
-			if (!aqui) break;
-			t.ramais.set(g, aqui);
+interface Servico { chave: string; g: Galeria; ramal?: { no: Galeria["nos"][number]; lado: 1 | 2 } }
+
+/** Quem está cavando neste corredor e nos ramais dele, sem contar a si mesmo. */
+const quemCava = (t: Tuneis, g: Galeria, so = /^[rg]/) =>
+	new Set([...t.ocupadas].filter(([s]) => so.test(s) && Number(/^[rg](\d+)/.exec(s)?.[1]) === t.m.galerias.indexOf(g)).map(([, quem]) => quem));
+
+/**
+ * Escolhe o que cavar e reserva: um ramal, a ponta de um corredor ou a escada, nesta ordem. Ninguém mais mexe ali.
+ * `espera`: logo aparece mais, porque só há um no corredor. `nada`: o que falta está todo com os outros.
+ */
+function escolher(ctx: Contexto, t: Tuneis, paciente: boolean): Servico | "espera" | "nada" {
+	const { equipe } = ctx;
+	const { m } = t;
+	for (let vez = 0; ; vez++) {
+		escutar(ctx, t);
+		const lista: Servico[] = [];
+		let espera = false;
+		for (const [i, g] of m.galerias.entries()) {
+			if (g.saida === undefined) {
+				if (g.fim) continue;
+				lista.push({ chave: "escada", g });
+				break;
+			}
+			const daqui: Servico[] = ramaisPorFazer(g).map((ramal) => ({ chave: nomeDoRamal(i, ramal.no[0], ramal.lado), g, ramal }));
+			if (!g.fim && !(t.paradas.has(g) && quemCava(t, g, /^r/).size > 0)) daqui.push({ chave: `g${i}`, g });
+			const livres = daqui.filter((s) => !t.ocupadas.has(s.chave));
+			lista.push(...livres);
+			if (g.fim) continue;
+			// Dois por corredor não se atrapalham. O terceiro desce, quando já se vê para que lado este vai.
+			if (livres.length === 0 && paciente && quemCava(t, g).size < 2) espera = true;
+			if (espera || g.letras.length < 2 * ENTRE_RAMAIS) break;
 		}
-		no[lado] = g.meio;
-		delete g.meio;
-		t.ramais.delete(g);
-		return irAte(ctx, t, ponta);
+		const parei = lista.findIndex((s) => s.chave === m.minha && (s.ramal || m.galerias.some((g) => quemCava(t, g).size > 0)));
+		if (parei > 0) lista.unshift(...lista.splice(parei, 1));
+		const s = lista.find((x) => !equipe || equipe.pegar(`${t.nome}/${x.chave}`));
+		if (!s) {
+			largar(ctx, t);
+			return espera ? "espera" : "nada";
+		}
+		if (s.chave !== t.servico) {
+			largar(ctx, t);
+			t.servico = m.minha = s.chave;
+			// Entre olhar e reservar, outro pode ter acabado isto mesmo.
+			escutar(ctx, t);
+			if (vez < 8 && (s.ramal ? s.ramal.no[s.ramal.lado] >= 0 : s.g.fim || (s.chave === "escada") !== (s.g.saida === undefined))) continue;
+		}
+		return s;
+	}
+}
+function largar(ctx: Contexto, t: Tuneis): void {
+	if (t.servico) ctx.equipe?.soltar(`${t.nome}/${t.servico}`);
+	t.servico = undefined;
+}
+
+/** O passo não deu certo porque ele já não está ali: morreu, ou alguém o levou. A rocha não tem culpa. */
+const levaram = async (ctx: Contexto, de: No) => distancia(await ctx.corpo.estado(), de.p) > PERTO_DO_VEIO;
+
+/** Um degrau, um passo de corredor ou um ramal inteiro. */
+async function umPouco(ctx: Contexto, o: Mina, t: Tuneis, { chave: servico, g, ramal }: Servico): Promise<void> {
+	const { m } = t;
+	if (g.saida === undefined) return descer(ctx, o, m, t, g);
+	const ponta = t.pontas.get(g)!;
+	if (ramal) {
+		const { no, lado } = ramal;
+		const letra = virar(m.rumo, lado === 1 ? -1 : 1);
+		const entrada = t.corredores.get(g)![no[0]]!;
+		let aqui = t.ramais.get(servico) ?? entrada;
+		if (abertosEm(no[lado]) < RAMAL) t.rumarPara(aqui, letra, ALTO_DO_CORREDOR);
+		await irAte(ctx, t, aqui);
+		while (abertosEm(no[lado]) < RAMAL) {
+			if (await aperto(ctx)) return;
+			const foi = await passo(ctx, t, aqui, letra, ALTO_DO_CORREDOR);
+			if (!foi && await levaram(ctx, aqui)) return;
+			if (!foi) break;
+			aqui = foi;
+			no[lado] = porFazer(abertosEm(no[lado]) + 1);
+			t.ramais.set(servico, aqui);
+			avisar(ctx, t);
+		}
+		no[lado] = abertosEm(no[lado]);
+		t.ramais.delete(servico);
+		avisar(ctx, t);
+		return irAte(ctx, t, entrada);
 	}
 	if (!g.plano) {
 		g.plano = (g.letras.length < g.ate && g.nos.length * ENTRE_RAMAIS < g.ate ? await trecho(ctx, m, t, ponta.p) : undefined) ?? "";
+		if (!g.plano && g.letras.length < g.ate && quemCava(t, g, /^r/).size > 0) return void t.paradas.add(g);
 		if (!g.plano) {
 			g.fim = true;
 			ctx.registrar(`o corredor da altura ${ponta.p.y} ficou com ${g.letras.length} blocos e ${g.nos.length * 2} ramais`);
-			return;
 		}
+		avisar(ctx, t);
+		if (g.fim) return;
 	}
-	await irAte(ctx, t, ponta);
 	const letra = g.plano[0]!;
+	t.rumarPara(ponta, letra, ALTO_DO_CORREDOR);
+	await irAte(ctx, t, ponta);
 	const foi = await passo(ctx, t, ponta, letra, ALTO_DO_CORREDOR);
+	if (!foi && await levaram(ctx, ponta)) return;
 	if (!foi) {
 		// O próximo plano parte do que se vê agora. Sem saída três vezes, acaba aqui.
 		g.plano = "";
 		if (++m.barrados >= 3) g.fim = true;
-		return;
+		return avisar(ctx, t);
 	}
 	m.barrados = 0;
 	t.pontas.set(g, foi);
+	t.corredores.get(g)!.push(foi);
 	g.letras += letra;
 	g.plano = g.plano.slice(1);
-	if (g.plano || !g.letras.endsWith(m.rumo.repeat(ENTRE_RAMAIS))) return;
-	const n = g.letras.length;
-	// No passo antes do ramal: ali a parede não vai ser aberta.
-	if (n - 1 - g.luz >= LUZ_NO_CORREDOR && await acender(ctx, m, foi.pai!.p, letra)) g.luz = n - 1;
-	g.nos.push([n, -1, -1]);
+	if (!g.plano && g.letras.endsWith(m.rumo.repeat(ENTRE_RAMAIS))) {
+		const n = g.letras.length;
+		// No passo antes do ramal: ali a parede não vai ser aberta.
+		if (n - 1 - g.luz >= LUZ_NO_CORREDOR && await acender(ctx, m, foi.pai!.p, letra)) g.luz = n - 1;
+		g.nos.push([n, -1, -1]);
+	}
+	avisar(ctx, t);
 }
 
 async function descer(ctx: Contexto, o: Mina, m: Andamento, t: Tuneis, g: Galeria): Promise<void> {
@@ -666,40 +894,46 @@ async function descer(ctx: Contexto, o: Mina, m: Andamento, t: Tuneis, g: Galeri
 		// Bem acima do minério, só vale a pena se a mina não tiver outro corredor.
 		if (t.pe.p.y > g.y + 20 && m.galerias.some((x) => x.saida !== undefined)) g.fim = true;
 		else g.saida = m.escada.length;
-		return;
+		t.refazer();
+		return avisar(ctx, t);
 	}
 	await irAte(ctx, t, t.pe);
-	m.plano ||= await lance(ctx, o, m, t, g.y) ?? "";
+	if (!m.plano) {
+		m.plano = await lance(ctx, o, m, t, g.y) ?? "";
+		avisar(ctx, t);
+	}
 	const letra = m.plano[0];
 	const foi = letra && await passo(ctx, t, t.pe, letra, ALTO_DA_ESCADA);
+	if (!foi && await levaram(ctx, t.pe)) return;
 	if (!letra || !foi) {
 		m.plano = "";
 		if (++m.barrados < 4) return;
 		m.barrados = 0;
 		const usados = Math.max(LANCE + 1, ...m.galerias.map((x) => x.saida ?? 0));
-		const degraus = [t.pe];
-		while (degraus[0]!.pai) degraus.unshift(degraus[0]!.pai);
+		const { degraus } = t;
 		const vezes = m.becos?.length ?? 0;
 		const fica = Math.max(usados, degraus.findLastIndex((n) => n.p.y >= t.pe.p.y + RECUO * (vezes + 1)));
 		if (vezes < RECUOS && fica < m.escada.length) {
 			(m.becos ??= []).push(m.escada);
 			m.escada = m.escada.slice(0, fica);
 			m.luz = Math.min(m.luz, fica);
-			t.pe = degraus[fica]!;
-			t.fechar(m.becos.at(-1)!, degraus.slice(0, fica + 1));
+			t.refazer();
+			avisar(ctx, t);
 			ctx.registrar(`sem passagem em ${texto(degraus.at(-1)!.p)}: volto a ${texto(t.pe.p)} e desço por outro lado`);
 			return;
 		}
 		m.fundo = true;
+		avisar(ctx, t);
 		ctx.registrar(`a escada não passa de ${texto(t.pe.p)}`);
 		return;
 	}
 	m.barrados = 0;
-	t.pe = foi;
+	t.degraus.push(foi);
 	m.escada += letra;
 	m.plano = m.plano.slice(1);
 	// No canto e no patamar, a parede do lado ainda vai ser aberta, e a tocha cairia.
 	if (m.escada.length - m.luz >= LUZ_NA_ESCADA && foi.p.y > g.y && m.plano[0]?.toLowerCase() === letra.toLowerCase() && await acender(ctx, m, foi.p, letra)) m.luz = m.escada.length;
+	avisar(ctx, t);
 }
 
 /** Faz com o que está na mochila, se der. */
@@ -761,6 +995,20 @@ async function adotar(ctx: Contexto, o: Mina, m: Andamento): Promise<void> {
 	m.adotada = true;
 }
 
+/** Onde o app guarda o lugar dos baús comuns da vila. */
+const ESTOQUE = "estoque da equipe";
+/** O que ele trouxe serve a todos: vai para os baús da vila, se dá para sair. `leva`: o que é dele. */
+async function levarAoEstoque(ctx: Contexto, leva: (item: string) => boolean): Promise<void> {
+	const estoque = ctx.memoria.guardado<Pos[]>(ESTOQUE) ?? [];
+	if (!ctx.equipe || estoque.length === 0 || (eNoite(ctx) && !(await armadurado(ctx)))) return;
+	try {
+		await aliviar(ctx, estoque, leva, 1);
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		ctx.registrar(`o estoque da vila fica para depois: ${x.message}`);
+	}
+}
+
 /** Na casa: tira do fogo o que ficou pronto, põe outro tanto e guarda o resto. `false`: os baús encheram. */
 async function descarregar(ctx: Contexto, o: Mina, m: Andamento): Promise<boolean> {
 	await adotar(ctx, o, m);
@@ -782,6 +1030,7 @@ async function descarregar(ctx: Contexto, o: Mina, m: Andamento): Promise<boolea
 	}
 	const sempre = (item: string) => FICA.test(item) || item in COMIDAS;
 	const sobra = async () => [...await tenho(ctx)].some(([item, n]) => !sempre(item) && n > (FICAM.get(item) ?? 0));
+	if (await sobra()) await levarAoEstoque(ctx, sempre);
 	for (const bau of daCasa(o, "chest")) if (await sobra()) await guardarNoBau(ctx, bau, FICAM, sempre);
 	return (await ctx.corpo.inventario()).length < 30;
 }
@@ -823,11 +1072,23 @@ async function preparar(ctx: Contexto, o: Mina, m: Andamento, t: Tuneis, meios: 
 /** Sobe até a casa e guarda o que trouxe. */
 export async function voltarDaMina(ctx: Contexto, o: Mina, meios: Pick<MeiosDaObra, "salvar">): Promise<void> {
 	const m = comecarMina(o);
-	const t = new Tuneis(o, m);
+	const t = new Tuneis(baseDe(o), o.dimensao, m);
+	escutar(ctx, t);
 	await irAte(ctx, t, t.topo);
 	if (await descarregar(ctx, o, m)) delete m.cheia;
 	else m.cheia = true;
 	meios.salvar();
+}
+
+/** Quanto ele espera lá embaixo que apareça um ramal, antes de ir fazer outra coisa. */
+const PACIENCIA_MS = 45_000;
+/** Espera dentro de um ramal pronto: o corredor é de quem trabalha. */
+async function darPassagem(ctx: Contexto, t: Tuneis, no: No): Promise<void> {
+	const corredores = new Set([...t.corredores.values()].flat().map((n) => chave(n.p)));
+	if (!corredores.has(chave(no.p))) return;
+	const [canto] = t.nos.filter((n) => n.pai?.pai && !t.degraus.includes(n) && !corredores.has(chave(n.p)) && !corredores.has(chave(n.pai.p)) && corredores.has(chave(n.pai.pai.p)) && !t.outras.has(chave(n.p)))
+		.sort((a, b) => distancia(a.p, no.p) - distancia(b.p, no.p));
+	if (canto && distancia(canto.p, no.p) <= PERTO_DO_VEIO) await irAte(ctx, t, canto);
 }
 
 /**
@@ -837,24 +1098,41 @@ export async function voltarDaMina(ctx: Contexto, o: Mina, meios: Pick<MeiosDaOb
 export async function trabalharNaMina(ctx: Contexto, o: Mina, meios: MeiosDaObra, minutos = 4): Promise<"pronto" | "andou" | "esperando"> {
 	if (!o.projeto || !o.origem) throw new Falha("a mina ainda não tem casa");
 	const m = comecarMina(o);
-	const t = new Tuneis(o, m);
+	const t = new Tuneis(baseDe(o), o.dimensao, m);
 	const fim = Date.now() + minutos * 60_000;
+	const sobe = async () => {
+		await irAte(ctx, t, t.topo);
+		await descarregar(ctx, o, m);
+	};
+	let paciencia = PACIENCIA_MS;
 	try {
 		for (;;) {
-			const g = m.galerias.find((x) => !x.fim);
-			if (!g) {
-				const no = t.em(await ctx.corpo.estado());
+			escutar(ctx, t);
+			const no = t.em(await ctx.corpo.estado());
+			if (m.galerias.every(acabou)) {
 				const noFogo = () => fornadas(ctx).filter((f) => f.dimensao === o.dimensao && daCasa(o, "furnace").some((p) => mesmaFornalha(f.onde, p)));
-				if ((no && no !== t.topo) || noFogo().some((f) => f.faltaMs <= 0)) {
-					await irAte(ctx, t, t.topo);
-					await descarregar(ctx, o, m);
-				}
+				if ((no && no !== t.topo) || noFogo().some((f) => f.faltaMs <= 0)) await sobe();
 				// A última fornada ainda vai para o baú: só acaba depois dela.
 				return noFogo().some((f) => f.faltaMs > 0) ? "esperando" : "pronto";
 			}
-			const r = await preparar(ctx, o, m, t, meios, g);
+			const s = escolher(ctx, t, paciencia > 0);
+			if (s === "espera" && no && no !== t.topo) {
+				if (paciencia === PACIENCIA_MS) await darPassagem(ctx, t, no);
+				const antes = Date.now();
+				await ctx.respirar(1500);
+				paciencia -= Date.now() - antes;
+				continue;
+			}
+			if (typeof s === "string") {
+				if (no && no !== t.topo) {
+					ctx.registrar("o que falta cavar na mina está com os outros: subo");
+					await sobe();
+				}
+				return "esperando";
+			}
+			const r = await preparar(ctx, o, m, t, meios, s.g);
 			if (r !== "pronto") return r;
-			await umPouco(ctx, o, m, t, g);
+			await umPouco(ctx, o, t, s);
 			if (t.mexeu) await remendar(ctx, m, t);
 			meios.salvar();
 			if (Date.now() >= fim) return "andou";
@@ -863,6 +1141,57 @@ export async function trabalharNaMina(ctx: Contexto, o: Mina, meios: MeiosDaObra
 		if (x instanceof Interrompida) ctx.registrar(`paro a mina por agora: ${x.message}`);
 		throw x;
 	} finally {
+		avisar(ctx, t);
+		ctx.equipe?.soltarTodas(`${t.nome}/`);
 		meios.salvar();
 	}
+}
+
+/** Uma mina da equipe vista por quem só quer juntar algo por perto. */
+export type MinaPerto = Tuneis;
+/** Até onde os túneis podem ir, a partir da boca. */
+const ALCANCE_DA_MINA = 120;
+/** Mais fundo que isto embaixo do piso, chegar a um bloco seria cavar por dentro dela. */
+const RASO = 3;
+
+/** As minas que ele conhece por aqui, com o que todos já cavaram nelas. */
+export function minasPerto(ctx: Contexto, e: Pos & { dimensao: string }): MinaPerto[] {
+	const minas = new Map<string, Recado>();
+	for (const r of recadosEm(ctx, e, ALCANCE_DA_MINA)) {
+		const ja = minas.get(chave(r.base.topo));
+		if (ja) juntar(ja.m, r.m);
+		else minas.set(chave(r.base.topo), r);
+	}
+	return [...minas.values()].map(({ base, m }) => new Tuneis(base, e.dimensao, m));
+}
+/** Ele está nos túneis, ou num buraco que saiu deles. */
+export const estaNaMina = (t: MinaPerto, e: Pos): boolean => e.y < t.piso && t.em(e, PERTO_DO_VEIO) !== undefined;
+/** Tirar este bloco furaria um túnel, ou levaria a cavar por dentro da mina para chegar nele. */
+export function estragaMina(t: MinaPerto, b: Pos & { exposto: boolean }): boolean {
+	if (noPlano(b, t.topo.p) <= ALCANCE_DA_MINA / 2 && (!b.exposto || b.y < t.piso - RASO)) return true;
+	for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (t.abertas.has(chave(mais(b, x, y, z)))) return true;
+	return false;
+}
+
+/** Com menos pedra que isto ele não teria com que fechar o buraco de um veio. */
+const PEDRA_PARA_FECHAR = 8;
+/** De dentro da mina, leva só o minério que se vê das paredes, fecha o que abriu e volta aonde estava. `false`: não havia, ou faltava pedra. */
+export async function colherAVista(ctx: Contexto, t: MinaPerto, blocos: readonly string[]): Promise<boolean> {
+	if (pedras(await tenho(ctx)) < PEDRA_PARA_FECHAR) return false;
+	escutar(ctx, t);
+	const e = await ctx.corpo.estado();
+	const aqui = t.em(e, PERTO_DO_VEIO)!;
+	const perto = t.nos.filter((n) => n !== t.topo && distancia(n.p, e) <= PERTO_DO_VEIO && !t.outras.has(chave(n.p)));
+	const ver = await ler(ctx, perto.flatMap((n) => voltaDe(celulasDe(n.p, n.alto))));
+	const achados = perto.flatMap((n) => voltaDe(celulasDe(n.p, n.alto)).map((v) => ({ n, b: ver(v) })))
+		.filter((x): x is { n: No; b: Bloco } => x.b !== undefined && blocos.includes(x.b.id) && !t.pisos.has(chave(x.b)));
+	let levou = false;
+	for (const { n, b } of achados.sort((x, y) => distancia(x.n.p, e) - distancia(y.n.p, e))) {
+		if (levou && (await ctx.corpo.blocos([b]))[0]?.id !== b.id) continue;
+		await irAte(ctx, t, n);
+		if (await colherVeio(ctx, t, b, n.p)) levou = true;
+	}
+	if (levou) await remendar(ctx, t.m, t);
+	await irAte(ctx, t, aqui);
+	return levou;
 }

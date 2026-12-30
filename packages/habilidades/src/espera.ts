@@ -3,6 +3,7 @@ import { hostil } from "./bravos.ts";
 import { type Contexto, distancia, Falha, noModoJusto } from "./contexto.ts";
 import type { Fornada } from "./fornadas.ts";
 import { tenho } from "./inventario.ts";
+import { colherAVista, estaNaMina, estragaMina, minasPerto } from "./mina.ts";
 import { coletar } from "./minerar.ts";
 import { eNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
@@ -38,17 +39,31 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	const longa = fogo.faltaMs > ESPERA_LONGA_MS;
 	const raio = eNoite(ctx) && !(await armadurado(ctx)) ? RAIO_NA_NOITE : longa ? RAIO_NA_LONGA : RAIO;
 	if ((await ctx.corpo.entidades(14, ["hostile"])).some((x) => hostil(ctx.corpo, x))) return false;
+	const minas = minasPerto(ctx, e);
+	const dentro = minas.find((t) => estaNaMina(t, e));
+	if (dentro) {
+		const tem = await tenho(ctx);
+		const faltam = UTEIS.filter((u) => faltaDe(u, tem) > 0 && (adiar.get(`mina ${u.item}`) ?? 0) <= Date.now());
+		if (faltam.length === 0 || await colherAVista(ctx, dentro, faltam.flatMap((u) => u.blocos).filter((b) => b.endsWith("_ore")))) return faltam.length > 0;
+		for (const u of faltam) adiar.set(`mina ${u.item}`, Date.now() + 120_000);
+		return false;
+	}
+	const estraga = (b: Pos & { exposto: boolean }) => minas.some((t) => estragaMina(t, b));
 	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(longa ? 2 : 1, UTEIS.flatMap((u) => u.blocos), 500)];
-	const perto = visto.achados.filter((b) => distancia(b, fogo.onde) <= raio && (b.exposto || (longa && !noModoJusto(ctx) && b.id.endsWith("_ore") && distancia(b, e) <= ENTERRADO_ATE)));
+	const perto = visto.achados.filter((b) => distancia(b, fogo.onde) <= raio && (b.exposto || (longa && !noModoJusto(ctx) && b.id.endsWith("_ore") && distancia(b, e) <= ENTERRADO_ATE)) && !estraga(b));
+	// A coleta olha de novo por conta própria: ela também não pode ver as paredes da mina.
+	const semParedes = minas.length === 0 ? ctx : trocando(ctx, { corpo: trocando(ctx.corpo, {
+		varrer: async (...a) => { const v = await ctx.corpo.varrer(...a); return { ...v, achados: v.achados.filter((b) => !estraga(b)) }; },
+	}) });
 	const servem = new Set((await ctx.corpo.blocos(umDeCada(perto), true)).filter((b) => b.soltaItem !== false).map((b) => b.id));
 	for (const u of UTEIS) {
-		const falta = u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
+		const falta = faltaDe(u, tem);
 		const aVista = perto.filter((b) => u.blocos.includes(b.id) && servem.has(b.id)).length;
 		if (falta <= 0 || aVista === 0 || (adiar.get(`espera ${u.item}`) ?? 0) > Date.now()) continue;
 		ctx.registrar(`enquanto a fornalha esquenta (${Math.ceil(fogo.faltaMs / 1000)} s): ${u.item}`);
 		const antes = tem.get(u.item) ?? 0;
 		try {
-			await coletar(ctx, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio });
+			await coletar(semParedes, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio });
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
 			ctx.registrar(x.message);
@@ -58,6 +73,18 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 	}
 	return false;
 }
+
+const faltaDe = (u: typeof UTEIS[number], tem: ReadonlyMap<string, number>) => u.chega - [...tem].reduce((s, [i, n]) => s + (u.soma.test(i) ? n : 0), 0);
+
+/** O mesmo objeto, com estas partes no lugar das dele. */
+const trocando = <T extends object>(de: T, partes: Partial<T>): T => new Proxy(de, {
+	get(alvo, nome) {
+		if (nome in partes) return partes[nome as keyof T];
+		const v: unknown = Reflect.get(alvo, nome, alvo);
+		return typeof v === "function" ? v.bind(alvo) : v;
+	},
+	set: (alvo, nome, v) => Reflect.set(alvo, nome, v, alvo),
+});
 
 /** Um bloco de cada tipo basta para saber se a ferramenta serve. */
 const umDeCada = (bs: readonly (Pos & { id: string })[]) => [...new Map(bs.map((b) => [b.id, b])).values()];

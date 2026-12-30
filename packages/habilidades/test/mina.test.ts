@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { acabar, Cena, girar, type Obra, type Projeto } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
+import { Memoria, Quadro } from "@golem/memoria";
 import { luzDeBloco } from "../../construcao/src/luz.ts";
 import { projetoDaMina } from "../../construcao/src/mina.ts";
-import { Interrompida, mais } from "../src/contexto.ts";
+import { Interrompida, mais, Morreu } from "../src/contexto.ts";
+import { Elos } from "../src/equipe.ts";
+import { aproveitarEspera } from "../src/espera.ts";
 import { alongarMina, type Mina, trabalharNaMina } from "../src/mina.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -14,19 +20,18 @@ const casa = (voltas = 0): Projeto => girar(acabar(projetoDaMina(["oak", "spruce
 const k = (x: number, y: number, z: number) => `${x},${y},${z}`;
 const posicao = (c: string): Pos => { const [x, y, z] = c.split(",").map(Number); return { x: x!, y: y!, z: z! }; };
 
-/** A casa já de pé, com o Golem na porta e as ferramentas na mão. */
-function pronta(projeto = casa(), mudar?: (m: MundoFalso) => void) {
-	const m = new MundoFalso({ x: 0.5, y: CHAO + 1, z: 0.5 }, () => CHAO);
-	for (const b of projeto.blocos) m.mundo.set(k(b.x, CHAO + b.y, b.z), b.estado);
+/** A casa já de pé, com o Golem na porta e as ferramentas na mão. `mundo`: o mesmo de outro Golem, já pronto. */
+function pronta(projeto = casa(), mudar?: (m: MundoFalso) => void, mundo?: Map<string, string>, equipe?: Elos) {
+	const m = new MundoFalso({ x: 0.5, y: CHAO + 1, z: 0.5 }, () => CHAO, mundo);
+	if (!mundo) for (const b of projeto.blocos) m.mundo.set(k(b.x, CHAO + b.y, b.z), b.estado);
 	const p = projeto.entrada;
 	m.eu = { x: p.x + 0.5, y: CHAO + 1, z: p.z + 0.5 };
 	m.dar([["stone_pickaxe", 2], ["iron_pickaxe", 1], ["torch", 64], ["stick", 8], ["crafting_table", 1], ["cobblestone", 64]]);
 	mudar?.(m);
 	const ctx = m.contexto();
 	const bauAberto: { onde?: string } = {};
+	let naMao = "";
 	const baus = new Map<string, Map<string, number>>();
-	const lugares: Record<string, unknown>[] = [];
-	const guardados = new Map<string, unknown>();
 	const parar = ctx.corpo.blocos.bind(ctx.corpo);
 	const pisados: Pos[] = [];
 	Object.assign(ctx.corpo, {
@@ -48,22 +53,22 @@ function pronta(projeto = casa(), mudar?: (m: MundoFalso) => void) {
 			const itens = [...baus.get(bauAberto.onde ?? "") ?? []].map(([item, quantidade], espaco) => ({ espaco, item, quantidade }));
 			return { aberta: bauAberto.onde !== undefined, tipo: "generic_9x3", tamanho: 27, itens };
 		},
-		clicar: async (espaco: number, modo: string) => {
-			assert.equal(modo, "mover");
+		clicar: async (espaco: number, modo: string, botao = 0) => {
 			const dono = espaco - 27;
-			const pilha = (await ctx.corpo.inventario()).find((x) => (x.espaco < 9 ? 27 + x.espaco : x.espaco - 9) === dono)!;
+			const pilha = (await ctx.corpo.inventario()).find((x) => (x.espaco < 9 ? 27 + x.espaco : x.espaco - 9) === dono);
+			// Pegar a pilha, pôr um a um no baú e devolver o resto: só o do meio muda algo.
+			if (modo === "pegar" && botao === 0) return void (naMao = pilha?.item ?? naMao);
+			const [item, n] = modo === "pegar" ? [naMao, 1] : [pilha!.item, pilha!.quantidade];
 			const bau = baus.get(bauAberto.onde!) ?? new Map<string, number>();
-			bau.set(pilha.item, (bau.get(pilha.item) ?? 0) + pilha.quantidade);
+			bau.set(item, (bau.get(item) ?? 0) + n);
 			baus.set(bauAberto.onde!, bau);
-			m.dar([[pilha.item, -pilha.quantidade]]);
+			m.dar([[item, -n]]);
 		},
 		vestido: async () => [],
+		largar: async (espaco: number) => { const p = (await ctx.corpo.inventario()).find((x) => x.espaco === espaco); if (p) m.dar([[p.item, -p.quantidade]]); },
 		varrer: async () => ({ achados: [], pontos: [], pedacos: [], dimensao: "overworld", raio: 1 }),
 	});
-	Object.assign(ctx.memoria, {
-		guardado: (n: string) => guardados.get(n), guardar: (n: string, v: unknown) => void guardados.set(n, structuredClone(v)),
-		todos: (tipo: string) => lugares.filter((l) => l.tipo === tipo), lembrar: (l: Record<string, unknown>) => void lugares.push({ ...l, id: lugares.length }), esquecer: () => {},
-	});
+	Object.assign(ctx, { memoria: new Memoria(":memory:"), ...(equipe ? { equipe, respirar: async () => { await new Promise((ok) => setImmediate(ok)); return false; } } : {}) });
 	const obra: Mina = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "mina", pedido: {}, fase: "pronta", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto, origem: { x: 0, y: CHAO, z: 0 } } as Obra;
 	const pedidos: string[] = [];
 	const meios = { salvar: () => {}, avancar: async (ps: readonly { item: string; quantidade: number }[]) => {
@@ -75,6 +80,8 @@ function pronta(projeto = casa(), mudar?: (m: MundoFalso) => void) {
 		for (let i = 0; i < voltas; i++) {
 			const r = await trabalharNaMina(ctx, obra, meios, 0);
 			if (r === "pronto" || ate(obra)) return r;
+			// A vez do outro.
+			if (equipe) await new Promise((ok) => setImmediate(ok));
 		}
 		return "não acabou";
 	};
@@ -188,7 +195,8 @@ test("interrompido no meio de um ramal: continua dali, sem fechar nem subir", as
 		return quebrar(p);
 	} });
 	await assert.rejects(trabalhar(), Interrompida);
-	assert.ok(g().meio! >= 2, `meio ${g().meio}`);
+	const parou = g().nos[0]![1];
+	assert.ok(parou <= -3 && parou > -9, `parou em ${parou}`);
 	obra.mina = JSON.parse(JSON.stringify(obra.mina));
 	const alto = Math.max(m.eu.y, 0);
 	let subiu = 0;
@@ -196,7 +204,6 @@ test("interrompido no meio de um ramal: continua dali, sem fechar nem subir", as
 	Object.assign(ctx.corpo, { estado: async () => { const e = await teclas(); subiu = Math.max(subiu, e.y - alto); return e; } });
 	await trabalhar(() => g().nos[0]![1] >= 0);
 	assert.equal(g().nos[0]![1], 8);
-	assert.equal(g().meio, undefined);
 	assert.ok(subiu < 2, `subiu ${subiu}`);
 	assert.doesNotMatch(ctx.diario.join("\n"), /conserto/);
 	assert.deepEqual(conferir(m).furos, []);
@@ -333,4 +340,222 @@ test("corredores prontos com ferro no fogo: espera a fornada em vez de dar a min
 	assert.equal(await trabalharNaMina(ctx, obra, { salvar: () => {}, avancar: async () => "andou" }, 0), "esperando");
 	ctx.memoria.guardar("fornadas", []);
 	assert.equal(await trabalhar(), "pronto");
+});
+
+/** Vários Golems, cada um com o seu programa e a sua memória, na mesma mina. `tirados` e `postos`: quantas vezes, por célula. */
+async function naMesmaMina(quantos: number, fazer: (gs: ReturnType<typeof pronta>[], conta: { tirados: Map<string, string[]>; postos: Map<string, string> }) => Promise<void>, mudar?: (m: MundoFalso) => void) {
+	const pasta = mkdtempSync(join(tmpdir(), "golem-mina-"));
+	const quadros = Array.from({ length: quantos }, (_, i) => new Quadro(join(pasta, "quadro.db"), `Golem${i + 1}`));
+	try {
+		const gs: ReturnType<typeof pronta>[] = [];
+		const conta = { tirados: new Map<string, string[]>(), postos: new Map<string, string>() };
+		for (const q of quadros) {
+			const g = pronta(casa(), gs.length === 0 ? mudar : undefined, gs[0]?.m.mundo, new Elos(q));
+			gs.push(g);
+			const { corpo } = g.ctx;
+			const [quebrar, colocar] = [corpo.quebrar.bind(corpo), corpo.colocar.bind(corpo)];
+			Object.assign(corpo, {
+				quebrar: async (p: Pos) => {
+					const onde = k(p.x, p.y, p.z);
+					conta.tirados.set(onde, [...conta.tirados.get(onde) ?? [], q.nome]);
+					// Tirar um bloco leva tempo: nesse meio o outro anda.
+					await new Promise((ok) => setImmediate(ok));
+					await quebrar(p);
+				},
+				colocar: async (p: Pos, estado: string) => {
+					if (!estado.includes("torch")) conta.postos.set(k(p.x, p.y, p.z), estado);
+					return colocar(p, estado);
+				},
+			});
+		}
+		await fazer(gs, conta);
+	} finally {
+		for (const q of quadros) q.fechar();
+		rmSync(pasta, { recursive: true, force: true });
+	}
+}
+const inteira = (o: Mina) => o.mina!.galerias.every((g) => g.letras.length === 24 && g.nos.length === 8 && g.nos.every(([, e, d]) => e === 8 && d === 8));
+
+for (const quantos of [2, 3]) test(`${quantos} Golems na mesma mina: cada um no seu ramal, nada cavado duas vezes nem fechado`, async () => {
+	await naMesmaMina(quantos, async (gs, { tirados, postos }) => {
+		const rs = await Promise.all(gs.map((g) => g.trabalhar(undefined, 20_000)));
+		const diario = () => gs.map((g) => resumo(g.ctx.diario)).join("\n--\n");
+		assert.deepEqual(rs, gs.map(() => "pronto"), diario());
+		for (const g of gs) {
+			assert.ok(inteira(g.obra), JSON.stringify(g.obra.mina!.galerias));
+			assert.equal(g.m.eu.y, CHAO + 1, "ficou lá embaixo");
+			assert.equal(g.m.soltou, 0, "precisou cavar para sair");
+			assert.doesNotMatch(g.ctx.diario.join("\n"), /conserto/);
+		}
+		assert.deepEqual([...tirados].filter(([, quem]) => quem.length > 1), []);
+		assert.deepEqual([...postos], [], "fechou um túnel do outro");
+		const { escuras, abertas } = conferir(gs[0]!.m);
+		assert.deepEqual(escuras, []);
+		assert.ok(abertas.length > 900);
+		const cada = gs.map((_, i) => [...tirados.values()].filter(([quem]) => quem === `Golem${i + 1}`).length);
+		assert.ok(Math.min(...cada) > 100, `um deles quase não cavou: ${cada}`);
+	});
+});
+
+test("um morre no meio do ramal: o outro continua dali, e a mina fica inteira", async () => {
+	await naMesmaMina(2, async ([a, b], { tirados, postos }) => {
+		const quebrar = a!.ctx.corpo.quebrar.bind(a!.ctx.corpo);
+		let onde: string | undefined;
+		Object.assign(a!.ctx.corpo, { quebrar: async (p: Pos) => {
+			const g = a!.obra.mina!.galerias[0]!;
+			const no = g.nos.find((n) => n.some((x) => x <= -4));
+			if (no && a!.obra.mina!.minha?.startsWith("r")) {
+				onde = a!.obra.mina!.minha;
+				throw new Morreu("caiu");
+			}
+			return quebrar(p);
+		} });
+		const [morto, r] = await Promise.all([a!.trabalhar(undefined, 20_000).catch((x: unknown) => x), b!.trabalhar(undefined, 20_000)]);
+		assert.ok(morto instanceof Morreu && onde, String(morto));
+		assert.equal(r, "pronto", resumo(b!.ctx.diario));
+		assert.ok(inteira(b!.obra), JSON.stringify(b!.obra.mina!.galerias));
+		assert.deepEqual([...tirados].filter(([, quem]) => quem.length > 1), []);
+		assert.deepEqual([...postos], []);
+		assert.deepEqual(conferir(b!.m).escuras, []);
+	});
+});
+
+/** O que a varredura mostra em volta dele, como no jogo. */
+function comVarredura({ m, ctx }: ReturnType<typeof pronta>): void {
+	Object.assign(ctx.corpo, { varrer: async (_: number, ids: readonly string[]) => {
+		const achados = [];
+		for (let x = -20; x <= 28; x++) for (let z = -20; z <= 28; z++) for (let y = 40; y <= CHAO; y++) {
+			const id = m.estado({ x, y, z }).split("[")[0]!;
+			if (!ids.includes(id)) continue;
+			const exposto = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]].some(([a, b, c]) => /^air|torch/.test(m.estado({ x: x + a!, y: y + b!, z: z + c! })));
+			achados.push({ x, y, z, id, exposto });
+		}
+		return { achados, pontos: [], pedacos: [], dimensao: "overworld", raio: 1 };
+	} });
+}
+
+test("na espera da fornalha, a pedra e o minério da parede da mina não servem de estoque; lá dentro, só o minério à vista", async () => {
+	const g = pronta(casa(), (m) => {
+		for (let x = -4; x <= 14; x++) for (let z = -4; z <= 16; z++) for (let y = 40; y <= 62; y++) m.mundo.set(k(x, y, z), "stone");
+	});
+	const { m, ctx, obra, trabalhar } = g;
+	await trabalhar((o) => o.mina!.escada.length >= 17);
+	comVarredura(g);
+	m.itens.delete("cobblestone");
+	m.dar([["cobblestone", 20], ["coal", 64], ["iron_ingot", 64], ["oak_log", 32]]);
+	const f = casa().blocos.find((b) => /^furnace/.test(b.estado))!;
+	const fogo = { onde: { x: f.x, y: CHAO + f.y, z: f.z }, dimensao: "overworld", item: "iron_ingot", quantidade: 8, faltaMs: 150_000, pus: false, falhas: 0 };
+	const abertas = () => [...m.mundo].filter(([, e]) => /^air|torch/.test(e)).map(([c]) => c).sort();
+	const antes = abertas();
+	const pe = { ...m.eu };
+	const parado = async (onde: Pos) => { m.eu = { ...onde }; return aproveitarEspera(ctx, fogo, new Map()); };
+	const p = obra.projeto!.entrada;
+	// Na casa e no pé da escada, a pedra mais perto é a parede.
+	assert.equal(await parado({ x: p.x + 0.5, y: CHAO + 1, z: p.z + 0.5 }), false, resumo(ctx.diario));
+	assert.equal(await parado(pe), false, resumo(ctx.diario));
+	assert.deepEqual(abertas(), antes, "furou a mina");
+	// Um veio que apareceu na parede ele leva, e deixa pedra no lugar.
+	m.itens.delete("coal");
+	const pes = { x: Math.floor(pe.x), y: Math.floor(pe.y), z: Math.floor(pe.z) };
+	const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([x, z]) => m.estado(mais(pes, x!, 1, z!)) === "stone" && m.estado(mais(pes, 2 * x!, 1, 2 * z!)) === "stone")!;
+	for (const i of [1, 2]) m.mundo.set(k(pes.x + i * dx!, pes.y + 1, pes.z + i * dz!), "coal_ore");
+	const comPedra = [...m.itens].filter(([i]) => /^(cobble|stone$|dirt|cobbled)/.test(i));
+	for (const [i] of comPedra) m.itens.delete(i);
+	assert.equal(await parado(pe), false, "sem pedra, o buraco ficaria aberto");
+	assert.deepEqual(abertas(), antes);
+	m.dar(comPedra);
+	assert.equal(await parado(pe), true, resumo(ctx.diario));
+	assert.equal(m.itens.get("coal_ore"), 2);
+	assert.equal(m.estado(mais(pes, dx!, 1, dz!)), "cobblestone");
+	assert.deepEqual([Math.floor(m.eu.x), Math.floor(m.eu.y), Math.floor(m.eu.z)], [pes.x, pes.y, pes.z]);
+});
+
+test("mochila cheia no meio de um ramal: guarda no estoque da vila e volta ao mesmo ramal", async () => {
+	await naMesmaMina(2, async ([a]) => {
+		const { m, ctx, obra, trabalhar, baus } = a!;
+		const bau = { x: 20, y: CHAO + 1, z: 4 };
+		m.mundo.set(k(bau.x, bau.y, bau.z), "chest[facing=north]");
+		ctx.memoria.guardar("estoque da equipe", [bau]);
+		ctx.memoria.guardar("meus", [k(bau.x, bau.y, bau.z)]);
+		ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, dados: { itens: {} } });
+		const g = () => obra.mina!.galerias[0]!;
+		await trabalhar(() => g().nos.length === 1 && g().nos[0]!.includes(8));
+		const quebrar = ctx.corpo.quebrar.bind(ctx.corpo);
+		let parou: string | undefined;
+		Object.assign(ctx.corpo, { quebrar: async (p: Pos) => {
+			if (!parou && g().nos[0]!.some((n) => n <= -4)) {
+				parou = obra.mina!.minha;
+				m.dar(Array.from({ length: 30 }, (_, i) => [`lixo_${i}`, 1] as const));
+			}
+			return quebrar(p);
+		} });
+		await trabalhar(() => parou !== undefined && baus.size > 0, 50);
+		assert.match(parou!, /^r0:3:/);
+		assert.equal(baus.get(k(bau.x, bau.y, bau.z))?.get("lixo_7"), 1, resumo(ctx.diario));
+		assert.equal((m.itens.get("torch") ?? 0) > 0 && m.itens.get("stone_pickaxe"), 2);
+		await trabalhar(() => g().nos[0]!.every((n) => n >= 0), 50);
+		assert.deepEqual(g().nos, [[3, 8, 8]], resumo(ctx.diario));
+		assert.deepEqual(conferir(m).furos, []);
+	});
+});
+
+test("dois Golems e veios que passam de um ramal ao outro: ninguém disputa o minério, e as paredes ficam inteiras", async () => {
+	const veios = (m: MundoFalso) => {
+		for (let i = 0; i < 60; i++) {
+			const [x, y, z] = [((i * 37) % 41) - 18, (i % 2 ? 16 : -54) + (i % 3) - 1, 8 + ((i * 23) % 34)];
+			for (const [a, b] of [[0, 0], [1, 0], [2, 0], [1, 1], [2, 1]]) m.mundo.set(k(x + a!, y + (i % 2), z + b!), "iron_ore");
+		}
+	};
+	await naMesmaMina(2, async (gs, { tirados }) => {
+		assert.deepEqual(await Promise.all(gs.map((g) => g.trabalhar(undefined, 20_000))), ["pronto", "pronto"], gs.map((g) => resumo(g.ctx.diario)).join("\n--\n"));
+		const { mundo } = gs[0]!.m;
+		const minerios = [...tirados].filter(([, quem]) => quem.length > 1 && new Set(quem).size > 1).map(([c]) => c);
+		// O que se tira de novo é só a pedra que tapou um vão, onde depois passou um ramal.
+		assert.ok(minerios.length < 12, `disputaram ${minerios.length}`);
+		const levaram = gs.reduce((s, g) => s + (g.m.itens.get("iron_ore") ?? 0) + [...g.baus.values()].reduce((n, b) => n + (b.get("iron_ore") ?? 0), 0), 0);
+		assert.ok(levaram > 40, `só ${levaram} de ferro`);
+		const { galerias, escada } = gs[0]!.obra.mina!;
+		assert.ok(galerias.every((g) => g.letras.length >= 21), JSON.stringify(galerias));
+		const tuneis = escada.length * 3 + galerias.reduce((s, g) => s + 2 * (g.letras.length + g.nos.reduce((n, [, e, d]) => n + e + d, 0)), 0);
+		// Só os túneis e o miolo dos veios, fechado atrás da parede.
+		gs[0]!.m.eu = [...mundo].filter(([c, e]) => /torch/.test(e) && posicao(c).y < CHAO).map(([c]) => posicao(c))[0]!;
+		const alcanca = alcancadas(gs[0]!.m);
+		assert.ok(alcanca.size <= tuneis && alcanca.size > tuneis * 0.95, `alcança ${alcanca.size} células, e os túneis têm ${tuneis}`);
+		assert.deepEqual(conferir(gs[0]!.m).escuras.filter((p) => alcanca.has(k(p.x, p.y, p.z))), []);
+	}, veios);
+});
+
+test("levado dali no meio de um ramal, volta e o termina; o passo aberto pela metade não é furo", async () => {
+	const { m, ctx, obra, trabalhar } = pronta();
+	const g = () => obra.mina!.galerias[0]!;
+	await trabalhar(() => g().nos.length === 1);
+	const quebrar = ctx.corpo.quebrar.bind(ctx.corpo);
+	const casaDele = { x: obra.projeto!.entrada.x + 0.5, y: CHAO + 1, z: obra.projeto!.entrada.z + 0.5 };
+	let vezes = 0;
+	Object.assign(ctx.corpo, { quebrar: async (p: Pos) => {
+		vezes++;
+		// Renasceu em casa: de lá, o bloco não sai.
+		if (vezes === 8) m.eu = { ...casaDele };
+		if (Math.abs(m.eu.y - p.y) > 6) return;
+		await quebrar(p);
+	} });
+	await trabalhar(() => g().nos[0]!.every((n) => n >= 0), 60);
+	assert.deepEqual(g().nos[0], [3, 8, 8], resumo(ctx.diario));
+	assert.doesNotMatch(ctx.diario.join("\n"), /conserto/);
+	assert.deepEqual(conferir(m).furos, []);
+});
+
+test("veia de sculk onde devia haver parede: sai, e a pedra entra no lugar", async () => {
+	const veia = (p: Pos) => p.y >= 50 && p.y <= 54 && p.x >= -2 && p.x <= 9 && p.z >= 3 && p.z <= 12;
+	const { m, ctx, obra, trabalhar } = pronta(casa(), (m) => {
+		for (let x = -2; x <= 9; x++) for (let z = 3; z <= 12; z++) for (let y = 50; y <= 54; y++) if ((x + 2 * z + 3 * y) % 11 === 0) m.mundo.set(k(x, y, z), "sculk_vein");
+	});
+	const blocos = ctx.corpo.blocos.bind(ctx.corpo);
+	ctx.corpo.blocos = async (ps, com) => (await blocos(ps, com)).map((b) => (b.id === "sculk_vein" ? { ...b, altura: 0 } : b));
+	await trabalhar((o) => o.mina!.escada.length >= 22);
+	assert.ok([...alcancadas(m)].some((c) => veia(posicao(c))), "a escada passou longe");
+	// Por uma veia se passa: a que ficasse na parede levaria à rocha de trás.
+	for (const [c, e] of m.mundo) if (e === "sculk_vein") m.mundo.set(c, "air");
+	const [dentro, degraus] = [alcancadas(m).size, obra.mina!.escada.length];
+	assert.ok(dentro <= degraus * 3, `${dentro} células em ${degraus} degraus: ${resumo(ctx.diario)}`);
 });
