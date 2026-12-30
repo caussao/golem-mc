@@ -383,9 +383,10 @@ test("um lugar a que ele não chega não custa os blocos que dali se alcançaria
 });
 
 /** O dormitório da vila, do zero: guarda cada pedido e quanto da casca faltava quando foi feito. `minutos`: há quanto amanheceu. */
-async function dormitorioDoZero(minutos: number, carvao = { ha: true }, antes: (m: MundoFalso, origem: Pos) => void = () => {}) {
+async function dormitorioDoZero(minutos: number, carvao = { ha: true }, antes: (m: MundoFalso, origem: Pos) => void = () => {}, equipe?: object) {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const ctx = m.contexto();
+	if (equipe) Object.assign(ctx, { equipe });
 	ctx.memoria.guardar("amanheceu", Date.now() - minutos * 60_000);
 	const projeto = projetoDoDormitorio("oak");
 	const terreno = await escolherTerreno(ctx, projeto, m.eu);
@@ -433,6 +434,19 @@ test("dormitório fechado com a noite chegando: dá-se por pronto sem sair atrá
 	carvao.ha = true;
 	const conserto: Obra = { ...obra, id: 2, limpo: true };
 	assert.ok(await tocar(conserto));
+	assert.equal(conserto.certos, conserto.total, ctx.diario.slice(-6).join("\n"));
+});
+
+test("dormitório em equipe, com o dia pela frente e sem carvão: fecha e entrega; só quem vem consertar vai atrás das tochas", async () => {
+	const carvao = { ha: false };
+	const { pronto, obra, pedidos, aberta, ctx, tocar } = await dormitorioDoZero(0, carvao, undefined, { colegas: () => [], alheias: () => new Map(), pegar: () => true, soltar() {} });
+	assert.ok(pronto, ctx.diario.join("\n"));
+	assert.equal(aberta(), 0, "paredes, teto e porta de pé");
+	assert.ok(!pedidos.some((p) => p.itens.includes("torch")), JSON.stringify(pedidos));
+	carvao.ha = true;
+	const conserto: Obra = { ...obra, id: 2, limpo: true };
+	assert.ok(await tocar(conserto));
+	assert.ok(pedidos.some((p) => p.itens.includes("torch")), JSON.stringify(pedidos));
 	assert.equal(conserto.certos, conserto.total, ctx.diario.slice(-6).join("\n"));
 });
 

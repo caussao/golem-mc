@@ -309,9 +309,13 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const fechar = [...p.limpar, ...p.estrutura, ...p.andaime, ...p.mobilia].filter(vivo);
 		const falta = [...p.estrutura, ...p.mobilia, ...(fechar.length > 0 ? [] : depois)].filter(vivo);
 		const tochaNaMao = fechar.length > 0 && etapa.length > 0;
+		// Em equipe a luz é outro serviço. Atrás de um carvão, com picareta de madeira, ele deixava o dormitório a 92% e todos sem cama.
+		// Quem veio só consertar traz o carvão.
+		if (abrigo && fechar.some((t) => !eTocha(t.item))) erguidos.add(obra);
+		const semCarvao = ctx.equipe !== undefined && erguidos.has(obra) && !itens.get("coal") && !itens.get("charcoal");
 		if (abrigo && ficha.limpo && fechar.every((t) => eTocha(t.item)) && !tochaNaMao && falta.length + depois.length > 0
-			&& (faltaParaNoite(ctx) ?? Infinity) < (fechar.length > 0 ? DIA_PARA_TOCHA : DIA_PARA_ACABAR)) {
-			ctx.registrar(`o abrigo já fecha e a noite vem aí: ${fechar.length + depois.length} blocos de acabamento ficam para a vistoria`);
+			&& (fechar.length > 0 && semCarvao || (faltaParaNoite(ctx) ?? Infinity) < (fechar.length > 0 ? DIA_PARA_TOCHA : DIA_PARA_ACABAR))) {
+			ctx.registrar(`o abrigo já fecha${semCarvao ? "" : " e a noite vem aí"}: ${fechar.length + depois.length} blocos de acabamento ficam para a vistoria`);
 			canteiros.delete(ficha);
 			ctx.separado = undefined;
 			if (!parte) obra.terminou = Date.now();
@@ -413,6 +417,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 }
 
 const eTocha = (item: string) => item === "torch";
+/** Abrigos que ele mesmo viu abertos. */
+const erguidos = new WeakSet<Obra>();
 /** Já fechado, o abrigo da primeira noite só espera por isto se ainda houver tanto dia pela frente. A vistoria faz o resto depois. */
 const DIA_PARA_TOCHA = 150_000;
 const DIA_PARA_ACABAR = 300_000;

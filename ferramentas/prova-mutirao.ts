@@ -89,13 +89,15 @@ try {
 		const chefe = new Chefe({ contatos, donos: [ana], memoria: doChefe, registrar: (x) => linha(`  [chefe] ${x}`) });
 		const deitaram = new Map<string, number>();
 		let h = await hora(), passou = false, escureceu = !values.cedo, posto = !values.creeper;
+		if (values.creeper) m.comando("kill @e[tag=provado]");
 		while (s() < (values.cedo ? 450 : 300) && !passou) {
 			await chefe.passo();
 			for (const n of nomes) if (!deitaram.has(n) && await deitado(n)) { deitaram.set(n, s()); linha(`  ${n} deitou, ${s()} s, hora ${await hora()}`); }
 			if (!posto && (await Promise.all(nomes.map((n) => m.posicao(n)))).some((q) => q.x > o.x && q.x < o.x + t.x && q.z > o.z && q.z < o.z + t.z)) {
 				posto = true;
-				m.comando(`execute positioned ${o.x + t.x + 1} ~ ${o.z + Math.floor(t.z / 2)} positioned over motion_blocking_no_leaves run summon creeper ~ ~ ~ {PersistenceRequired:1b}`);
-				linha(`  creeper do lado de fora, ${s()} s`);
+				m.comando(`execute positioned ${o.x + t.x + 1} ~ ${o.z + Math.floor(t.z / 2)} positioned over motion_blocking_no_leaves run summon creeper ~ ~ ~ {PersistenceRequired:1b,Tags:["provado"]}`);
+				await esperar(300);
+				linha(`  creeper do lado de fora, ${s()} s, ${(await m.perguntar("data get entity @e[tag=provado,limit=1] Pos", /has the following entity data: (.+)|No entity was found/))[0].slice(-60)}`);
 			}
 			h = await hora();
 			escureceu ||= h > 12_500;

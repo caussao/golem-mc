@@ -430,9 +430,9 @@ export const FOLGA_PARA_CAVAR = 15;
 const PRECO_DO_FUNDO = 3;
 /**
  * O chão mais perto em que dá para se enterrar: três blocos que saem com o que ele tem, e tudo firme em volta. Longe, olha uma
- * coluna a cada duas ou três: ler tudo levaria segundos.
+ * coluna a cada duas ou três: ler tudo levaria segundos. Com `seguir`, só onde dá para continuar cavando depois de fechado.
  */
-export async function ondeCavar(ctx: Contexto, e: Estado, raio: number, temBlocos = true, serve: (c: Pos) => boolean = () => true): Promise<Pos | undefined> {
+export async function ondeCavar(ctx: Contexto, e: Estado, raio: number, temBlocos = true, serve: (c: Pos) => boolean = () => true, seguir = false): Promise<Pos | undefined> {
 	const p = pes(e);
 	const obra = deObra(ctx, e.dimensao);
 	const vistos = new Map<string, Bloco>();
@@ -450,17 +450,21 @@ export async function ondeCavar(ctx: Contexto, e: Estado, raio: number, temBloco
 	for (let x = -raio; x <= raio; x += passo) for (let z = -raio; z <= raio; z += passo) if (Math.hypot(x, z) <= raio) colunas.push(mais(p, x, 0, z));
 	await ler(colunas.flatMap((c) => Array.from({ length: cima + baixo + 2 }, (_, i) => mais(c, 0, i - baixo - 1, 0))));
 	const custo = (c: Pos) => Math.hypot(c.x - p.x, c.z - p.z) + Math.abs(c.y - p.y) * 1.5;
+	// Boiando, o que há de seco mais abaixo é caverna debaixo do fundo do mar.
+	const fundo = e.naAgua ? p.y - 1 : -Infinity;
 	const pisos = colunas.flatMap((c) => Array.from({ length: cima + baixo }, (_, i) => mais(c, 0, cima - 1 - i, 0)))
-		.filter((c) => vazio(c) && vazio(mais(c, 0, 1, 0)) && temBloco(ver(mais(c, 0, -1, 0))) && !FOLHAGEM.test(ver(mais(c, 0, -1, 0))!.id) && serve(c))
+		.filter((c) => c.y >= fundo && vazio(c) && vazio(mais(c, 0, 1, 0)) && temBloco(ver(mais(c, 0, -1, 0))) && !FOLHAGEM.test(ver(mais(c, 0, -1, 0))!.id) && serve(c))
 		.sort((x, y) => custo(x) - custo(y)).slice(0, 80);
 	for (let i = 0; i < pisos.length; i += 20) {
 		const lados = (q: Pos) => LADOS.map(([x, z]) => mais(q, x, 0, z));
 		await ler(pisos.slice(i, i + 20).flatMap((c) => [0, -1, -2, -3, -4].flatMap((h) => [mais(c, 0, h, 0), ...lados(mais(c, 0, h, 0))])));
 		const vez = pisos.slice(i, i + 20).map((c) => {
 			const rasa = lados(c).some((q) => ver(q)?.altura === 1);
-			return { c, custo: custo(c) + (rasa ? 0 : PRECO_DO_FUNDO), poco: (rasa ? [-1, -2] : [-1, -2, -3]).map((h) => mais(c, 0, h, 0)) };
+			return { c, rasa, custo: custo(c) + (rasa ? 0 : PRECO_DO_FUNDO), poco: (rasa ? [-1, -2] : [-1, -2, -3]).map((h) => mais(c, 0, h, 0)) };
 		}).sort((x, y) => x.custo - y.custo);
-		const bom = vez.find(({ c, poco }) => !lados(c).some((q) => /lava|fire/.test(ver(q)?.id ?? "")) && temBloco(ver(mais(c, 0, -poco.length - 1, 0))) && !poco.some(obra) && (temBlocos || poco.some((q) => viraTampa(ver(q))))
+		// No poço raso, dos lados há só o céu por cima: com água logo abaixo ele não sai do lugar até clarear.
+		const beco = (c: Pos) => ![mais(c, 0, -3, 0), mais(c, 0, -4, 0), ...lados(mais(c, 0, -3, 0))].every((q) => temBloco(ver(q)));
+		const bom = vez.find(({ c, rasa, poco }) => !(seguir && rasa && beco(c)) && !lados(c).some((q) => /lava|fire/.test(ver(q)?.id ?? "")) && temBloco(ver(mais(c, 0, -poco.length - 1, 0))) && !poco.some(obra) && (temBlocos || poco.some((q) => viraTampa(ver(q))))
 			&& poco.every((q) => { const x = ver(q); return temBloco(x) && vale(x!, false) && x!.dureza <= 2 && !DE_ALGUEM.test(x!.id) && LADOS.every(([sx, sz]) => temBloco(ver(mais(q, sx, 0, sz)))); }));
 		if (bom) return bom.c;
 	}
@@ -495,20 +499,20 @@ export async function renderDeNoite(ctx: Contexto, ms = RODADA_MS): Promise<bool
 	const pode = () => eNoite(ctx) !== true || Date.now() >= fim;
 	if (await emCasa(ctx, await ctx.corpo.estado())) return passarANoiteEmCasa(ctx, undefined, pode);
 	if (await trabalharFechado(ctx, { calado: true, pode })) return true;
-	const onde = await acharOnde(ctx, await ctx.corpo.estado(), [4, 12]);
+	const onde = await acharOnde(ctx, await ctx.corpo.estado(), [4, 12], undefined, true);
 	if (!onde || !(await enterrarSe(ctx, onde))) return false;
 	return trabalharFechado(ctx, { calado: true, pode });
 }
 
-async function acharOnde(ctx: Contexto, e: Estado, raios: readonly number[], serve?: (c: Pos) => boolean): Promise<Pos | undefined> {
+async function acharOnde(ctx: Contexto, e: Estado, raios: readonly number[], serve?: (c: Pos) => boolean, seguir = false): Promise<Pos | undefined> {
 	const itens = contar(await ctx.corpo.inventario());
 	const temBlocos = BLOCOS_COMUNS.some((b) => (itens.get(b) ?? 0) > 0);
 	const nao = recusados.get(ctx.corpo);
 	for (const raio of raios) {
-		const onde = await ondeCavar(ctx, e, raio, temBlocos, (c) => (nao?.get(chave(c)) ?? 0) < Date.now() && (serve?.(c) ?? true));
+		const onde = await ondeCavar(ctx, e, raio, temBlocos, (c) => (nao?.get(chave(c)) ?? 0) < Date.now() && (serve?.(c) ?? true), seguir);
 		if (onde) return onde;
 	}
-	return undefined;
+	return seguir ? acharOnde(ctx, e, raios, serve) : undefined;
 }
 
 /** Vai até lá e se fecha no chão. `false` se alguém o acertou ou chegou perto demais antes disso. */
@@ -573,7 +577,7 @@ export async function noiteAdentro(ctx: Contexto, e: Estado, { perdas, aVista = 
 		await madeiraAntesDoChao(ctx, e);
 		e = await ctx.corpo.estado();
 	}
-	const onde = await acharOnde(ctx, e, aVista ? [4, 12] : [4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR));
+	const onde = await acharOnde(ctx, e, aVista ? [4, 12] : [4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR), !aVista);
 	if (!onde && aVista) return false;
 	ctx.registrar(onde ? "escureceu e estou sem armadura: entro no chão e trabalho fechado até clarear" : "escureceu, estou sem armadura e não vejo chão em que dê para me enterrar por perto");
 	if (!onde) return false;
