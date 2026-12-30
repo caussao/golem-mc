@@ -1,11 +1,13 @@
 import { Planejador, SemPlano } from "@golem/planejador";
 import { type Contexto, distancia, Falha } from "./contexto.ts";
-import { fabricar } from "./fabricar.ts";
+import { bancadaAoPe, fabricar } from "./fabricar.ts";
 import { tenho } from "./inventario.ts";
 import { estacoes } from "./protegidas.ts";
 
-/** Uma bancada a esta distância ainda serve. */
+/** Uma bancada a esta distância ainda serve, a quem não tem como fazer outra. */
 const BANCADA_PERTO = 20;
+/** Quem já está no meio disto: indo até a bancada ele precisa cavar, e cavando pede a picareta outra vez. */
+const fazendo = new WeakSet<object>();
 
 /** Somar o custo de cada receita leva tempo: um planejador por jogo basta. */
 const planejadores = new WeakMap<object, Planejador>();
@@ -17,17 +19,31 @@ export async function fazerComOQueTem(ctx: Contexto, item: string): Promise<bool
 	const planejador = planejadores.get(ctx.jogo) ?? new Planejador(ctx.jogo);
 	planejadores.set(ctx.jogo, planejador);
 	const e = await ctx.corpo.estado();
-	const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < BANCADA_PERTO);
+	if (fazendo.has(ctx.memoria)) return false;
+	const mesas = estacoes(ctx, e.dimensao).filter((l) => l.chave === "crafting_table" && distancia(l, e) < BANCADA_PERTO);
+	const comMesa = (mesa: boolean) => {
+		try {
+			const passos = planejador.planejar({ tipo: "ter", item, quantidade: (inventario.get(item) ?? 0) + 1 }, { inventario, estacoes: { mesa, fornalha: false } });
+			const prontos = passos.filter((p) => p.tipo === "fabricar");
+			return prontos.length > 0 && prontos.length === passos.length ? prontos : undefined;
+		} catch (x) {
+			if (!(x instanceof SemPlano)) throw x;
+			return undefined;
+		}
+	};
+	const aoPe = mesas.some((l) => bancadaAoPe(l, e));
+	// Com madeira para outra, não vai até a que está longe: do fundo de um túnel, subir até lá sem picareta levava minutos.
+	const passos = comMesa(aoPe) ?? (mesas.length > 0 && !aoPe ? comMesa(true) : undefined);
+	if (!passos) return false;
+	fazendo.add(ctx.memoria);
 	try {
-		const passos = planejador.planejar({ tipo: "ter", item, quantidade: (inventario.get(item) ?? 0) + 1 }, { inventario, estacoes: { mesa, fornalha: false } });
-		if (passos.length === 0) return false;
-		const prontos = passos.filter((p) => p.tipo === "fabricar");
-		if (prontos.length < passos.length) return false;
-		for (const p of prontos) await fabricar(ctx, p);
+		for (const p of passos) await fabricar(ctx, p);
 		return true;
 	} catch (x) {
-		if (!(x instanceof Falha || x instanceof SemPlano)) throw x;
+		if (!(x instanceof Falha)) throw x;
 		return false;
+	} finally {
+		fazendo.delete(ctx.memoria);
 	}
 }
 

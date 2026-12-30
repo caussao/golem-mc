@@ -25,6 +25,19 @@ test("a picareta acabou: com pedra e madeira na mochila, faz a de pedra ali mesm
 	assert.equal(o.tem("wooden_pickaxe"), 0);
 });
 
+test("a bancada conhecida está longe, lá em cima: com madeira para outra, ele faz a picareta onde está", async () => {
+	for (const itens of [{ cobblestone: 5, stick: 5, crafting_table: 1 }, { cobblestone: 5, oak_log: 2 }] as Record<string, number>[]) {
+		const o = await oficina(itens, async (ctx) => {
+			const e = await ctx.corpo.estado(), la = { x: Math.floor(e.x) - 8, y: Math.floor(e.y) + 8, z: Math.floor(e.z) };
+			ctx.memoria.lembrar({ tipo: "estacao", chave: "crafting_table", dimensao: "overworld", ...la });
+			const varrer = ctx.corpo.varrer.bind(ctx.corpo);
+			ctx.corpo.varrer = async (...a) => { const v = await varrer(...a); return { ...v, achados: [...v.achados, { ...la, id: "crafting_table", exposto: true }] }; };
+			return refazerPicareta(ctx);
+		});
+		assert.deepEqual([o.fez, o.tem("stone_pickaxe"), o.andou], [true, 1, 0], JSON.stringify(itens));
+	}
+});
+
 test("sem o material na mochila ele não sai para buscar: quem chamou decide", async () => {
 	for (const itens of [{ oak_log: 9 }, { cobblestone: 9 }] as Record<string, number>[]) {
 		const o = await oficina(itens, (ctx) => refazerPicareta(ctx));

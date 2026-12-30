@@ -134,14 +134,18 @@ export function marcarMeu(ctx: Contexto, p: Pos, meu: boolean): void {
 	ctx.memoria.guardar("meus", [...meus].slice(-500));
 }
 
+/** Perto e no mesmo chão: ir até ela sai mais barato que pôr e recolher outra. */
+export const bancadaAoPe = (b: Pos, e: Pos): boolean => distancia(b, e) < 10 && Math.abs(b.y - e.y) < 3;
+
 /** Abre a janela de uma estação: usa uma próxima ou põe a que está no inventário. */
 async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; pus: boolean }> {
 	const ocupadas = fornadas(ctx);
 	const deOutros = ctx.equipe?.alheias();
 	const livre = (dimensao: string, p: Pos) => qual !== "furnace" || !(deOutros?.has(reservaDaEstacao(dimensao, p)) ?? false);
+	const levo = qual === "crafting_table" && ((await tenho(ctx)).get(qual) ?? 0) > 0;
 	for (let tentativa = 0; tentativa < 3; tentativa++) {
 		const e = await ctx.corpo.estado();
-		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => distancia(b, e) < 24 && !ocupadas.some((f) => mesmaFornalha(f.onde, b)) && !intocavel(ctx, e.dimensao, b) && livre(e.dimensao, b))[0];
+		const perto = (await ctx.corpo.varrer(2, [qual], 8)).achados.filter((b) => (levo ? bancadaAoPe(b, e) : distancia(b, e) < 24) && !ocupadas.some((f) => mesmaFornalha(f.onde, b)) && !intocavel(ctx, e.dimensao, b) && livre(e.dimensao, b))[0];
 		let onde: Pos | undefined = perto;
 		let pus = false;
 		if (onde && distancia(olhos(e), centro(onde)) > ALCANCE - 0.3) {
