@@ -19,6 +19,9 @@ export class MundoFalso {
 	readonly barra: (string | undefined)[] = [];
 	eu: Pos;
 	mao = 0;
+	/** Com escudo na outra mão, o machado só descasca agachado. */
+	escudo = false;
+	#agachado = false;
 	/** Quantas vezes precisou cavar para sair de onde estava. */
 	soltou = 0;
 	postos = 0;
@@ -154,7 +157,7 @@ export class MundoFalso {
 		const item = this.barra[this.mao] ?? "";
 		const alvo = this.estado(p);
 		if (alvo.includes("_trapdoor[")) return void this.mundo.set(k(p), alvo.includes("open=true") ? alvo.replace("open=true", "open=false") : alvo.replace("open=false", "open=true"));
-		if (item.endsWith("_axe") && /^[a-z_]+_log(\[|$)/.test(alvo) && !alvo.startsWith("stripped_")) return void this.mundo.set(k(p), `stripped_${alvo}`);
+		if (item.endsWith("_axe") && /^[a-z_]+_log(\[|$)/.test(alvo) && !alvo.startsWith("stripped_") && (!this.escudo || this.#agachado)) return void this.mundo.set(k(p), `stripped_${alvo}`);
 		const chao = this.estado(p).split("[")[0]!;
 		const cima = { ...p, y: p.y + 1 };
 		if (this.estado(cima) !== "air" || !this.itens.get(item)) return;
@@ -202,7 +205,7 @@ export class MundoFalso {
 			entidades: async () => [],
 			ir: async (p, o) => this.#ir(p, o),
 			navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }),
-			parar: async () => {}, olhar: async (p) => { this.mira = p; }, teclas: async () => {}, pararDeQuebrar: async () => {}, fechar: async () => {},
+			parar: async () => {}, olhar: async (p) => { this.mira = p; }, teclas: async (t) => { this.#agachado = t.agachar === true; }, vestido: async () => [undefined, undefined, undefined, undefined, this.escudo ? "shield" : undefined], pararDeQuebrar: async () => {}, fechar: async () => {},
 			quebrar: async (p) => this.#quebrar(p),
 			colocar: async (p, e) => this.#por(p, e),
 			selecionar: async (s) => { this.mao = s; },

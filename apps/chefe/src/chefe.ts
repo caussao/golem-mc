@@ -193,6 +193,7 @@ export class Chefe implements Central {
 	readonly #presentes = new Set<string>();
 	readonly #inicio: number;
 	#resumiu: number;
+	#ultimoResumo = "";
 	/** O que já foi dito, e quando. */
 	readonly #ditos = new Map<string, number>();
 	#passando: Promise<void> | undefined;
@@ -310,7 +311,11 @@ export class Chefe implements Central {
 			...(this.#lotes().some((l) => eArmazem(l) && l.estado !== "pronto") ? ["a sala de baús ainda não está pronta"] : []),
 			...(semArmadura ? [`sem armadura: ${semArmadura}`] : []), ...(cheios ? [`mochila cheia: ${cheios}`] : []), ...(this.#estado.luz?.faltam.length ? ["a vila ainda tem partes escuras"] : []),
 		];
-		this.#falar(`resumo: ${prontos} de ${total} obras prontas. ${this.#equipe()} No estoque: ${estoque[LINGOTE] ?? 0} ferros e ${comida} comidas.${problemas.length > 0 ? ` Ainda falta resolver: ${problemas.join("; ")}.` : ""}`);
+		const resumo = `resumo: ${prontos} de ${total} obras prontas. ${this.#equipe()} No estoque: ${estoque[LINGOTE] ?? 0} ferros e ${comida} comidas.${problemas.length > 0 ? ` Ainda falta resolver: ${problemas.join("; ")}.` : ""}`;
+		// Nada mudou desde o último: repetir só enche a conversa.
+		if (resumo === this.#ultimoResumo) return;
+		this.#ultimoResumo = resumo;
+		this.#falar(resumo);
 	}
 
 	// --- luz e campos -----------------------------------------------------------------

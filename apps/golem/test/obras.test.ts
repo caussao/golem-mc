@@ -370,3 +370,29 @@ test("com os estilos e o desenho de verdade, há prévia", async () => {
 		assert.equal(g.previa(9, "planta"), undefined);
 	}, { obras: resto });
 });
+
+test("luz: volta que não rendeu nada não se repete, e a que rendeu entrega dizendo o que sobrou", async () => {
+	for (const [certos, medidas, esperado] of [[0, 2, "parada"], [9, 5, "pronta"]] as const) {
+		let mediu = 0;
+		const { obras } = ferramentas({
+			prepararLuz: async () => {
+				mediu++;
+				const p = projeto("tochas");
+				return { tochas: 10, escuros: 40, semJeito: 0, obra: { projeto: { ...p, blocos: p.blocos.map((b) => ({ ...b, estado: "torch" })) }, origem: { x: 0, y: 64, z: 0 }, alicerce: [], chao: { x: 0, z: 0, largura: 1, alturas: [64] } } };
+			},
+			avancarObra: async (ctx, obra) => { await ctx.respirar(5); obra.total = 10; obra.certos = certos; return "pronto"; },
+		});
+		const avisos: string[] = [];
+		const m = await comGerente("ajudante", 0, async (_, g) => {
+			g.avisos((a) => { if (a.tipo === "fala") avisos.push(a.texto); });
+			await g.pedir(ana, "ilumina aqui");
+			await ate(async () => await fase(g) === esperado, `ficar ${esperado}`, 20_000);
+		}, { obras });
+		if (esperado === "pronta") {
+			assert.equal(mediu, medidas);
+			assert.ok([...avisos, ...m.ditos].some((d) => /sobram 40 pontos escuros/.test(d)), [...avisos, ...m.ditos].join("\n"));
+		} else {
+			assert.ok([...avisos, ...m.ditos].some((d) => /não consegui chegar a nenhum dos 10 lugares/.test(d)), `${mediu}: ${[...avisos, ...m.ditos].join("\n")}`);
+		}
+	}
+});

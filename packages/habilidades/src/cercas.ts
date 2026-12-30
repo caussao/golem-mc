@@ -76,12 +76,14 @@ export async function passarPorteira(ctx: Contexto, c: Cerca, sentido: "entrar" 
 	if (noPlano(await ctx.corpo.estado(), meio(de)) > 1.5) await irPara(ctx, meio(de), { alcance: 1, prazo: 90 });
 	for (let i = 0; i < 3 && !(await passou()); i++) {
 		if (await pisar(ctx, de)) await abrirPorteira(ctx, c);
-		if (await pisar(ctx, para) || await passou()) break;
-		// O navegador não achou a passagem: abre com a mão e anda reto.
+		await pisar(ctx, para);
+		// `pisar` aceita parar a três quartos de bloco do meio da célula, e isso ainda pode ser o vão da porteira.
+		if (await passou()) break;
+		// Parou no vão, ou o navegador não achou a passagem: abre com a mão e anda reto.
 		if (await aberta(ctx, c) === false) await ctx.corpo.usarEm(c.porteira);
 		await ctx.corpo.olhar(mais(meio(para), 0, 1.2, 0));
 		await ctx.corpo.teclas({ frente: true });
-		await ctx.respirar(550);
+		for (let k = 0; k < 6 && !(await passou()); k++) await ctx.respirar(100);
 		await ctx.corpo.teclas({});
 	}
 	if (!(await passou())) throw new SemSaida(`não consegui passar pela porteira em ${texto(c.porteira)}`);

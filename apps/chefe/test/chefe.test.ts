@@ -860,7 +860,10 @@ test("sem ninguém pedir: clareia a vila antes de acabar as obras, colhe o trigo
 	assert.equal(colheitas.length, 3, "em 47 minutos: logo de cara e a cada 20");
 	assert.ok(m.ditos.some((d) => /fica com: iluminar a vila.*monstro/.test(d)) && m.ditos.some((d) => /colheu e plantou/.test(d)), m.ditos.slice(0, 12).join(" | "));
 	const resumos = m.ditos.filter((d) => d.startsWith("resumo:"));
-	assert.equal(resumos.length, 4);
+	assert.equal(new Set(resumos).size, resumos.length, "não repete o que não mudou");
+	m.bau.iron_ingot = 51;
+	await m.passar(outro, 11 * 60_000);
+	assert.match(m.ditos.filter((d) => d.startsWith("resumo:")).at(-1)!, /51 ferros/);
 	assert.match(resumos[0]!, /Ainda falta resolver: mochila cheia: G1, G2, G3, G4/);
 });
 

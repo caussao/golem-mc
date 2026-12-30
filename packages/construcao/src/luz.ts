@@ -28,7 +28,7 @@ const COPA = 128;
 const SUBSTITUI = /^(air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|leaf_litter|bush|short_dry_grass|tall_dry_grass)$/;
 const LIQUIDO = /^(water|lava|bubble_column|seagrass|tall_seagrass|kelp|kelp_plant)$/;
 const NAO_NASCE = /glass$|_leaves$|ice$|^(farmland|dirt_path|magma_block|barrier)$/;
-const NAO_APOIA = /_leaves$|ice$|^(farmland|dirt_path|magma_block|tnt)$/;
+const NAO_APOIA = /_leaves$|ice$|^(farmland|dirt_path|magma_block|tnt|powder_snow)$/;
 const CALCADA = /^(cobblestone|gravel|stone_bricks|bricks)$|_planks$|_bricks$|_stairs$|_slab$/;
 
 const conhecidos = new Map<Estado, number>();

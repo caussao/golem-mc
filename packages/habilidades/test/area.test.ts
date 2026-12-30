@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cena, escurosEm, type Obra, type PedidoDeObra } from "@golem/construcao";
+import { Cena, escurosEm, type Obra, obraDeLuz, type PedidoDeObra } from "@golem/construcao";
 import { avancarObra, escolherTerreno, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
 import { cabana } from "./cabana.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -71,4 +71,23 @@ test("não aplaina por cima de uma obra nem dentro d'água", async () => {
 	const lago = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	for (let x = -8; x < 8; x++) for (let z = -8; z < 0; z++) lago.mundo.set(`${x},63,${z}`, "water");
 	await assert.rejects(prepararPlano(lago.contexto(), area, 64), /tem água/);
+});
+
+test("na luz, um poste no fundo de um poço não o leva para baixo nem custa as outras tochas", async () => {
+	const poco = (x: number, z: number) => Math.abs(x) <= 1 && Math.abs(z) <= 1;
+	const m = new MundoFalso({ x: 80.5, y: 64, z: 0.5 }, (x, z) => (poco(x, z) ? 38 : 63));
+	const ctx = m.contexto();
+	const de = [[-44, -20], [-40, 22], [43, -21], [42, 20], [10, 3], [-9, 12]] as const;
+	const { projeto, origem } = obraDeLuz([{ x: 0, y: 39, z: 0, estado: "torch" }, ...de.map(([x, z]) => ({ x, y: 64, z, estado: "torch" }))]);
+	assert.equal(origem.y + projeto.entrada.y, 39, "a entrada do projeto é o fundo do poço");
+	const chao = { x: origem.x - 6, z: origem.z - 6, largura: projeto.tamanho.x + 12, alturas: [] as number[] };
+	for (let z = 0; z < projeto.tamanho.z + 12; z++) for (let x = 0; x < chao.largura; x++) chao.alturas.push(poco(chao.x + x, chao.z + z) ? 38 : 63);
+	let fundo = 64;
+	const { ir } = ctx.corpo;
+	ctx.corpo.ir = async (p, o) => { const foi = await ir(p, o); fundo = Math.min(fundo, m.eu.y); return foi; };
+	const { r, obra } = await fazer(m, ctx, { terreno: "luz" }, { projeto, origem, alicerce: [], chao });
+	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
+	assert.ok(fundo > 50, `desceu até ${fundo}`);
+	assert.equal(obra.certos, de.length, ctx.diario.slice(-10).join("\n"));
+	assert.ok(ctx.diario.filter((l) => l.includes("sem lugar de onde")).length < 3, ctx.diario.join("\n"));
 });

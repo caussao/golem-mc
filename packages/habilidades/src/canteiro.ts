@@ -101,6 +101,8 @@ export class Canteiro {
 	/** Quantas vezes cada célula não deu certo. */
 	readonly falhas = new Map<number, number>();
 	repescagens = 0;
+	/** Lugares a que ele não chega, ou de onde não alcança nada do que a conta dizia. */
+	readonly ruins = new Set<number>();
 
 	/** Com `parte`, cuida só daquele pedaço e do que há em volta dele. */
 	constructor(obra: Obra, parte?: ParteDaObra) {
@@ -357,7 +359,7 @@ export class Canteiro {
 		let melhor: { pe: Pos; descer: number; subir: number; nota: number } | undefined;
 		const avaliar = (pe: Pos, custo: number, descer: number, subir: number) => {
 			// Pela escada de mão só se passa: o navegador não para no meio dela.
-			if (SOBE.test(this.ver(pe)?.id ?? "")) return;
+			if (SOBE.test(this.ver(pe)?.id ?? "") || this.ruins.has(this.indice(pe))) return;
 			// De pé no baú ou na cama ele fica mais baixo do que a conta do alcance supõe.
 			if (subir === 0 && MOBILIA.test(this.ver({ ...pe, y: pe.y - 1 })?.id ?? "")) return;
 			let valor = 0;

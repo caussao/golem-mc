@@ -57,6 +57,8 @@ const EM_VOLTA = 8;
 const MAIOR_LUZ = 128;
 /** Quantas vezes se olha de novo se sobrou escuro. */
 const VOLTAS_DA_LUZ = 4;
+/** Parte das tochas da volta que precisa ter dado certo para valer outra. */
+const RENDEU = 0.3;
 /** Quanto dura um turno na mina, quando alguém pede. O resto ele cava nas horas vagas. */
 const TURNO_NA_MINA = 20 * 60_000;
 /** Até olhar de novo a mina, com a última fornada no fogo ou com os baús cheios. */
@@ -340,7 +342,10 @@ export class Obras {
 		// Só se sabe quantas tochas ficaram de pé quando a volta acaba.
 		const feitas = o.luz ? o.luz.tochas + Math.min(o.projeto?.blocos.filter((b) => b.estado === "torch").length ?? 0, o.certos ?? Infinity) : 0;
 		o.luz = { voltas: (o.luz?.voltas ?? 0) + 1, tochas: feitas, antes: o.luz?.antes ?? luz.escuros, sobrou: luz.escuros };
-		const acabou = !luz.obra || o.luz.voltas > VOLTAS_DA_LUZ;
+		// Se a última volta quase não rendeu, o que sobrou está onde ele não chega: outra só gastaria a noite.
+		const rendeu = o.fase !== "erguendo" || !o.total || (o.certos ?? 0) >= o.total * RENDEU;
+		const acabou = !luz.obra || o.luz.voltas > VOLTAS_DA_LUZ || !rendeu;
+		if (acabou && feitas === 0 && luz.obra && o.luz.voltas > 1) throw new ObraInviavel(`não consegui chegar a nenhum dos ${luz.tochas} lugares de pôr tocha`);
 		if (!acabou) {
 			Object.assign(o, luz.obra, { limpo: true });
 			for (const k of ["partes", "certos", "total"] as const) delete o[k];

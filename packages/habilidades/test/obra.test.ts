@@ -239,3 +239,34 @@ test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore 
 	assert.equal(m.estado({ x: o.x + limpa[0], y: o.y + 1, z: o.z + limpa[2] }), "air");
 	assert.equal(m.estado({ x: o.x + beiral.x, y: o.y + beiral.y - 1, z: o.z + beiral.z }), "air");
 });
+
+test("com escudo na outra mão, agacha para descascar a tora", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	m.escudo = true;
+	const casa = cabana();
+	const tora = casa.blocos.findIndex((b) => b.estado.includes("_log[axis=y]"));
+	const projeto = { ...casa, blocos: casa.blocos.map((b, i) => (i === tora ? { ...b, estado: `stripped_${b.estado}` } : b)) };
+	const { r, obra, ctx } = await erguer(m, projeto);
+	assert.equal(r, "pronto", ctx.diario.slice(-5).join("\n"));
+	assert.equal(obra.certos, obra.total, ctx.diario.slice(-5).join("\n"));
+});
+
+test("um lugar a que ele não chega não custa os blocos que dali se alcançariam", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const contexto = m.contexto.bind(m);
+	const ruins = new Set<string>();
+	m.contexto = () => {
+		const ctx = contexto();
+		const { ir } = ctx.corpo;
+		// Os primeiros lugares que ele escolher: a conta diz que dá, e o corpo nunca chega.
+		ctx.corpo.ir = async (p, o) => {
+			if (o?.alcance === 0.6 && !o.empilhar && (ruins.has(chave(p)) || ruins.size < 5)) { ruins.add(chave(p)); return false; }
+			return ir(p, o);
+		};
+		return ctx;
+	};
+	const { r, obra, ctx } = await erguer(m, cabana(), 120);
+	assert.ok(ruins.size > 0);
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
+});

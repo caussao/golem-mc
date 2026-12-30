@@ -5,20 +5,23 @@
  *   node ferramentas/prova-obra.ts --vaga 1 --semente plano --so cabana:pequena,pedra:media:spruce
  *   node ferramentas/prova-obra.ts --so chale,celeiro::spruce+oak     as casas rústicas prontas, com uma ou mais madeiras
  *   node ferramentas/prova-obra.ts --caso fuga     levado para longe, e fugindo de creepers, no meio da obra
+ *   node ferramentas/prova-obra.ts --so pastor --escudo       com escudo na outra mão, como quem já se equipou
+ *   node ferramentas/prova-obra.ts --caso porteira --vezes 40 entra e sai de um cercado com vacas e de uma plantação
+ *   node ferramentas/prova-obra.ts --caso luz --semente 77    põe tochas em postes num terreno torto, com poços fundos no meio
  *   node ferramentas/prova-obra.ts --caso cama     à noite, sem armadura, só falta a cama
  */
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { acabar, completar, type Estilo, gerar, materiais, MODELOS, type Obra, plantaDoEstilo, type Projeto, type Tamanho, TODO_LUXO, validar } from "@golem/construcao";
-import { avancarObra, conferirObra, ContextoVivo, escolherTerreno, Reflexos, tenho } from "@golem/habilidades";
+import { acabar, completar, projetoDoCampo, type Estilo, gerar, materiais, MODELOS, type Obra, plantaDoEstilo, type Projeto, type Tamanho, TODO_LUXO, validar } from "@golem/construcao";
+import { avancarObra, cercado, cercaDe, conferirObra, lembrarCerca, passarPorteira, prepararLuz, ContextoVivo, escolherTerreno, Reflexos, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { cabana } from "../packages/habilidades/test/cabana.ts";
 import { MundoDeTeste } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "1" }, semente: { type: "string", default: "plano" }, so: { type: "string", default: "cabana:pequena" }, monstros: { type: "boolean", default: false }, caso: { type: "string" } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "1" }, semente: { type: "string", default: "plano" }, so: { type: "string", default: "cabana:pequena" }, escudo: { type: "boolean", default: false }, vezes: { type: "string", default: "40" }, monstros: { type: "boolean", default: false }, caso: { type: "string" } } });
 const plano = values.semente === "plano";
 const nome = `obra-${values.vaga}`;
 // Da vaga 10 em diante o jogo de teste entra com o nome da equipe.
@@ -34,7 +37,92 @@ try {
 	const registrar = (t: string) => m.anotar(t);
 	const memoria = new Memoria(":memory:");
 	let casos = 0;
-	for (const caso of values.so.split(",")) {
+	if (values.caso === "porteira") for (const campo of ["cercado", "plantacao"] as const) {
+		const ctx = new ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar });
+		m.comando(`tp ${eu} ${campo === "cercado" ? 0 : 100} -60 0`);
+		await esperar(4_000);
+		const p = await m.corpo.estado();
+		const pedido = { campo, tamanho: "pequena" as const };
+		// A porteira para cada um dos quatro lados daria quatro projetos; espelhar o rumo de chegada basta.
+		const obra: Obra = { id: 900, dono: "", nomeDoDono: "", nome: campo, pedido, fase: "pronta", desenho: "estilo", perto: p, dimensao: p.dimensao, projeto: projetoDoCampo(pedido), origem: { x: Math.floor(p.x) + 14, y: -61, z: Math.floor(p.z) } };
+		const { origem: o, projeto } = obra as Required<Obra>;
+		m.comando(...projeto.blocos.map((b) => `setblock ${o.x + b.x} ${o.y + b.y} ${o.z + b.z} ${b.estado}`));
+		const cerca = cercaDe(obra);
+		lembrarCerca(ctx, cerca);
+		const meio = { x: (cerca.min.x + cerca.max.x) / 2, z: (cerca.min.z + cerca.max.z) / 2 };
+		if (campo === "cercado") m.comando(...[0, 1, 2].map((i) => `summon cow ${meio.x + i} -60 ${meio.z}`));
+		await esperar(2_000);
+		const conta = { entrar: 0, sair: 0 };
+		const erros: string[] = [];
+		const comecou = Date.now();
+		const vezes = Number(values.vezes);
+		for (let i = 0; i < vezes; i++) for (const sentido of ["entrar", "sair"] as const) {
+			const a = i * 2.4, r = sentido === "entrar" ? 9 + (i % 5) : 1.5;
+			// Entra vindo de lados diferentes; sai de pontos diferentes lá de dentro.
+			if (sentido === "entrar" || !cercado(cerca, await m.corpo.estado())) m.comando(`tp ${eu} ${(meio.x + Math.cos(a) * r).toFixed(2)} -60 ${(meio.z + Math.sin(a) * r).toFixed(2)}`);
+			else await m.corpo.ir({ x: meio.x + Math.cos(a) * r, y: -60, z: meio.z + Math.sin(a) * r }, { alcance: 1, cavar: false, empilhar: false, segundos: 5 });
+			await esperar(700);
+			await m.corpo.parar();
+			try {
+				await passarPorteira(ctx, cerca, sentido);
+				if (cercado(cerca, await m.corpo.estado()) === (sentido === "entrar")) conta[sentido]++;
+				else erros.push(`${sentido} ${i}: disse que passou`);
+			} catch (x) {
+				const e = await m.corpo.estado();
+				erros.push(`${sentido} ${i}: parou em ${e.x.toFixed(2)} ${e.z.toFixed(2)}`);
+			}
+		}
+		const t = `${campo}, porteira em ${cerca.porteira.x} ${cerca.porteira.z}: entrou ${conta.entrar}/${vezes}, saiu ${conta.sair}/${vezes}, ${((Date.now() - comecou) / 1000 / vezes / 2).toFixed(1)} s por passagem. ${erros.slice(0, 12).join("; ")}`;
+		m.anotar(t);
+		console.log(t);
+		if (erros.length > 0) ruins++;
+	}
+	else if (values.caso === "luz") {
+		const ctx = new ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar });
+		ctx.usarReflexo(new Reflexos(ctx).agir);
+		m.comando(`spreadplayers 0 0 0 8 false ${eu}`, `effect give ${eu} minecraft:saturation infinite 5`, `effect give ${eu} minecraft:haste infinite 1`, `give ${eu} iron_pickaxe`, `give ${eu} iron_axe`, `give ${eu} iron_shovel`, `give ${eu} cobblestone 64`, `give ${eu} torch 192`, `give ${eu} birch_fence 192`);
+		await esperar(6_000);
+		const p = await m.corpo.estado();
+		const [x, y, z] = [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)];
+		// Poços de 5 por 5 com 25 de fundo, um deles no meio, onde ficaria a "entrada" do projeto.
+		for (const [dx, dz] of [[4, 4], [-22, 14], [18, -20]] as const) m.comando(`fill ${x + dx} ${y - 25} ${z + dz} ${x + dx + 4} ${y + 15} ${z + dz + 4} air`);
+		await esperar(2_000);
+		const area = { x: x - 35, z: z - 36, largura: 71, fundo: 72 };
+		const comeco = Date.now();
+		let fundo = p.y, voltas = 0, foi = 0, postas = 0, antes = 0, sobrou = 0;
+		const abaixo = setInterval(() => void m.corpo.estado().then((e) => { fundo = Math.min(fundo, e.y); if (e.y < y - 14) foi++; }).catch(() => undefined), 500);
+		try {
+			for (; voltas < 4 && Date.now() - comeco < 15 * 60_000; voltas++) {
+				const luz = await prepararLuz(ctx, area, y, "birch");
+				if (voltas === 0) antes = luz.escuros;
+				sobrou = luz.escuros;
+				if (!luz.obra) break;
+				const obra: Obra = { id: 800 + voltas, dono: "", nomeDoDono: "", nome: "luz", pedido: { terreno: "luz" }, fase: "erguendo", desenho: "estilo", perto: p, dimensao: p.dimensao, limpo: true, ...luz.obra };
+				const desde = Date.now();
+				let r = "";
+				while (r !== "pronto" && Date.now() - comeco < 15 * 60_000) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async (pedidos) => {
+					const tem = await tenho(ctx);
+					const falta = pedidos.filter((q) => (tem.get(q.item) ?? 0) < q.quantidade);
+					m.comando(...falta.map((q) => `give ${eu} ${q.item} ${q.quantidade}`));
+					if (falta.length > 0) await esperar(800);
+					return falta.length === 0 ? "pronto" : "andou";
+				} });
+				postas += obra.certos ?? 0;
+				const t = `luz, volta ${voltas + 1}: ${r || "sem fim"}, ${obra.certos}/${obra.total} blocos em ${((Date.now() - desde) / 1000).toFixed(0)} s`;
+				m.anotar(t);
+				console.log(t);
+				if ((obra.certos ?? 0) < (obra.total ?? 0) * 0.1) break;
+			}
+		} catch (x) {
+			ruins++;
+			console.log(`luz: FALHOU: ${(x as Error).message}`);
+		}
+		clearInterval(abaixo);
+		const t = `luz: ${postas} blocos postos em ${((Date.now() - comeco) / 1000).toFixed(0)} s, escuros ${antes} -> ${sobrou}; partiu de y ${y}, foi até y ${fundo.toFixed(0)}, ${(foi / 2).toFixed(0)} s abaixo de y ${y - 14}`;
+		m.anotar(t);
+		console.log(t);
+	}
+	else for (const caso of values.so.split(",")) {
 		const [estilo, tamanho, madeira, andares, parede] = caso.split(":");
 		const modelo = MODELOS.find((x) => x === estilo);
 		const pedido = estilo === "mao" ? undefined : completar({ ...(modelo ? { modelo } : { estilo: estilo as Estilo, tamanho: tamanho as Tamanho }), ...(madeira ? { madeira: madeira.split("+")[0]! } : {}), ...(andares ? { andares: Number(andares) } : {}), ...(parede ? { parede } : {}) });
@@ -45,6 +133,7 @@ try {
 		ctx.usarReflexo(new Reflexos(ctx).agir);
 		await m.corpo.renascer().catch(() => undefined);
 		m.comando(`clear ${eu}`, `spreadplayers ${casos++ * 80} 0 0 8 false ${eu}`, `effect give ${eu} minecraft:saturation 5 5`, `give ${eu} iron_pickaxe`, `give ${eu} iron_axe`, `give ${eu} iron_shovel`, `give ${eu} iron_sword`, `give ${eu} cooked_beef 16`, `give ${eu} dirt 64`);
+		if (values.escudo) m.comando(`item replace entity ${eu} weapon.offhand with shield`);
 		await esperar(4_000);
 		const e = await m.corpo.estado();
 		const comeco = Date.now();
