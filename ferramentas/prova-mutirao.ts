@@ -1,17 +1,18 @@
 /**
  * Prova do mutirão da cama, no jogo de verdade, em sobrevivência e com monstros: o chefe de verdade e quatro Golems.
  *
- *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2] [--cedo] [--creeper]
+ *   node ferramentas/prova-mutirao.ts --vaga 310 --semente 401 [--noites 2] [--cedo] [--creeper] [--baus]
  *
  * Dormitório de pé, quatro camas num baú da praça, ninguém com cama armada e todos espalhados quando escurece. O chefe só liga
  * depois que eles já se fecharam no chão; com --cedo, liga uns dois minutos e meio antes de escurecer. Vale se a noite passar com os quatro na cama e ninguém morrer. A regra é a de uma partida: um acordado segura a noite.
+ * Com --baus, o dormitório já está cheio deles, como numa vila de alguns dias.
  * Com --creeper, um deles aparece do lado de fora da parede assim que o primeiro Golem chega: com ele ali, o jogo não deixa ninguém dormir.
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { lugaresDoEstoque, planejarVila, raioDaVila, type Relevo } from "@golem/construcao";
+import { lugaresDoEstoque, planejarVila, raioDaVila, vagasDeBau, type Relevo } from "@golem/construcao";
 import { CorpoMcpFabric, Ponte, type Pos } from "@golem/corpo";
 import { Elos } from "@golem/habilidades";
 import { Memoria, Quadro } from "@golem/memoria";
@@ -22,7 +23,7 @@ import { Gerente } from "../apps/golem/src/gerente.ts";
 import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" }, cedo: { type: "boolean", default: false }, creeper: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "310" }, semente: { type: "string", default: "401" }, noites: { type: "string", default: "2" }, cedo: { type: "boolean", default: false }, baus: { type: "boolean", default: false }, creeper: { type: "boolean", default: false } } });
 const nomes = ["Golem", "Golem2", "Golem3", "Golem4"], ana = { nome: "Ana", uuid: uuidOffline("Ana") };
 const pasta = join(TESTE, `mutirao${values.vaga}`), quadro = join(pasta, "quadro.db");
 await rm(pasta, { recursive: true, force: true });
@@ -60,6 +61,7 @@ try {
 	// O que se mede é a noite: o dormitório sai pronto pelo console, como o plano o desenhou.
 	m.comando(`forceload add ${o.x} ${o.z} ${o.x + t.x} ${o.z + t.z}`, `fill ${o.x - 1} ${o.y} ${o.z - 1} ${o.x + t.x} ${o.y + t.y + 3} ${o.z + t.z} air`, `fill ${o.x - 1} ${o.y - 2} ${o.z - 1} ${o.x + t.x} ${o.y - 1} ${o.z + t.z} dirt`,
 		...[...l.projeto!.blocos].sort((a, b) => a.y - b.y || Number(/torch|door|bed/.test(a.estado)) - Number(/torch|door|bed/.test(b.estado))).map((b) => `setblock ${o.x + b.x} ${o.y + b.y} ${o.z + b.z} ${b.estado}`));
+	if (values.baus) m.comando(...vagasDeBau(l.projeto!, nomes.length).map((b) => `setblock ${o.x + b.x} ${o.y + b.y} ${o.z + b.z} chest`));
 	Object.assign(l, { estado: "pronto", volta: true });
 	const camas = lugaresDeDormir(vila), bau = lugaresDoEstoque(vila, relevo).sort((a, b) => Math.hypot(b.x - o.x, b.z - o.z) - Math.hypot(a.x - o.x, a.z - o.z))[0]!;
 	linha(`dormitório em ${o.x} ${o.y} ${o.z}, com ${camas.length} lugares; baú das camas em ${bau.x} ${bau.y} ${bau.z}, a ${Math.round(Math.hypot(bau.x - o.x, bau.z - o.z))} blocos`);
@@ -95,7 +97,9 @@ try {
 			for (const n of nomes) if (!deitaram.has(n) && await deitado(n)) { deitaram.set(n, s()); linha(`  ${n} deitou, ${s()} s, hora ${await hora()}`); }
 			if (!posto && (await Promise.all(nomes.map((n) => m.posicao(n)))).some((q) => q.x > o.x && q.x < o.x + t.x && q.z > o.z && q.z < o.z + t.z)) {
 				posto = true;
-				m.comando(`execute positioned ${o.x + t.x + 1} ~ ${o.z + Math.floor(t.z / 2)} positioned over motion_blocking_no_leaves run summon creeper ~ ~ ~ {PersistenceRequired:1b,Tags:["provado"]}`);
+				// No nível do piso, com espaço em volta: num barranco ele ficaria alto demais para atrapalhar.
+				const [cx, cz] = [o.x + t.x + 2, o.z + Math.floor(t.z / 2)];
+				m.comando(`fill ${cx - 1} ${o.y} ${cz - 2} ${cx + 2} ${o.y} ${cz + 2} dirt`, `fill ${cx - 1} ${o.y + 1} ${cz - 2} ${cx + 2} ${o.y + 4} ${cz + 2} air`, `summon creeper ${cx + 0.5} ${o.y + 1} ${cz + 0.5} {PersistenceRequired:1b,Tags:["provado"]}`);
 				await esperar(300);
 				linha(`  creeper do lado de fora, ${s()} s, ${(await m.perguntar("data get entity @e[tag=provado,limit=1] Pos", /has the following entity data: (.+)|No entity was found/))[0].slice(-60)}`);
 			}

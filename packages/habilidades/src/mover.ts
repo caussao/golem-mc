@@ -588,7 +588,9 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 	// Deitado, a meio bloco do chão, nada disto o move.
 	const acima = e.y - Math.floor(e.y);
 	const cama = acima > 0.5 && acima < 0.75 && (await corpo.varrer(1)).pontos.find((b) => b.id.endsWith("_bed") && noPlano(b, e) < 3);
-	if (cama && await deitadoEm(ctx, cama)) {
+	// Quem veio por `/tp` até um colega deitado cai em cima dele: a cama não é sua, e desarmá-la acordaria o outro.
+	const deOutro = cama && (await corpo.entidades(3, ["player"])).some((x) => noPlano(x, e) < 0.8 && Math.abs(x.y - e.y) < 0.4);
+	if (cama && !deOutro && await deitadoEm(ctx, cama)) {
 		ctx.registrar("estou deitado: levanto antes de andar");
 		return levantar(ctx, cama, e);
 	}
@@ -601,7 +603,8 @@ async function desencalhar(ctx: Contexto, destino: Pos, vez: number): Promise<vo
 		const caminho = coluna.slice(0, 2);
 		// Precisa haver chão, ou água, a uma queda que não machuca.
 		if (coluna.some((b) => b.id === "lava") || !coluna.slice(2).some((b) => temBloco(b) || b.id === "water")) continue;
-		const fechados = caminho.filter((b) => b.altura > 0);
+		// De cima de uma cama passa-se para a outra metade, ou para a do lado, sem abrir nada.
+		const fechados = caminho.filter((b) => b.altura > (cama && b.y === p.y && b.id.endsWith("_bed") ? acima + 0.05 : 0));
 		if (fechados.some((b) => b.dureza < 0 || b.dureza > 5 || DE_ALGUEM.test(b.id) || obras.some((c) => dentroDe(c, b)))) continue;
 		if ((await corpo.blocos(fechados.flatMap(vizinhos))).some((b) => b.id === "lava")) continue;
 		let livre = true;
