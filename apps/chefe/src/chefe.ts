@@ -272,7 +272,7 @@ export class Chefe implements Central {
 		switch (t.tipo) {
 			case "erguer": return t.texto === "armazém" ? "a equipe precisa de uma sala de baús" : "";
 			case "iluminar": return "vila escura enche de monstro";
-			case "cuidar": return "já deu tempo de crescer";
+			case "cuidar": return t.obra.campo === "cercado" ? "faz tempo que ninguém alimenta os bichos" : "já deu tempo de crescer";
 			case "equipar": return [...(t.itens.length > 0 ? [`falta a ele: ${t.itens.map((i) => nomeEmPortugues(i)).join(", ")}`] : []), ...(t.camas.length > 0 ? ["a cama vai para junto das outras"] : [])].join("; ");
 			case "juntar": {
 				const semArmadura = this.#equipados().filter((x) => x.tem?.semFerro.includes("iron_chestplate")).length;
@@ -575,7 +575,8 @@ export class Chefe implements Central {
 			this.#falar(acabou ? `a vila está iluminada, por ${r.nome}.` : `${r.nome} clareou uma parte da vila. ${luz.faltam.length === 1 ? "Falta mais uma" : `Faltam mais ${luz.faltam.length}`}.`);
 		} else if (e.tipo === "cuidar") {
 			(this.#estado.cuidados ??= {})[e.lote!] = this.#agora();
-			this.#falar(`${r.nome} colheu e plantou de novo: ${this.#vila && loteDe(this.#vila, e.lote!)?.nome}.`);
+			const campo = this.#vila && loteDe(this.#vila, e.lote!);
+			this.#falar(`${r.nome} ${campo?.tipo === "cercado" ? "cuidou dos bichos" : "colheu e plantou de novo"}: ${campo?.nome}.`);
 		} else if (e.tipo === "equipar") this.#registrar(`${r.nome} está equipado`);
 		else {
 			this.#chegou.set(e.item!, this.#agora());
