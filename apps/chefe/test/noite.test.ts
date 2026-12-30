@@ -4,6 +4,7 @@ import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, Sem
 import { E_NOITE } from "@golem/habilidades";
 import { lerTarefa, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { areaDaVila, deFrente } from "@golem/construcao";
+import { camasDaCasa } from "../src/preparo.ts";
 import { ana, comPreparo, comTudo, type GolemDeMentira, oque } from "./mentira.ts";
 
 const ARMADURA = ["iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots"];
@@ -182,8 +183,10 @@ test("o armazém espera duas casas, e então vira mutirão: um na madeira, outro
 
 test("deitar cedo: pouco antes de escurecer todos vão para a cama no dormitório, e quem dorme espera a noite passar", async () => {
 	/** `mexer`: o que há de errado nessa tarde. */
-	const tarde = async (mexer: (gs: GolemDeMentira[]) => void = () => {}, falta = 80_000) => {
-		const m = await comTudo(["G1", "G2", "G3"], () => false);
+	let casa: any;
+	const tarde = async (mexer: (gs: GolemDeMentira[]) => void = () => {}, falta = 80_000, mudou = false) => {
+		casa = undefined;
+		const m = await comTudo(["G1", "G2", "G3"], (l) => mudou && l.tipo === "casa" && !l.dormitorio && (casa ??= l) === l);
 		m.bau.iron_ingot = 0;
 		for (const g of m.golems) { g.dorme = true; g.tem = { ...g.tem!, semFerro: ARMADURA }; g.mais = { corpo: { vida: 20, fome: 20 } }; g.onde = { ...g.tem!.cama!, x: g.tem!.cama!.x + 200, dimensao: "overworld" }; }
 		noite(m.golems, false, 5 * 60_000);
@@ -212,6 +215,13 @@ test("deitar cedo: pouco antes de escurecer todos vão para a cama no dormitóri
 		"todos de armadura": (gs) => { for (const g of gs) g.tem = { ...g.tem!, semFerro: [] }; },
 	};
 	for (const [porque, mexer] of Object.entries(naoVao)) assert.equal((await tarde(mexer)).dormem(), 0, porque);
+	// Um deles já se mudou: a cama na casa dele, pronta, vale igual.
+	const naCasa = (gs: GolemDeMentira[]) => {
+		const [cama] = camasDaCasa(casa) as [{ x: number; y: number; z: number }];
+		gs[1]!.tem = { ...gs[1]!.tem!, cama };
+		gs[1]!.onde = { ...gs[1]!.onde, x: cama.x + 30, z: cama.z };
+	};
+	assert.equal((await tarde(naCasa, 80_000, true)).dormem(), 3, "casa própria");
 	// Passada a briga, vão.
 	const n = await tarde(naoVao["alguém apanhando"]);
 	for (let i = 0; i < 12; i++) await n.passar(n.outro);

@@ -1147,7 +1147,8 @@ export class Chefe implements Central {
 		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || !(noite || falta < HORA_DE_DEITAR) || entregas.some((e) => e.tipo === "dormir")) return;
 		// Vir de longe custa a todos uns dois minutos: só vale por quem, sem armadura, perderia a noite inteira fechado no chão.
 		if (!noite && this.#equipados().filter(semArmadura).length * 3 < this.#equipados().length) return;
-		const abrigos = this.#lotes().filter((l) => l.dormitorio && l.estado === "pronto").map((l) => l.area);
+		// A casa de cada um também é abrigo.
+		const abrigos = this.#lotes().filter((l) => (l.dormitorio || l.tipo === "casa") && l.estado === "pronto").map((l) => l.area);
 		const dentro = ({ x, z }: Pos) => abrigos.some((a) => x >= a.x && x < a.x + a.largura && z >= a.z && z < a.z + a.fundo);
 		const equipe = this.#contatos.filter((c) => this.#vistos.has(c.id) && !this.#caidos.has(c.id)).map((c) => ({ c, r: this.#respondeu(c.id), e: entregas.find((x) => x.golem === c.id) }));
 		const pode = ({ c, r, e }: (typeof equipe)[number]) => {

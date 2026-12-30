@@ -254,6 +254,11 @@ export class Obras {
 		return this.erguendo(t) && !o!.vistoria && ehDormitorio(o!.projeto!);
 	}
 
+	/** Mais da metade do dormitório de pé: fechá-lo leva segundos, e é abrigo para todos. */
+	quaseAbrigo(t: Trabalho): boolean {
+		return this.abrigando(t) && (porcento(this.achar(t.obra)!) ?? 0) >= 50;
+	}
+
 	/** Uma obra grande só começa com a palavra de um dono. Não depende do terreno, então ele pode estar em outra obra. */
 	#pedirAprovacao(o: ObraGuardada): void {
 		if (o.fase !== "projetando" || o.origem || !grande(o)) return;

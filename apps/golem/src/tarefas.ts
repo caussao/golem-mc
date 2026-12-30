@@ -135,8 +135,11 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 		case "guardar": await guardarTudo(ctx, (i) => (tarefa.menos?.includes(i) ? Infinity : ficaComigo(i))); return "pronto";
 		case "dormir": {
 			// O chefe só chama os outros depois que este passo termina: as camas estão armadas, e ele, ao lado da sua.
-			if (tarefa.lugar && !(await prontoParaDeitar(ctx, tarefa.lugar))) {
+			// Já ao lado dela também é um passo: calado, ele dormia sozinho e ninguém era chamado.
+			if (tarefa.lugar && (!t.feito || !(await prontoParaDeitar(ctx, tarefa.lugar)))) {
 				await irParaACama(ctx, tarefa.lugar);
+				t.feito = 1;
+				meios.salvar();
 				return "andou";
 			}
 			// Chamado pouco antes de escurecer: vai para o lado da cama e espera ali.

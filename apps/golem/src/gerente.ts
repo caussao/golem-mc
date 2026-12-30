@@ -73,6 +73,8 @@ const NOITE_INTEIRA = 10 * 60_000;
 const IDA_E_VOLTA_DA_CACA = 200;
 /** Sem sair do lugar nem mexer no inventário por este tempo, com algo a fazer, ele está preso. */
 const PARADO_DEMAIS = 100_000;
+/** Escuro, no máximo isto para acabar de fechar o dormitório. */
+const PARA_FECHAR = 45_000;
 /** Quanto esperar antes de tentar de novo uma vontade que falhou. Dobra a cada falha seguida. */
 const ESPERA_MS = 45_000;
 const ESPERA_MAXIMA_MS = 15 * 60_000;
@@ -201,6 +203,8 @@ export class Gerente implements Central {
 	/** Parado diante da fornalha, sem mais nada a fazer. Um pedido novo o tira dali. */
 	#plantado = false;
 
+	#fechando: { obra: number | undefined; ate: number } | undefined;
+
 	constructor(o: OpcoesGerente) {
 		const registrar = (t: string) => {
 			this.#ultimoTexto = t;
@@ -227,6 +231,15 @@ export class Gerente implements Central {
 			noiteNaTerra: () => {
 				if (!this.#elos || this.#seguindo || this.#assumido || this.#pausado || this.#plantado) return false;
 				const t = servicoDaNoite(this.fila.itens, this.#fazendo);
+				const obra = this.fila.itens.find((x) => x.id === this.#fazendo);
+				if (obra && eNoite(this.ctx) === true && this.#obras.quaseAbrigo(obra)) {
+					// Faltavam dez segundos para o teto fechar, e ele se enterrou ao lado.
+					if (this.#fechando?.obra !== obra.obra) {
+						this.#fechando = { obra: obra.obra, ate: Date.now() + PARA_FECHAR };
+						registrar("escureceu, e falta pouco para o dormitório fechar: termino");
+					}
+					if (Date.now() < this.#fechando!.ate) return false;
+				}
 				// No mutirão a noite dos quatro depende de ele chegar: não se enterra no caminho, e muito ferido devolve a tarefa ao chefe.
 				if (t?.tipo === "dormir" && t.lugar) return t.lugar;
 				return t?.tipo === "dormir" || /^dormir(?: aqui)?$/.test(this.#atividade) ? "cama" : true;

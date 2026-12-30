@@ -321,6 +321,16 @@ test("ordem de superfície no meio da noite, sem armadura: espera fechado em vez
 	}
 });
 
+test("mutirão: o guia que já está ao lado da cama conta um passo antes de deitar, e é por ele que o chefe chama os outros", async () => {
+	const c = cena({ tipo: "dormir", lugar: { cama: { x: 1, y: 64, z: 0 }, armar: [] } }), { memoria, corpo } = c.ctx;
+	for (const [k, parte] of [["1,64,0", "head"], ["2,64,0", "foot"]] as const) c.m.mundo.set(k, `white_bed[facing=west,part=${parte}]`);
+	memoria.guardar("cama", { x: 1, y: 64, z: 0 });
+	let clicou = 0;
+	Object.assign(corpo, { hora: async () => 13_000, usarEm: async () => { clicou++; } });
+	const r = await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto" });
+	assert.deepEqual([r, clicou], ["andou", 0], c.ctx.diario.join("\n"));
+});
+
 test("chamado antes de escurecer, vai para o lado da cama, espera, e só deita quando já é noite", async () => {
 	const c = cena({ tipo: "dormir" }), cama = { x: 9, y: 64, z: 0 }, { memoria, corpo } = c.ctx;
 	c.m.mundo.set("9,64,0", "white_bed[facing=east,part=head]");
