@@ -1,5 +1,5 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
-import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, olhos, texto } from "./contexto.ts";
+import { contar, centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, olhos, texto } from "./contexto.ts";
 import { mudaDe, replantar, type Toco, tocos } from "./bosque.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { abastecer } from "./estoque.ts";
@@ -64,6 +64,7 @@ type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: E
 /** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
 const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
 const PERTO_DO_CAIDO = 9;
+const MUDAS_QUE_BASTAM = 4;
 /** Com a muda na mochila, o pé cortado a esta distância vale o desvio. */
 const PERTO_DO_TOCO = 14;
 
@@ -188,7 +189,9 @@ export class Oportunidades {
 		const ctx = this.#ctx;
 		const [itens, gente] = await Promise.all([ctx.corpo.entidades(PERTO_DO_CAIDO, ["item"]), ctx.corpo.entidades(24, ["player"])]);
 		if (itens.some((x) => DE_QUEM_MORREU.test(x.item?.id ?? ""))) return undefined;
-		return itens.find((x) => x.item && valeApanhar(x.item.id) && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid) && !gente.some((g) => distancia(g, x) < 6) && !intocavel(ctx, e.dimensao, x));
+		// Quem já tem com que replantar não sobe numa copa por mais uma muda: cada ida custava 13 s e uma queda.
+		const mochila = itens.some((x) => x.item?.id.endsWith("_sapling")) ? contar(await ctx.corpo.inventario()) : undefined;
+		return itens.find((x) => x.item && valeApanhar(x.item.id) && !(x.item.id.endsWith("_sapling") && (mochila?.get(x.item.id) ?? 0) >= MUDAS_QUE_BASTAM) && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid) && !gente.some((g) => distancia(g, x) < 6) && !intocavel(ctx, e.dimensao, x));
 	}
 
 	async #apanhar(x: Entidade): Promise<void> {

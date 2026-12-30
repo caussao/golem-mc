@@ -233,6 +233,27 @@ test("não vai de /tp para o meio de um bando nem para quem está fugindo; vai a
 	assert.deepEqual(await tentar({ fundo: 58 }), ["/tp Golem2"], "uns degraus não contam");
 });
 
+test("o colega de quem ele ia pegar o atalho já tinha ido embora: tenta outro, uma vez só", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const { atalhoPeloColega } = await import("../src/jogadores.ts");
+	const tentar = async (deFato: Record<string, number>) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const ctx = m.contexto(), ditos: string[] = [];
+		// O quadro ainda mostra os dois perto da ovelha.
+		const la = [{ nome: "Golem3", x: 190 }, { nome: "Golem4", x: 170 }].map((c) => ({ dimensao: "overworld", y: 64, z: 0.5, ...c }));
+		Object.assign(ctx.corpo, {
+			falar: async (t: string) => { ditos.push(t); m.eu = { x: deFato[t.slice(4)]!, y: 64, z: 0.5 }; }, fechar: async () => {}, parar: async () => {}, nomesAVista: async () => [],
+			entidades: async () => (ditos.length > 0 ? [{ uuid: ditos.at(-1)!, tipo: "player", especie: "player", distancia: 0.5, ...m.eu }] : []),
+		});
+		Object.assign(ctx, { comandos: { kill: true, tp: true }, equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, terras: [], alheias: () => new Map(), colegas: () => la } });
+		await atalhoPeloColega(ctx, { x: 200, y: 64, z: 0 });
+		return ditos;
+	};
+	assert.deepEqual(await tentar({ Golem3: 190, Golem4: 170 }), ["/tp Golem3"]);
+	assert.deepEqual(await tentar({ Golem3: 3, Golem4: 170 }), ["/tp Golem3", "/tp Golem4"]);
+	assert.deepEqual(await tentar({ Golem3: 3, Golem4: 5 }), ["/tp Golem3", "/tp Golem4"]);
+});
+
 test("preso no fundo da mina: vai de /tp até o colega na superfície e termina o caminho a pé; sem ninguém mais perto, diz que não chega", async () => {
 	const { MundoFalso } = await import("./mundo-falso.ts");
 	const { irPara } = await import("../src/mover.ts");

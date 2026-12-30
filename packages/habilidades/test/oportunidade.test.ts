@@ -72,6 +72,8 @@ test("o que ficou no chão: apanha o que é útil, e deixa lixo, o que está com
 	assert.equal(await vale({ caidos: [caido("cobblestone")] }), false);
 	assert.equal(await vale({ caidos: [caido("oak_log")], gente: [{ tipo: "player", especie: "player", x: 5 }] }), false);
 	assert.equal(await vale({ caidos: [caido("oak_log"), caido("iron_pickaxe")] }), false);
+	assert.equal(await vale({ caidos: [caido("oak_sapling")], tem: [["birch_sapling", 9]] }), true);
+	assert.equal(await vale({ caidos: [caido("oak_sapling")], tem: [["oak_sapling", 4]] }), false, "já tem com que replantar");
 });
 
 test("passando por um pé cortado com a muda daquela árvore, replanta", async () => {

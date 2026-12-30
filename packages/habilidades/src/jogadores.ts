@@ -83,16 +83,23 @@ function emApuro(ctx: Contexto, c: Colega, dimensao: string): boolean {
 
 /** Antes de uma caminhada longa: se outro Golem está bem mais perto do destino, vai até ele com `/tp`. */
 export async function atalhoPeloColega(ctx: Contexto, destino: Pos): Promise<boolean> {
+	const foi = new Set<string>();
+	// O colega também anda de /tp: um foi até a ovelha dele enquanto ele vinha para cá, e sobraram 187 blocos a pé. Se não adiantou, tenta outro.
+	while (foi.size < 2 && await umAtalho(ctx, destino, foi));
+	return foi.size > 0 && (atalhoFalhou.get(ctx.corpo) ?? 0) <= Date.now();
+}
+async function umAtalho(ctx: Contexto, destino: Pos, foi: Set<string>): Promise<boolean> {
 	if (!ctx.equipe?.colegas || !podeTp(ctx) || (atalhoFalhou.get(ctx.corpo) ?? 0) > Date.now()) return false;
 	const e = await ctx.corpo.estado();
 	const falta = noPlano(e, destino);
 	if (falta < LONGE_A_PE) return false;
 	const nu = !(await armadurado(ctx));
-	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && !(nu && emApuro(ctx, c, e.dimensao))).sort((a, b) => caminhada(a, destino) - caminhada(b, destino));
+	const [colega] = ctx.equipe.colegas().filter((c) => c.dimensao === e.dimensao && !foi.has(c.nome) && !(nu && emApuro(ctx, c, e.dimensao))).sort((a, b) => caminhada(a, destino) - caminhada(b, destino));
 	if (!colega || caminhada(colega, destino) + LONGE_A_PE / 2 > falta) return false;
 	ctx.registrar(`${colega.nome} está a ${Math.round(noPlano(colega, destino))} blocos de onde preciso ir, e eu a ${Math.round(falta)}: vou até ele com /tp`);
 	const chegou = await teleportar(ctx, { nome: colega.nome, uuid: `nome:${colega.nome.toLowerCase()}` });
 	if (!chegou) atalhoFalhou.set(ctx.corpo, Date.now() + ATALHO_FALHOU_MS);
+	else foi.add(colega.nome);
 	return chegou;
 }
 
