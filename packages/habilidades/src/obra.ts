@@ -201,6 +201,16 @@ async function esperarDentro(ctx: Contexto, obra: Obra): Promise<void> {
 	await ctx.respirar(3000);
 }
 
+const USOS_DA_PA = 131;
+const PAS_DE_UMA_VEZ = 4;
+/** Cada pá que quebra no meio do terreno é outra ida à bancada: leva logo as que a terra desta obra pede. */
+async function pasParaA(ctx: Contexto, obra: Obra, parte: ParteDaObra | undefined, aberto: Canteiro | undefined): Promise<number> {
+	const c = aberto ?? new Canteiro(obra, parte);
+	await ler(ctx, c, c.celulas());
+	if (!c.lido) return 1;
+	return Math.max(1, Math.min(PAS_DE_UMA_VEZ, Math.ceil(c.pendencias().limpar.length / USOS_DA_PA)));
+}
+
 async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte?: ParteDaObra): Promise<"pronto" | "andou" | "esperando"> {
 	const { tamanho } = obra.projeto!;
 	/** Onde fica anotado o andamento: na própria obra ou na parte dela. */
@@ -213,7 +223,10 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		// Centenas de blocos por cavar e cortar: com as mãos, cada um levaria o triplo do tempo.
 		const tem = [...(await tenho(ctx)).keys()];
 		const faltam = ["pickaxe", "axe", "shovel"].filter((f) => !tem.some((i) => i.endsWith(`_${f}`) && !/^(wooden|golden)_/.test(i)));
-		if (faltam.length > 0) lotes.set(obra, faltam.map((f) => ({ tipo: "ter", item: `stone_${f}`, quantidade: 1 })));
+		if (faltam.length > 0) {
+			const pas = faltam.includes("shovel") ? await pasParaA(ctx, obra, parte, canteiros.get(ficha)) : 1;
+			lotes.set(obra, faltam.map((f) => ({ tipo: "ter", item: `stone_${f}`, quantidade: f === "shovel" ? pas : 1 })));
+		}
 	}
 	const lote = lotes.get(obra);
 	const soCama = lote?.length === 1 && lote[0]!.tipo === "ter" && eCama(lote[0]!.item);

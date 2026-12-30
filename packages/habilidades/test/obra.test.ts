@@ -244,6 +244,25 @@ test("morro encostado na casa: abre um corredor em volta, e deixa baú, árvore 
 	assert.equal(m.estado({ x: o.x + beiral.x, y: o.y + beiral.y - 1, z: o.z + beiral.z }), "air");
 });
 
+test("num barranco, pede de uma vez as pás que a terra gasta, e num terreno limpo só uma", async () => {
+	const pas = async (altura: number) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const ctx = m.contexto();
+		const terreno = await escolherTerreno(ctx, cabana(), m.eu);
+		const { origem: o, projeto: p } = terreno;
+		for (const b of p.blocos) if (b.y > 0 && b.y <= altura) m.mundo.set(chave({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z }), "dirt");
+		const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...terreno };
+		m.dar([["stone_axe", 1], ["stone_pickaxe", 1]]);
+		let lote: readonly { item?: string; quantidade?: number }[] = [];
+		await avancarObra(ctx, obra, { salvar: () => {}, avancar: async (l) => { lote = l as typeof lote; return "andou"; } });
+		return { terra: p.blocos.filter((b) => b.y > 0 && b.y <= altura).length, lote };
+	};
+	assert.deepEqual((await pas(0)).lote.map((l) => [l.item, l.quantidade]), [["stone_shovel", 1]]);
+	const { terra, lote } = await pas(9);
+	assert.ok(terra > 131, `só ${terra} de terra`);
+	assert.deepEqual(lote.map((l) => [l.item, l.quantidade]), [["stone_shovel", Math.min(4, Math.ceil(terra / 131))]]);
+});
+
 test("vão ao lado da casa: aterra em degraus, com terra e não com pedregulho, e a terra fica quando o andaime sai", async () => {
 	// O chão cai dois blocos logo depois da parede do lado de maior x.
 	const plano = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
