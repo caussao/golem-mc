@@ -163,7 +163,8 @@ try {
 		vila = daVila();
 	}
 	if (!vila) throw new Error(`nenhum de ${LUGARES} lugares serviu para a vila; tente outra semente`);
-	const casas = vila.lotes.filter((l) => l.tipo === "casa");
+	// O armazém é do chefe: ele o põe sem ninguém pedir.
+	const casas = vila.lotes.filter((l) => l.tipo === "casa" && l.pedido?.modelo !== "armazem");
 	conferir("o plano tem as casas, a praça, as ruas e a plantação", casas.length === Number(values.casas) && ["rua", "praca", "plantacao"].every((t) => vila!.lotes.some((l) => l.tipo === t)), await conversar("plano"));
 
 	const vistas = new Set<string>();
