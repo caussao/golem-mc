@@ -15,7 +15,7 @@ import { AJUDA, CASAS_PADRAO, falaDeVila, lerFrases, MAX_CASAS, semDuvida, type 
 import { COMIDA } from "../../golem/src/comum.ts";
 import { nomeEmPortugues } from "../../golem/src/nomes.ts";
 import { oQueJuntar } from "./materiais.ts";
-import { CAMA, type Falta, ferroDe, maximoErguendo, type Onde, oQuePreparar, paraEquipar } from "./preparo.ts";
+import { CAMA, type Falta, ferroDe, LINGOTE, maximoErguendo, type Onde, oQuePreparar, paraEquipar } from "./preparo.ts";
 
 /** Os prazos, em ms. Os testes encurtam. */
 export interface Prazos {
@@ -96,6 +96,8 @@ const POUCA_TERRA = 8;
 const ATE_CLAREAR = 2 * 60_000;
 /** Entre uma busca e outra da mesma coisa para a equipe. */
 const BUSCAR_DE_NOVO = 10 * 60_000;
+/** O ferro da armadura de todos vem em várias viagens. O que cada um já veste se vê na hora, então basta esperar o baú aparecer. */
+const MAIS_FERRO = 90_000;
 /** Sem lugar plano conhecido, vai a esta distância em cada direção. */
 const PASSO_DA_BUSCA = 110;
 const VAZIO: Estado = { fase: "sem-vila", vila: "", parado: false, entregas: [], feitas: 0, obras: {} };
@@ -251,7 +253,8 @@ export class Chefe implements Central {
 		if (obras.length <= maximo) return;
 		for (const e of obras.sort((a, b) => certos(a) - certos(b))) {
 			const c = this.#contatos.find((x) => x.id === e.golem)!;
-			if (!this.#falta(c)) continue;
+			// A cama que a própria casa pede não conta: sem ele na obra ela deixa de faltar, e a obra voltaria para ele em seguida.
+			if (!this.#falta(c, e)) continue;
 			this.#devolver(e, "primeiro o que falta à equipe", false);
 			await c.soltar(e.chave).catch(() => undefined);
 			return;
@@ -311,20 +314,21 @@ export class Chefe implements Central {
 	}
 
 	/** O que a equipe ainda não tem e ninguém foi buscar, que este Golem possa buscar agora. */
-	#falta(c: Contato): Falta | undefined {
-		return this.#tudoQueFalta().find((f) => !this.#castigado(c.id, `juntar ${f.item}`));
+	#falta(c: Contato, sem?: Entrega): Falta | undefined {
+		return this.#tudoQueFalta(sem).find((f) => !this.#castigado(c.id, `juntar ${f.item}`));
 	}
-	#tudoQueFalta(): Falta[] {
+	/** `sem`: como se esta entrega não existisse. */
+	#tudoQueFalta(sem?: Entrega): Falta[] {
 		const equipe = this.#equipados();
 		if (equipe.length === 0) return [];
 		const vindo: Record<string, number> = {};
 		for (const e of this.#estado.entregas) if (e.tipo === "juntar") vindo[e.item!] = (vindo[e.item!] ?? 0) + e.quantidade!;
 		// Acabou de chegar e o baú não mostra: alguém já usou, ou a notícia não veio. Buscar de novo em seguida não teria fim.
 		const agora = this.#agora(), dono = (item: string) => this.#estado.pedidos?.some((p) => p.item === item);
-		return oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas()).filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + BUSCAR_DE_NOVO < agora);
+		return oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas(sem)).filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
 	}
-	#camasDasCasas(): number {
-		return this.#estado.entregas.filter((e) => e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length;
+	#camasDasCasas(sem?: Entrega): number {
+		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length;
 	}
 	/** Todos dividem a memória dos baús, mas a novidade leva uns segundos: vale o retrato de quem sabe mais. */
 	#estoque(): Record<string, number> {

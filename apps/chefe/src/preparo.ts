@@ -6,7 +6,7 @@ import type { RetratoDaEquipe } from "../../golem/src/equipe.ts";
 export interface Falta { item: string; quantidade: number }
 /** Cama, de qualquer cor. */
 export const CAMA = "white_bed";
-const LINGOTE = "iron_ingot";
+export const LINGOTE = "iron_ingot";
 /** Por Golem: o que traz quem vai buscar, e com menos de quanto no estoque alguém vai. */
 const COMIDA_POR_GOLEM = 8;
 const COMIDA_POUCA = 3;

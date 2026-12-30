@@ -801,3 +801,21 @@ test("camas da equipe: uma ao lado da outra, e quem armou a sua longe a leva par
 	const [a, b, c] = [...mudou.values()];
 	for (const [p, q] of [[a, b], [b, c], [a, c]]) assert.ok(Math.hypot(p!.x - q!.x, p!.z - q!.z) <= 8, JSON.stringify([...mudou.values()]));
 });
+
+test("a cama que a casa em obra pede não faz a obra ir e voltar do mesmo Golem", async () => {
+	const m = await comPreparo(["G1", "G2"]);
+	for (const g of m.golems) if (g.atual) g.acabar();
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64 });
+	const vila = m.memoria.guardado<any>("vila");
+	for (const l of vila.lotes) if (l.nome === "armazém" || l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "mina") l.estado = "pronto";
+	m.memoria.guardar("vila", vila);
+	const outro = m.novo();
+	for (let i = 0; i < 6; i++) {
+		await m.passar(outro);
+		for (const g of m.golems) { if (g.atual?.tipo === "equipar") g.tem = { camaNaMao: false, semFerro: [], cama: g.atual.camas[0]! }; if (g.atual && g.atual.tipo !== "erguer") g.acabar(); }
+	}
+	for (const k of Object.keys(m.bau)) if (k.endsWith("_bed")) delete m.bau[k];
+	const antes = m.golems.map((g) => g.historico.length);
+	for (let i = 0; i < 10; i++) await m.passar(outro);
+	assert.ok(m.golems.every((g, i) => g.historico.length - antes[i]! <= 2), `${m.golems.map((g, i) => g.historico.length - antes[i]!).join()} tarefas em 10 voltas`);
+});
