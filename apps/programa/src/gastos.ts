@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { arquivoDeUso, type Chamada, lerUso } from "@golem/cerebro";
 import { MAX_GOLEMS, nomesDosGolems, pastaDoChefe, pastaDoGolem } from "./configuracao.ts";
 
@@ -63,14 +63,38 @@ export const usoDeCada = (dados: string): [nome: string, arquivo: string][] => [
 
 export function arquivosDeUso(de: De, { dados, raiz }: { dados: string; raiz: string }): string[] {
 	if (de === "golem") return usoDeCada(dados).map(([, arquivo]) => arquivo);
+	const teste = join(raiz, "run", "teste");
 	// Cada prova guarda o dela. As da IA de mentira não dizem nada sobre tempo nem tokens.
-	return ["diarios", "vida"].map((p) => join(raiz, "run", "teste", p)).filter((p) => existsSync(p))
-		.flatMap((p) => readdirSync(p).filter((f) => f.endsWith("-uso.jsonl") && !f.includes("mentira")).map((f) => join(p, f)));
+	return [...["diarios", "vida"].map((p) => join(teste, p)).filter((p) => existsSync(p))
+		.flatMap((p) => readdirSync(p).filter((f) => f.endsWith("-uso.jsonl") && !f.includes("mentira")).map((f) => join(p, f))), ...pastas(teste).flatMap((p) => dosEnsaios(join(teste, p)))];
+}
+
+const pastas = (p: string) => (existsSync(p) ? readdirSync(p, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : []);
+const DE_CADA = /^(chefe|golem\d*)$/;
+/** Nos ensaios da vila, o chefe e cada Golem têm a pasta deles; na cópia guardada de um ensaio, um andar abaixo. */
+function dosEnsaios(p: string): string[] {
+	if (!/^(ensaio|base|cenas?|palco)/.test(basename(p))) return [];
+	const dentro = pastas(p), daqui = (de: string, nomes: string[]) => nomes.filter((n) => DE_CADA.test(n)).map((n) => join(de, n, "gasto-uso.jsonl")).filter((a) => existsSync(a));
+	return [...daqui(p, dentro), ...dentro.filter((n) => !DE_CADA.test(n)).flatMap((n) => daqui(join(p, n), pastas(join(p, n))))];
+}
+/** De quem é o gasto, pela pasta: `Chefe`, `Golem2`. */
+const deQuem = (arquivo: string) => { const n = basename(dirname(arquivo)); return DE_CADA.test(n) ? n[0]!.toUpperCase() + n.slice(1) : "Provas"; };
+
+/** O mesmo ensaio pode estar na pasta dele e na cópia guardada: cada chamada conta uma vez. */
+function dosTestes(arquivos: readonly string[], desde: number): (readonly [string, Chamada[]])[] {
+	const vistas = new Set<string>(), por = new Map<string, Chamada[]>();
+	for (const a of arquivos) for (const c of lerUso(a, desde)) {
+		const k = `${c.quando} ${c.papel} ${c.ms} ${c.entrada} ${c.saida}`;
+		if (vistas.has(k)) continue;
+		vistas.add(k);
+		const nome = deQuem(a);
+		por.set(nome, [...(por.get(nome) ?? []), c]);
+	}
+	return [...por].sort(([a], [b]) => a.localeCompare(b));
 }
 
 export function gastos(de: De, periodo: Periodo, onde: { dados: string; raiz: string }): Gastos {
 	const desde = desdeQuando(periodo);
-	if (de === "testes") return { ...resumir(arquivosDeUso(de, onde).flatMap((a) => lerUso(a, desde))), quem: [] };
-	const cada = usoDeCada(onde.dados).map(([nome, arquivo]) => [nome, lerUso(arquivo, desde)] as const);
+	const cada = de === "testes" ? dosTestes(arquivosDeUso(de, onde), desde) : usoDeCada(onde.dados).map(([nome, arquivo]) => [nome, lerUso(arquivo, desde)] as const);
 	return { ...resumir(cada.flatMap(([, cs]) => cs)), quem: cada.filter(([, cs]) => cs.length > 0).map(([nome, cs]) => juntar(nome, "", cs)) };
 }

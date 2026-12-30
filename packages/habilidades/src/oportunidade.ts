@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import { contar, centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, olhos, texto } from "./contexto.ts";
-import { mudaDe, replantar, type Toco, tocos } from "./bosque.ts";
+import { comPressa, especiesQueFaltam, juntarMudas, mudaDe, MUDAS_DA_NOVA, replantar, type Toco, tocos } from "./bosque.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { abastecer } from "./estoque.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
@@ -60,13 +60,17 @@ const DESCANSO_MS = 6_000;
 /** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
 const ESQUECE_MS = 10 * 60_000;
 
-type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco } | { cama: string } | { la: string };
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco } | { arvore: Pos & { id: string } } | { cama: string } | { la: string };
 /** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
 const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
 const PERTO_DO_CAIDO = 9;
 const MUDAS_QUE_BASTAM = 4;
 /** Com a muda na mochila, o pé cortado a esta distância vale o desvio. */
 const PERTO_DO_TOCO = 14;
+/** Uma espécie que o bosque da vila não tem vale um desvio destes, uma vez só. */
+const PERTO_DA_ARVORE_NOVA = 24;
+/** Uma folha em vinte solta muda; na selva, uma em quarenta. */
+const FOLHAS_DA_NOVA = 90;
 
 /**
  * Pega o que está de graça no caminho: a esmeralda na parede da caverna, o ferro a três passos, a vaca ali na frente.
@@ -123,6 +127,11 @@ export class Oportunidades {
 			this.#achado = { toco };
 			return true;
 		}
+		const arvore = await this.#arvoreNova(e);
+		if (arvore) {
+			this.#achado = { arvore };
+			return true;
+		}
 		contarCamas(this.#ctx, new Map(pilhas.map((p) => [p.item, pilhas.reduce((s, q) => s + (q.item === p.item ? q.quantidade : 0), 0)])));
 		const cama = camaQueDa(this.#ctx, await tenho(this.#ctx));
 		if (cama && this.#novo(cama) && await this.#temMadeira(e)) {
@@ -166,12 +175,13 @@ export class Oportunidades {
 		if (!a || this.#ocupado) return;
 		this.#ocupado = true;
 		let descanso = 0;
-		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "cama" in a ? a.cama : "la" in a ? a.la : "toco" in a ? chave(a.toco.pes[0]!) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "cama" in a ? a.cama : "la" in a ? a.la : "toco" in a ? chave(a.toco.pes[0]!) : "arvore" in a ? a.arvore.id : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
 		try {
 			if ("caido" in a) await this.#apanhar(a.caido);
 			else if ("cama" in a) await this.#fazerCama(a.cama);
 			else if ("la" in a) await this.#juntarLa(a.la);
 			else if ("toco" in a) await replantar(this.#ctx, a.toco, false);
+			else if ("arvore" in a) await this.#mudaNova(a.arvore);
 			else if ("bloco" in a) await this.#veio(a.bloco);
 			else await this.#bicho(a.bicho);
 		} catch (x) {
@@ -182,6 +192,28 @@ export class Oportunidades {
 			this.#ocupado = false;
 			this.#proxima = Date.now() + descanso;
 		}
+	}
+
+	/** Uma árvore de que o bosque da vila ainda não tem muda, nem plantada nem guardada. */
+	async #arvoreNova(e: Pos & { dimensao: string }): Promise<(Pos & { id: string }) | undefined> {
+		const ctx = this.#ctx;
+		if (eNoite(ctx) === true || comPressa(ctx)) return undefined;
+		const tem = new Map(await tenho(ctx));
+		for (const b of meusBaus(ctx, e.dimensao)) for (const [i, n] of itensDoBau(b)) tem.set(i, (tem.get(i) ?? 0) + n);
+		const folhas = especiesQueFaltam(ctx, e).filter((m) => (tem.get(mudaDe(m)) ?? 0) < MUDAS_DA_NOVA).map((m) => `${m}_leaves`).filter((f) => this.#novo(f));
+		if (folhas.length === 0) return undefined;
+		// Só copa que se alcança do chão.
+		return (await ctx.corpo.varrer(2, folhas, 60)).achados.filter((f) => Math.abs(f.y - e.y) < 5 && distancia(f, e) < PERTO_DA_ARVORE_NOVA && !intocavel(ctx, e.dimensao, f)).sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+	}
+
+	async #mudaNova(folha: Pos & { id: string }): Promise<void> {
+		const ctx = this.#ctx, muda = folha.id.replace("_leaves", "_sapling");
+		// Um da equipe basta.
+		if (ctx.equipe && !ctx.equipe.pegar(`muda nova: ${muda}`)) return;
+		const antes = (await tenho(ctx)).get(muda) ?? 0;
+		ctx.registrar(`no caminho: ${muda} para o bosque da vila, que ainda não tem dessa árvore`);
+		await juntarMudas(ctx, muda, MUDAS_DA_NOVA, { pe: folha, folhas: FOLHAS_DA_NOVA });
+		ctx.registrar(`levo ${((await tenho(ctx)).get(muda) ?? 0) - antes} ${muda} para o bosque`);
 	}
 
 	/** O que um colega deixou cair ou uma árvore soltou depois que ele saiu. O que está com alguém ao lado é de quem está ali. */

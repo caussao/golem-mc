@@ -57,13 +57,15 @@ async function destampar(ctx: Contexto, bau: Pos): Promise<void> {
 	if (await quebrar(ctx, b!)) ctx.registrar(`tirei ${b!.id} de cima do baú em ${texto(bau)}`);
 }
 
+/** Já saiu da memória: quem tentar de novo vai a outro. */
+export const BAU_SUMIU = "o baú não está mais lá";
 async function mexerNoBau<T>(ctx: Contexto, onde: Pos, fazer: (dele: { tipo?: TipoDeBau }) => Promise<T>): Promise<T> {
 	const [b] = await ctx.corpo.blocos([onde]);
 	const dimensao = (await ctx.corpo.estado()).dimensao;
 	const lembrado = ctx.memoria.todos("bau", dimensao).find((l) => chave(l) === chave(onde));
 	if (!b || !EH_BAU.test(b.id)) {
 		sumiuBau(ctx, dimensao, onde);
-		throw new Falha("o baú não está mais lá");
+		throw new Falha(BAU_SUMIU);
 	}
 	let abriu = false;
 	// Um golpe, a fome ou outro reflexo fecha a janela no meio: a segunda vez costuma dar certo.

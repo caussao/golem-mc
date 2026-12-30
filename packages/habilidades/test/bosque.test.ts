@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { projetoDoCampo } from "@golem/construcao";
+import { lugaresDasArvores, projetoDaMata, projetoDoCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { anotarToco, apanhar, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantar, replantarPendentes, replantarTocos, tocos } from "../src/index.ts";
+import { anotarToco, apanhar, type Campo, cercado, cercaDe, chave, cuidarDoBosque, especiesQueFaltam, lugaresDaMuda, mais, pesDoBosque, replantar, replantarPendentes, replantarTocos, tocos } from "../src/index.ts";
 import { Memoria, Quadro } from "@golem/memoria";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -15,6 +15,8 @@ async function fazerBosque() {
 	const { r, obra, ctx } = await erguer(m, projetoDoCampo({ campo: "bosque", tamanho: "media", madeira: "birch" }));
 	assert.equal(r, "pronto", ctx.diario.join("\n"));
 	const campo = obra as Campo;
+	// Sem árvore por perto, a não ser as que o teste puser.
+	Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
 	const pedidos: string[] = [];
 	const cuidar = async (comecar: boolean) => {
 		for (let i = 0; i < 6; i++) {
@@ -33,15 +35,40 @@ async function fazerBosque() {
 	return { m, campo, ctx, cuidar, pedidos };
 }
 
-test("cerca, põe luz e planta uma muda em cada lugar, da madeira da cerca", async () => {
+test("cerca, põe luz e começa com seis mudas da madeira da cerca; as outras vagas se enchem depois", async () => {
 	const { m, campo, cuidar, pedidos } = await fazerBosque();
 	await cuidar(true);
 	const pes = pesDoBosque(campo);
-	assert.equal(pes.length, 9);
-	for (const p of pes) assert.equal(m.estado(p), "birch_sapling");
-	assert.deepEqual(pedidos, ["9 birch_sapling"]);
+	assert.equal(pes.length, 16);
+	assert.equal(pes.filter((p) => m.estado(p) === "birch_sapling").length, 6);
+	assert.deepEqual(pedidos, ["6 birch_sapling"]);
 	assert.equal(cercado(cercaDe(campo), m.eu), false, "saiu");
 	assert.ok(campo.proxima! > Date.now());
+});
+
+test("com mudas de outras árvores na mão, cada vaga recebe a espécie que menos há no bosque, e a equipe fica sabendo das que faltam", async () => {
+	const { m, campo, ctx, cuidar, pedidos } = await fazerBosque();
+	Object.assign(ctx, { memoria: new Memoria(":memory:") });
+	await cuidar(true);
+	assert.deepEqual(especiesQueFaltam(ctx, { ...m.eu, dimensao: "overworld" }), ["oak", "spruce", "jungle", "acacia", "cherry"]);
+	m.dar([["birch_sapling", 9], ["oak_sapling", 2], ["cherry_sapling", 2]]);
+	await cuidar(false);
+	const ha = (id: string) => pesDoBosque(campo).filter((p) => m.estado(p) === id).length;
+	assert.deepEqual([ha("oak_sapling"), ha("cherry_sapling"), ha("birch_sapling")], [2, 2, 12]);
+	assert.deepEqual(pedidos, ["6 birch_sapling"], "não sai atrás de muda para o que já começou");
+	assert.deepEqual(especiesQueFaltam(ctx, { ...m.eu, dimensao: "overworld" }), ["spruce", "jungle", "acacia"]);
+	ctx.memoria.fechar();
+});
+
+test("em todos os tamanhos o bosque é todo claro: cada muda tem luz para crescer de noite", () => {
+	for (const [tamanho, quantas] of [["pequena", 9], ["media", 16], ["grande", 42]] as const) {
+		const p = projetoDoCampo({ campo: "bosque", tamanho }), luzes = p.blocos.filter((b) => b.estado === "torch");
+		const pes = lugaresDasArvores(p.tamanho.x - 2, p.tamanho.z - 2);
+		assert.equal(pes.length, quantas);
+		for (const q of pes) assert.ok(luzes.some((l) => 14 - Math.abs(l.x - q.x - 1) - Math.abs(l.z - q.z - 1) >= 9), `${tamanho}: ${q.x} ${q.z}`);
+		// Cada tocha em cima de uma estaca.
+		for (const l of luzes) assert.ok(p.blocos.some((b) => b.x === l.x && b.z === l.z && b.y === l.y - 1 && b.estado.endsWith("_fence")), JSON.stringify(l));
+	}
 });
 
 test("corta só a árvore que cresceu, inteira, e replanta no lugar dela", async () => {
@@ -192,7 +219,8 @@ test("cuidar do bosque também replanta os pés cortados fora dele", async () =>
 	Object.assign(ctx.memoria, { lembrar: memoria.lembrar.bind(memoria), buscar: memoria.buscar.bind(memoria), esgotar: memoria.esgotar.bind(memoria), guardado, guardar });
 	const fora = { x: -9, y: 64, z: 0 };
 	anotarToco(ctx, "overworld", "birch_log", [fora]);
-	m.dar([["birch_sapling", 1]]);
+	// Dez para as vagas do bosque e uma para o pé de fora.
+	m.dar([["birch_sapling", 11]]);
 	await cuidar(false);
 	assert.equal(m.estado(fora), "birch_sapling", ctx.diario.join("\n"));
 	memoria.fechar();
@@ -234,4 +262,26 @@ test("o que caiu dentro da cerca ele junta de dentro, e o que caiu fora, depois 
 	});
 	await cuidar(false);
 	assert.deepEqual([[...chao.keys()], errados], [[], []], ctx.diario.join("\n"));
+});
+
+test("bosque da vila, sem cerca e em morro: planta no chão de cada árvore, corta a que cresceu e replanta", async () => {
+	const alto = (x: number, z: number) => 63 + Math.floor((x + z) / 7);
+	const m = new MundoFalso({ x: -3.5, y: 64, z: 0.5 }, alto);
+	const mata = projetoDaMata(5, 4, "oak", alto)!;
+	assert.equal(mata.arvores, 20);
+	const o = { id: 1, dono: "", nomeDoDono: "", nome: "bosque", pedido: { campo: "bosque" }, fase: "pronta", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto: mata.projeto, origem: { x: 0, y: mata.base, z: 0 }, alicerce: [], comecou: 0 } as unknown as Campo;
+	const ctx = m.contexto();
+	Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
+	const pes = pesDoBosque(o);
+	for (const p of pes) assert.equal(p.y, alto(p.x, p.z) + 1);
+	const meios = { salvar: () => {}, avancar: async () => { m.dar([["oak_sapling", 6]]); return "andou" as const; } };
+	assert.equal(await cuidarDoBosque(ctx, o, meios, true), "andou");
+	assert.equal(await cuidarDoBosque(ctx, o, meios, true), "pronto", ctx.diario.join("\n"));
+	assert.equal(pes.filter((p) => m.estado(p) === "oak_sapling").length, 6);
+	const pe = pes.find((p) => m.estado(p) === "oak_sapling")!;
+	for (let y = 0; y < 5; y++) m.mundo.set(chave(mais(pe, 0, y, 0)), "oak_log[axis=y]");
+	m.dar([["birch_sapling", 1]]);
+	await cuidarDoBosque(ctx, o, meios);
+	assert.equal(m.itens.get("oak_log"), 5, ctx.diario.join("\n"));
+	assert.equal(m.estado(pe).endsWith("_sapling") || pes.filter((p) => m.estado(p).endsWith("_sapling")).length === 6, true);
 });

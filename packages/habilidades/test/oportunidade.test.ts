@@ -8,19 +8,20 @@ import { Oportunidades } from "../src/oportunidade.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const eu = { x: 0.5, y: 64, z: 0.5, dimensao: "overworld", noChao: true, naAgua: false, vida: 20, vidaMaxima: 20, fome: 20 };
-interface Cena { minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; caidos?: Partial<Entidade>[]; gente?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean; estado?: string; toco?: string }
+interface Cena { bosque?: string; minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; caidos?: Partial<Entidade>[]; gente?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean; estado?: string; toco?: string }
 
 async function vale(c: Cena, pode = true): Promise<boolean> {
 	const corpo = {
 		estado: async () => ({ ...eu, vida: c.vida ?? 20 }),
 		inventario: async () => (c.tem ?? []).map(([item, quantidade], espaco) => ({ item, quantidade, espaco })),
-		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: c.minerios ?? [] }),
+		varrer: async (_: number, ids: readonly string[]) => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: (c.minerios ?? []).filter((b) => ids.includes(b.id)) }),
 		entidades: async (_: number, tipos: readonly string[] = []) => ((tipos.includes("item") ? c.caidos : tipos.includes("player") ? c.gente : c.vivos) ?? []).map((v, i) => ({ uuid: String(i), x: 4, y: 64, z: 0, distancia: 4, especie: "passive", ...v })),
 		blocos: async (ps: readonly Pos[], ferramenta?: boolean) => ps.map((p) => ({ ...p, id: ferramenta ? c.minerios?.[0]?.id ?? "stone" : c.lava ? "lava" : p.y < 64 ? "stone" : "air", ar: p.y >= 64, carregado: true, altura: p.y < 64 ? 1 : 0, soltaItem: c.solta ?? true, estado: c.estado ?? "" }) as Bloco),
 	} as unknown as Corpo;
 	const memoria = new Memoria(":memory:");
 	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo, memoria };
 	if (c.toco) anotarToco(ctx, eu.dimensao, c.toco, [{ x: 10, y: 64, z: 0 }]);
+	if (c.bosque) memoria.lembrar({ tipo: "recurso", chave: "arvores-do-bosque", dimensao: eu.dimensao, x: 300, y: 64, z: 0, dados: { especies: c.bosque } });
 	try {
 		return await new Oportunidades(ctx, { pode: () => pode }).ver();
 	} finally {
@@ -45,6 +46,15 @@ test("muda de cenoura: só a madura, da horta de aldeões, e até ter com que co
 	assert.equal(await vale({ ...c, estado: "carrots[age=3]" }), false, "ainda verde");
 	assert.equal(await vale({ ...c, vivos: [] }), false, "sem aldeão, é de alguém");
 	assert.equal(await vale({ ...c, tem: [["carrot", 4]] }), false, "já tem muda");
+});
+
+test("árvore de uma espécie que o bosque da vila não tem vale o desvio, até haver mudas dela guardadas", async () => {
+	const cerejeira = { minerios: [{ x: 12, y: 66, z: 0, id: "cherry_leaves", exposto: true }] }, bosque = "oak,birch";
+	assert.equal(await vale({ ...cerejeira, bosque }), true);
+	assert.equal(await vale(cerejeira), false, "sem bosque");
+	assert.equal(await vale({ ...cerejeira, bosque: "birch,cherry,oak" }), false, "já tem no bosque");
+	assert.equal(await vale({ ...cerejeira, bosque, tem: [["cherry_sapling", 2]] }), false, "já leva as mudas");
+	assert.equal(await vale({ minerios: [{ ...cerejeira.minerios[0]!, x: 40 }], bosque }), false, "longe");
 });
 
 test("bicho no caminho: só com pouca comida, sem monstro por perto e sem estar ferido", async () => {

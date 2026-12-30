@@ -11,12 +11,13 @@ const FERRAMENTAS = ["iron_pickaxe", "iron_axe", "iron_shovel"];
 const nome = (g: GolemDeMentira) => (g.atual?.tipo === "erguer" ? g.atual.obra.nome : oque(g));
 const noite = (gs: readonly GolemDeMentira[], e: boolean, falta = e ? 0 : 8 * 60_000) => { for (const g of gs) g.mais = { ...g.mais, hora: { noite: e, falta } }; };
 
-test("primeiro dia: o dormitório sai antes de tudo, com gente trazendo o material dele, camas e ferro", async () => {
+test("primeiro dia: o dormitório sai antes de tudo, com gente trazendo o material dele, e os outros dois atrás das camas", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"], undefined, {}, false);
 	const feitos = m.golems.map(nome);
 	assert.equal(feitos.filter((x) => x === "dormitório").length, 1, feitos.join());
 	assert.equal(feitos.filter((x) => /_log|cobblestone/.test(x)).length, 1, `${feitos.join()}: um traz a madeira ou a pedra dele`);
-	assert.ok(feitos.includes("white_bed 4") && feitos.includes("iron_ingot 12"), feitos.join());
+	// O ferro se busca de noite; a ovelha, só de dia.
+	assert.equal(feitos.filter((x) => x === "white_bed 4").length, 2, feitos.join());
 	assert.ok(!feitos.includes("armazém"), feitos.join());
 });
 
@@ -106,12 +107,12 @@ test("clareou: antes de tudo, cada um deixa nos baús o que cavou de noite, e qu
 	for (const g of m.golems) g.mais = { ...g.mais, fechado: true, leva: g === m.quem ? { cobblestone: 40, birch_slab: 60, birch_door: 3 } : { cobblestone: 49, coal: 50 } };
 	for (let i = 0; i < 10; i++) await m.passar(m.chefe, 4000);
 	// Um deles já tem o que foi buscar: entrega sozinho, com o resto junto.
-	const carregado = m.golems.find((g) => /^iron_ingot/.test(oque(g)))!;
-	carregado.mais = { ...carregado.mais, leva: { coal: 50, raw_iron: 12 } };
+	const carregado = m.golems.find((g) => /^white_bed/.test(oque(g)))!;
+	carregado.mais = { ...carregado.mais, leva: { coal: 50, white_bed: 4 } };
 	noite(m.golems, false);
 	await m.passar(m.chefe);
 	assert.equal(nome(m.quem), "dormitório", "ele já tem o material");
-	assert.match(oque(carregado), /^iron_ingot/);
+	assert.match(oque(carregado), /^white_bed/);
 	const outros = m.golems.filter((g) => g !== m.quem && g !== carregado);
 	for (const g of outros) assert.ok(g.atual?.tipo === "arrumar" && g.atual.soEsvaziar, m.golems.map(nome).join());
 	for (const g of outros) { g.acabar(); g.mais = { ...g.mais, leva: {} }; }
@@ -676,7 +677,7 @@ test("quem volta de manhã com uma cama só das quatro: dois minutos depois algu
 	assert.match(buscam(), /^white_bed [23]/, m.golems.map(oque).join());
 });
 
-test("lã no primeiro dia: o segundo só sai com quatro na equipe, teto encaminhado, duas camas por buscar e dia pela frente, e nunca no lugar do ferro", async () => {
+test("lã no primeiro dia: o segundo só sai com quatro na equipe, teto encaminhado, duas camas por buscar e dia pela frente, e o ferro fica para a noite", async () => {
 	const quem = async (falta: number, leva: Record<string, number>, nomes = ["G1", "G2", "G3", "G4"], semFerro: string[] = []) => {
 		// Sem casa por erguer, nenhuma outra cama é pedida.
 		const m = await comTudo(nomes, (l) => l.tipo === "casa");
@@ -686,11 +687,11 @@ test("lã no primeiro dia: o segundo só sai com quatro na equipe, teto encaminh
 		for (let i = 0; i < 2; i++) await m.passar(m.outro);
 		return m.golems.filter((g) => oque(g).startsWith("white_bed")).map(oque).join();
 	};
-	assert.equal(await quem(8 * 60_000, {}), "white_bed 4,white_bed 4");
+	assert.equal(await quem(8 * 60_000, {}), "white_bed 4,white_bed 4", "dos outros, um clareia e um ergue");
 	assert.equal(await quem(8 * 60_000, {}, ["G1", "G2", "G3"]), "white_bed 3");
 	assert.equal(await quem(2.5 * 60_000, {}), "white_bed 4", "o segundo já não traria nenhuma");
 	assert.equal(await quem(8 * 60_000, { white_wool: 9 }), "white_bed 4", "ao primeiro só falta uma");
-	assert.equal(await quem(8 * 60_000, {}, undefined, [...FERRAMENTAS, ...ARMADURA]), "white_bed 4", "falta ferro: ele vem antes da segunda lã");
+	assert.equal(await quem(8 * 60_000, {}, undefined, [...FERRAMENTAS, ...ARMADURA]), "white_bed 4,white_bed 4", "falta ferro, e ele se busca de noite");
 });
 
 test("de noite, quem volta da lã retoma o ferro: metade da equipe na mina enquanto faltar armadura, e as tochas primeiro", async () => {
@@ -787,4 +788,21 @@ test("no segundo dia, sem cama nenhuma: a lã vem antes de tirar o baú do mato,
 	assert.ok(feitos[0]!.startsWith("white_bed"), feitos.join());
 	assert.equal(feitos.filter((x) => x.startsWith("white_bed")).length, 2, feitos.join());
 	assert.ok(m.golems.some((g) => g.atual?.tipo === "erguer") && m.golems.some((g) => g.atual?.tipo === "arrumar"), feitos.join());
+});
+
+test("no primeiro dia, com a madeira do dormitório já trazida, o quarto também sai atrás de lã, para outro lado", async () => {
+	const m = await comPreparo(["G1", "G2", "G3", "G4"], undefined, {}, false);
+	const [abrigo, madeira] = [m.golems.find((g) => nome(g) === "dormitório")!, m.golems.find((g) => /_log|cobblestone/.test(oque(g)))!], atras = m.golems.filter((g) => /^white_bed/.test(oque(g)));
+	assert.equal(atras.length, 2);
+	noite(m.golems, false, 5 * 60_000);
+	const [a, b] = atras as [GolemDeMentira, GolemDeMentira];
+	a.onde = { ...a.onde, x: a.onde.x + 100 };
+	b.onde = { ...b.onde, x: b.onde.x - 100 };
+	Object.assign(m.bau, { birch_log: 64, cobblestone: 64 });
+	m.acabar(madeira);
+	await m.passar(m.chefe);
+	assert.match(oque(madeira), /^white_bed/, m.golems.map(oque).join());
+	assert.equal(nome(abrigo), "dormitório");
+	const { rumo } = madeira.atual as unknown as { rumo?: { x: number; z: number } };
+	assert.ok(rumo && Math.abs(rumo.z - abrigo.onde.z) > Math.abs(rumo.x - abrigo.onde.x), JSON.stringify(rumo));
 });

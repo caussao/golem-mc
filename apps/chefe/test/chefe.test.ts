@@ -494,9 +494,9 @@ test("sem terreno, procura outro antes de desistir; onde a pessoa disse, não tr
 	assert.equal(ali.chefe.fase, "sem-vila");
 });
 
-test("com o dormitório de pé, um busca as camas de todos, outro o ferro, outro a comida, e um começa pela plantação", async () => {
+test("com o dormitório de pé, dois buscam as camas de todos, outro a comida, e um começa pela plantação", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
-	assert.deepEqual(m.golems.map(oque).sort(), ["comida 16", "erguer plantacao", "iron_ingot 12", "white_bed 4"]);
+	assert.deepEqual(m.golems.map(oque).sort(), ["comida 16", "erguer plantacao", "white_bed 4", "white_bed 4"]);
 	const das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
 	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!;
 	assert.deepEqual(lerTarefa(structuredClone(das.atual)), das.atual, "a porta aceita");
@@ -546,7 +546,7 @@ test("no máximo parte da equipe ergue ao mesmo tempo, e a vila ainda assim term
 	assert.equal(m.chefe.fase, "pronta");
 	assert.ok(mais <= 3, `${mais} obras de uma vez`);
 	const feitos = m.golems.flatMap((g) => g.historico);
-	assert.equal(feitos.filter((t) => t.tipo === "juntar" && t.item === "white_bed").length, 1, "as camas são serviço de um só");
+	assert.equal(feitos.filter((t) => t.tipo === "juntar" && t.item === "white_bed").length, 2, "as camas são serviço de dois, uma vez cada");
 	assert.equal(feitos.filter((t) => t.tipo === "equipar" && t.camas.length > 0).length, 4, "cada um armou a sua");
 	// Uma pá só não vale a viagem no meio das obras: quem ficou sem a pega com a vila pronta.
 	assert.ok(m.golems.every((g) => g.tem!.semFerro.length <= 1 && !g.tem!.semFerro.includes("iron_pickaxe") && g.tem!.cama));

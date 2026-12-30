@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
 import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, ehDormitorio, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
+import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, temCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
 import { Planejador, SemPlano } from "@golem/planejador";
 import type { LuzDaEquipe, ObraDaEquipe } from "./equipe.ts";
@@ -321,7 +321,7 @@ export class Obras {
 		}
 		const comeco = Date.now();
 		const tudo = { ...meios, salvar: () => this.salvar(o) };
-		if (o.pedido.campo && o.pedido.campo !== "mina" && o.projeto) lembrarCerca(this.#ctx, cercaDe(o));
+		if (o.pedido.campo && o.pedido.campo !== "mina" && o.projeto && temCerca(o)) lembrarCerca(this.#ctx, cercaDe(o));
 		let r = o.erguida || o.vistoria ? "pronto" : await this.#ferramentas.avancarObra(this.#ctx, o, tudo);
 		// Na vila, só está pronta depois de conferida por quem está lá.
 		if (r === "pronto" && o.equipe !== undefined && !o.pedido.terreno && (o.vistoria?.so || !o.erguida) && !o.vistoria?.acabou) r = await this.#vistoriar(o, tudo);

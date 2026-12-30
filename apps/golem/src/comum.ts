@@ -1,4 +1,4 @@
-import { abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, faltamCamas, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
+import { BAU_SUMIU, abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, faltamCamas, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -128,6 +128,8 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 			const r = await buscar().catch(async (x: unknown) => {
 				// Contava com uma fornalha que já não está lá, com a carne crua na mochila: faz a sua, com as oito pedras.
 				if (x instanceof Falha && x.message === "não tenho furnace") return meios.juntar!({ tipo: "ter", item: "furnace", quantidade: 1 });
+				// Um colega o tirou do lugar enquanto ele ia pegar lã: a busca continua.
+				if (x instanceof Falha && x.message === BAU_SUMIU) return "andou" as const;
 				// Nos baús, uma cama ou um almoço serve a alguém hoje; na mochila dele, a ninguém. De noite, só se for bastante: a volta é longa.
 				const juntou = contar(await tenho(ctx), serve) - (t.meta! - quantidade);
 				const basta = x instanceof SoDeDia ? quantidade / 2 : item === COMIDA ? Math.min(POUCA_COMIDA, quantidade) : 1;

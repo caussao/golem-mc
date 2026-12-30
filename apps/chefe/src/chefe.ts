@@ -119,6 +119,8 @@ interface Estado {
 	notas?: string[];
 	/** Quando alguém arrumou os baús pela última vez. */
 	arrumou?: number;
+	/** A mudança do estoque para o armazém, que se faz uma vez: para qual deles, quantas já se tentou, e quando foi a última. */
+	mudanca?: { lote: number; vezes: number; quando: number; feita?: true };
 	/** Os lotes que um dono quer antes dos outros, e depois deles os que a IA quer. */
 	primeiro?: number[];
 	depois?: number[];
@@ -267,6 +269,8 @@ const PEGA_A_CAMA = 60_000;
 const MUTIRAO_GUIA = 2.5 * 60_000;
 const MUTIRAO_ARMAR = 60_000;
 const GUIA_CHEGOU = 16;
+/** O quarto fica com o dormitório. Ovelha também é carne, e o ferro se busca de noite. */
+const CACADORES_DE_LA = 3;
 /** Com três, tirar um da obra ou da madeira atrasaria o único teto da noite. */
 const EQUIPE_COM_DOIS_NA_LA = 4;
 /** Com menos dia do que isto, o segundo atrás de lã não chegaria a trazer nenhuma. */
@@ -1392,9 +1396,9 @@ export class Chefe implements Central {
 		const { leva = {} } = this.#respondeu(c.id) ?? {};
 		const comeco = pode.find((f) => (leva[f.item] ?? 0) + (f.item === LINGOTE ? leva.raw_iron ?? 0 : 0) >= COMECADO);
 		if (comeco) return comeco;
-		// O que um dono pediu vem antes, e o ferro também: o segundo atrás de lã sai da madeira ou da pedra, nunca do ferro nem da comida.
-		const la = pode.some((p) => p.item === LINGOTE) || this.#estado.pedidos?.some((p) => p.item === pode[0]?.item) ? undefined : this.#segundaLa(c);
-		const comida = !this.#semAbrigo() && (la || this.#estado.entregas.filter((e) => e.item === CAMA).length > 1) ? pode.find((f) => f.item === COMIDA) : undefined;
+		// O que um dono pediu vem antes. O ferro espera: ele se busca de noite, debaixo da terra, e ovelha só de dia.
+		const pedida = this.#estado.pedidos?.some((p) => p.item === pode[0]?.item), la = pedida ? undefined : this.#segundaLa(c);
+		const comida = !pedida && !this.#semAbrigo() && (la || this.#estado.entregas.filter((e) => e.item === CAMA).length > 1) ? pode.find((f) => f.item === COMIDA) : undefined;
 		if (comida ?? la) return comida ?? la;
 		// Havendo mais gente livre para o resto, cada um segue no que já sabe onde fica.
 		const ultimo = this.#estado.feitos?.findLast((f) => f.golem === c.id && f.fim === "pronto" && f.oque.startsWith("juntar "))?.oque;
@@ -1424,7 +1428,7 @@ export class Chefe implements Central {
 		// Acabou de chegar e o baú não mostra: alguém já usou, ou a notícia não veio. Buscar de novo em seguida não teria fim.
 		const agora = this.#agora(), dono = (item: string) => this.#estado.pedidos?.some((p) => p.item === item);
 		const faltas = oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas(sem));
-		if (this.#estado.crescer && !vindo[COMIDA] && comidaNoEstoque(this.#estoque()) < COMIDA_DO_PASSEIO && !faltas.some((f) => f.item === COMIDA)) faltas.push({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO });
+		if (this.#estado.crescer && !this.#temObraParaTodos() && !vindo[COMIDA] && comidaNoEstoque(this.#estoque()) < COMIDA_DO_PASSEIO && !faltas.some((f) => f.item === COMIDA)) faltas.push({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO });
 		return faltas.filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE || f.item === CAMA ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
 	}
 	#camasDasCasas(sem?: Entrega): number {
@@ -1670,7 +1674,7 @@ export class Chefe implements Central {
 			else this.#chegou.set(e.item!, this.#agora());
 			for (const p of this.#estado.pedidos ?? []) if (p.item === e.item) p.quantidade -= e.quantidade!;
 			if (this.#estado.pedidos) this.#estado.pedidos = this.#estado.pedidos.filter((p) => p.quantidade > 0);
-			this.#registrar(`${r.nome} trouxe ${e.quantidade} ${e.item} para o estoque`);
+			this.#registrar(`${r.nome} deixou nos baús o que juntou (o pedido era ${e.quantidade} ${e.item})`);
 			// Quem trouxe a madeira do dormitório o ergue, mesmo que antes o tenham tirado dele.
 			const abrigo = this.#semAbrigo();
 			if (abrigo && /_log$|^cobblestone$/.test(e.item!)) this.#castigos.delete(`${e.golem} erguer ${abrigo.id}`);
@@ -1732,8 +1736,12 @@ export class Chefe implements Central {
 		return pontasDaRua(this.#vila!, this.#relevo!).filter((p) => (this.#estado.semCaminho?.[`${p.x},${p.z}`] ?? 0) < this.#agora());
 	}
 	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. Um dia depois do dormitório basta ninguém ter fome: o armazém e a mina não esperam para sempre. */
+	/** Com obra para todos, a rua não precisa crescer ainda. */
+	#temObraParaTodos(): boolean {
+		return this.#estado.fase === "erguendo" && this.#lotes().filter((l) => (deFrente(l) || l.solto) && l.estado === "livre").length > this.#equipados().length;
+	}
 	#podePassear(): boolean {
-		if (this.#eNoite() === true || this.#faltaParaNoite() < VAI_ANOITECER) return false;
+		if (this.#temObraParaTodos() || this.#eNoite() === true || this.#faltaParaNoite() < VAI_ANOITECER) return false;
 		const equipe = this.#equipados();
 		if (equipe.length === 0) return true;
 		if (this.#semAbrigo()) return false;
@@ -2020,11 +2028,12 @@ export class Chefe implements Central {
 			if (l.estado === "fazendo") return 0;
 			const pedido = [...this.#estado.primeiro ?? [], ...this.#estado.depois ?? []].indexOf(l.id);
 			if (pedido >= 0) return 0.1 + pedido / 1000;
-			if (!deFrente(l)) return 2;
+			if (!deFrente(l) && !l.solto) return 2;
 			if (this.#prepara(r) && eArmazem(l)) return 1.5;
 			if (l.id === primeira) return 0.6;
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
-			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : 1;
+			// Os bichos só vêm com trigo nos baús, e a mina serve à vila já de pé: os dois esperam as casas.
+			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : l.tipo === "cercado" || l.tipo === "mina" ? 1.2 : 1;
 		};
 		return this.#lotes().filter((l) => l.estado !== "pronto" && (!soLimpar || l.soLimpar) && !dosOutros.has(l.id) && !this.#exposto(r, l, l.dormitorio ? 0 : JA_ESCURECE) && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || aoLado(a) - aoLado(b) || longe(a) - longe(b) || a.id - b.id)[0];
@@ -2050,18 +2059,17 @@ export class Chefe implements Central {
 		const falta = baus.length > 0 ? this.#falta(c) : undefined;
 		return falta && this.#juntar(falta, baus, c);
 	}
-	/** Quem já está atrás de cama, se é um só. */
-	#umAtrasDeLa(c: Contato): { golem: string; quantidade?: number } | undefined {
-		const todos = [...this.#estado.entregas, ...this.#estado.adiantado ?? []].filter((e) => e.item === CAMA);
-		return todos.length === 1 && todos[0]!.golem !== c.id ? todos[0] : undefined;
+	/** Os colegas que já estão atrás de cama. */
+	#atrasDeLa(c: Contato): { golem: string; quantidade?: number }[] {
+		return [...this.#estado.entregas, ...this.#estado.adiantado ?? []].filter((e) => e.item === CAMA && e.golem !== c.id);
 	}
 	/** Achar doze lãs a tempo é sorte demais para um só: enquanto faltarem duas camas, um segundo procura do outro lado. */
 	#segundaLa(c: Contato): Falta | undefined {
-		const um = this.#umAtrasDeLa(c);
-		if (!um || this.#equipados().length < EQUIPE_COM_DOIS_NA_LA || !this.#abrigoAndando(c) || this.#eNoite() === true || this.#faltaParaNoite() < DA_PARA_BUSCAR_LA || (this.#chegou.get(CAMA) ?? -Infinity) + MAIS_FERRO > this.#agora() || this.#castigado(c.id, `juntar ${CAMA}`) || this.#noEscuro(c, CAMA)) return undefined;
-		const leva = Object.entries(this.#respondeu(um.golem)?.leva ?? {}).reduce((n, [i, q]) => n + (i.endsWith("_bed") ? q : i.endsWith("_wool") ? q / 3 : 0), 0);
+		const eles = this.#atrasDeLa(c);
+		if (eles.length === 0 || eles.length >= (this.#vila ? CACADORES_DE_LA : 2) || this.#equipados().length < EQUIPE_COM_DOIS_NA_LA || !this.#abrigoAndando(c) || this.#eNoite() === true || this.#faltaParaNoite() < DA_PARA_BUSCAR_LA || (this.#chegou.get(CAMA) ?? -Infinity) + MAIS_FERRO > this.#agora() || this.#castigado(c.id, `juntar ${CAMA}`) || this.#noEscuro(c, CAMA)) return undefined;
+		const leva = eles.flatMap((um) => Object.entries(this.#respondeu(um.golem)?.leva ?? {})).reduce((n, [i, q]) => n + (i.endsWith("_bed") ? q : i.endsWith("_wool") ? q / 3 : 0), 0);
 		const faltam = this.#equipados().filter((r) => !r.tem?.cama && !r.tem?.camaNaMao).length - camasNoEstoque(this.#estoque()) - Math.floor(leva);
-		return faltam >= 2 ? { item: CAMA, quantidade: Math.min(um.quantidade!, faltam) } : undefined;
+		return faltam >= 2 ? { item: CAMA, quantidade: Math.min(eles[0]!.quantidade!, faltam) } : undefined;
 	}
 	/** Já há plano sem teto por começar: o dormitório está de pé ou nas mãos de alguém. Antes do plano, ainda não há o que erguer. */
 	#abrigoAndando(c: Contato): boolean {
@@ -2070,10 +2078,12 @@ export class Chefe implements Central {
 	}
 	/** Para que lado mandar o segundo: o contrário de onde o primeiro está. No começo os dois estão juntos, e quem procura sozinho começa pelo leste. */
 	#rumoDaLa(c: Contato): { rumo?: Pos } {
-		const um = this.#umAtrasDeLa(c), eu = this.#respondeu(c.id)?.onde, de = this.#vila?.centro ?? eu, la = um && this.#respondeu(um.golem)?.onde;
-		if (!de || !la) return {};
-		const x = la.x - de.x, z = la.z - de.z, n = Math.hypot(x, z);
-		const [dx, dz] = n < 24 ? [1, 0] : [x / n, z / n];
+		const eu = this.#respondeu(c.id)?.onde, de = this.#vila?.centro ?? eu, las = this.#atrasDeLa(c).flatMap((e) => this.#respondeu(e.golem)?.onde ?? []);
+		if (!de || las.length === 0) return {};
+		const lados = las.map((la) => { const x = la.x - de.x, z = la.z - de.z, n = Math.hypot(x, z); return n < 24 ? [1, 0] as const : [x / n, z / n] as const; });
+		const x = lados.reduce((s, [a]) => s + a, 0), z = lados.reduce((s, [, b]) => s + b, 0), n = Math.hypot(x, z);
+		// Um para cada lado oposto: sobra o través.
+		const [dx, dz] = n < 0.5 ? [-lados[0]![1], lados[0]![0]] : [x / n, z / n];
 		return { rumo: { x: Math.round(de.x - dx * RUMO_DA_LA), y: Math.round(de.y), z: Math.round(de.z - dz * RUMO_DA_LA) } };
 	}
 	#juntar(falta: Falta, baus: Pos[], c?: Contato): Escolha {
@@ -2220,7 +2230,11 @@ export class Chefe implements Central {
 			const falta = this.#juntarPara(c, r);
 			const ninguemErgue = this.#erguendo().length === 0, alguemBusca = entregas.some((e) => e.tipo === "juntar");
 			// Falta cama, e a noite não passa para ninguém: antes de arrumar baú e de abrir outra obra. O segundo só vai com alguém já erguendo.
-			if (falta?.item === CAMA && (r.tem?.pilhas ?? 0) < PILHAS_PARA_ESVAZIAR && !(erguer && ninguemErgue && this.#umAtrasDeLa(c))) return falta;
+			const quantos = falta?.item === CAMA ? this.#atrasDeLa(c).length : 0, teto = this.#semAbrigo();
+			// Sem a madeira dele, o dormitório não fecha a tempo, e as camas ficam sem teto: o terceiro só vai depois dela.
+			const semMaterial = quantos > 1 && teto && !entregas.some((e) => e.tipo === "juntar" && this.#deMaterial(e)) ? this.#materialPara(c, r, [teto]) : undefined;
+			if (semMaterial) return semMaterial;
+			if (falta?.item === CAMA && (r.tem?.pilhas ?? 0) < PILHAS_PARA_ESVAZIAR && !(erguer && ninguemErgue && quantos > 0)) return falta;
 			const cheia = this.#arrumarPara(c, r);
 			if (cheia) return cheia;
 			// Cama, comida e o que um dono pediu ainda vêm antes; o campo, o ferro e as casas esperam estes dois minutos.
@@ -2282,7 +2296,7 @@ export class Chefe implements Central {
 			tipo: "erguer", texto: l.nome,
 			obra: {
 				chave: `${this.#estado.vila}/${l.id}`, nome: l.nome, dimensao: this.#vila!.dimensao, projeto: l.projeto!, origem: l.origem!, alicerce: l.alicerce ?? [], chao: chaoDoLote(this.#vila!, this.#relevo!, l), volta: voltaDoLote(this.#vila!, this.#relevo!, l),
-				...(l.tipo !== "casa" && deFrente(l) ? { campo: l.tipo as CampoDaVila } : {}), ...(l.pedido?.campo && l.pedido.bicho ? { bicho: l.pedido.bicho } : {}), ...(l.subsolo ? { subsolo: l.subsolo } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
+				...(l.tipo !== "casa" && (deFrente(l) || l.solto) ? { campo: l.tipo as CampoDaVila } : {}), ...(l.pedido?.campo && l.pedido.bicho ? { bicho: l.pedido.bicho } : {}), ...(l.subsolo ? { subsolo: l.subsolo } : {}), ...(antes?.limpo ? { limpo: true } : {}), ...(antes?.comecou ? { comecou: antes.comecou } : {}),
 			},
 		};
 	}

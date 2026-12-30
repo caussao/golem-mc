@@ -136,8 +136,16 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 	assert.equal(lotes.filter((l) => l.tipo === "casa" && !l.dormitorio).length, 6, "as 4, a pedida e o armazém");
 	assert.equal(lotes.filter((l) => l.dormitorio).length, 1);
 	const mudas = [...comum.values()].filter((v) => v.endsWith("_sapling")).length;
-	assert.equal(mudas, 4, "o bosque plantado");
-	for (const l of lotes) assert.deepEqual(l.projeto!.blocos.filter((b) => !certo(l, b)), [], `${l.nome} está inteira`);
+	assert.ok(mudas >= 6, `o bosque começado: ${mudas} mudas`);
+	for (const l of lotes) {
+		const faltam = l.projeto!.blocos.filter((b) => !certo(l, b));
+		if (!l.dormitorio) assert.deepEqual(faltam, [], `${l.nome} está inteira`);
+		// O dormitório se entrega assim que fecha. O resto fica para a vistoria, que aqui, sem preparo, não há: mas o chefe sabe o que falta.
+		else {
+			assert.deepEqual(faltam.filter((b) => !b.estado.includes("torch") && b.y > 0), [], "o dormitório fecha");
+			if (faltam.length > 0) assert.match(diario.join("\n"), /dormitório está de pé, por \S+, com \d+ blocos? a consertar/);
+		}
+	}
 
 	const dentro = (l: Lote, x: number, z: number) => x >= l.area.x && z >= l.area.z && x < l.area.x + l.area.largura && z < l.area.z + l.area.fundo;
 	const horta = lotes.find((l) => l.tipo === "plantacao")!;

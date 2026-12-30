@@ -48,3 +48,17 @@ test("o Golem e os testes ficam separados, e a IA de mentira fica de fora", (t) 
 	assert.deepEqual([de("golem", "hoje"), de("golem", "tudo"), de("testes", "tudo")], [["do golem"], ["do golem", "velha"], ["da prova"]]);
 	assert.deepEqual(arquivosDeUso("testes", { dados, raiz: join(raiz, "nada") }), []);
 });
+
+test("os ensaios da vila contam, o chefe e cada Golem em separado, e a cópia guardada não conta de novo", (t) => {
+	const { dados } = pastas(t);
+	const raiz = join(dados, ".."), teste = join(raiz, "run", "teste");
+	const por = (pasta: string, ...cs: Chamada[]) => { mkdirSync(join(teste, pasta), { recursive: true }); writeFileSync(join(teste, pasta, "gasto-uso.jsonl"), cs.map((c) => `${JSON.stringify(c)}\n`).join("")); };
+	const [a, b, c, d] = [1, 2, 3, 4].map((i) => chamada({ ms: i * 1000 })) as [Chamada, Chamada, Chamada, Chamada];
+	por("ensaio-210/chefe", a, b);
+	por("ensaio-210/golem2", c);
+	por("base-abc/ensaio-210/chefe", a, b);
+	por("base-abc-200/chefe", d);
+	por("servidor210/chefe", chamada({ ms: 9 }));
+	const g = gastos("testes", "tudo", { dados, raiz });
+	assert.deepEqual([g.total.chamadas, g.quem.map((q) => [q.papel, q.chamadas])], [4, [["Chefe", 3], ["Golem2", 1]]]);
+});

@@ -11,6 +11,9 @@ const NOME = "cercas";
 export const cercas = (ctx: Pick<Contexto, "memoria">, dimensao: string): Cerca[] =>
 	(ctx.memoria.guardado<Cerca[]>(NOME) ?? []).filter((c) => c.dimensao === dimensao);
 
+/** O bosque da vila não tem cerca: segue o terreno. */
+export const temCerca = (o: Pick<Obra, "projeto">) => o.projeto!.blocos.some((b) => b.estado.includes("_fence_gate"));
+
 export function cercaDe(o: Obra): Cerca {
 	const { origem, projeto } = o;
 	const g = projeto!.blocos.find((b) => b.estado.includes("_fence_gate"))!;
