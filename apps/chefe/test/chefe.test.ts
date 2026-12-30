@@ -603,6 +603,24 @@ test("antes de se espalhar pelas obras, um busca as camas de todos, outro o ferr
 	assert.equal(planta.atual?.tipo === "erguer" && planta.atual.obra.nome, "armazém", "e volta para a mesma obra");
 });
 
+test("a obra espera por quem foi se equipar: o material dela está com ele", async () => {
+	const m = await comPreparo(["G1", "G2", "G3"]);
+	const planta = m.golems.find((g) => oque(g).startsWith("erguer"))!, das = m.golems.find((g) => oque(g).startsWith("white_bed"))!;
+	const armazem = (g: GolemDeMentira) => g.atual?.tipo === "erguer" && g.atual.obra.nome === "armazém";
+	m.acabar(das);
+	for (let i = 0; i < 2; i++) await m.passar(m.chefe);
+	assert.equal(oque(planta), "equipar");
+	for (let i = 0; i < 6; i++) {
+		for (const g of m.golems) if (g !== planta && g.atual) m.acabar(g);
+		await m.passar(m.chefe);
+		assert.ok(!m.golems.some((g) => g !== planta && armazem(g)), "ninguém começa do zero o que ele já juntou");
+	}
+	m.acabar(planta);
+	await m.passar(m.chefe);
+	if (oque(planta) === "equipar") { m.acabar(planta); await m.passar(m.chefe); }
+	assert.ok(armazem(planta), oque(planta));
+});
+
 test("no máximo parte da equipe ergue ao mesmo tempo, e a vila ainda assim termina", async () => {
 	const m = await comPreparo(["G1", "G2", "G3", "G4"]);
 	let mais = 0;

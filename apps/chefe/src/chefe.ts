@@ -93,6 +93,8 @@ interface Estado {
 	semArmazem?: string;
 	/** A vila em que já se conferiu se falta mina, bosque ou armazém. */
 	uteisVistos?: string;
+	/** A obra de quem parou para se equipar. O material dela está na mochila dele, então ela o espera até esta hora. */
+	guardadas?: Record<string, { lote: number; ate: number }>;
 	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
 	crescer?: { pedidos: { pedido: PedidoDeObra; vezes: number }[]; ponta: Pos; vistas: string[] };
 }
@@ -153,6 +155,8 @@ const uteisDe = ({ casas, uteis, mina, cercado }: PedidoDaVila): PedidoDeObra[] 
 };
 /** Até onde da vila um poste de luz ainda é dela. */
 const ONDE_HA_POSTE = 32;
+/** Quanto a obra espera por quem foi se equipar. */
+const GUARDADA = 8 * 60_000;
 /** Por uma pá ou um machado ninguém larga a obra: isso ele pega quando ela acabar. */
 const valeLargar = (e: { itens: string[]; cama: boolean } | undefined) => e !== undefined && (e.cama || e.itens.some((i) => !/_(?:shovel|axe|hoe)$/.test(i)));
 const eArmazem = (l: Lote) => l.pedido?.modelo === "armazem";
@@ -275,6 +279,7 @@ export class Chefe implements Central {
 				await c.soltar(dele.chave).catch(() => undefined);
 			} else if (dele?.tipo === "erguer" && valeLargar(this.#paraEquipar(c, r))) {
 				// A obra espera por ele: com ferro na mão e onde renascer, ela anda mais do que o que ele perde indo buscar.
+				(this.#estado.guardadas ??= {})[c.id] = { lote: dele.lote!, ate: this.#agora() + GUARDADA };
 				this.#devolver(dele, `${r.nome} vai se equipar`, false);
 				await c.soltar(dele.chave).catch(() => undefined);
 			}
@@ -842,6 +847,7 @@ export class Chefe implements Central {
 		const e: Entrega = { ...resto, chave, golem: c.id, tipo: tarefa.tipo, texto: tarefa.texto, quando: agora, passos: 0, mudou: agora, ...(tarefa.tipo === "erguer" && tarefa.obra.volta ? { volta: true as const } : {}) };
 		// Em disco antes de sair: se o chefe cair agora, ao voltar ele sabe com quem ela está.
 		this.#estado.entregas.push(e);
+		if (e.tipo === "erguer") delete this.#estado.guardadas?.[c.id];
 		const lote = e.lote === undefined ? undefined : loteDe(this.#vila!, e.lote);
 		if (lote?.estado === "livre") {
 			lote.estado = "fazendo";
@@ -870,6 +876,12 @@ export class Chefe implements Central {
 		return c.pedir(this.donos[0]!, `dá tp no ${this.#nome(la.id)}`).then(() => true, () => false);
 	}
 
+	/** O lote que espera por este Golem. */
+	#guardada(golem: string): number | undefined {
+		const g = this.#estado.guardadas?.[golem];
+		return g && g.ate > this.#agora() ? g.lote : undefined;
+	}
+
 	/** A obra que este Golem pode pegar agora. */
 	#proximoLote(c: Contato, r: RetratoDaEquipe, soLimpar = false): Lote | undefined {
 		const vila = this.#vila;
@@ -877,7 +889,10 @@ export class Chefe implements Central {
 		const comAlguem = this.#estado.entregas.flatMap((e) => (e.lote === undefined ? [] : loteDe(vila, e.lote) ?? []));
 		const longe = (l: Lote) => (r.onde ? Math.hypot(l.area.x + l.area.largura / 2 - r.onde.x, l.area.z + l.area.fundo / 2 - r.onde.z) : 0);
 		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
+		const sua = this.#guardada(c.id);
+		const dosOutros = new Set(this.#contatos.flatMap((o) => (o === c || !this.#respondeu(o.id) ? [] : this.#guardada(o.id) ?? [])));
 		const vez = (l: Lote) => {
+			if (l.id === sua) return -2;
 			if (this.#prepara(r) && eArmazem(l)) return -1;
 			if (l.estado === "fazendo") return 0;
 			const pedido = this.#estado.primeiro?.indexOf(l.id) ?? -1;
@@ -886,7 +901,7 @@ export class Chefe implements Central {
 			// O trigo cresce enquanto o resto sobe, e o armazém guarda o que os outros trazem.
 			return !this.#prepara(r) ? 1 : l.tipo === "plantacao" ? 0.5 : 1;
 		};
-		return this.#lotes().filter((l) => l.estado !== "pronto" && (!soLimpar || l.soLimpar) && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
+		return this.#lotes().filter((l) => l.estado !== "pronto" && (!soLimpar || l.soLimpar) && !dosOutros.has(l.id) && !comAlguem.some((o) => o.id === l.id || seAtrapalham(l, o)) && !this.#castigado(c.id, `erguer ${l.id}`))
 			.sort((a, b) => vez(a) - vez(b) || longe(a) - longe(b) || a.id - b.id)[0];
 	}
 
@@ -933,6 +948,7 @@ export class Chefe implements Central {
 		if (this.#prepara(r)) {
 			const equipar = this.#equiparPara(c, r);
 			if (equipar) return equipar;
+			if (erguer && erguer.lote === this.#guardada(c.id)) return erguer;
 			const falta = this.#juntarPara(c, r);
 			// A sala de baús sai na frente do campo e da luz; o resto pode esperar por eles.
 			const oArmazem = erguer && eArmazem(loteDe(vila, erguer.lote)!);
