@@ -79,7 +79,18 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		if (item !== COMIDA) {
 			const falta = faltamCamas(ctx);
 			// A lã que já dá outra cama ele fecha antes de voltar.
-			if ((t.faltavam ??= falta) > 0 && falta === 0 && !temLa) {
+			t.faltavam ??= falta;
+			// O chefe pede também as das casas em obra, que não são de nenhum colega: essas ele continua buscando.
+			t.dasCasas ??= Math.max(0, quantidade - falta);
+			if (t.faltavam > 0 && falta === 0 && !temLa && tem < t.dasCasas) {
+				t.faltavam = 0;
+				t.meta = t.dasCasas + Math.max(0, t.meta - quantidade);
+				t.tarefa = { ...t.tarefa, quantidade: t.dasCasas } as typeof t.tarefa;
+				ctx.registrar(`os colegas já têm cama ou lã: busco só ${t.dasCasas === 1 ? "a da casa em obra" : `as ${t.dasCasas} das casas em obra`}`);
+				meios.salvar();
+				return "andou";
+			}
+			if (t.faltavam > 0 && falta === 0 && !temLa) {
 				if (tem === 0) throw new Falha("os colegas já têm cama ou lã para todos");
 				ctx.registrar("já há cama ou lã para todos: volto com o que tenho");
 				t.entregando = true;

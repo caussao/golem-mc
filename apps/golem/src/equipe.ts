@@ -36,6 +36,8 @@ export type TarefaDeEquipe = {
 	| { tipo: "juntar"; item: string; quantidade: number; baus: LugarDeBau[]; longe?: true; rumo?: Pos; /** O que mais trazer da mesma viagem, se houver por lá. */ tambem?: { item: string; quantidade: number }[] }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
 	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
+	/** Passar a dormir numa casa pronta, na cama que já está nela. */
+	| { tipo: "morar"; cama: Pos }
 	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
 	/** `soEsvaziar`: vários de uma vez, cada um só com a própria mochila. */
 	| { tipo: "arrumar"; baus: LugarDeBau[]; soEsvaziar?: true }
@@ -56,7 +58,7 @@ export type TarefaDeEquipe = {
 export const servicoDaNoite = (itens: readonly Trabalho[], fazendo: number | undefined): Trabalho["tarefa"] | undefined =>
 	(itens.find((x) => x.tarefa.tipo === "dormir" && x.tarefa.lugar) ?? itens.find((x) => x.id === fazendo))?.tarefa;
 
-export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar", "mutirao"] as const;
+export const SABE = ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar", "mutirao", "morar"] as const;
 
 export interface EntregaDoGolem {
 	chave: string;
@@ -177,6 +179,7 @@ export class TarefasDaEquipe {
 			// Com um cercado de vacas e outro de ovelhas, o mais perto dele podia ser o errado.
 			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo, onde: t.obra.origem });
 		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
+		else if (t.tipo === "morar") trabalho = entrar({ tipo: "equipar", itens: [], camas: [t.cama], pronta: true });
 		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus, ...(t.soEsvaziar ? { soEsvaziar: true } : {}) });
 		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir", ...(t.lugar ? { lugar: t.lugar } : {}) });
 		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}), ...(t.rumo ? { rumo: t.rumo } : {}), ...(t.tambem?.length ? { tambem: t.tambem } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
@@ -391,6 +394,7 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 		}
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }), ...(o.tambem === undefined ? {} : { tambem: lista(o.tambem, "também", 6).map((x) => { const f = objeto(x, "também"); return { item: id(f.item, "item"), quantidade: inteiro(f.quantidade, "quantidade", 1, 256) }; }) }) };
 		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
+		case "morar": return { ...base, tipo: "morar", cama: lugar(o.cama, "cama") };
 		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
 		case "dormir": {
 			const l = o.lugar === undefined ? undefined : objeto(o.lugar, "lugar de dormir");

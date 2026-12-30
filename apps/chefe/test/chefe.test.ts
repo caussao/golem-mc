@@ -8,6 +8,7 @@ import { MARGEM } from "../../../packages/habilidades/src/canteiro.ts";
 import { type EntregaDoGolem, lerTarefa, type RetratoDaEquipe, type TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
 import { ana, CAIU, comPreparo, comTudo, comVila, type GolemDeMentira, montar, obrasEmCurso, oque, plano } from "./mentira.ts";
+import { lugaresDeDormir } from "../src/preparo.ts";
 
 /** Mais que o tempo em que um serviço ainda conta como andando. */
 const PARADA = 2.5 * 60_000;
@@ -529,6 +530,66 @@ test("o dormitório ficou de pé: quem já estava na rua fica sabendo dos baús 
 		const [b] = g.baus.at(-1)!;
 		assert.ok(b!.x >= x && b!.x < x + largura && b!.z >= z && b!.z < z + fundo, "o primeiro da lista é debaixo do teto");
 	}
+});
+
+test("casa pronta: um deles se muda para ela, de dia, uma casa para cada um; quem já tem casa fica nela", async () => {
+	const m = await comPreparo(["G1", "G2", "G3"]);
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 12 });
+	const vila = m.memoria.guardado<any>("vila"), camas = lugaresDeDormir(vila);
+	const casas = vila.lotes.filter((l: any) => l.tipo === "casa" && !l.dormitorio && l.pedido?.modelo !== "armazem");
+	assert.ok(casas.length >= 2);
+	for (const l of casas.slice(0, 2)) l.estado = "pronto";
+	m.memoria.guardar("vila", vila);
+	for (const [i, g] of m.golems.entries()) { g.muda = true; if (g.atual) g.acabar(); g.tem = { cama: camas[i]!, camaNaMao: false, semFerro: [], pilhas: 3 }; g.mais = { ...g.mais, hora: { noite: true, falta: 0 } }; }
+	const outro = m.novo(), foram = new Map<string, { lote: string; cama: any }[]>();
+	const voltas = async (n: number) => {
+		for (let i = 0; i < n; i++) {
+			await m.passar(outro);
+			for (const g of m.golems) {
+				const t = g.atual;
+				if (t?.tipo !== "morar") continue;
+				assert.deepEqual(lerTarefa(structuredClone(t)), t);
+				(foram.get(g.id) ?? foram.set(g.id, []).get(g.id)!).push({ lote: t.texto, cama: t.cama });
+				g.tem = { ...g.tem!, cama: t.cama };
+				g.acabar();
+			}
+			for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") g.acabar();
+		}
+	};
+	await voltas(4);
+	assert.equal(foram.size, 0, "de noite ninguém se muda");
+	for (const g of m.golems) g.mais = { ...g.mais, hora: { noite: false, falta: 500_000 } };
+	await voltas(12);
+	const idas = [...foram.values()].flat();
+	assert.equal(idas.length, 2, JSON.stringify([...foram]));
+	assert.equal(new Set(idas.map((x) => x.lote)).size, 2, "duas casas, dois donos");
+	for (const { cama } of idas) assert.ok(casas.slice(0, 2).some((l: any) => cama.x >= l.area.x && cama.x < l.area.x + l.area.largura && cama.z >= l.area.z && cama.z < l.area.z + l.area.fundo), JSON.stringify(cama));
+	assert.ok(!m.golems.some((g) => g.historico.slice(g.historico.findIndex((t) => t.tipo === "morar")).some((t) => t.tipo === "equipar" && t.camas.length > 0) && foram.has(g.id)), "a cama de casa vale: não o mandam armar outra");
+});
+
+test("casa pronta sem a cama: assim que sobra uma nos baús alguém a leva, mesmo com outras obras por fazer", async () => {
+	const m = await comPreparo(["G1", "G2", "G3"]);
+	Object.assign(m.bau, { bread: 64, iron_ingot: 64, white_bed: 0 });
+	const vila = m.memoria.guardado<any>("vila"), camas = lugaresDeDormir(vila);
+	const casa = vila.lotes.find((l: any) => l.tipo === "casa" && !l.dormitorio && l.pedido?.modelo !== "armazem");
+	casa.estado = "pronto";
+	m.memoria.guardar("vila", vila);
+	const e = m.memoria.guardado<any>("chefe");
+	(e.vistorias ??= {})[casa.id] = { quando: 0, erros: 2, amostra: ["falta white_bed em (1 64 1)", "falta white_bed em (1 64 2)"], vezes: 0 };
+	m.memoria.guardar("chefe", e);
+	for (const [i, g] of m.golems.entries()) { g.vistoria = true; if (g.atual) g.acabar(); g.tem = { cama: camas[i]!, camaNaMao: false, semFerro: [], pilhas: 3 }; g.mais = { ...g.mais, hora: { noite: false, falta: 500_000 } } as any; }
+	const outro = m.novo();
+	const foi = async (n: number) => {
+		for (let i = 0; i < n; i++) {
+			await m.passar(outro);
+			if (m.golems.some((g) => g.atual?.tipo === "vistoriar" && g.atual.obra.nome === casa.nome)) return true;
+			for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") g.acabar();
+		}
+		return false;
+	};
+	assert.equal(await foi(12), false, "sem cama nos baús não há o que levar");
+	m.bau.white_bed = 1;
+	assert.equal(await foi(6), true);
 });
 
 test("a obra espera por quem foi se equipar: o material dela está com ele", async () => {

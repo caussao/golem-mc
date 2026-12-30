@@ -139,7 +139,7 @@ class GolemSimulado implements Contato {
 			falta = total - ja;
 		} else {
 			const minutos = t.tipo === "juntar" ? 2 + t.quantidade * ({ [COMIDA]: 0.3, iron_ingot: 0.35, white_bed: 2 }[t.item] ?? 0.06)
-				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: 7, cuidar: 4, olhar: 0.8, arrumar: 1.5, dormir: 0.7, vistoriar: 1 }[t.tipo];
+				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: 7, cuidar: 4, olhar: 0.8, arrumar: 1.5, dormir: 0.7, vistoriar: 1, morar: 0.7 }[t.tipo];
 			falta = minutos * (0.7 + acaso() * 0.8);
 			if (t.tipo === "juntar") falta *= Math.max(0.1, 1 - (this.#leva.get(t.item) ?? 0) / t.quantidade);
 		}

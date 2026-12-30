@@ -72,6 +72,12 @@ export function andaAte(ctx: Contexto, e: Pos & { dimensao: string }, destino: P
 	return perto + LONGE_A_PE / 2 <= longe ? perto : longe;
 }
 
+/** Há cama pronta, ou três lãs da mesma cor, com ele ou nos baús. */
+export function haCamaPorAqui(ctx: Contexto, itens: ReadonlyMap<string, number>, dimensao: string): boolean {
+	const c = somar([...itens, ...meusBaus(ctx, dimensao).flatMap((b) => [...itensDoBau(b)])], { camas: 0, las: {} });
+	return c.camas + rendem(c.las) > 0;
+}
+
 /** Quantos colegas continuam sem cama e sem lã para uma. */
 export const colegasSemCama = (ctx: Ctx): number => contas(ctx).dos.filter((c) => c.camas + rendem(c.las) === 0).length;
 

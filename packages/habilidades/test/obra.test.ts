@@ -514,3 +514,17 @@ test("tampa de um buraco fundo: fecha andando por cima do que já pôs, sem ench
 	const [emCima, embaixo] = [63, 62].map((y) => pisos.filter((b) => (m.mundo.get(chave({ x: b.x + 6, y, z: b.z + 2 })) ?? "air") !== "air").length);
 	assert.deepEqual([emCima, embaixo], [20, 0]);
 });
+
+test("em equipe, a casa não espera pela cama: sem nenhuma nos baús fica de pé sem ela; com a lã na mochila, põe", async () => {
+	for (const la of [0, 3]) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), ctx = m.contexto();
+		Object.assign(ctx, { equipe: { nome: "Ana", pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), terras: [], colegas: () => [{ nome: "Bia" }] } });
+		m.contexto = () => ctx;
+		if (la) m.dar([["red_wool", la]]);
+		const { r, obra } = await erguer(m, cabana());
+		assert.equal(r, "pronto");
+		const camas = [...m.mundo.values()].filter((e) => String(e).includes("_bed")).length;
+		assert.equal(camas, la ? 2 : 0, ctx.diario.slice(-6).join("\n"));
+		assert.equal(obra.semCama ?? false, la === 0);
+	}
+});

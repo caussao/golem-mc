@@ -1,7 +1,7 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { abastecer, aliviar, aproveitarViagem, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, irParaACama, novaExpedicao, olharTerreno, procurar, prontoParaDeitar, QUASE_CHEIA, servicoEsperaODia, tenho, viajar } from "@golem/habilidades";
+import { abastecer, aliviar, aproveitarViagem, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, irParaACama, morarEm, noPlano, novaExpedicao, olharTerreno, procurar, prontoParaDeitar, QUASE_CHEIA, servicoEsperaODia, tenho, viajar } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear, TORA } from "./comum.ts";
@@ -34,11 +34,13 @@ export function descreverTarefa(t: Tarefa): string {
 		case "reparar": return `consertar ${t.nome ?? "a obra"}`;
 		case "abastecer": return `juntar ${t.quantidade} ${t.item === COMIDA ? "comidas" : t.item === "white_bed" ? (t.quantidade === 1 ? "cama" : "camas") : n(t.item, t.quantidade)} para a equipe`;
 		case "arrumar": return "arrumar os baús da equipe";
-		case "equipar": return "me equipar";
+		case "equipar": return t.pronta ? "me mudar para a minha casa" : "me equipar";
 		case "olhar": return "olhar o terreno";
 	}
 }
 
+/** Daqui para cima, o baú que falta se faz lá, e não onde ele estiver. */
+const LONGE_DOS_BAUS = 32;
 /** Uma dessas ele usa: quem pede quer outra, e não a dele. */
 const DE_USO = /_(pickaxe|axe|shovel|hoe|sword|spear|helmet|chestplate|leggings|boots|bed)$|^(shield|bow|crossbow|bucket|shears|fishing_rod|flint_and_steel)$/;
 const BIOMA = /plains|forest|taiga|desert|jungle|savanna|swamp|badlands|ocean|river|beach|peaks|slopes|grove|meadow|birch|tundra/;
@@ -207,13 +209,23 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				t.faltaBau = true;
 				meios.salvar();
 			}
+			// A madeira, a bancada e o lugar do baú estão lá: no meio de um lago ele não tinha onde pôr nem a bancada.
+			const [la] = tarefa.baus, longe = la ? noPlano(la, await ctx.corpo.estado()) : 0;
+			if (la && longe > LONGE_DOS_BAUS) {
+				await meios.paraCasa?.(la);
+				await irPara(ctx, centro(la), { alcance: 4, prazo: 60 + longe });
+				return "andou";
+			}
 			const r = await meios.avancar({ tipo: "ter", item: "chest", quantidade: 1 });
 			if (r !== "pronto") return r;
 			delete t.faltaBau;
 			meios.salvar();
 			return "andou";
 		}
-		case "equipar": return equipar(ctx, tarefa.itens, tarefa.camas, meios);
+		case "equipar":
+			if (!tarefa.pronta) return equipar(ctx, tarefa.itens, tarefa.camas, meios);
+			await morarEm(ctx, tarefa.camas[0]!);
+			return "pronto";
 		case "olhar": {
 			const relevo = await olharTerreno(ctx, tarefa.centro, tarefa.raio);
 			await meios.guardarRelevo?.(relevo);

@@ -307,7 +307,12 @@ export class Oportunidades {
 		if (!await esperarAte(ctx, 30_000, async () => ctx.equipe!.pegar(VEZ_DA_LA))) return;
 		try {
 			const minhas = (await tenho(ctx)).get(la) ?? 0;
-			if (minhas > 0 && await abastecer(ctx, la, minhas, estoque) !== "pronto") throw new Falha("não há baú para a lã");
+			if (minhas > 0 && await abastecer(ctx, la, minhas, estoque) !== "pronto") {
+				// O primeiro a chegar faz o baú: sem ele, cada um passaria a noite com a sua lã na mochila.
+				ctx.registrar("não há baú para a lã: faço um");
+				await conseguirSo(ctx, "chest", 1, "um baú", 8);
+				if (await abastecer(ctx, la, minhas, estoque) !== "pronto") throw new Falha("não há baú para a lã");
+			}
 			const { dimensao } = await ctx.corpo.estado();
 			const nosBaus = (serve: (i: string) => boolean) => meusBaus(ctx, dimensao).flatMap((b) => [...itensDoBau(b)].filter(([i, n]) => serve(i) && n > 0).map(([item, n]) => ({ b, item, n })));
 			if (nosBaus((i) => i === la).reduce((s, x) => s + x.n, 0) < 3) return;

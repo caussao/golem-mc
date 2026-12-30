@@ -32,7 +32,7 @@ export type Tarefa =
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
 	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[]; soEsvaziar?: true }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
-	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[] }
+	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[]; /** A cama já está armada, numa casa pronta: é só passar a dormir nela. */ pronta?: true }
 	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
 	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 

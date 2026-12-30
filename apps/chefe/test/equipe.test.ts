@@ -57,6 +57,9 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 		const abrir = async () => { throw new Falha("baú de papel"); };
 		const corpo = new Proxy(base, { get: (alvo, n: string) => (n === "abrir" ? abrir : alvo[n as keyof Corpo] ?? (async () => vazio[n])) });
 		const memoria = new Memoria(join(pasta, `${nome}.db`));
+		// Material nunca falta: também há cama nos baús para cada casa.
+		memoria.guardar("meus", ["0,64,-9"]);
+		memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", x: 0, y: 64, z: -9, dados: { itens: { white_bed: 64 } } });
 		const quadro = new Quadro(join(pasta, "equipe.db"), nome, Date.now, VIDA);
 		// O relógio do jogo não interessa aqui; as interrupções, sim.
 		const semEspera = (ctx: Contexto) => new Proxy(ctx, { get: (alvo, n) => (n === "respirar" ? () => alvo.respirar(0) : Reflect.get(alvo, n, alvo) as unknown) });

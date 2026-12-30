@@ -38,6 +38,8 @@ export class GolemDeMentira implements Contato {
 	get #ativa() { return [...this.tarefas.values()].filter((t) => t.entrega.estado === "fazendo"); }
 	/** A tarefa em mãos. */
 	get atual(): TarefaDeEquipe | undefined { return this.#ativa[0]?.tarefa; }
+	/** Sabe se mudar para uma casa pronta. */
+	muda = false;
 	/** Lê a tarefa e não aceita. */
 	recusa: string | undefined;
 	#ver(): void { if (!this.ligado) throw new SemContato("fora do ar"); }
@@ -45,7 +47,7 @@ export class GolemDeMentira implements Contato {
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : []), ...(this.vistoria ? ["vistoriar"] : []), ...(this.mutirao ? ["mutirao"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : []), ...(this.vistoria ? ["vistoriar"] : []), ...(this.muda ? ["morar"] : []), ...(this.mutirao ? ["mutirao"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
 			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque, ...this.mais,
 		});
 	}

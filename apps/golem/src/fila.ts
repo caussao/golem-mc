@@ -23,6 +23,8 @@ export interface Andamento {
 	semCama?: number;
 	/** Quantas camas faltavam à equipe toda quando ele começou. */
 	faltavam?: number;
+	/** Das camas que ele busca, quantas vão para casas em obra. */
+	dasCasas?: number;
 	tomouRumo?: true;
 	/** A ida a um bioma longe, quando por perto já procuraram. */
 	viagem?: Expedicao;

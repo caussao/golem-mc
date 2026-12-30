@@ -36,9 +36,29 @@ export async function irParaACama(ctx: Contexto, o: LugarDeDormir): Promise<void
 	for (const pe of await porArmar(ctx, o.armar)) await armar(ctx, pe);
 	const faltam = await porArmar(ctx, o.armar);
 	if (faltam.length > 0) throw new Falha(`não consegui armar a cama em ${texto(faltam[0]!)}`);
-	await irPara(ctx, centro(o.cama), { alcance: 2, prazo: 60 + distancia(o.cama, await ctx.corpo.estado()) });
+	await encostarNaCama(ctx, o.cama);
 	ctx.memoria.guardar("cama", o.cama);
 	marcarMeu(ctx, o.cama, true);
+}
+
+/** Vai até um lugar encostado na cama. A dois blocos dela pode haver uma parede no meio, e do lado de fora ninguém deita. */
+export async function encostarNaCama(ctx: Contexto, pe: Pos): Promise<void> {
+	const { corpo } = ctx, prazo = 60 + distancia(pe, await corpo.estado());
+	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+	const emVolta = await corpo.blocos([pe, ...lados.map(([x, z]) => mais(pe, x, 0, z))]);
+	if (!emVolta[0]!.carregado || !eCama(emVolta[0]!.id)) return void await irPara(ctx, centro(pe), { alcance: 2, prazo });
+	const partes = [pe, ...lados.map(([x, z]) => mais(pe, x, 0, z)).filter((_, i) => eCama(emVolta[i + 1]!.id))];
+	const vaos = [...new Map(partes.flatMap((c) => lados.map(([x, z]) => mais(c, x, 0, z))).map((p) => [chave(p), p])).values()];
+	const vistos = await corpo.blocos(vaos.flatMap((p) => [p, mais(p, 0, 1, 0), mais(p, 0, -1, 0)]));
+	const livres = vaos.filter((_, i) => vistos[3 * i]!.altura < 0.1 && vistos[3 * i + 1]!.altura < 0.1 && temBloco(vistos[3 * i + 2]!));
+	const e = await corpo.estado();
+	if (livres.some((p) => p.x === Math.floor(e.x) && p.z === Math.floor(e.z) && Math.abs(p.y - e.y) < 1)) return;
+	for (const p of livres.sort((a, b) => distancia(a, e) - distancia(b, e))) try {
+		return void await irPara(ctx, centro(p), { alcance: 0.6, prazo });
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+	}
+	await irPara(ctx, centro(pe), { alcance: 2, prazo });
 }
 
 /** O chefe sabe da cama assim que ela entra no baú; ao quadro da equipe a notícia chega de 4 em 4 s de cada lado. */

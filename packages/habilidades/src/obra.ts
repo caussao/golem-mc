@@ -5,6 +5,7 @@ import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
 import { lembrarTochasDificeis } from "./area.ts";
 import { levarBancada } from "./fabricar.ts";
+import { haCamaPorAqui } from "./camas.ts";
 import { arrumarBarra, BLOCOS_COMUNS, segurar, semLevantarEscudo, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
 import { quebrarSeguidos } from "./arvore.ts";
@@ -232,12 +233,14 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 	const soCama = lote?.length === 1 && lote[0]!.tipo === "ter" && eCama(lote[0]!.item);
 	if (soCama && !camas.has(obra)) camas.set(obra, { desde: Date.now() });
 	const cama = camas.get(obra);
-	if (soCama && cama && !cama.desistiu && (Date.now() - cama.desde > prazoDaCama(ctx) || Date.now() < (semOvelhasAte.get(ctx.memoria) ?? 0))) {
+	// Em equipe outro já busca a lã de todas as casas: esta fica de pé sem ela, e quem erguia segue para a próxima.
+	const outroBusca = soCama && cama && !cama.desistiu && ctx.equipe && !haCamaPorAqui(ctx, await tenho(ctx), obra.dimensao);
+	if (soCama && cama && !cama.desistiu && (outroBusca || Date.now() - cama.desde > prazoDaCama(ctx) || Date.now() < (semOvelhasAte.get(ctx.memoria) ?? 0))) {
 		if (Date.now() - cama.desde > prazoDaCama(ctx)) semOvelhasAte.set(ctx.memoria, Date.now() + SEM_OVELHAS_MS);
 		cama.desistiu = true;
 		obra.semCama = true;
 		lotes.delete(obra);
-		ctx.registrar("sem ovelhas por perto: a casa fica pronta sem a cama");
+		ctx.registrar(outroBusca ? "só falta a cama, e não há nenhuma nos baús: a casa fica de pé, e ela vem depois" : "sem ovelhas por perto: a casa fica pronta sem a cama");
 	} else if (soCama && !ctx.equipe && (await tenho(ctx)).get(lote![0]!.item) === undefined && eNoite(ctx) === true && !(await armadurado(ctx))) {
 		// A casa já fecha: caçar ovelha no escuro e sem armadura custou três mortes em uma noite.
 		await esperarDentro(ctx, obra);

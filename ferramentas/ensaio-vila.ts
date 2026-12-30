@@ -54,6 +54,13 @@ const doChefe = () => ler<{ fase: string; entregas: Entrega[] }>("chefe");
 const daVila = () => ler<Vila>("vila");
 
 const m = await MundoDeTeste.abrir({ vaga, golems: nomes, semente: values.semente, diario: `ensaio-${vaga}`, jogadores: ["Ana"], donos: ["Ana"], continuar: values.continuar });
+// Outra prova pode ter posto outro mundo nesta vaga: a vila que eles lembram ficaria no fundo do mar.
+const [marcaDoMundo, marcaDaqui] = [join(TESTE, `servidor${vaga}`, "world", "ensaio.txt"), join(pasta, "mundo.txt")];
+if (!values.continuar) for (const f of [marcaDoMundo, marcaDaqui]) await writeFile(f, String(Date.now()).slice(0, 10));
+else if (await readFile(marcaDoMundo, "utf8").catch(() => "sem marca") !== await readFile(marcaDaqui, "utf8").catch(() => "sem marca")) {
+	await m.fechar();
+	throw new Error(`o mundo da vaga ${vaga} não é mais o deste ensaio: comece de novo, sem --continuar`);
+}
 const inicio = Date.now();
 const minuto = () => Math.round((Date.now() - inicio) / 6000) / 10;
 const programas = new Map<string, ChildProcess>();

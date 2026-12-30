@@ -142,6 +142,26 @@ test("lã repartida: ele deixa as duas dele; com três no baú, pega as três e 
 	c.memoria.fechar();
 });
 
+test("lã repartida e nenhum baú na praça: ele faz o baú e deixa a lã nele", async () => {
+	const c = cena(), bau = PRACA[2]!;
+	c.dar({ item: "white_wool", quantidade: 2 });
+	const { registrar } = c.ctx;
+	// A bancada tem o seu teste: aqui o baú sai assim que ele resolve fazê-lo.
+	c.ctx.registrar = (x: string) => { registrar(x); if (/faço um/.test(x)) c.dar({ item: "chest", quantidade: 1 }); };
+	Object.assign(c.ctx, { jogo: jogoSemReceitas, equipe: { nome: "Ana", terras: [], colegas: () => [{ nome: "Bia", x: 0, y: 64, z: 0, dimensao: "overworld" }], pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map() } });
+	Object.assign(c.ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
+	c.memoria.guardar("estoque da equipe", [bau]);
+	c.memoria.guardar("amanheceu", Date.now() - 8 * 60_000);
+	contarCamas(c.ctx, new Map([["white_wool", 2]]));
+	const naCelula = c.memoria.naCelula.bind(c.memoria);
+	c.memoria.naCelula = ((d: string, tipo: "recurso", nome: string) => (nome === "Bia" ? [{ chave: "camas-da-equipe", dados: { conta: JSON.stringify({ camas: 0, las: { white_wool: 1 } }) } }] : naCelula(d, tipo, nome))) as typeof c.memoria.naCelula;
+	const o = new Oportunidades(c.ctx, { pode: () => true });
+	assert.equal(await o.ver(), true);
+	await o.pegar();
+	assert.equal(total([...c.baus.values()].flat()).white_wool, 2, c.ctx.diario.join("\n"));
+	c.memoria.fechar();
+});
+
 test("cada item tem um tipo de baú, e o tipo certo", () => {
 	const certos: Record<string, TipoDeBau> = {
 		oak_log: "madeiras", stick: "madeiras", oak_sapling: "sementes e mudas", oak_leaves: "sementes e mudas", cobblestone: "pedras", red_sandstone: "pedras", sand: "terra e areia", dirt: "terra e areia",

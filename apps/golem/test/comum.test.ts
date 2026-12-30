@@ -189,6 +189,22 @@ test("camas: o colega que achou lã no caminho já tem a sua, e ele junta uma a 
 	assert.match(c.ctx.diario.join("\n"), /1 colega\(s\) já têm cama ou lã/);
 });
 
+test("camas: uma é da casa em obra, que não é de nenhum colega: quando todos têm a sua, ele ainda busca essa", async () => {
+	let bia = 0;
+	const c = cena(juntar("white_bed", 2), (m, p) => { if (p.tipo === "ter") m.itens.set(p.item, p.quantidade); });
+	c.ctx.memoria.guardar("cama", { x: 9, y: 64, z: 9 });
+	const { memoria } = c.ctx, naCelula = memoria.naCelula.bind(memoria);
+	memoria.naCelula = ((d: string, tipo: "recurso", nome: string) => (nome === "Bia" ? [{ chave: "camas-da-equipe", dados: { conta: JSON.stringify({ camas: bia, las: {} }) } }] : naCelula(d, tipo, nome))) as typeof memoria.naCelula;
+	Object.assign(c.ctx, { equipe: { nome: "Ana", pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), terras: [], colegas: () => [{ nome: "Bia" }] } });
+	c.m.dar([["chest", 1]]);
+	const meios = { salvar: () => {}, avancar: async () => "andou" as const, juntar: async () => "andou" as const };
+	await fazerTarefa(c.ctx, c.t, undefined, meios);
+	bia = 1;
+	await c.ate();
+	assert.equal(c.pedidos.filter((p) => p.includes("_bed")).length, 1, c.pedidos.join(", "));
+	assert.equal(c.t.entregando, true);
+});
+
 test("camas: com uma pronta e a noite chegando, entrega o que tem em vez de ir longe atrás de outra", async () => {
 	const com = async (faltam: number, la = 0) => {
 		const c = cena(juntar("white_bed", 4), (m, p) => {
@@ -276,6 +292,15 @@ for (const soEsvaziar of [false, true]) test(`${soEsvaziar ? "esvaziando a mochi
 		return;
 	}
 	assert.fail(`não acabou em ${passos} passos\n${c.ctx.diario.join("\n")}`);
+});
+
+test("falta um baú para arrumar, e ele está longe: vai até lá antes de fazê-lo", async () => {
+	const c = cena({ tipo: "arrumar", baus: [{ x: 60, y: 64, z: 0 }] });
+	c.t.faltaBau = true;
+	const onde: number[] = [];
+	const avancar = async () => { onde.push((await c.ctx.corpo.estado()).x); return "andou" as const; };
+	for (let i = 0; i < 4; i++) await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar, juntar: avancar });
+	assert.ok(onde.length > 0 && onde.every((x) => x > 28), String(onde));
 });
 
 test("ordem de superfície no meio da noite, sem armadura: espera fechado em vez de subir; de dia vai", async () => {

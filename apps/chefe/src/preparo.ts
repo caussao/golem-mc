@@ -1,4 +1,4 @@
-import { vagasDeCama, type Vila } from "@golem/construcao";
+import { type Lote, vagasDeCama, type Vila } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { COMIDA, DE_FERRO, type DeFerro, FERRAMENTAS } from "../../golem/src/comum.ts";
 import type { RetratoDaEquipe } from "../../golem/src/equipe.ts";
@@ -102,6 +102,9 @@ export function lugaresDeDormir(vila: Vila): Pos[] {
 	const abrigos = dormitorios.length > 0 ? dormitorios : vila.lotes.filter((l) => l.tipo === "casa" && l.pedido?.modelo !== "armazem");
 	return abrigos.filter((l) => l.estado === "pronto" && l.projeto && l.origem).flatMap((l) => vagasDeCama(l.projeto!).map((p) => ({ x: l.origem!.x + p.x, y: l.origem!.y + p.y, z: l.origem!.z + p.z })));
 }
+
+/** As camas que já vieram com esta casa: o pé de cada uma. */
+export const camasDaCasa = (l: Lote): Pos[] => (l.tipo !== "casa" || l.dormitorio || l.estado !== "pronto" || !l.origem ? [] : (l.projeto?.blocos ?? []).filter((b) => /_bed\[.*part=foot/.test(b.estado)).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
 
 /** Quantos erguem ao mesmo tempo. O resto junta material: três obras sem madeira andam menos que uma com ela. */
 export const maximoErguendo = (golems: number, preparando: boolean): number => Math.max(1, preparando ? Math.floor(golems / 2) : Math.ceil(golems * 0.6));

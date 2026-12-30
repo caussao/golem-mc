@@ -20,6 +20,7 @@ import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { dentroDe, estacoes, intocavel, protegidas } from "./protegidas.ts";
 import { bichoLembrado } from "./rastro.ts";
 import { colegaNaCama } from "./jogadores.ts";
+import { encostarNaCama } from "./mutirao.ts";
 import { observar } from "./observar.ts";
 import { acertarRelogio, dormirNaCama, eNoite } from "./sobreviver.ts";
 import { camaNaMao, entrarNaToca } from "./toca.ts";
@@ -568,6 +569,15 @@ async function renascerAqui(ctx: Contexto, cama: Pos): Promise<void> {
 	ctx.registrar(`marquei a cama em ${texto(cama)}: é aqui que eu renasço`);
 }
 
+/** Passa a morar numa casa pronta: a cama já veio com ela, e é só marcá-la. A antiga fica para quem precisar. */
+export async function morarEm(ctx: Contexto, cama: Pos): Promise<void> {
+	await encostarNaCama(ctx, cama);
+	const [b] = await ctx.corpo.blocos([cama]);
+	if (!b!.id.endsWith("_bed")) throw new Falha(`a casa ainda não tem cama em ${texto(cama)}`);
+	await colegaNaCama(ctx, cama);
+	await renascerAqui(ctx, cama);
+}
+
 /**
  * Dorme na cama dele, em uma da mochila ou em outra que conheça por perto, nessa ordem.
  * `ficar`: a cama da mochila fica posta, e de dia ele ao menos marca nela onde renasce.
@@ -589,7 +599,7 @@ export async function dormirAgora(ctx: Contexto, { ficar = false } = {}): Promis
 		await colegaNaCama(ctx, conhecida);
 		const base = memoria.guardado<(Pos & { dimensao: string }) | null>("base");
 		if (conhecida === minha && base && distancia(base, minha) < 5) await entrarNaToca(ctx, base);
-		else await irPara(ctx, centro(conhecida), { alcance: 2, prazo: 60 + distancia(conhecida, e) });
+		else await encostarNaCama(ctx, conhecida);
 	} else if (naMao) posta = await porCamaAqui(ctx, naMao);
 	else throw new Falha("não tenho cama nem sei de uma por perto");
 
