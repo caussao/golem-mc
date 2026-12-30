@@ -16,7 +16,7 @@ import { dentroDe, protegidas } from "./protegidas.ts";
 import { eNoite } from "./sobreviver.ts";
 
 /** As que crescem de uma muda só. */
-const DE_UMA_MUDA = ["oak", "birch", "spruce", "jungle", "acacia", "cherry"];
+export const DE_UMA_MUDA = ["oak", "birch", "spruce", "jungle", "acacia", "cherry"];
 /** Estas só crescem com quatro mudas juntas, num quadrado. */
 const DE_QUATRO = ["dark_oak", "pale_oak"];
 /** Com isto plantado o bosque já está de pé. As outras vagas se enchem a cada volta, com as espécies que forem aparecendo. */

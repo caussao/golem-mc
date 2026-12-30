@@ -1,8 +1,8 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import { contar, centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, olhos, texto } from "./contexto.ts";
-import { comPressa, especiesQueFaltam, juntarMudas, mudaDe, MUDAS_DA_NOVA, replantar, type Toco, tocos } from "./bosque.ts";
+import { comPressa, DE_UMA_MUDA, especiesQueFaltam, juntarMudas, mudaDe, MUDAS_DA_NOVA, replantar, type Toco, tocos } from "./bosque.ts";
 import { reservaDaArea } from "./equipe.ts";
-import { abastecer } from "./estoque.ts";
+import { abastecer, daParaUmBau } from "./estoque.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { COMIDAS } from "@golem/planejador";
 import { hostil } from "./bravos.ts";
@@ -69,6 +69,7 @@ const MUDAS_QUE_BASTAM = 4;
 const PERTO_DO_TOCO = 14;
 /** Uma espécie que o bosque da vila não tem vale um desvio destes, uma vez só. */
 const PERTO_DA_ARVORE_NOVA = 24;
+const MADEIRA_DO_LADO = 40;
 /** Uma folha em vinte solta muda; na selva, uma em quarenta. */
 const FOLHAS_DA_NOVA = 90;
 
@@ -310,6 +311,7 @@ export class Oportunidades {
 			if (minhas > 0 && await abastecer(ctx, la, minhas, estoque) !== "pronto") {
 				// O primeiro a chegar faz o baú: sem ele, cada um passaria a noite com a sua lã na mochila.
 				ctx.registrar("não há baú para a lã: faço um");
+				await this.#madeiraDoLado();
 				await conseguirSo(ctx, "chest", 1, "um baú", 8);
 				if (await abastecer(ctx, la, minhas, estoque) !== "pronto") throw new Falha("não há baú para a lã");
 			}
@@ -338,6 +340,16 @@ export class Oportunidades {
 			contarCamas(ctx, await tenho(ctx));
 		}
 		this.#ignorar.delete(la);
+	}
+
+	/** Três toras dão a bancada e o baú. Só de árvore à vista: escolhendo sozinho ele já saiu à noite atrás de bambu, a duzentos blocos. */
+	async #madeiraDoLado(): Promise<void> {
+		const ctx = this.#ctx, tem = await tenho(ctx);
+		if (daParaUmBau(tem)) return;
+		const e = await ctx.corpo.estado();
+		const [tora] = (await ctx.corpo.varrer(3, [...DE_UMA_MUDA, "dark_oak"].map((m) => `${m}_log`), 200)).achados.filter((b) => distancia(b, e) < MADEIRA_DO_LADO && !intocavel(ctx, e.dimensao, b)).sort((a, b) => distancia(a, e) - distancia(b, e));
+		if (!tora) throw new Falha("não há baú para a lã, nem árvore por perto para fazer um");
+		await conseguirSo(ctx, tora.id, (tem.get(tora.id) ?? 0) + 3, "madeira para o baú", 3);
 	}
 
 	async #bicho(b: Entidade): Promise<void> {

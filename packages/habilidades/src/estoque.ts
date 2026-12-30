@@ -65,7 +65,7 @@ const DESISTE = 3;
 const LONGE_DO_BAU = 20;
 
 /** Dá para fazer um baú com o que ele leva, sem sair daqui. */
-const daParaUmBau = (itens: ReadonlyMap<string, number>) => [...itens].reduce((s, [i, n]) => s + (i.endsWith("_planks") ? n : /_(?:log|stem|wood|hyphae)$/.test(i) ? n * 4 : 0), 0) >= 8;
+export const daParaUmBau = (itens: ReadonlyMap<string, number>) => [...itens].reduce((s, [i, n]) => s + (i.endsWith("_planks") ? n : /_(?:log|stem|wood|hyphae)$/.test(i) ? n * 4 : 0), 0) >= 8;
 
 /**
  * Leva o que passa de `fica` aos baús da equipe, cada coisa ao baú do seu tipo, do mais perto ao mais longe.
