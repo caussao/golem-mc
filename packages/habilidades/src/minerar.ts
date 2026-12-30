@@ -199,8 +199,8 @@ export async function conhecerVeio(ctx: Pick<Contexto, "corpo">, inicio: Pos, bl
 }
 
 const TRONCO = /_(log|stem)$/;
-/** Mais alto que isto é árvore gigante: subir e descer custa mais do que a madeira do topo. */
-const ALTURA_DA_ARVORE = 10;
+/** Mais alto que isto é árvore gigante: subir e descer custa mais do que a madeira do topo. Um carvalho grande passa de 10, e o topo ficava no ar. */
+const ALTURA_DA_ARVORE = 14;
 
 /** Os troncos ligados a este, sem passar para a árvore vizinha nem para a parede de uma obra. */
 export async function conhecerArvore(ctx: Contexto, tronco: Pos, blocos: readonly string[], veio: Map<string, Pos>): Promise<void> {

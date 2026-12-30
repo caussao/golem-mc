@@ -1,6 +1,7 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
-import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, chegarPerto, type Contexto, dormirAgora, entregaEsperaODia, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import type { Pos } from "@golem/corpo";
+import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, centro, chegarPerto, type Contexto, distancia, dormirAgora, eNoite, entregaEsperaODia, entregar, explorar, Falha, faltaParaNoite, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, irPara, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
 import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear, TORA } from "./comum.ts";
@@ -12,6 +13,7 @@ import { acharLugarComum, comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes
 
 /** Voltas em terreno novo, de uns 60 blocos, antes de juntar o que não há por perto. */
 const PASSEIOS = 2;
+const ESPERA_ESCURECER = 3 * 60_000;
 
 /** `esperando`: só falta o que ainda está na fornalha. */
 export type Avanco = "pronto" | "andou" | "esperando";
@@ -117,7 +119,23 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return t.feito >= 4 ? "pronto" : "andou";
 		}
 		case "guardar": await guardarTudo(ctx, (i) => (tarefa.menos?.includes(i) ? Infinity : ficaComigo(i))); return "pronto";
-		case "dormir": await dormirAgora(ctx, { ficar: true }); return "pronto";
+		case "dormir": {
+			// Chamado pouco antes de escurecer: vai para o lado da cama e espera ali.
+			const cama = ctx.memoria.guardado<Pos | null>("cama"), falta = faltaParaNoite(ctx) ?? Infinity;
+			const espera = eNoite(ctx) === false && falta < ESPERA_ESCURECER;
+			try {
+				if (!espera || !cama || distancia(cama, await ctx.corpo.estado()) > 4) await dormirAgora(ctx, { ficar: true });
+			} catch (x) {
+				// Em equipe a noite só passa com todos deitados: quem chegou antes tenta mais duas vezes.
+				if (!(x instanceof Falha) || !ctx.equipe || eNoite(ctx) !== true || (t.feito ?? 0) >= 2) throw x;
+				t.feito = (t.feito ?? 0) + 1;
+				meios.salvar();
+				return "andou";
+			}
+			if (!espera || !cama) return "pronto";
+			if (eNoite(ctx) === false) await ctx.respirar(Math.min(falta + 2000, 5000));
+			return "andou";
+		}
 		case "vir":
 			if (!autor) throw new Falha("não há até quem voltar");
 			await chegarPerto(ctx, autor);
@@ -167,10 +185,18 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return r === "pronto" ? "andou" : r;
 		}
 		case "arrumar": {
-			const arrumou = await arrumarBaus(ctx, tarefa.baus);
-			if (arrumou !== "falta-bau") return arrumou;
+			// Com o baú por fazer, a mochila não se esvazia de novo: as tábuas dele voltariam ao estoque, e ele as pegaria outra vez, sem fim.
+			if (!t.faltaBau) {
+				const arrumou = tarefa.soEsvaziar ? await esvaziar(ctx, tarefa.baus) : await arrumarBaus(ctx, tarefa.baus);
+				if (arrumou !== "falta-bau") return arrumou;
+				t.faltaBau = true;
+				meios.salvar();
+			}
 			const r = await meios.avancar({ tipo: "ter", item: "chest", quantidade: 1 });
-			return r === "pronto" ? "andou" : r;
+			if (r !== "pronto") return r;
+			delete t.faltaBau;
+			meios.salvar();
+			return "andou";
 		}
 		case "equipar": return equipar(ctx, tarefa.itens, tarefa.camas, meios);
 		case "olhar": {
@@ -186,6 +212,15 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			if (!meios.obra) throw new Falha("só construo quando um dono pede");
 			return meios.obra();
 	}
+}
+
+/** De onde estiver, leva aos baús da equipe o que não é de uso dele. */
+async function esvaziar(ctx: Contexto, baus: readonly Pos[]): Promise<"pronto" | "falta-bau"> {
+	const e = await ctx.corpo.estado();
+	const [perto] = [...baus].sort((a, b) => distancia(a, e) - distancia(b, e));
+	if (!perto) return "pronto";
+	if (distancia(perto, e) > 8) await irPara(ctx, centro(perto), { alcance: 4, prazo: 60 + distancia(perto, e) });
+	return aliviar(ctx, baus, () => false, 1);
 }
 
 async function levar(ctx: Contexto, t: Andamento, autor: Dono, item: string, quantidade: number | undefined, meios: Meios): Promise<Avanco> {

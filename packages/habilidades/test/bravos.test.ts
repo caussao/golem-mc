@@ -3,6 +3,7 @@ import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
 import { abrigar, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
+import { fechadoNoChao } from "../src/subsolo.ts";
 
 type Bicho = Pos & { uuid: string; tipo: string; vida: number; especie?: Especie; atrasDaParede?: boolean };
 
@@ -542,7 +543,11 @@ test("em equipe, à noite e sem armadura, entra no chão, fecha a boca e trabalh
 	for (const picareta of [true, false]) {
 		const c = noite([bicho("skeleton", 18), bicho("zombie", -15)], picareta ? { stone_pickaxe: 1 } : {});
 		c.amanhece(5 * 60_000);
+		// É o que o chefe lê para não o dar por parado: vale também com o túnel aberto em volta dele.
+		const fechado: Promise<boolean>[] = [fechadoNoChao(c.ctx as unknown as Contexto, await c.ctx.corpo.estado())];
+		for (const m of [2, 3, 4]) c.daqui(m * 60_000, () => { fechado.push(c.ctx.corpo.estado().then((e) => fechadoNoChao(c.ctx as unknown as Contexto, e))); });
 		assert.equal(await c.agir(), true);
+		assert.deepEqual(await Promise.all(fechado), [false, true, true, true]);
 		assert.ok(Date.now() - 1_000_000 >= 5 * 60_000, `saiu cedo: ${c.diario.join("; ")}`);
 		assert.ok((c.itens[picareta ? "cobblestone" : "dirt"] ?? 0) > (picareta ? 60 : 8), JSON.stringify(c.itens));
 		// Nada do que ele abriu ficou à vista do céu, e ele continua fechado.

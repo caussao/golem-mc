@@ -75,6 +75,12 @@ async function vaoFechado(ctx: Contexto): Promise<Vao | undefined> {
 	return novo;
 }
 
+/** Está fechado no chão, parado ou abrindo o próprio túnel: para quem olha de fora, isto não é estar preso. */
+export async function fechadoNoChao(ctx: Contexto, e: Estado): Promise<boolean> {
+	const v = vaos.get(ctx.corpo);
+	return (v !== undefined && v.dimensao === e.dimensao && v.abertas.has(chave(pes(e)))) || estaFechado(ctx);
+}
+
 /** Nem obra, nem terreno da vila: um buraco ali seria trabalho para os outros. */
 function deObra(ctx: Contexto, dimensao: string): (p: Pos) => boolean {
 	const caixas = [...protegidas(ctx, dimensao), ...(ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao)];

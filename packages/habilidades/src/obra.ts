@@ -7,6 +7,7 @@ import { lembrarTochasDificeis } from "./area.ts";
 import { levarBancada } from "./fabricar.ts";
 import { arrumarBarra, BLOCOS_COMUNS, segurar, semLevantarEscudo, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
+import { quebrarSeguidos } from "./arvore.ts";
 import { aguardarTrajeto, centralizar, irPara, soltarNaEscada } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
 import { eNoite, faltaParaNoite } from "./sobreviver.ts";
@@ -445,6 +446,9 @@ export function proximoLote(falta: readonly Tarefinha[], itens: ReadonlyMap<stri
 	return pedidos;
 }
 
+/** Quantos blocos quebra de uma vez, sem conferir onde está. */
+const EM_FILA = 8;
+
 /** Vai ao posto e faz tudo o que alcança dali. Devolve quantas tarefas deram certo. */
 async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promise<number> {
 	const contra = (ts: readonly Tarefinha[]) => { for (const t of ts) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1); };
@@ -462,7 +466,8 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 	const lista = [...posto.tarefas].sort((a, b) => (a.fazer === "tirar" ? b.y - a.y : a.y - b.y) || (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
 	for (let voltas = 0, restam = lista; restam.length > 0 && voltas < 6; voltas++) {
 		const depois: Tarefinha[] = [];
-		for (const t of restam) {
+		for (let i = 0; i < restam.length; i++) {
+			const t = restam[i]!;
 			// Cada pedido espera um quadro do jogo; juntos, esperam o mesmo.
 			const [e, pilhas] = await Promise.all([ctx.corpo.estado(), ctx.corpo.inventario()]);
 			const aqui = pes(e);
@@ -473,6 +478,20 @@ async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promi
 				continue;
 			}
 			if (!c.alcanca(aqui, t)) continue;
+			// Terra e pedra saem em fila; de tantos em tantos, confere se ainda está no lugar.
+			const outra = restam.findIndex((x, n) => n > i && x.fazer !== "tirar");
+			const fila = t.fazer === "tirar" ? restam.slice(i, Math.min(i + EM_FILA, outra < 0 ? Infinity : outra)).filter((x) => c.alcanca(aqui, x)) : [];
+			if (fila.length > 1) {
+				i = restam.indexOf(fila.at(-1)!);
+				tentadas += fila.length;
+				const ficaram = new Set((await quebrarSeguidos(ctx, fila, () => true)).map(chave));
+				for (const x of fila) mexidas.set(chave(x), x);
+				await ler(ctx, c, fila);
+				contra(fila.filter((x) => ficaram.has(chave(x))));
+				feitas += fila.length - ficaram.size;
+				if (await ctx.respirar(0)) return feitas;
+				continue;
+			}
 			tentadas++;
 			const ok = t.fazer === "tirar" ? await quebrar(ctx, t) : t.fazer === "ajeitar" ? await ajeitar(ctx, c, t, e.espaco, pilhas) : await por(ctx, c, t, e.espaco, pilhas);
 			mexidas.set(chave(t), t);

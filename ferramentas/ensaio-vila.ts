@@ -234,6 +234,8 @@ try {
 	await writeFile(join(pastaDe("chefe"), "config.json"), JSON.stringify({ donos, golems: nomes.map((n) => join(pastaDe(n), "porta.json")), pasta: pastaDe("chefe"), porta: 0, ...(ia ? { ia } : {}) }));
 	await ligarTodos();
 	await ate(60, async () => ((await conversar("equipe")).match(/Golem\d?: (?!desligado)/g)?.length ?? 0) === nomes.length, 3_000);
+	// Com a máquina cheia, abrir tudo gasta metade do dia: assim todo ensaio começa ao amanhecer, e dá para comparar um com o outro.
+	m.comando("time set day");
 	console.log(await conversar(values.frase));
 	let relatou = Date.now(), religou = false;
 	await ate(Number(values.horas) * 3600, async () => {

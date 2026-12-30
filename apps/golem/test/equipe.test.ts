@@ -195,6 +195,7 @@ test("olha o terreno em volta e devolve a quem planeja", async () => {
 test("arrumar os baús e dormir também são tarefas da equipe", () => {
 	const arrumar = { chave: "v/a1", texto: "arrumar os baús", tipo: "arrumar", baus: [{ x: 1, y: 64, z: 2 }] };
 	assert.deepEqual(lerTarefa(structuredClone(arrumar)), arrumar);
+	assert.deepEqual(lerTarefa({ ...arrumar, soEsvaziar: true }), { ...arrumar, soEsvaziar: true });
 	assert.deepEqual(lerTarefa({ chave: "v/d1", texto: "dormir", tipo: "dormir", sobra: 1 }), { chave: "v/d1", texto: "dormir", tipo: "dormir" });
 	assert.throws(() => lerTarefa({ ...arrumar, baus: "todos" }), /baús/);
 });

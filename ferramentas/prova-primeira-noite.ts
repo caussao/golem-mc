@@ -7,13 +7,14 @@
  *
  * Os Golems recebem as mesmas tarefas que o chefe daria. Quem mede são o relógio, o placar de mortes e o mundo gravado pelo servidor.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { areaDaVila, chaoDoLote, colunaEm, lugaresDasCamas, type Lote, planejarVila, raioDaVila, type Relevo, type Vila, voltaDoLote } from "@golem/construcao";
 import { CorpoMcpFabric, Ponte, type Pos } from "@golem/corpo";
-import { Memoria } from "@golem/memoria";
+import { Elos } from "@golem/habilidades";
+import { Memoria, Quadro } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import type { TarefaDeEquipe } from "../apps/golem/src/equipe.ts";
 import { Gerente } from "../apps/golem/src/gerente.ts";
@@ -27,6 +28,9 @@ const nomes = dormir ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
 const pasta = join(TESTE, "primeira-noite");
 const nome = `${values.parte}-${values.semente}${values.em ? `-${values.em.replace(/[^\d-]+/g, "_")}` : ""}`;
 await mkdir(pasta, { recursive: true });
+/** O que os quatro combinam entre si, como os programas de verdade: vazio a cada rodada. */
+const quadro = join(pasta, "equipe", "quadro.db");
+await rm(join(pasta, "equipe"), { recursive: true, force: true });
 const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
 const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), golems: nomes, semente: values.semente, jogadores: [], donos: [], diario: `noite-${nome}` });
 const linha = (t: string) => { console.log(t); m.anotar(t); };
@@ -77,7 +81,7 @@ try {
 	await esperar(10_000);
 	for (const n of nomes) {
 		const ponte = await Ponte.daConfiguracao(join(m.pastas.get(n)!, "config", "mcpfabric.config.json"));
-		const g = new Gerente({ corpo: new CorpoMcpFabric(ponte), memoria: new Memoria(":memory:"), jogo, donos: [{ nome: "Ana", uuid: uuidOffline("Ana") }], modo: "ajudante", registrar: (t) => m.anotar(`[${n}] ${t}`) });
+		const g = new Gerente({ corpo: new CorpoMcpFabric(ponte), memoria: new Memoria(":memory:"), jogo, donos: [{ nome: "Ana", uuid: uuidOffline("Ana") }], modo: "ajudante", ...(dormir ? { elos: new Elos(new Quadro(quadro, n)) } : {}), registrar: (t) => m.anotar(`[${n}] ${t}`) });
 		gerentes.set(n, g);
 		g.rodar().catch((x: unknown) => linha(`✖ ${n} parou: ${(x as Error).message}`));
 	}

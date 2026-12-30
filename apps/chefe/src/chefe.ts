@@ -123,7 +123,7 @@ interface Estado {
 	/** A vila em que já se conferiu se falta mina, bosque ou armazém. */
 	uteisVistos?: string;
 	/** A obra de quem parou para se equipar. O material dela está na mochila dele, então ela o espera até esta hora. */
-	guardadas?: Record<string, { lote: number; ate: number; noite?: true }>;
+	guardadas?: Record<string, { lote: number; ate: number }>;
 	/** O que já foi juntado antes de haver plano, e está na mochila de quem. */
 	adiantado?: { golem: string; item: string; quantidade: number }[];
 	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
@@ -212,9 +212,12 @@ const SEM_VOLTAR = 10 * 60_000;
 /** Antes disto não há o que colher. */
 const CUIDAR_ANTES = 10 * 60_000;
 const PERTO_DO_CENTRO = 48;
-/** Mais longe da cama do que isto, ou mais fundo, juntar todos para dormir custa mais do que a noite. */
+/** Já escuro, só dorme quem está a esta distância da cama. Mais fundo do que isto, está na mina. */
 const PERTO_DA_CAMA = 100;
 const FUNDO = 15;
+/** Faltando isto para anoitecer, todos voltam: a noite são nove minutos, e com todos deitados ela dura segundos. O bastante para vir de até tão longe. */
+const HORA_DE_DEITAR = 90_000;
+const LONGE_DA_CAMA = 250;
 /** Quanto se espera a noite passar. Se um jogador está acordado, ela não passa, e só se tenta outra noite. */
 const SONO = 2 * 60_000;
 const SONO_DE_NOVO = 45 * 60_000;
@@ -269,10 +272,11 @@ const MUTIRAO = 2;
 const ANTES_DO_PLANO = { toras: 30, comida: 12, pedra: 16 };
 /** Com tantas toras já juntas de uma árvore, é dela que se faz a vila. */
 const TORAS_QUE_DECIDEM = 8;
-/** Com esta parte de pé, o material na mochila e ele ali, fechar o dormitório é mais seguro que atravessar o escuro até a mina. */
-const QUASE_FECHADO = 0.5;
-/** Até quando a obra a céu aberto espera por quem passou a noite na mina. */
-const ATE_O_DIA = 12 * 60_000;
+/** O que se cava fechado no chão, e a partir de quanto vale ir aos baús assim que clareia. */
+const DA_NOITE = /^(?:cobblestone|cobbled_deepslate|coal|raw_iron|iron_ingot)$/;
+const VALE_A_IDA = 32;
+/** Com madeira para isto na mochila, o dormitório sem ninguém é dele. */
+const TORAS_PARA_FECHAR = 8;
 /** Pedra nunca sobra numa vila em obra, e se tira debaixo da terra. */
 const MUITA_PEDRA = 1000;
 const CARVAO = 64;
@@ -328,6 +332,10 @@ export class Chefe implements Central {
 	/** Onde cada um está e desde quando não sai de lá, e desde quando está à toa. */
 	readonly #lugares = new Map<string, Pos & { desde: number }>();
 	readonly #aToa = new Map<string, number>();
+	/** O que levava quem está fechado no chão, quando se fechou. */
+	readonly #fechados = new Map<string, Readonly<Record<string, number>>>();
+	/** Quem passou a noite sem armadura, até clarear. */
+	readonly #daNoite = new Set<string>();
 	/** Desde quando uma obra começada está sem ninguém. */
 	readonly #largadas = new Map<number, number>();
 	/** O que a IA mandou cada um fazer, até ele ficar livre. */
@@ -414,20 +422,14 @@ export class Chefe implements Central {
 		await this.#depoisDoPlano();
 		await this.#seguirRonda();
 		await this.#dormirJuntos();
+		await this.#aoClarear();
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id);
 			if (!r) continue;
 			const dele = this.#estado.entregas.find((e) => e.golem === c.id);
 			if (!dele && r.livre) await this.#entregarA(c, r);
-			else if (dele?.tipo === "erguer" && this.#exposto(r, loteDe(this.#vila!, dele.lote!)) && !this.#quaseFecha(dele, r)) {
-				// Escureceu com ele na obra: ela espera, e ele vai para onde não há zumbi.
-				const outra = this.#escolher(c, r);
-				if (!outra) continue;
-				(this.#estado.guardadas ??= {})[c.id] = { lote: dele.lote!, ate: this.#agora() + ATE_O_DIA, noite: true };
-				this.#devolver(dele, "é noite, e sem armadura ele não fica a céu aberto", false);
-				await c.soltar(dele.chave).catch(() => undefined);
-				await this.#entregarA(c, r, outra);
-			} else if (!dele || this.#anda(dele) || (dele.porque !== undefined && dele.tipo === "juntar")) continue;
+			// De noite e sem armadura ele se fecha no chão com o serviço que tem, e volta a ele quando clareia: outro só o faria sair no escuro.
+			else if (!dele || this.#exposto(r) || this.#anda(dele) || (dele.porque !== undefined && dele.tipo === "juntar")) continue;
 			else if (dele?.tipo === "juntar" && !(this.#prepara(r) && !this.#deMaterial(dele))) {
 				// Abriu uma obra: ela vale mais que o estoque, e o que ele já juntou vai na mochila. Só se, livre, ele iria mesmo para ela.
 				const outra = (this.#cabeMaisUm(r) ? this.#proximoLote(c, r) : this.#proximoLote(c, r, true)) && this.#seLivre(c, r, dele);
@@ -513,6 +515,8 @@ export class Chefe implements Central {
 			if (this.#caidos.has(c.id)) this.#lugares.delete(c.id);
 			if (!r) continue;
 			if (r.onde && (!antes || Math.hypot(r.onde.x - antes.x, r.onde.y - antes.y, r.onde.z - antes.z) > NO_LUGAR)) this.#lugares.set(c.id, { x: r.onde.x, y: r.onde.y, z: r.onde.z, desde: agora });
+			if (!r.fechado) this.#fechados.delete(c.id);
+			else if (!this.#fechados.has(c.id)) this.#fechados.set(c.id, r.leva ?? {});
 			if (!r.livre || entregas.some((e) => e.golem === c.id)) this.#aToa.delete(c.id);
 			else if (!this.#aToa.has(c.id)) this.#aToa.set(c.id, agora);
 		}
@@ -551,8 +555,7 @@ export class Chefe implements Central {
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id), e = entregas.find((x) => x.golem === c.id);
 			if (!r || r.pausado) continue;
-			// Sem armadura, de noite, ele pode só estar fechado num abrigo até clarear.
-			if (e && e.tipo !== "dormir" && this.#parado(c.id) >= PRESO && agora - e.mudou >= PRESO && !(noite && semArmadura(r)))
+			if (e && e.tipo !== "dormir" && this.#parado(c.id) >= PRESO && agora - e.mudou >= PRESO)
 				ver(`preso ${e.chave}`, `${r.nome} está há ${emMinutos(this.#parado(c.id))} min no mesmo lugar, em "${e.texto}", e nada andou`);
 			if (agora - (this.#aToa.get(c.id) ?? agora) > A_TOA) ver(`à toa ${c.id}`, `${r.nome} está à toa`);
 			if ((r.tem?.pilhas ?? 0) >= PILHAS_DEMAIS) ver(`mochila ${c.id}`, `a mochila de ${r.nome} está cheia: ${r.tem!.pilhas} de 36 pilhas`);
@@ -633,11 +636,13 @@ export class Chefe implements Central {
 		const e = this.#estado.entregas.find((x) => x.golem === c.id), longe = Math.round(this.#longeDaVila(r));
 		const fundo = r.onde && this.#vila ? this.#vila.centro.y - r.onde.y : 0;
 		const evitar = Object.entries(this.#estado.evitar ?? {}).filter(([, x]) => x.ate > agora).map(([k, x]) => `${k}, ninguém por mais ${emMinutos(x.ate - agora)} min`);
+		const antes = this.#fechados.get(c.id);
+		const juntou = antes && Object.entries(r.leva ?? {}).flatMap(([i, n]) => (n > (antes[i] ?? 0) ? [`${n - (antes[i] ?? 0)} ${i}`] : [])).join(", ");
 		const naoPode = [...evitar, ...[...this.#castigos].flatMap(([k, ate]) => (k.startsWith(`${c.id} `) && ate > agora ? [`${k.slice(c.id.length + 1).trim()}, por mais ${emMinutos(ate - agora)} min`] : []))];
 		return {
-			nome, fazendo: r.pausado ? "parado por um dono" : e ? `${e.texto}${r.atividade && r.atividade !== e.texto ? ` (${r.atividade})` : ""}` : r.livre ? "nada" : `pedido de um dono: ${r.atividade}`,
+			nome, fazendo: r.pausado ? "parado por um dono" : antes && this.#exposto(r) ? `trabalhando fechado debaixo da terra até clarear${juntou ? `; já juntou ali ${juntou}` : ""}${e ? `. Quando clarear, volta a: ${e.texto}` : ""}` : e ? `${e.texto}${r.atividade && r.atividade !== e.texto ? ` (${r.atividade})` : ""}` : r.livre ? "nada" : `pedido de um dono: ${r.atividade}`,
 			...(e ? { servico: this.#oque(e).trim(), ha: emMinutos(agora - e.quando), sem_avanco: emMinutos(agora - e.mudou) } : {}),
-			...(r.onde ? { onde: `${r.onde.dimensao !== this.#vila?.dimensao ? `em outra dimensão: ${r.onde.dimensao}` : longe < PERTO_DO_CENTRO ? "na vila" : `a ${longe} blocos da vila`}${fundo > FUNDO ? `, ${Math.round(fundo)} blocos abaixo do chão` : ""}${this.#parado(c.id) >= PRESO ? `, sem sair do lugar há ${emMinutos(this.#parado(c.id))} min` : ""}` } : {}),
+			...(r.onde ? { onde: `${r.onde.dimensao !== this.#vila?.dimensao ? `em outra dimensão: ${r.onde.dimensao}` : longe < PERTO_DO_CENTRO ? "na vila" : `a ${longe} blocos da vila`}${fundo > FUNDO ? `, ${Math.round(fundo)} blocos abaixo do chão` : ""}${!antes && this.#parado(c.id) >= PRESO ? `, sem sair do lugar há ${emMinutos(this.#parado(c.id))} min` : ""}` } : {}),
 			...(r.corpo ?? {}), ...(r.tem?.pilhas === undefined ? {} : { mochila: r.tem.pilhas }),
 			...(r.leva ? { leva: Object.fromEntries(Object.entries(r.leva).sort((a, b) => b[1] - a[1]).slice(0, 10)) } : {}),
 			...(r.tem ? { falta: r.tem.semFerro, cama: semCama(r, this.#onde) ? (r.tem.camaNaMao ? "na mochila, sem armar na vila" : "não tem na vila") : "na vila" } : {}),
@@ -694,6 +699,7 @@ export class Chefe implements Central {
 			case "iluminar": return this.#exposto(r) ? "é noite, e ele está sem a armadura completa" : this.#luzPara(c, r, true) ?? "não há parte escura sem alguém";
 			case "equipar": return this.#equiparPara(c, r) ?? "os baús ainda não têm o que falta a ele";
 			case "arrumar": {
+				if (this.#exposto(r)) return "é noite, e ele está sem a armadura completa: leva aos baús quando clarear";
 				const baus = this.#baus();
 				return baus.length > 0 ? this.#arrumar(baus) : "ainda não há baús da equipe";
 			}
@@ -829,12 +835,15 @@ export class Chefe implements Central {
 	/** Com cama para todos e todos por perto, a noite passa em segundos em vez de dez minutos de monstro. */
 	async #dormirJuntos(): Promise<void> {
 		const agora = this.#agora(), { entregas, fase } = this.#estado;
-		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || this.#eNoite() !== true || entregas.some((e) => e.tipo === "dormir")) return;
+		const noite = this.#eNoite() === true, falta = Math.min(...this.#contatos.flatMap((c) => this.#respondeu(c.id)?.hora?.falta ?? []));
+		if (agora < this.#sonoDepoisDe || (fase !== "erguendo" && fase !== "pronta") || !(noite || falta < HORA_DE_DEITAR) || entregas.some((e) => e.tipo === "dormir")) return;
+		// Vir de longe custa a todos uns dois minutos: só vale por quem, sem armadura, perderia a noite inteira fechado no chão.
+		if (!noite && this.#equipados().filter(semArmadura).length * 3 < this.#equipados().length) return;
 		const equipe = this.#contatos.filter((c) => this.#vistos.has(c.id) && !this.#caidos.has(c.id)).map((c) => ({ c, r: this.#respondeu(c.id), e: entregas.find((x) => x.golem === c.id) }));
 		const pode = ({ r, e }: (typeof equipe)[number]) => {
 			const cama = r?.tem?.cama;
-			return r !== undefined && !r.pausado && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
-				&& this.#onde.junto(cama) && Math.hypot(cama.x - r.onde.x, cama.z - r.onde.z) <= PERTO_DA_CAMA && cama.y - r.onde.y < FUNDO;
+			return r !== undefined && !r.pausado && !r.fechado && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
+				&& this.#onde.junto(cama) && Math.hypot(cama.x - r.onde.x, cama.z - r.onde.z) <= (noite ? PERTO_DA_CAMA : LONGE_DA_CAMA) && cama.y - r.onde.y < (noite ? FUNDO : FUNDO * 2);
 		};
 		if (equipe.length === 0 || !equipe.every(pode)) return;
 		for (const { c, r, e } of equipe) {
@@ -1143,11 +1152,13 @@ export class Chefe implements Central {
 				e.mudou = this.#agora();
 				this.#salvar();
 			}
+			// Fechado no chão ele cava sem que a tarefa ande: isso não é estar parado, e de noite, sem armadura, ninguém o troca. Na cama, espera escurecer.
+			if (e.tipo === "dormir" ? r.hora?.noite === false : r.fechado || this.#exposto(r)) e.mudou = this.#agora();
 			const parado = r.hora?.noite === false && this.#parado(c.id) > this.#prazos.travou / 2;
 			if (d.estado === "pronto") {
 				this.#concluir(e, d, r);
 				await soltar(e.chave);
-			} else if (e.tipo === "dormir" && (d.estado === "falhou" || this.#agora() - e.quando > SONO)) {
+			} else if (e.tipo === "dormir" && (d.estado === "falhou" || this.#agora() - e.mudou > SONO)) {
 				// Um jogador acordado, ou monstro por perto: a noite não passa, e a equipe volta ao trabalho.
 				this.#sonoDepoisDe = this.#agora() + SONO_DE_NOVO;
 				for (const o of this.#estado.entregas.filter((x) => x.tipo === "dormir")) {
@@ -1510,20 +1521,28 @@ export class Chefe implements Central {
 		return c.pedir(this.donos[0]!, `dá tp no ${this.#nome(la.id)}`).then(() => true, () => false);
 	}
 
-	/** A obra dele só esperava a noite passar, e ele ainda está ocupado longe dela: outro pode ir. */
-	#jaAmanheceu(golem: string): boolean {
-		return this.#estado.guardadas?.[golem]?.noite === true && this.#eNoite() === false && this.#estado.entregas.some((e) => e.golem === golem && e.tipo !== "equipar");
+	/** Clareou: o que cada um cavou de noite vai para os baús antes de qualquer outra coisa. Quem ergue tem o material na mochila, e volta direto à obra. */
+	async #aoClarear(): Promise<void> {
+		for (const c of this.#contatos) {
+			const r = this.#respondeu(c.id);
+			if (r && this.#exposto(r)) this.#daNoite.add(c.id);
+			if (r?.hora?.noite !== false || !this.#daNoite.delete(c.id) || !this.#vila || !this.#relevo || r.pausado) continue;
+			const dele = this.#estado.entregas.find((e) => e.golem === c.id), leva = r.leva ?? {};
+			// Já tem quase tudo o que foi buscar: ele mesmo leva, com o resto junto.
+			if (dele ? dele.tipo !== "juntar" || ((leva[dele.item!] ?? 0) + (dele.item === LINGOTE ? leva.raw_iron ?? 0 : 0)) * 2 >= dele.quantidade! : !r.livre) continue;
+			const abrigo = this.#semAbrigo();
+			const fecha = abrigo && !this.#estado.entregas.some((e) => e.lote === abrigo.id) && emToras(Object.entries(leva), this.#vila.madeira) >= TORAS_PARA_FECHAR ? this.#fazer(c, r, `erguer ${abrigo.id}`) : undefined;
+			const cavou = Object.entries(leva).reduce((s, [i, n]) => s + (DA_NOITE.test(i) ? n : 0), 0), baus = this.#baus();
+			const primeiro = typeof fecha === "object" ? fecha : cavou >= VALE_A_IDA && baus.length > 0 && r.sabe.includes("arrumar") ? this.#arrumar(baus, true) : undefined;
+			if (!primeiro) continue;
+			if (dele) {
+				this.#devolver(dele, "clareou", false);
+				await c.soltar(dele.chave).catch(() => undefined);
+			}
+			await this.#entregarA(c, r, primeiro);
+		}
 	}
 	/** O dormitório que ainda não está de pé. Até lá, tudo o que não é cama, ferramenta e comida é para ele. */
-	/** Ele está no dormitório, com o que falta para fechá-lo na mochila. */
-	#quaseFecha(e: Entrega, r: RetratoDaEquipe): boolean {
-		const l = loteDe(this.#vila!, e.lote!), o = this.#estado.obras[e.lote!];
-		if (!l?.dormitorio || !o?.total || o.certos / o.total < QUASE_FECHADO || !r.onde) return false;
-		const { x, z, largura, fundo } = l.area, { madeira } = this.#vila!;
-		if (r.onde.x < x - 3 || r.onde.z < z - 3 || r.onde.x > x + largura + 3 || r.onde.z > z + fundo + 3) return false;
-		// Quase tudo nele é tábua, e de cada tora saem quatro.
-		return emToras(Object.entries(r.leva ?? {}), madeira) >= (o.total - o.certos) / 4;
-	}
 	#semAbrigo(): Lote | undefined { return this.#lotes().find((l) => l.dormitorio && l.estado !== "pronto"); }
 	/** O armazém que já faz falta e ainda não está de pé. */
 	#semArmazem(): Lote | undefined {
@@ -1555,7 +1574,7 @@ export class Chefe implements Central {
 		// Primeiro o que alguém largou no meio; depois as casas e a plantação; por fim a praça e as ruas, já sem andaime por perto.
 		const sua = this.#guardada(c.id);
 		// Uma resposta que não veio nesta volta não é queda: a obra ainda é dele.
-		const dosOutros = new Set(this.#contatos.flatMap((o) => (o === c || this.#caidos.has(o.id) || this.#jaAmanheceu(o.id) ? [] : this.#guardada(o.id) ?? [])));
+		const dosOutros = new Set(this.#contatos.flatMap((o) => (o === c || this.#caidos.has(o.id) ? [] : this.#guardada(o.id) ?? [])));
 		// Ao lado da obra de quem foi se equipar, só sem outra: ela trancaria a dele na volta.
 		const guardados = this.#lotes().filter((l) => dosOutros.has(l.id));
 		const aoLado = (l: Lote) => Number(guardados.some((o) => seAtrapalham(l, o)));
@@ -1613,7 +1632,9 @@ export class Chefe implements Central {
 		if (!(cheio && this.#agora() - (jaFoi?.acabou ?? -Infinity) > ARRUMAR_DE_NOVO / 2) && !(hora && sempre)) return undefined;
 		return this.#arrumar(baus);
 	}
-	#arrumar(baus: Pos[]): Escolha { return { tarefa: { tipo: "arrumar", texto: "esvaziar a mochila e arrumar os baús", baus, vila: this.#cercas() } }; }
+	#arrumar(baus: Pos[], soEsvaziar = false): Escolha {
+		return { tarefa: { tipo: "arrumar", texto: soEsvaziar ? "deixar nos baús o que juntou de noite" : "esvaziar a mochila e arrumar os baús", baus, ...(soEsvaziar ? { soEsvaziar } : {}), vila: this.#cercas() } };
+	}
 
 	/** Nada mais a fazer: baús em ordem, um turno na mina, e o que mais se gasta não pode faltar. */
 	#deSobra(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
@@ -1628,11 +1649,11 @@ export class Chefe implements Central {
 
 	/** De noite, sem armadura: o que se faz debaixo da terra ou junto dos baús. */
 	#deNoite(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
-		const seu = this.#equiparPara(c, r) ?? this.#arrumarPara(c, r) ?? this.#juntarPara(c, r);
+		const seu = this.#equiparPara(c, r) ?? this.#juntarPara(c, r);
 		if (seu) return seu;
 		const lote = this.#cabeMaisUm(r) ? this.#proximoLote(c, r) : undefined;
 		if (lote) return { lote: lote.id, tarefa: { ...this.#obra(lote), vila: this.#cercas() } };
-		return this.#campoPara(c, r, DE_SOBRA) ?? this.#arrumarPara(c, r, true) ?? this.#debaixoDaTerra(c, r);
+		return this.#campoPara(c, r, DE_SOBRA) ?? this.#debaixoDaTerra(c, r);
 	}
 	#debaixoDaTerra(c: Contato, r: RetratoDaEquipe): Escolha | undefined {
 		if (!this.#prepara(r) || !r.sabe.includes("juntar")) return undefined;
@@ -1658,7 +1679,7 @@ export class Chefe implements Central {
 		if (adiantadas.length + prontas.length === 0) return;
 		const livre = (c: Contato) => this.#respondeu(c.id)?.livre === true && !this.#estado.entregas.some((e) => e.golem === c.id);
 		// Falta alguém para olhar o terreno: isso vem antes.
-		const largar = fase !== "olhando" ? adiantadas : this.#estado.entregas.some((e) => e.tipo === "olhar") || this.#contatos.some(livre) ? [] : adiantadas.slice(-1);
+		const largar = fase !== "olhando" ? adiantadas.filter((e) => { const r = this.#respondeu(e.golem); return !r || !this.#exposto(r); }) : this.#estado.entregas.some((e) => e.tipo === "olhar") || this.#contatos.some(livre) ? [] : adiantadas.slice(-1);
 		for (const e of largar) {
 			const c = this.#contatos.find((x) => x.id === e.golem), r = c && this.#respondeu(c.id);
 			if (!c || !r) continue;

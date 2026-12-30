@@ -105,6 +105,8 @@ export function reservadoNaBase(ctx: Pick<Contexto, "memoria">, dimensao: string
 }
 
 const MEIO_CORPO = 0.3;
+/** O que some quando se põe um bloco ali. Muda, flor e tocha não somem: o jogo recusa. */
+const CEDE_O_LUGAR = /^(?:(?:short|tall)_(?:dry_)?grass|(?:large_)?fern|dead_bush|(?:firefly_)?bush|leaf_litter|snow|vine|glow_lichen|hanging_roots|\w+_roots|nether_sprouts)$/;
 
 async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promise<Pos | undefined> {
 	const e = await ctx.corpo.estado();
@@ -118,7 +120,7 @@ async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promi
 	for (let i = 0; i < lados.length; i++) {
 		const onde = blocos[i * 2]!;
 		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde) || alguem(onde)) continue;
-		const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
+		const livre = onde.ar || CEDE_O_LUGAR.test(onde.id);
 		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
 		if (await colocar(ctx, onde, item)) return onde;
 	}

@@ -192,3 +192,23 @@ test("toras antes do plano: da árvore mais perto com mais de um pé, e não da 
 	assert.equal(c.t.tarefa.tipo === "abastecer" && c.t.tarefa.item, "birch_log");
 	assert.match(c.pedidos[0]!, /^birch_log 3\d$/);
 });
+
+for (const soEsvaziar of [false, true]) test(`${soEsvaziar ? "esvaziando a mochila ao clarear" : "arrumando os baús"}, falta um baú: as tábuas que ele pega para fazê-lo não voltam para o estoque`, async () => {
+	const c = cena({ tipo: "arrumar", baus, ...(soEsvaziar ? { soEsvaziar } : {}) });
+	// O primeiro baú já está lá, e o que ele leva é de outro tipo.
+	c.m.dar([["cobblestone", 200]]);
+	let passos = 0;
+	const buscar = async () => {
+		passos++;
+		if (passos < 4) { c.m.dar([["oak_planks", 3]]); return "andou" as const; }
+		assert.equal(c.m.itens.get("oak_planks"), 9, `passo ${passos}: as tábuas continuam com ele`);
+		c.m.dar([["oak_planks", -8], ["chest", 1]]);
+		return "pronto" as const;
+	};
+	for (let i = 0; i < 12; i++) if (await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: buscar, juntar: buscar }) === "pronto") {
+		assert.equal(passos, 4);
+		assert.equal(c.t.faltaBau, undefined);
+		return;
+	}
+	assert.fail(`não acabou em ${passos} passos\n${c.ctx.diario.join("\n")}`);
+});

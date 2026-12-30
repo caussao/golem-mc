@@ -28,8 +28,8 @@ export type Tarefa =
 	| { tipo: "dormir" }
 	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. `longe`: por perto já não deu, então olha terreno novo antes. */
 	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true }
-	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. */
-	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[] }
+	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
+	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[]; soEsvaziar?: true }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
 	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[] }
 	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */

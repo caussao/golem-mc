@@ -159,6 +159,7 @@ Decisões:
 
 Como decidir:
 - Trocar de serviço custa: ele anda até lá e deixa coisa pela metade. Quem está andando bem continua. Com tudo no rumo, devolva decisoes vazia; é a resposta certa na maioria das vezes.
+- Quem está "fechado debaixo da terra até clarear" não está preso nem parado: é de noite, ele não tem armadura, e cava dali carvão, pedra e ferro no único lugar seguro. Ninguém o tira de lá, nem para entregar o que juntou: quando clareia, o código o manda aos baús, e o serviço dele segue.
 - Preso é quem tem sem_avanco de 4 minutos ou mais fora de uma espera normal. Mande-o fazer outra coisa, em outro lugar, e deixe o serviço dele para outro.
 - Falha repetida: leia o motivo. Se falta algo, mande buscar o que falta. Se o lugar ou o Golem é o problema, troque quem faz. Nunca repita com o mesmo Golem o que acabou de falhar com ele, nem mande a mesma coisa que já falhou com todos sem mudar nada.
 - Dois não fazem o mesmo serviço sem precisar. Dois buscando ferro só se falta armadura para muitos e ninguém passa fome.

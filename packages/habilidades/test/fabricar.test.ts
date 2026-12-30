@@ -215,3 +215,13 @@ test("muito ferro vai para duas ou três fornalhas ao mesmo tempo, se há pedra 
 	assert.deepEqual(partes(12, { furnace: 2, coal: 4 }), [6, 6]);
 	assert.deepEqual(partes(5, { furnace: 3, cobblestone: 64, coal: 9 }), [5]);
 });
+
+test("a muda que ele acabou de plantar não é lugar para a bancada", async (t) => {
+	const o = oficina(t, ESCADAS, [["acacia_planks", 6], ["crafting_table", 1]], 50, { x: 0.5, y: 64, z: 0.5 });
+	o.w.mundo.set("1,64,0", "oak_sapling");
+	const ler = o.ctx.corpo.blocos.bind(o.ctx.corpo);
+	o.ctx.corpo.blocos = async (ps, d) => (await ler(ps, d)).map((b) => (b.id === "oak_sapling" ? { ...b, altura: 0 } : b));
+	await fabricar(o.ctx, passo(ESCADAS, 1));
+	assert.equal(o.w.estado({ x: 1, y: 64, z: 0 }), "oak_sapling");
+	assert.deepEqual(o.w.recusas, []);
+});
