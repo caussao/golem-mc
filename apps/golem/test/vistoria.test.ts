@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gerar, plantaDoEstilo, completar, type Projeto, terraEmVolta } from "@golem/construcao";
+import { gerar, plantaDoEstilo, completar, type Projeto, projetoDoDormitorio, terraEmVolta } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { escolherTerreno } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
@@ -84,4 +84,34 @@ test("bloco que não sai de jeito nenhum: uma tentativa de conserto, e ele conta
 	assert.equal(o.vistoria?.erros, 1, ctx.diario.join("\n"));
 	assert.ok(voltas < 60, "acabou sozinho");
 	assert.equal(ctx.diario.filter((l) => l.startsWith("vistoria:")).length, 1, "consertou uma vez só");
+});
+
+test("dormitório da equipe fechado sem carvão: entrega na hora, com as tochas por consertar; a vistoria que vem depois vai atrás delas", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const equipe = { colegas: () => [], alheias: () => new Map(), pegar: () => true, soltar() {} };
+	const ctx = Object.assign(m.contexto(), { memoria: new Memoria(":memory:"), equipe: equipe as never });
+	const t = await escolherTerreno(ctx, projetoDoDormitorio("oak"), m.eu);
+	const obra: ObraDaEquipe = { chave: "v/0", nome: "dormitório", dimensao: "overworld", projeto: t.projeto, origem: t.origem, alicerce: t.alicerce ?? [], chao: t.chao!, volta: t.volta ?? [] };
+	m.dar([["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
+	const obras = new Obras({ ctx, principal: undefined, acordar: () => {} });
+	const pedidos = new Set<string>();
+	const meios = { avancar: async (ps: readonly { item: string; quantidade: number }[]) => {
+		const falta = ps.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
+		for (const [i] of falta) pedidos.add(i);
+		m.dar(falta);
+		return falta.length > 0 ? "andou" as const : "pronto" as const;
+	} };
+	const tocar = async (o: ReturnType<Obras["receber"]>) => {
+		let voltas = 0;
+		for (; voltas < 300 && await obras.avancar({ obra: o.id }, meios) !== "pronto"; voltas++);
+		assert.ok(voltas < 300, ctx.diario.slice(-8).join("\n"));
+		obras.concluir(o);
+		return o;
+	};
+	const erguida = await tocar(obras.receber(chefe, obra));
+	assert.ok(!pedidos.has("torch"), [...pedidos].join());
+	assert.ok(erguida.vistoria?.acabou && erguida.vistoria.erros! > 0, JSON.stringify(erguida.vistoria));
+	const depois = await tocar(obras.receberVistoria(chefe, obra));
+	assert.ok(pedidos.has("torch"), [...pedidos].join());
+	assert.equal(depois.vistoria?.erros, 0, depois.vistoria?.amostra?.join("; "));
 });

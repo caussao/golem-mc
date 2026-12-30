@@ -775,3 +775,16 @@ test("luz da vila: a ponta da rua sem obra fica de fora, e a primeira obra que s
 	await rodar(1);
 	assert.deepEqual([cheio, ...feitos], [0, "luz 1"]);
 });
+
+test("no segundo dia, sem cama nenhuma: a lã vem antes de tirar o baú do mato, e são dois atrás dela com alguém já erguendo", async () => {
+	const m = await comTudo(["G1", "G2", "G3", "G4"], (l) => l.tipo !== "casa");
+	for (const g of m.golems) { g.tem = { camaNaMao: false, semFerro: [], relento: 1 } as typeof g.tem; g.arruma = true; }
+	m.bau.white_bed = 0;
+	m.relogio.agora += 21 * 60_000;
+	noite(m.golems, false);
+	await m.passar(m.outro);
+	const feitos = m.golems.map(oque);
+	assert.ok(feitos[0]!.startsWith("white_bed"), feitos.join());
+	assert.equal(feitos.filter((x) => x.startsWith("white_bed")).length, 2, feitos.join());
+	assert.ok(m.golems.some((g) => g.atual?.tipo === "erguer") && m.golems.some((g) => g.atual?.tipo === "arrumar"), feitos.join());
+});

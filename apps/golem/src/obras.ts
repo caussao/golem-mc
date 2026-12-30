@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type Cerebro, type Oficina, SemIA } from "@golem/cerebro";
-import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
+import { acabar, bausDoProjeto, type Caixa2, completar, desenhar, ehDormitorio, type FaseDaObra, gerar, type Luxos, materiais, MODELOS, type Obra, paraPng, type PedidoDeObra, plantaDoEstilo, type Projeto, projetoDaMina, projetoDoCampo, type TipoDeCampo, validar, type Vista } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { alongarMina, avancarObra, type Campo, cercaDe, comecarMina, type Contexto, cuidarDaLavoura, cuidarDoBosque, cuidarDoRebanho, descreverMina, desproteger, distancia, escolherTerreno, eNoite, Falha, itensDoBau, lembrarCerca, marcarMeu, type MeiosDaObra, meusBaus, type Mina, minaAcabada, noPlano, prepararLuz, prepararPlano, reservaDaObra, texto, trabalharNaMina, voltarDaMina } from "@golem/habilidades";
 import { preferencias } from "@golem/memoria";
@@ -359,7 +359,8 @@ export class Obras {
 			const { erros, amostra, certos, total, conserto: fazer } = await this.#ferramentas.vistoriarObra(this.#ctx, o);
 			if (this.achar(o.id) !== o) return "andou";
 			Object.assign(o, { certos, total });
-			if (fazer && !conserto) {
+			// O dormitório que ele acabou de fechar se entrega já: por um carvão para quatro tochas, a noite chegava com as camas no baú. O chefe manda acabar depois.
+			if (fazer && !conserto && !(ehDormitorio(o.projeto!) && !v.so)) {
 				this.#ctx.registrar(`vistoria: ${o.nome} tem ${erros} blocos a consertar (${amostra.join("; ")})`);
 				this.#consertos.set(o.id, { desde: Date.now(), obra: fazer });
 				this.salvar(o);
