@@ -194,6 +194,8 @@ Ao ligar, o Golem mostra `Mundo: ...`. Esse nome é a chave do perfil. Ele não 
 | `percepcao` | `"justo"` ou `"total"` |
 | `guard` | `true` só se o servidor tem o `golem-guard` |
 | `comandos` | Se ele pode usar `/kill` e `/tp`. Sem este campo, pode os dois |
+| `semente` | A semente do mundo, entre aspas, se você souber. Com ela ele calcula onde deve haver areia, argila, cada árvore, bichos e vilas, em vez de andar ao acaso. No mundo que o programa abre neste computador ele a lê sozinho; no de outra pessoa, só vale o que estiver escrito aqui |
+| `atlas` | `false` desliga essa ajuda, mesmo com a semente à mão |
 | `areas` | Onde ele não quebra, não põe e não abre nada. Dois cantos: `[x, z]` vale do fundo ao céu, e `[x, y, z]` limita a altura. Só mudam no arquivo |
 
 Um campo escrito errado impede o Golem de ligar, com o motivo na tela: assim uma proteção não falha em silêncio.

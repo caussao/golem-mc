@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { type Bloco, type Corpo, CorpoJusto, type Entidade, type Estado, type OpcoesIr, type Percepcao, type Pilha, type Pos, type Vista } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
-import { type Contexto, Falha, SemSaida } from "../src/contexto.ts";
-import { daParaGarimpar, garimpar, subirCavando } from "../src/galeria.ts";
+import { type Contexto, Falha, SemPicareta, SemSaida } from "../src/contexto.ts";
+import { daParaGarimpar, descerCavando, garimpar, subirCavando } from "../src/galeria.ts";
 import { coletar } from "../src/minerar.ts";
 import { irPara, lembrarSuperficie } from "../src/mover.ts";
 import { proteger, protegerDoPerfil } from "../src/protegidas.ts";
@@ -111,7 +111,7 @@ class Mina {
 	contexto(percepcao: Percepcao = "justo"): Contexto {
 		const bloco = (p: Pos): Bloco => {
 			const id = this.id(p);
-			return { x: p.x, y: p.y, z: p.z, carregado: true, id, estado: id, ar: id === "air", altura: VAZIO.test(id) ? 0 : 1, dureza: id === "bedrock" ? -1 : 1.5, melhorEspaco: 1, soltaItem: true };
+			return { x: p.x, y: p.y, z: p.z, carregado: true, id, estado: id, ar: id === "air", altura: VAZIO.test(id) ? 0 : 1, dureza: id === "bedrock" ? -1 : id === "dirt" ? 0.5 : 1.5, melhorEspaco: 1, soltaItem: true };
 		};
 		const dentro: Partial<Corpo> = {
 			estado: async () => ({ ...this.eu, vida: this.vida, vidaMaxima: 20, fome: this.fome, ar: 300, dimensao: "overworld", noChao: true, naAgua: false, usando: false, espaco: this.mao }) as Estado,
@@ -384,6 +384,27 @@ test("preso no fundo e sem /kill, abre uma escada para cima", async () => {
 	l.memoria.fechar();
 });
 
+test("degrau no ar, sem nada ao lado: põe antes o de baixo, que se apoia no chão em que está", async () => {
+	const m = new Mina();
+	// Uma laje de um bloco de espessura no meio do vazio, e o degrau de cima no ar.
+	for (let y = 10; y <= 40; y++) m.camada("air", y);
+	m.por("stone", 0, 20, 0);
+	m.eu = { x: 0.5, y: 21, z: 0.5 };
+	m.dar("cobblestone", 32);
+	const ctx = m.contexto(), recusas: string[] = [];
+	const { colocar } = ctx.corpo;
+	ctx.corpo.colocar = async (p, e) => {
+		const apoio = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => m.id({ x: p.x + x!, y: p.y + y!, z: p.z + z! }) !== "air");
+		if (apoio) return colocar.call(ctx.corpo, p, e);
+		recusas.push(JSON.stringify(p));
+		return { aceito: false, motivo: "NO_SUPPORT" };
+	};
+	assert.equal(await subirCavando(ctx, 5, { x: 20, y: 40, z: 0 }), true, m.diario.join("; "));
+	assert.deepEqual(recusas, []);
+	assert.equal(m.eu.y, 26);
+	m.memoria.fechar();
+});
+
 test("sem picareta, tenta fazer uma antes de subir; depois de desviar de um vão, volta a mirar o destino", async () => {
 	const m = new Mina();
 	m.eu = { x: 0.5, y: 20, z: 0.5 };
@@ -395,8 +416,148 @@ test("sem picareta, tenta fazer uma antes de subir; depois de desviar de um vão
 	m.por("lava", 3, 23, 0);
 	const ctx = m.contexto(), pedidas: string[] = [];
 	ctx.jogo.receitasDe = (item) => (pedidas.push(item), []);
-	assert.equal(await subirCavando(ctx, 16, { x: 14, y: 40, z: 0 }), true, m.diario.join("; "));
-	assert.deepEqual(pedidas, ["stone_pickaxe"], "uma vez só: se não deu, não tenta a cada degrau");
+	assert.equal(await subirCavando(ctx, 16, { x: 14, y: 40, z: 0 }, true), true, m.diario.join("; "));
+	assert.equal(m.diario.filter((l) => /preso em .* sem picareta: abro a saída na mão/.test(l)).length, 1, "na mão, só dizendo");
+	assert.deepEqual(pedidas, ["stone_pickaxe", "wooden_pickaxe"], "uma vez só: se não deu, não tenta a cada degrau");
 	assert.ok(m.eu.x > 8, `parou em x ${m.eu.x}`);
+	m.memoria.fechar();
+});
+
+/** Sem picareta e sem com que fazer uma. */
+function deMaosVazias(y = 64): Mina {
+	const m = new Mina();
+	m.eu = { x: 0.5, y, z: 0.5 };
+	m.itens = [];
+	return m;
+}
+
+test("sem picareta não abre escada na pedra: devolve o que falta, sem dar um golpe", async () => {
+	const m = deMaosVazias();
+	await assert.rejects(descerCavando(m.contexto(), { x: 10, y: 40, z: 0 }), (x) => x instanceof SemPicareta && /^preciso de uma picareta para descer até \(10 40 0\)/.test(x.message));
+	// Para cima, com saída por outro lado, também não.
+	const s = deMaosVazias(20);
+	for (let x = 0; x < 6; x++) for (const y of [20, 21]) s.por("air", x, y, 0);
+	await assert.rejects(subirCavando(s.contexto(), 12, { x: 14, y: 40, z: 0 }), (x) => x instanceof SemPicareta && /para subir até/.test(x.message));
+	assert.deepEqual([m.cavou.length, s.cavou.length], [0, 0]);
+	m.memoria.fechar();
+	s.memoria.fechar();
+});
+
+test("a escada diz a altura que falta a cada meio minuto, e larga o lado que não anda", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const noRelogio = (m: Mina) => {
+		const ctx = m.contexto(), { respirar } = ctx;
+		return Object.assign(ctx, { respirar: (ms = 100) => { t.mock.timers.tick(ms); return respirar(ms); } });
+	};
+	for (const sobe of [true, false]) {
+		const m = new Mina(), destino = { x: 14, y: sobe ? 32 : 8, z: 0 };
+		m.eu = { x: 0.5, y: 20, z: 0.5 };
+		for (const y of [20, 21]) m.por("air", 0, y, 0);
+		m.aoQuebrar = () => t.mock.timers.tick(6_000);
+		const partiu = Date.now();
+		assert.equal(sobe ? await subirCavando(noRelogio(m), 12, destino) : await descerCavando(noRelogio(m), destino), true, m.diario.join("; "));
+		const contas = m.diario.filter((l) => /cavando: estou na altura \d+, faltam \d+$/.test(l));
+		if (!sobe) assert.ok(Date.now() - partiu < 90_000, "quem pediu a descida tem prazo: ela volta com um minuto");
+		assert.ok(contas.length >= (sobe ? 2 : 1), `${sobe}: ${m.diario.join("; ")}`);
+		m.memoria.fechar();
+		// Nenhum bloco cede: dois lados bastam para saber, e o alarme de quem não muda nada toca com um minuto.
+		const p = new Mina(), ctx = noRelogio(p), comecou = Date.now(), golpes = new Set<string>();
+		p.eu = { x: 0.5, y: 20, z: 0.5 };
+		for (const y of [20, 21]) p.por("air", 0, y, 0);
+		ctx.corpo.quebrar = async (b) => { golpes.add(`${b.x},${b.z}`); t.mock.timers.tick(6_000); };
+		assert.equal(sobe ? await subirCavando(ctx, 12, destino) : await descerCavando(ctx, destino), false);
+		assert.ok(Date.now() - comecou < 60_000, `${sobe}: ${(Date.now() - comecou) / 1000} s`);
+		assert.ok(p.diario.some((l) => l.includes("sem ganhar altura há")) && golpes.size > 0, p.diario.join("; "));
+		p.memoria.fechar();
+	}
+});
+
+test("sem picareta desce pela terra, e para onde ela vira pedra", async () => {
+	const m = deMaosVazias();
+	for (let y = 56; y <= 63; y++) m.camada("dirt", y);
+	assert.equal(await descerCavando(m.contexto(), { x: 10, y: 58, z: 0 }), true, m.diario.join("; "));
+	assert.equal(m.eu.y, 58);
+	await assert.rejects(descerCavando(m.contexto(), { x: 10, y: 40, z: 0 }), SemPicareta);
+	assert.ok(m.cavou.every((c) => c.id === "dirt"), "não bateu na pedra");
+	m.memoria.fechar();
+	// Terra funda: daqui não se vê a pedra que está dez degraus abaixo.
+	const f = deMaosVazias();
+	for (let y = 52; y <= 63; y++) f.camada("dirt", y);
+	await assert.rejects(descerCavando(f.contexto(), { x: 20, y: 40, z: 0 }), SemPicareta);
+	assert.ok(f.eu.y < 56 && f.cavou.every((c) => c.id === "dirt"), `parou em ${f.eu.y}`);
+	f.memoria.fechar();
+	// Em cima da pedra, com terra ao lado: anda até ela.
+	const l = deMaosVazias();
+	for (let x = -30; x <= 30; x++) for (let z = 3; z <= 30; z++) for (let y = 50; y <= 63; y++) l.por("dirt", x, y, z);
+	assert.equal(await descerCavando(l.contexto(), { x: 10, y: 58, z: 0 }), true, l.diario.join("; "));
+	assert.ok(l.eu.y <= 60 && l.cavou.every((c) => c.id === "dirt"));
+	l.memoria.fechar();
+});
+
+test("com madeira na mochila e nenhum pedregulho, faz a de madeira antes de descer", async () => {
+	const m = deMaosVazias(), ctx = m.contexto();
+	m.dar("oak_planks", 3);
+	const pedidas: string[] = [];
+	ctx.jogo.receitasDe = (item) => (pedidas.push(item), []);
+	await assert.rejects(descerCavando(ctx, { x: 10, y: 40, z: 0 }), SemPicareta);
+	assert.deepEqual(pedidas, ["stone_pickaxe", "wooden_pickaxe"]);
+	m.memoria.fechar();
+});
+
+test("sem picareta, quem vai a pé diz o que faltou; preso na pedra, aí sim abre na mão", async () => {
+	const m = deMaosVazias();
+	await assert.rejects(irPara(m.contexto(), { x: 10.5, y: 40, z: 0.5 }, { alcance: 1.2, prazo: 20 }), (x) => x instanceof SemPicareta && /preciso de uma picareta/.test(x.message));
+	assert.equal(m.cavou.length, 0);
+	assert.equal(m.diario.filter((l) => l.includes("tento chegar andando")).length, 1, m.diario.join("; "));
+	const p = deMaosVazias(20);
+	for (const y of [20, 21]) p.por("air", 0, y, 0);
+	lembrarSuperficie("overworld", 0, 0, 64);
+	await irPara(p.contexto(), { x: 14.5, y: 32, z: 0.5 }, { alcance: 16, prazo: 60 }).catch(() => {});
+	assert.ok(p.cavou.length > 0 && p.diario.some((l) => l.includes("abro a saída na mão")), p.diario.join("; "));
+	m.memoria.fechar();
+	p.memoria.fechar();
+});
+
+/** A um passo vale o degrau que ele cavou; mais longe, o que o caso manda. */
+const comNavegador = (m: Mina, ctx: Contexto, longe: (p: Pos) => boolean) => {
+	const { ir } = ctx.corpo;
+	ctx.corpo.ir = async (p, o) => (Math.hypot(p.x - m.eu.x, p.y - m.eu.y, p.z - m.eu.z) < 2 ? ir.call(ctx.corpo, p, o) : longe(p));
+};
+
+test("fornalha quatro blocos abaixo, e do pé da escada não se chega a ela: não abre a mesma escada cinco vezes", async () => {
+	const m = new Mina(), ctx = m.contexto(), forno = { x: 2, y: 60, z: 0 };
+	// O navegador acha o caminho de volta para cima, e nunca o da fornalha.
+	comNavegador(m, ctx, () => { m.eu = { x: 0.5, y: 64, z: 0.5 }; return false; });
+	const escadas = () => m.diario.filter((l) => l.startsWith("desço cavando de")).length;
+	await assert.rejects(irPara(ctx, forno, { alcance: 0.5, prazo: 100 }), /já desci cavando/);
+	assert.equal(escadas(), 1, m.diario.join("\n"));
+	// A ida seguinte lembra.
+	await assert.rejects(irPara(ctx, forno, { alcance: 0.5, prazo: 100 }), SemSaida);
+	assert.equal(escadas(), 1, m.diario.join("\n"));
+	m.memoria.fechar();
+});
+
+test("na ponta de um morro, rodando sem se aproximar: desce por dentro dele, em vez de voltar sempre ao mesmo ponto", async () => {
+	const m = new Mina(), ctx = m.contexto(), longe = { x: 8, y: 52, z: -77 };
+	let voltas = 0;
+	comNavegador(m, ctx, (p) => {
+		// Do alto, cada trecho dá certo e o deixa em outro ponto da mesma ponta.
+		m.eu = m.eu.y < 58 ? { ...p } : { x: 0.5 + (++voltas % 2) * 3, y: 64, z: 0.5 };
+		return true;
+	});
+	await irPara(ctx, longe);
+	assert.ok(Math.hypot(m.eu.x - longe.x, m.eu.z - longe.z) < 4);
+	assert.equal(m.diario.filter((l) => l.includes("desço por dentro do morro")).length, 1, m.diario.join("\n"));
+	m.memoria.fechar();
+});
+
+test("destino enterrado e nenhuma picareta: o navegador não sai abrindo pedra com a mão", async () => {
+	const m = deMaosVazias(), ctx = m.contexto(), { ir } = ctx.corpo;
+	for (let x = -40; x <= 40; x += 8) for (let z = -40; z <= 40; z += 8) lembrarSuperficie("overworld", x, z, 64);
+	let naMao = 0;
+	ctx.corpo.ir = async (p, o) => { if (o?.cavar !== false && Math.hypot(p.x - m.eu.x, p.y - m.eu.y, p.z - m.eu.z) >= 2) naMao++; return ir.call(ctx.corpo, p, o); };
+	await assert.rejects(irPara(ctx, { x: 0.5, y: 50, z: 4.5 }, { prazo: 30 }), SemPicareta);
+	assert.equal(naMao, 0);
+	assert.equal(m.cavou.filter((c) => c.id === "stone").length, 0);
 	m.memoria.fechar();
 });

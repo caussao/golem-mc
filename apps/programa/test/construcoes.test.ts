@@ -78,7 +78,7 @@ test("se a IA falha, é cancelada ou está desligada, nada muda e a pessoa fica 
 
 test("no plano, o limite de uma hora não corta o desenho no meio; o que a pessoa escolheu vale", () => {
 	const c = comFolga(lerConfigIA({ plano: true }));
-	assert.deepEqual([c.tetos, c.prazos.arquiteto], [{ hora: 5, dia: 5, vidaPropriaDia: 2 }, 600]);
+	assert.deepEqual([c.tetos, c.prazos.arquiteto], [{ hora: 500, dia: 500, vidaPropriaDia: 500 }, 600]);
 	for (const c of [lerConfigIA({}), lerConfigIA({ plano: true, tetos: { hora: 0.5 }, prazos: { arquiteto: 120 } })]) assert.deepEqual(comFolga(c), c);
 });
 

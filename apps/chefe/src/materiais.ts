@@ -1,7 +1,8 @@
 import { type Lote, materiais, type Vila } from "@golem/construcao";
 
-/** Quanto pedir por viagem. */
+/** Quanto pedir por viagem. A pedra se cava em qualquer canto, e a mochila leva duas pilhas dela no mesmo caminho. */
 const VIAGEM = 64;
+const viagemDe = (item: string) => (item === "cobblestone" ? 2 * VIAGEM : VIAGEM);
 const MINIMO = 16;
 
 /**
@@ -42,7 +43,35 @@ export function brutosDasObras(v: Pick<Vila, "madeira">, esperam: readonly Lote[
 /** O que mais vai faltar nas obras, descontado o que já há ou está vindo. `resta`: que parte de cada uma ainda não subiu. */
 export function oQueJuntar(v: Vila, esperam: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1): { item: string; quantidade: number } | undefined {
 	const falta = brutosDasObras(v, esperam, resta);
-	const [maior] = [...falta].map(([item, n]) => ({ item, quantidade: Math.min(VIAGEM, Math.ceil(n - (ha[item] ?? 0))) })).filter((x) => x.quantidade >= MINIMO)
+	const [maior] = [...falta].map(([item, n]) => ({ item, quantidade: Math.min(viagemDe(item), Math.ceil(n - (ha[item] ?? 0))) })).filter((x) => x.quantidade >= MINIMO)
 		.sort((a, b) => (falta.get(b.item)! - (ha[b.item] ?? 0)) - (falta.get(a.item)! - (ha[a.item] ?? 0)) || (a.item < b.item ? -1 : 1));
 	return maior;
+}
+
+/** O mesmo estoque, com a tábua, a escada e a laje já contadas como a tora ou a pedra que pouparam. */
+export function emBrutos(itens: Readonly<Record<string, number>>): Record<string, number> {
+	const r = { ...itens };
+	for (const [item, n] of Object.entries(itens)) {
+		const b = bruto(item, item.startsWith("cobblestone") ? "" : item.replace(/_(?:planks|stairs|slab|fence_gate|fence)$/, ""));
+		if (b && b[0] !== item) r[b[0]] = (r[b[0]] ?? 0) + n * b[1];
+	}
+	return r;
+}
+
+/**
+ * O que buscar primeiro: o que falta para acabar a obra mais adiantada; com as começadas servidas, o que mais falta a todas.
+ * `comecadas`: da mais adiantada à menos. A viagem já traz o que as outras gastam do mesmo. `vem`: o que alguém já foi buscar fica para depois do que ninguém busca.
+ */
+export function oQueTrava(v: Vila, comecadas: readonly Lote[], todas: readonly Lote[], ha: Readonly<Record<string, number>>, resta: (l: Lote) => number = () => 1, vem: readonly string[] = []): { item: string; quantidade: number } | undefined {
+	if (vem.length > 0) {
+		const outro = oQueTrava(v, comecadas, todas, { ...ha, ...Object.fromEntries(vem.map((i) => [i, Infinity])) }, resta);
+		if (outro) return outro;
+	}
+	for (let n = 1; n <= comecadas.length; n++) {
+		const este = oQueJuntar(v, comecadas.slice(0, n), ha, resta);
+		if (!este) continue;
+		const total = (brutosDasObras(v, todas, resta).get(este.item) ?? 0) - (ha[este.item] ?? 0);
+		return { item: este.item, quantidade: Math.max(este.quantidade, Math.min(viagemDe(este.item), Math.ceil(total))) };
+	}
+	return oQueJuntar(v, todas, ha, resta);
 }

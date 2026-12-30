@@ -170,6 +170,18 @@ function noArmazem(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): Ba
 	const b = la.length > 0 ? escolher(tipo, itens, la) : undefined;
 	return b && (!b.tipo || b.tipo === tipo) && (b.vago || b.crescer || [...itens.keys()].some((i) => cabe(b, i))) ? b : undefined;
 }
+/**
+ * O baú do tipo que já tem mais deste item, e com lugar para mais: as tábuas ficavam doze em um, trinta no outro, e quem
+ * precisava de quarenta fazia duas viagens. `undefined`: nenhum tem.
+ */
+export function casaDoItem(item: string, baus: readonly BauVisto[]): BauVisto | undefined {
+	const la = baus.some((b) => b.armazem), teto = baus.some((b) => b.dePe && !b.relento);
+	const servem = baus.filter((b) => b.dePe && b.tipo === tipoDoItem(item) && b.armazem === la && (!teto || !b.relento) && (b.itens.get(item) ?? 0) > 0 && cabe(b, item));
+	const casa = servem.reduce<BauVisto | undefined>((m, b) => (!m || b.itens.get(item)! > m.itens.get(item)! ? b : m), undefined);
+	// O estoque mudou de lugar: o que está no depósito velho não chama mais nada para lá.
+	const regra = casa && escolherBau(tipoDoItem(item), new Map([[item, 1]]), baus);
+	return regra && distancia(regra.onde, casa.onde) <= OUTRO_DEPOSITO ? casa : undefined;
+}
 /** O lugar com teto vem antes do que está no mato, se for do tipo ou ainda não for de nenhum. */
 function debaixoDeTeto(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): BauVisto | undefined {
 	if (!baus.some((b) => b.relento)) return undefined;
@@ -199,10 +211,30 @@ function escolher(tipo: TipoDeBau, itens: Itens, baus: readonly BauVisto[]): Bau
 
 /** `mudanca`: vai de outro depósito para o armazém. */
 export interface ForaDoLugar { de: BauVisto; tipo: TipoDeBau; itens: Itens; pilhas: number; para: BauVisto; mudanca?: true }
+/** Por tão poucas pilhas ninguém atravessa isto: duas toras já custaram noventa blocos de ida, com a noite chegando. */
+const POUCAS = 2;
+const LONGE_PARA_POUCO = 40;
+/** O que está repartido entre baús do mesmo tipo, um ao lado do outro, e cabe inteiro no que tem mais. */
+export function repartidos(baus: readonly BauVisto[]): ForaDoLugar[] {
+	const teto = baus.some((b) => b.dePe && !b.relento);
+	return baus.filter((b) => b.dePe && b.tipo && (!teto || !b.relento)).flatMap((de) => {
+		const cada = new Map<BauVisto, Map<string, number>>(), livres = new Map<BauVisto, number>();
+		for (const [i, n] of de.itens) {
+			const para = tipoDoItem(i) === de.tipo ? casaDoItem(i, baus) : undefined;
+			if (!para || para === de || distancia(para.onde, de.onde) > OUTRO_DEPOSITO || (para.itens.get(i) === n && baus.indexOf(para) > baus.indexOf(de))) continue;
+			const mais = pilhasDe(i, para.itens.get(i)! + n) - pilhasDe(i, para.itens.get(i)!), ha = livres.get(para) ?? para.livres;
+			if (mais > ha) continue;
+			livres.set(para, ha - mais);
+			cada.set(para, (cada.get(para) ?? new Map<string, number>()).set(i, n));
+		}
+		return [...cada].map(([para, itens]): ForaDoLugar => ({ de, tipo: de.tipo!, itens, pilhas: [...itens].reduce((s, [i, n]) => s + pilhasDe(i, n), 0), para }));
+	});
+}
 /** O que está num baú de outro tipo, num baú do mato ou, com o armazém de pé, fora dele, e tem lugar melhor. */
 export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
 	const armazem = baus.some((b) => b.armazem);
-	return baus.filter((b) => b.dePe).flatMap((de) => pilhasPorTipo(de.itens).flatMap(([tipo]): ForaDoLugar[] => {
+	const vale = (fs: ForaDoLugar[]) => (fs.reduce((s, f) => s + f.pilhas, 0) > POUCAS ? fs : fs.filter((f) => distancia(f.de.onde, f.para.onde) <= LONGE_PARA_POUCO));
+	return baus.filter((b) => b.dePe).flatMap((de) => vale(pilhasPorTipo(de.itens).flatMap(([tipo]): ForaDoLugar[] => {
 		// Cama guardada debaixo do teto onde se dorme já está onde vai servir.
 		const fica = (i: string) => armazem && !de.armazem && !de.relento && i.endsWith("_bed");
 		const itens = new Map([...de.itens].filter(([i]) => tipoDoItem(i) === tipo && !fica(i)));
@@ -220,7 +252,7 @@ export function foraDoLugar(baus: readonly BauVisto[]): ForaDoLugar[] {
 		const para = escolherBau(tipo, itens, baus.filter((b) => b !== de));
 		const melhora = para && (!para.tipo || para.tipo === tipo || (para.tipo === "diversos" && de.tipo !== "diversos"));
 		return !melhora || (de.tipo === "diversos" && pilhas <= 1 && !para.dePe) ? [] : [{ de, tipo, itens, pilhas, para }];
-	}));
+	})));
 }
 
 /** Quantas pilhas estão no baú errado, pelo que a equipe lembra, mais os baús com pilhas espalhadas. Zero: não há o que arrumar. */

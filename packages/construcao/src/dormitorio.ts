@@ -214,13 +214,16 @@ function vagasAosPares(p: Projeto, quantos: number): LugarDeBau[] {
 	const antes = vagas.get(n);
 	if (antes) return antes;
 	const q = planta(p);
-	const r = aosPares(p, q, camas.slice(0, n).map((c) => ({ pe: c, meu: [q.nome(c.x, c.z), q.nome(c.x, c.z - 1)], vao: q.nome(c.x + 1, c.z), cabeceira: q.nome(c.x, c.z - 1) })));
+	const r = aosPares(p, q, camas.slice(0, n).map((c) => ({ pe: c, meu: [q.nome(c.x, c.z), q.nome(c.x, c.z - 1)], vao: q.nome(c.x + 1, c.z), cabeceira: q.nome(c.x, c.z - 1) })), true);
 	vagas.set(n, r);
 	return r;
 }
 
-/** Os baús que ainda cabem com estas camas: primeiro os duplos, depois os simples onde só cabe um, e por fim os de cima. */
-function aosPares(p: Projeto, q: Planta, camas: readonly Vaga[]): LugarDeBau[] {
+/**
+ * Os baús que ainda cabem com estas camas: primeiro os duplos, depois os simples onde só cabe um, e por fim os de cima.
+ * `semCanto`: nenhum fecha um vão entre ele, a cama e a parede. A escolha das camas não conta com isso: mudá-la moveria as de vilas já de pé.
+ */
+function aosPares(p: Projeto, q: Planta, camas: readonly Vaga[], semCanto = false): LugarDeBau[] {
 	const daCama = camas.flatMap((c) => c.meu);
 	// O vão de descer e a frente da porta ficam livres. Ao lado da cabeceira cabe um, se do outro lado ainda der para sair.
 	const livres = new Set([...camas.map((c) => c.vao), ...q.frente, ...daCama]);
@@ -230,8 +233,12 @@ function aosPares(p: Projeto, q: Planta, camas: readonly Vaga[]): LugarDeBau[] {
 		const [x, z] = q.ler(k), atras = PASSO[oposto(r)], diante = q.nome(x + PASSO[r].x, z + PASSO[r].z);
 		return !q.dentro.has(q.nome(x + atras.x, z + atras.z)) && !q.baus.has(q.nome(x + atras.x, z + atras.z)) && q.dentro.has(diante) && !postos.has(diante) && !daCama.includes(diante);
 	}));
+	const fechaCanto = (ks: readonly string[]) => {
+		const tapadas = [...postos, ...daCama], depois = q.andar(new Set([...tapadas, ...ks]));
+		return [...q.andar(new Set(tapadas))].some((k) => !ks.includes(k) && !depois.has(k));
+	};
 	const cabe = (ks: readonly string[]) => ks.every((k) => q.dentro.has(k) && !livres.has(k) && !postos.has(k) && !q.lados(k).some((v) => postos.has(v)))
-		&& passa(q, camas, [...postos, ...ks], new Set([...postos, ...ks, ...daCama]));
+		&& passa(q, camas, [...postos, ...ks], new Set([...postos, ...ks, ...daCama])) && !(semCanto && fechaCanto(ks));
 	const r: LugarDeBau[] = [];
 	const por = (ks: readonly string[], frente: Rumo) => {
 		for (const k of ks) postos.add(k);

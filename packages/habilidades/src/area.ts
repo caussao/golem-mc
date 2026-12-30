@@ -1,9 +1,11 @@
-import { aplainar, type Caixa2, Cena, obraDeLuz, planejarLuz } from "@golem/construcao";
+import { aplainar, type BlocoDoProjeto, type Caixa2, Cena, escurosEm, obraDeLuz, planejarLuz } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { MARGEM } from "./canteiro.ts";
-import { centro, type Contexto, Falha, noPlano } from "./contexto.ts";
+import { centro, type Contexto, Falha, noPlano, texto } from "./contexto.ts";
+import { acharCovas, type Chao, eDaCova, naoEChao } from "./covas.ts";
 import { irPara } from "./mover.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
+import { pontosDificeis } from "./semcaminho.ts";
 import { lerRelevo, type Terreno } from "./terreno.ts";
 
 /** A luz de fora entra até aqui, e a de dentro sai: conta-se o que está um pouco além da área. */
@@ -75,8 +77,8 @@ export interface LuzPreparada {
 	semJeito: number;
 }
 
-/** Olha a área como ela está, com casas, árvores e luzes, e escolhe onde pôr tochas para nenhum monstro nascer nela. */
-export async function prepararLuz(ctx: Contexto, area: Caixa2, y: number, poste?: string): Promise<LuzPreparada> {
+/** Olha a área como ela está, com casas, árvores e luzes, e escolhe onde pôr tochas para nenhum monstro nascer nela. `canteiros`: onde ainda vai subir obra, e nada se põe. */
+export async function prepararLuz(ctx: Contexto, area: Caixa2, y: number, poste?: string, canteiros: readonly Caixa2[] = []): Promise<LuzPreparada> {
 	await irAoMeio(ctx, area, y);
 	const { dimensao } = await ctx.corpo.estado();
 	const base = { x: area.x - FOLGA_DA_LUZ, z: area.z - FOLGA_DA_LUZ };
@@ -92,23 +94,51 @@ export async function prepararLuz(ctx: Contexto, area: Caixa2, y: number, poste?
 	const tam = { ...lado, y: Math.max(...tops.values()) + SOBRA_ACIMA - min.y + 1 };
 	const cena = new Cena(min, tam);
 	const topo = new Map<number, number>();
+	const chaos = new Map<string, Chao>();
 	await ler(ctx, caixa(min, tam), (b) => {
 		if (!b.carregado) return;
 		cena.por(b, b.estado);
+		const coluna = `${b.x},${b.z}`;
+		if (!chaos.has(coluna)) {
+			if (!naoEChao(b.id)) chaos.set(coluna, { y: b.y, id: b.id });
+			// Um poço sem fundo à vista.
+			else if (b.y === min.y) chaos.set(coluna, { y: b.y - 1, id: "stone" });
+		}
 		const k = (b.z - min.z) * tam.x + b.x - min.x;
 		if (!b.ar && b.altura > 0.2 && !topo.has(k)) topo.set(k, b.y);
 	});
 	const caixas = protegidas(ctx, dimensao);
 	const alheias = caixas.filter((c) => c.dono);
 	const minhas = caixas.filter((c) => !c.dono);
-	const fora = (p: Pos) => alheias.some((c) => dentroDe(c, p)) && !minhas.some((c) => dentroDe(c, p));
-	const dificeis = dificeisDe(ctx).filter((t) => t.dimensao === dimensao);
+	const noCanteiro = (p: Pos) => canteiros.some((c) => p.x >= c.x && p.x < c.x + c.largura && p.z >= c.z && p.z < c.z + c.fundo);
+	const fora = (p: Pos) => noCanteiro(p) || alheias.some((c) => dentroDe(c, p)) && !minhas.some((c) => dentroDe(c, p));
+	const dificeis = [...dificeisDe(ctx).filter((t) => t.dimensao === dimensao), ...pontosDificeis(ctx, { ...meioDe(area, y), dimensao })];
 	const evitar = (p: Pos) => dificeis.some((t) => Math.max(Math.abs(t.x - p.x), Math.abs(t.y - p.y), Math.abs(t.z - p.z)) <= AO_LADO);
+	// Buraco escuro se fecha: uma tocha lá no fundo deixaria a boca aberta para quem passa.
+	const daVila = [...caixas, ...(ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao)];
+	const tampas: BlocoDoProjeto[] = [];
+	let nasCovas = 0;
+	const chaoEm = (x: number, z: number) => chaos.get(`${x},${z}`);
+	const covas = acharCovas(area, chaoEm).filter((c) => !c.tampas.some((t) => fora(t) || daVila.some((d) => dentroDe(d, t, 1))));
+	if (covas.length > 0) {
+		const escuros = escurosEm(cena, { area, fora });
+		const gente = await ctx.corpo.entidades(48, ["player"]);
+		for (const c of covas) {
+			const dela = escuros.filter((p) => eDaCova(c, p, chaoEm));
+			if ((dela.length === 0 && !c.colunas.some((p) => p.y < min.y)) || gente.some((g) => eDaCova(c, { x: Math.floor(g.x), y: Math.floor(g.y), z: Math.floor(g.z) }, chaoEm))) continue;
+			nasCovas += dela.length;
+			for (const { x, y: alto, z, id } of c.tampas) {
+				cena.por({ x, y: alto, z }, id);
+				tampas.push({ x, y: alto, z, estado: id });
+				topo.set((z - min.z) * tam.x + x - min.x, alto);
+			}
+		}
+	}
 	const plano = planejarLuz(cena, { area, fora, poste, evitar });
-	const conta = { tochas: plano.tochas, escuros: plano.escuros.length, semJeito: plano.semJeito.length };
-	ctx.registrar(`luz: ${conta.escuros} pontos escuros em ${area.largura}×${area.fundo}; ${conta.tochas} tochas${conta.semJeito ? `, e ${conta.semJeito} pontos sem jeito` : ""}`);
-	if (plano.blocos.length === 0) return conta;
-	const { projeto, origem } = obraDeLuz(plano.blocos);
+	const conta = { tochas: plano.tochas, escuros: plano.escuros.length + nasCovas, semJeito: plano.semJeito.length };
+	ctx.registrar(`luz: ${conta.escuros} pontos escuros em ${area.largura}×${area.fundo}; ${conta.tochas} tochas${conta.semJeito ? `, e ${conta.semJeito} pontos sem jeito` : ""}${tampas.length ? `; ${tampas.length} blocos para fechar covas, a primeira em ${texto(tampas[0]!)}` : ""}`);
+	if (plano.blocos.length + tampas.length === 0) return conta;
+	const { projeto, origem } = obraDeLuz([...tampas, ...plano.blocos]);
 	const chao = { x: origem.x - MARGEM, z: origem.z - MARGEM, largura: projeto.tamanho.x + 2 * MARGEM, alturas: [] as number[] };
 	for (let z = 0; z < projeto.tamanho.z + 2 * MARGEM; z++) for (let x = 0; x < chao.largura; x++) {
 		const [dx, dz] = [chao.x + x - min.x, chao.z + z - min.z];

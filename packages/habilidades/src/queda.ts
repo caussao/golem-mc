@@ -124,8 +124,8 @@ export function picoDe(antes: number, agora: number, tiques: number): number {
 const CORRIDA = 0.28;
 /** Menos que isto é um degrau que se desce andando. */
 const DEGRAU = 0.6;
-/** Queda que tira uns 3 corações ou mais. */
-const ABISMO = 7;
+/** O navegador não planeja descer mais de 3 de uma vez: daqui para cima o caminho se perdeu. A copa que parece aparar a 6 blocos já deixou passar até 10. */
+const ABISMO = 5;
 
 /**
  * Seguindo reto e correndo, quantos blocos ele cai de uma vez? Desce de degrau em degrau como o corpo desceria:
@@ -183,9 +183,23 @@ export async function rumoSeguro(ctx: Contexto, e: Pos, angulos: readonly number
 const PASSOS = /^(?:fall|walk|jump)$/;
 
 /** Um passo para esse lado e o chão acaba? */
-function naBeira(ver: Ver, e: Pos, rumo: { x: number; z: number }): boolean {
-	const la = pouso(ver, { x: e.x + rumo.x * 0.45, y: e.y + 0.01, z: e.z + rumo.z * 0.45, vx: 0, vy: 0, vz: 0 }, () => ({ x: 0, z: 0 }));
-	return !bate(ver, e.x + rumo.x * 0.45, e.y + DEGRAU, e.z + rumo.z * 0.45) && (!la || e.y - la.y > DEGRAU);
+function naBeira(ver: Ver, e: Pos, rumo: { x: number; z: number }, passo = 0.45): boolean {
+	const la = pouso(ver, { x: e.x + rumo.x * passo, y: e.y + 0.01, z: e.z + rumo.z * passo, vx: 0, vy: 0, vz: 0 }, () => ({ x: 0, z: 0 }));
+	return !bate(ver, e.x + rumo.x * passo, e.y + DEGRAU, e.z + rumo.z * passo) && (!la || e.y - la.y > DEGRAU);
+}
+
+const EM_CRUZ = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }];
+
+/** A um ou dois passos para esse lado, sem parede no meio, o chão some? */
+function vazioPerto(ver: Ver, e: Pos, rumo: { x: number; z: number }): boolean {
+	for (const n of [1, 2]) {
+		const p = { x: e.x + rumo.x * n, y: e.y + 0.01, z: e.z + rumo.z * n };
+		// Fora do que se olhou não é vazio: é não saber.
+		if (bate(ver, p.x, e.y + DEGRAU, p.z) || !ver(Math.floor(p.x), Math.floor(e.y), Math.floor(p.z))) return false;
+		const la = pouso(ver, { ...p, vx: 0, vy: 0, vz: 0 }, () => ({ x: 0, z: 0 }));
+		if (!la || (!la.macio && e.y - la.y >= ABISMO)) return true;
+	}
+	return false;
 }
 
 type Leitura = Estado & { quando: number };
@@ -214,8 +228,6 @@ export class Freio {
 	/** A quina do último: a meio bloco dela, quem recomeça correndo já passou antes da primeira leitura. */
 	#paredao: { quina: Pos; rumo: { x: number; z: number } } | undefined;
 	#corpo: object | undefined;
-	/** Quando subia numa torre feita por ele. Um caminho pedido lá em cima começa a correr já na beira: 11 blocos de queda. */
-	#torre = 0;
 	/** Até quando deixa o navegador em paz, no chão. */
 	#deixar = 0;
 
@@ -229,17 +241,18 @@ export class Freio {
 	 * corre quase um bloco, e o degrau seguinte pode estar a menos que isso.
 	 */
 	async preparar(ctx: Contexto): Promise<void> {
-		if (Date.now() - this.#torre < 10_000) {
-			const e = await ctx.corpo.estado(), ver = await olharEmVolta(ctx, e);
-			const fundo = (r: { x: number; z: number }) => {
-				const p = { x: e.x + r.x, y: e.y, z: e.z + r.z }, la = pouso(ver, { ...p, y: e.y + 0.01, vx: 0, vy: 0, vz: 0 }, () => ({ x: 0, z: 0 }));
-				return !bate(ver, p.x, e.y + DEGRAU, p.z) && !(la && (la.macio || e.y - la.y < ABISMO));
-			};
-			const rumo = e.noChao ? [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }].find(fundo) : undefined;
+		this.#corpo = ctx.corpo;
+		// Também no morro: do degrau estreito, ou da beira em que outro serviço o deixou, a corrida já começa no vazio.
+		const e = await ctx.corpo.estado();
+		if (e.noChao && !e.naAgua && !this.#juntoDoParedao(e)) {
+			const ver = await olharEmVolta(ctx, e);
+			const rumo = EM_CRUZ.find((r) => vazioPerto(ver, e, r));
 			if (rumo) this.#paredao = { quina: { x: e.x, y: e.y, z: e.z }, rumo };
 		}
-		const perto = this.#paredao && this.#juntoDoParedao(await ctx.corpo.estado());
-		if (!perto && (!this.#descendo || Date.now() < this.#deixar)) return;
+		const perto = this.#juntoDoParedao(e);
+		const segura = perto || this.#descendo !== undefined && Date.now() >= this.#deixar;
+		this.#anotar(`${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)} parte ${segura ? "agachado" : "solto"}${e.noChao ? "" : " no ar"}`);
+		if (!segura) return;
 		this.#segurando = true;
 		await ctx.corpo.teclas({ agachar: true });
 	}
@@ -271,7 +284,6 @@ export class Freio {
 		// Leitura velha é de antes de um desvio.
 		const antes = this.#anterior && Date.now() - this.#anterior.quando < 800 ? this.#anterior : undefined;
 		const e = this.#ler(estado);
-		if (movimento === "pillar") this.#torre = e.quando;
 		if (e.naAgua) return false;
 		if (e.noChao) {
 			if (PASSOS.test(movimento) && this.#juntoDoParedao(e)) return this.#descerDevagar(ctx, this.#paredao!.rumo);
@@ -319,9 +331,17 @@ export class Freio {
 	#anotar(texto: string): void {
 		if (this.#corpo) rastros.set(this.#corpo, [...(rastros.get(this.#corpo) ?? []), { quando: Date.now(), texto }].slice(-PASSOS_NO_RASTRO));
 	}
+	#larga(porque: string): false {
+		this.#anotar(`solto: ${porque}`);
+		return false;
+	}
 	#ler(e: Estado): Leitura {
 		this.#anotar(`${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)} ${this.#passo}${e.noChao ? "" : " no ar"}`);
-		if (e.noChao || e.naAgua) this.#pico = e.y;
+		if (e.noChao || e.naAgua) {
+			// Pelo corpo, e não pelo nome do passo: embaixo do degrau o navegador já diz que anda no plano.
+			if (this.#pico !== undefined && this.#pico - e.y > DEGRAU) this.#desceuEm = Date.now();
+			this.#pico = e.y;
+		}
 		return this.#anterior = { ...e, quando: Date.now() };
 	}
 
@@ -342,33 +362,42 @@ export class Freio {
 				if (await ctx.respirar(40)) return true;
 				const [bruto, n] = await Promise.all([corpo.estado(), corpo.navegacao()]);
 				const e = this.#ler(bruto);
-				if (!n.ativa || e.naAgua || e.vida <= 0) return false;
+				if (!n.ativa || e.naAgua || e.vida <= 0) return this.#larga("o trajeto acabou");
 				if (!e.noChao) {
 					this.#pico = Math.max(this.#pico ?? antes.y, e.y);
 					if (this.#pico - e.y >= 0.05) return await this.#cair(ctx, e, this.#pico);
 					continue;
 				}
-				if (!PASSOS.test(n.movimento)) return false;
+				if (!PASSOS.test(n.movimento)) return this.#larga(`o passo é ${n.movimento}`);
 				const andou = Math.hypot(e.x - antes.x, e.z - antes.z);
 				if (andou >= 0.04) {
 					rumo = { x: (e.x - antes.x) / andou, z: (e.z - antes.z) / andou };
 					// Daqui em diante dá para correr.
-					if (await quedaAdiante(ctx, e, rumo) <= this.#correndo(e)) return false;
+					if (await quedaAdiante(ctx, e, rumo) <= this.#correndo(e)) return this.#larga("daqui dá para correr");
 				}
 				parado = andou < 0.02 ? parado + 1 : 0;
 				antes = e;
 				if (parado < 2) continue;
 				const ver = await olharEmVolta(ctx, e);
+				let borda = naBeira(ver, e, rumo);
+				if (!borda) {
+					// Andava rente à beira e o caminho virou para fora: o que o segura agachado é a quina do lado, e não a da frente.
+					const quina = EM_CRUZ.find((r) => naBeira(ver, e, r, 0.1));
+					if (quina) [rumo, borda] = [quina, true];
+				}
 				// Parado por outro motivo, como o degrau de uma subida: agachar só atrapalha.
-				const borda = naBeira(ver, e, rumo);
 				const la = borda ? ondePousar(ver, { x: e.x + rumo.x * 0.4, y: e.y + 0.01, z: e.z + rumo.z * 0.4, vx: 0, vy: 0, vz: 0 }, e.y) : undefined;
 				// Por um degrau alto se passa, se não há outro caminho. Por um paredão, não: já custou 18 blocos de queda.
 				const abismo = borda && !(la && (la.macio || e.y - la.y < ABISMO));
-				if (!borda || (!abismo && this.#insistiu(e))) {
+				// O degrau é baixo, mas é estreito e dá no vazio: solto, ele emenda um no outro. Custou 18 blocos a dois Golems no mesmo lugar.
+				const emenda = borda && !abismo && !la!.macio && await quedaAdiante(ctx, e, rumo) >= ABISMO;
+				const insistiu = borda && !abismo && this.#insistiu(e);
+				if (!borda || (insistiu && !emenda)) {
 					this.#deixar = Date.now() + 4_000;
-					return false;
+					return this.#larga(borda ? "terceira vez na beira" : "não é beira");
 				}
-				await corpo.parar();
+				// Juntos: solto por um instante que seja, o embalo guardado na quina o derruba. Já custou 17 blocos.
+				await Promise.all([corpo.parar(), corpo.teclas({ agachar: true })]);
 				// Não era para descer aqui: o caminho se perdeu, e o próximo sai de onde ele está de verdade.
 				const sairDaBeira = async (): Promise<true> => {
 					// Solto na quina, o que resta de embalo ainda o derruba.
@@ -382,8 +411,8 @@ export class Freio {
 					this.#paredao = { quina: { x: e.x, y: e.y, z: e.z }, rumo };
 					this.#anotar("abismo à frente: volto");
 				}
-				if (abismo || n.movimento !== "fall") return await sairDaBeira();
-				if (!(this.#recusado && noPlano(this.#recusado, e) < 1 && this.#recusado.y === e.y)) {
+				if (abismo || (n.movimento !== "fall" && !insistiu)) return await sairDaBeira();
+				if (!insistiu && !(this.#recusado && noPlano(this.#recusado, e) < 1 && this.#recusado.y === e.y)) {
 					if (!la || (!la.macio && e.y - la.y > this.#limite)) {
 						this.#recusado = { x: e.x, y: e.y, z: e.z };
 						return await sairDaBeira();
@@ -427,18 +456,19 @@ export class Freio {
 					const rapidez = Math.hypot(v.vx, v.vz);
 					const frente = rapidez < 0.02 ? { x: 0, z: 0 } : { x: v.vx / rapidez, z: v.vz / rapidez };
 					const la = pouso(ver, v, () => frente);
-					if (la && (la.macio || pico - la.y <= this.#limite)) continue;
+					// Pouso raso, mas com o vazio logo depois: o embalo o levaria adiante.
+					if (la && (la.macio || (pico - la.y <= this.#limite && !vazioPerto(ver, la, frente)))) continue;
 				}
 				alvo = ondePousar(ver, v, pico) ?? alvo;
 				if (!alvo) continue;
-				if (!freou) {
-					freou = true;
-					await corpo.parar();
-				}
 				const r = rumoPara(v, alvo);
-				if (r.x !== 0 || r.z !== 0) await corpo.olhar({ x: a.x + r.x * 5, y: a.y + 1.6, z: a.z + r.z * 5 });
-				// Agachado ele não escorrega para fora do degrau em que acabou de pousar.
-				await corpo.teclas({ frente: r.x !== 0 || r.z !== 0, agachar: a.y - alvo.y < 0.6 });
+				await Promise.all([
+					...(freou ? [] : [corpo.parar()]),
+					...(r.x !== 0 || r.z !== 0 ? [corpo.olhar({ x: a.x + r.x * 5, y: a.y + 1.6, z: a.z + r.z * 5 })] : []),
+					// Agachado ele não escorrega para fora do degrau em que acabou de pousar.
+					corpo.teclas({ frente: r.x !== 0 || r.z !== 0, agachar: a.y - alvo.y < 0.6 }),
+				]);
+				freou = true;
 			}
 			if (freou) {
 				await corpo.teclas({ agachar: true });

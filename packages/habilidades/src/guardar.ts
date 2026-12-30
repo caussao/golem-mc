@@ -8,6 +8,8 @@ import { carrego } from "./estoque.ts";
 import { colocar, espacoNaJanela, marcarMeu } from "./fabricar.ts";
 import { maxPilha, tenho } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
+import { Redondeza } from "./movel.ts";
+import { comPromessa } from "./promessas.ts";
 import { DE_ALGUEM, irPara } from "./mover.ts";
 
 /** Baús que ele pode usar: só os que ele mesmo colocou. Os dos outros exigem autorização. */
@@ -250,16 +252,18 @@ async function passar(ctx: Contexto, direcao: "tirar" | "guardar", item: string,
 /** Graveto e tábua entram em quase tudo: por dois gravetos ele já voltou ao mesmo baú quatro vezes, a meio minuto cada. */
 const MIUDEZA = /^stick$|_planks$/;
 const PUNHADO = 8;
+/** Alguém levou antes. O baú já está anotado como está: basta refazer a conta. */
+export class BauComMenos extends Falha {}
 /** `punhado`: já que veio até aqui, traz uns a mais do que sempre volta a faltar. */
 export async function tirarDoBau(ctx: Contexto, onde: Pos, item: string, quantidade: number, punhado = false): Promise<void> {
-	const veio = await noBau(ctx, onde, async () => {
+	const veio = await comPromessa(ctx, onde, item, quantidade, () => noBau(ctx, onde, async () => {
 		const n = await passar(ctx, "tirar", item, quantidade);
 		// Só depois do que ele pediu, e sem trocar nada da mochila por isso.
 		if (punhado && MIUDEZA.test(item) && n >= quantidade && quantidade < PUNHADO && (await ctx.corpo.inventario()).length < 34) await passar(ctx, "tirar", item, PUNHADO - quantidade);
 		return n;
-	});
+	}));
 	if (veio < quantidade && (await ctx.corpo.inventario()).length >= 36) throw new Falha(`a mochila está cheia: não coube ${quantidade - veio} ${item}`);
-	if (veio < quantidade) throw new Falha(`o baú só tinha ${veio} de ${quantidade} ${item}`);
+	if (veio < quantidade) throw new BauComMenos(`o baú só tinha ${veio} de ${quantidade} ${item}`);
 }
 
 /** Guarda tudo o que passa do que ele precisa carregar. */
@@ -308,6 +312,9 @@ export async function tirarParaArrumar(ctx: Contexto, onde: Pos, tirar: Readonly
  * a que este se junta. Devolve onde fica o baú: do duplo, a metade principal.
  */
 export async function porBau(ctx: Contexto, onde: Pos, tipo?: TipoDeBau, { frente, par }: { frente?: Rumo; par?: Pos } = {}): Promise<Pos> {
+	// Com `frente`, o lugar vem do projeto, que já conferiu a passagem: aqui só a porta, que alguém pode ter posto depois.
+	const volta = await Redondeza.ver(ctx, onde);
+	if (frente ? volta.naPorta([onde]) : !volta.serve([onde])) throw new Falha(`um baú em ${texto(onde)} tamparia a porta ou fecharia a passagem`);
 	const estado = !frente ? "chest" : par ? estadoDaMetade(onde, par, frente) : `chest[facing=${frente}]`;
 	// Virado para outro lado ele ainda guarda coisas, só não cresce. A metade que não se juntasse seria um baú perdido.
 	if (!(await colocar(ctx, onde, "chest", estado)) && (!frente || par || !(await colocar(ctx, onde, "chest")))) throw new Falha("não consegui pôr o baú");

@@ -130,23 +130,27 @@ class Busca {
 			this.#produzir(item, resta, new Set());
 			this.#fazerReserva(item);
 		}
-		return juntarColetas(this.#passos);
+		return juntarFornadas(juntarColetas(this.#passos), this.#situacao.inventario);
 	}
 
 	resolverVarios(pedidos: readonly Pedido[]): Passo[] {
 		const faltas: [string, number][] = [];
 		// Separa tudo antes de fabricar: senão a escada do telhado levaria as tábuas da parede.
 		for (const { tipo, item, quantidade } of pedidos) {
-			const tem = tipo === "ter" ? Math.min(quantidade, this.#livre.get(item) ?? 0) : 0;
+			let tem = tipo === "ter" ? Math.min(quantidade, this.#livre.get(item) ?? 0) : 0;
+			// Se ainda vai fazer mais tábuas, a conta fecha no fim. Separadas, as quatro da bancada iam para a obra, e ele fazia mais quatro.
+			if (ehTabua(item) && tem < quantidade) tem = 0;
 			this.#livre.set(item, (this.#livre.get(item) ?? 0) - tem);
 			if (quantidade > tem) faltas.push([item, quantidade - tem]);
 		}
 		for (const [item, falta] of faltas) this.#usar(item, falta, new Set());
-		return juntarColetas(this.#passos);
+		return juntarFornadas(juntarColetas(this.#passos), this.#situacao.inventario);
 	}
 
 	/** Preço de cada item em segundos, partindo das fontes e aplicando as receitas até estabilizar. */
 	#calcularCustos(): void {
+		// O que não sai do mundo, como o fardo de feno, só vale por estar na mão. Sem preço, nem o que já tem virava trigo e pão.
+		for (const [i, n] of this.#situacao.inventario) if (n > 0 && !this.#fontes.has(i)) this.#custo.set(i, CUSTO_DE_PROCURAR);
 		for (const [item, fontes] of this.#fontes) this.#custo.set(item, Math.min(...fontes.map((f) => this.#custoFonte(f))));
 		for (const b of this.#baus) {
 			for (const i of b.itens.keys()) this.#custo.set(i, Math.min(this.#custoDe(i), b.custo / 8));
@@ -294,7 +298,8 @@ class Busca {
 		let menor = Infinity;
 		for (const i of aceitos) {
 			const falta = Math.max(0, vezes - Math.max(0, this.#disponivel(i) - (gasto.get(i) ?? 0)));
-			if (falta > 0 && pilha.has(i)) continue;
+			// Fazer "oak_wood" para depois fazer tábua joga fora um tronco em cada quatro.
+			if (falta > 0 && (pilha.has(i) || (/_wood$/.test(i) && aceitos.includes(i.replace(/^stripped_|_wood$/g, "") + "_log")))) continue;
 			const custo = falta === 0 ? 0 : falta * this.#custoPelaMao(i, falta) + this.#viagemDaMadeira(i, falta);
 			if (custo < menor) {
 				menor = custo;
@@ -403,7 +408,9 @@ class Busca {
 	}
 
 	#garantirEstacao(estacao: "crafting_table" | "furnace", pilha: ReadonlySet<string>): void {
-		if ((this.#livre.get(estacao) ?? 0) === 0) {
+		// A que está separada para a obra também serve: ele a usa e leva de volta. Sem isto saíam duas bancadas e duas fornalhas.
+		const separada = (this.#situacao.inventario.get(estacao) ?? 0) > 0 || this.#passos.some((p) => (p.tipo === "fabricar" ? p.receita.resultado : p.tipo === "bau" ? p.item : "") === estacao);
+		if ((this.#livre.get(estacao) ?? 0) === 0 && !separada) {
 			this.#buscarNosBaus(estacao, 1);
 			if ((this.#livre.get(estacao) ?? 0) === 0) this.#produzir(estacao, 1, pilha);
 		}
@@ -476,6 +483,71 @@ function juntarColetas(passos: Passo[]): Passo[] {
 		saida.push(novo);
 	}
 	return saida;
+}
+
+/**
+ * Adianta para a primeira fornada as da mesma receita que vêm depois, até onde o material na mão der. Cada peça da obra
+ * pede as suas tábuas, e sem isto ele fazia de quatro em quatro, trinta vezes seguidas.
+ */
+function juntarFornadas(passos: Passo[], inventario: ReadonlyMap<string, number>): Passo[] {
+	// Tábua é tábua, saia de tronco ou de tronco descascado: usa já o que está na mão, e a fornada de depois diminui.
+	const mesma = (a: Fabricar, b: Passo): b is Fabricar => b.tipo === "fabricar" && b.receita === a.receita && (a.receita.grade.length === 1 || b.escolha.every((x, i) => x === a.escolha[i]));
+	const estoque = new Map(inventario);
+	for (let i = 0; i < passos.length; i++) {
+		const p = passos[i]!;
+		if (p.tipo === "fabricar") {
+			const usa = contarEscolha(p);
+			// O menor estoque de cada material daqui até a fornada que se quer adiantar.
+			const agora = new Map(estoque);
+			mudar(agora, p);
+			const menor = new Map([...usa.keys()].map((m) => [m, agora.get(m) ?? 0]));
+			for (let j = i + 1; j < passos.length; j++) {
+				const q = passos[j]!;
+				if (mesma(p, q)) {
+					const cabem = Math.min(q.vezes, ...[...usa].map(([m, n]) => Math.floor(Math.max(0, menor.get(m)!) / n)));
+					if (cabem > 0) {
+						p.vezes += cabem;
+						q.vezes -= cabem;
+						for (const [m, n] of usa) {
+							menor.set(m, menor.get(m)! - n * cabem);
+							agora.set(m, agora.get(m)! - n * cabem);
+						}
+						agora.set(p.receita.resultado, (agora.get(p.receita.resultado) ?? 0) + cabem * p.receita.quantidade);
+					}
+					if (q.vezes === 0) {
+						passos.splice(j--, 1);
+						continue;
+					}
+				}
+				mudar(agora, q);
+				for (const m of usa.keys()) menor.set(m, Math.min(menor.get(m)!, agora.get(m) ?? 0));
+			}
+		}
+		mudar(estoque, p);
+	}
+	return passos;
+}
+
+type Fabricar = Extract<Passo, { tipo: "fabricar" }>;
+
+/** Quanto uma vez da receita gasta de cada material. */
+function contarEscolha(p: Fabricar): Map<string, number> {
+	const usa = new Map<string, number>();
+	for (const i of p.escolha) if (i) usa.set(i, (usa.get(i) ?? 0) + 1);
+	return usa;
+}
+
+/** O que o passo tira e põe na mochila. */
+function mudar(estoque: Map<string, number>, p: Passo): void {
+	const soma = (i: string, n: number) => estoque.set(i, (estoque.get(i) ?? 0) + n);
+	if (p.tipo === "fabricar") {
+		for (const [i, n] of contarEscolha(p)) soma(i, -n * p.vezes);
+		soma(p.receita.resultado, p.vezes * p.receita.quantidade);
+	} else if (p.tipo === "fundir") {
+		soma(p.entrada, -p.vezes);
+		soma(p.combustivel, -p.quantidadeCombustivel);
+		soma(p.receita.resultado, p.vezes * p.receita.quantidade);
+	} else soma(p.item, p.quantidade);
 }
 
 export { ehFerramenta };

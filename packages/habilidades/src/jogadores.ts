@@ -59,7 +59,8 @@ async function abrirCaminhoAte(ctx: Contexto, j: Jogador, alcance: number, prazo
  */
 async function caiuJunto(ctx: Contexto, j: Jogador, saiu: Pos & { dimensao: string }): Promise<boolean> {
 	const e = await ctx.corpo.estado().catch(() => undefined);
-	if (!e || (e.dimensao === saiu.dimensao && distancia(e, saiu) < 16)) return false;
+	// Antes do comando ele parou: em dois segundos, só o `/tp` o leva a estes passos dali.
+	if (!e || (e.dimensao === saiu.dimensao && distancia(e, saiu) < 5)) return false;
 	const [junto, outro] = (await ctx.corpo.entidades(4, ["player"]).catch(() => [])).filter((p) => p.distancia < 2);
 	if (!junto || outro) return false;
 	uuidVisto.set(j.uuid.toLowerCase(), junto.uuid.toLowerCase());
@@ -74,11 +75,25 @@ const caminhada = (de: Pos, ate: Pos): number => noPlano(de, ate) + Math.max(0, 
 const ATALHO_FALHOU_MS = 60_000;
 const atalhoFalhou = new WeakMap<Corpo, number>();
 
+/** Os reflexos perguntam quatro vezes por segundo: um "não" vale por este tempo, e o motivo só é dito de novo depois do outro. */
+const NAO_VALE_MS = 5_000;
+const DIZER_DE_NOVO_MS = 5 * 60_000;
+const recusados = new WeakMap<Corpo, Map<string, { ate: number; ditos: Map<string, number> }>>();
 /** Está fugindo, há saqueadores ali, ou foi onde este acabou de morrer: chegar de repente ao lado dele é morrer também. */
-export function emApuro(ctx: Contexto, c: Colega, dimensao: string): boolean {
+export function emApuro(ctx: Contexto, c: Colega, dimensao: string, agora = Date.now()): boolean {
+	const todos = recusados.get(ctx.corpo) ?? new Map<string, { ate: number; ditos: Map<string, number> }>();
+	recusados.set(ctx.corpo, todos);
+	const dele = todos.get(c.nome) ?? { ate: 0, ditos: new Map<string, number>() };
+	todos.set(c.nome, dele);
+	if (dele.ate > agora) return true;
 	const motivo = comBando(ctx, c) ? "há saqueadores por lá" : [...ctx.equipe!.alheias()].some(([k, de]) => k.startsWith(APURO) && de === c.nome) ? "está em apuros" : voltaAoPerigo(ctx, c, dimensao) ? "morri ali perto há pouco" : undefined;
-	if (motivo) ctx.registrar(`não vou de /tp até ${c.nome}: ${motivo}`);
-	return motivo !== undefined;
+	if (motivo === undefined) return false;
+	dele.ate = agora + NAO_VALE_MS;
+	if ((dele.ditos.get(motivo) ?? -Infinity) + DIZER_DE_NOVO_MS <= agora) {
+		dele.ditos.set(motivo, agora);
+		ctx.registrar(`não vou de /tp até ${c.nome}: ${motivo}`);
+	}
+	return true;
 }
 
 /** Antes de uma caminhada longa: se outro Golem está bem mais perto do destino, vai até ele com `/tp`. */

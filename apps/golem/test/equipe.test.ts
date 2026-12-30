@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as dormir } from "node:timers/promises";
 import type { Relevo } from "@golem/construcao";
-import { Elos, Falha, reservaDaObra } from "@golem/habilidades";
+import { Elos, Falha, mapaDe, reservaDaObra } from "@golem/habilidades";
 import { projetoDoCampo } from "@golem/construcao";
 import { Quadro } from "@golem/memoria";
 import { chamarPorta, recadoAoChefe, SemContato } from "../src/cliente.ts";
@@ -293,5 +293,29 @@ test("serviço que gira sem mudar nada volta para o chefe com o motivo", async (
 		await mandar({ tarefa: { chave: "p1", texto: "cuidar: plantação", tipo: "cuidar", vila: { ...base.vila!, baus: [] }, obra: { ...base.obra, nome: "plantação", campo: "plantacao", projeto: projetoDoCampo({ campo: "plantacao", tamanho: "pequena" }) } } });
 		await ate("a devolução", async () => (await ver()).entregas[0]?.estado === "falhou");
 		assert.match((await ver()).entregas[0]!.motivo!, /sem mudar nada; o último: arando de novo/);
+	});
+});
+
+test("bicho a mais no cercado é avanço: a viagem do segundo não volta para o chefe por demorar", async (t) => {
+	let dentro = 0, voltas = 0;
+	const cuidarDoRebanho: typeof import("@golem/habilidades").cuidarDoRebanho = async (ctx, o) => {
+		await ctx.respirar(100);
+		if (++voltas % 2 === 0) (o.bichos ??= {})[`b${++dentro}`] = 0;
+		return dentro < 10 ? "andou" : "pronto";
+	};
+	await comPorta(t, { semProgresso: 1_500, obras: { cuidarDoRebanho } }, async ({ ver, mandar }) => {
+		const base = erguer("p1", "v1/13") as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		await mandar({ tarefa: { chave: "p1", texto: "cuidar: cercado", tipo: "cuidar", vila: { ...base.vila!, baus: [] }, obra: { ...base.obra, nome: "cercado", campo: "cercado", bicho: "cow", projeto: projetoDoCampo({ campo: "cercado", tamanho: "pequena" }) } } });
+		await ate("o fim", async () => (await ver()).entregas[0]?.estado !== "fazendo");
+		assert.equal((await ver()).entregas[0]!.estado, "pronto", (await ver()).entregas[0]!.motivo);
+	});
+});
+
+test("o retrato leva ao chefe o que a equipe já viu em volta", async (t) => {
+	await comPorta(t, {}, async ({ g, ver, memoria }) => {
+		mapaDe(g.ctx).anotar("overworld", [{ cx: 4, cz: 0, y: 64, bioma: "beach", chao: { sand: 90 } }]);
+		memoria.lembrar({ tipo: "acontecimento", chave: "explosao", dimensao: "overworld", x: 7.5, y: 64, z: -2.5 });
+		assert.deepEqual((await ver()).explosoes?.map((x) => x.onde), [{ x: 7, y: 64, z: -3 }]);
+		assert.match((await ver()).mapa!.join("\n"), /no chão, o mais perto: sand .*\nbiomas: beach/s);
 	});
 });

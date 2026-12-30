@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { semChegada } from "../src/chegada.ts";
-import { SemSaida } from "../src/contexto.ts";
+import { noPlano, pes, SemDescida, SemSaida, serve } from "../src/contexto.ts";
+import { semDescerEm } from "../src/minerar.ts";
 import { desvio, irPara, lembrarSuperficie, pontosDePassagem, soltarNaEscada } from "../src/mover.ts";
 import { proteger } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -60,7 +61,7 @@ test("no alto de uma coluna de terra, com o vazio dos quatro lados, desce por el
 	assert.equal(pulos, 0);
 });
 
-test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pelo outro, e depois de cinco desiste na hora", async () => {
+test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pelo outro, e depois de três desiste na hora", async () => {
 	// Sem chão em volta, ele não tem por onde se desencalhar com as mãos, e a falha sai rápido.
 	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, () => -100);
 	const ctx = w.contexto();
@@ -70,19 +71,19 @@ test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pe
 	const longe = { x: 100, y: 64, z: 0 };
 	const falha = () => irPara(ctx, longe, { cavar: false }).then(() => assert.fail("chegou"), (e: Error) => { assert.ok(e instanceof SemSaida); return e.message; });
 	const contornos: number[] = [];
-	for (let vez = 0; vez < 5; vez++) {
+	for (let vez = 0; vez < 3; vez++) {
 		w.eu = { x: 0.5, y: 64, z: 0.5 };
 		assert.match(await falha(), /sem caminho/);
 		contornos.push(diario.filter((l) => l.includes("contorno por")).length);
 	}
-	assert.deepEqual(contornos, [0, 1, 2, 3, 4]);
+	assert.deepEqual(contornos, [0, 1, 2]);
 	const lados = [1, 2].map((v) => Math.sign(desvio({ x: 0.5, y: 64, z: 0.5, dimensao: "overworld" }, longe, v)[1]!.z));
 	assert.deepEqual(lados, [1, -1]);
 	const [recuo, lado, frente] = desvio({ x: 0.5, y: 64, z: 0.5, dimensao: "overworld" }, longe, 1);
 	assert.ok(recuo!.x < 0 && lado!.x < 0 && Math.abs(lado!.z) > 40 && frente!.x > 20, "recua antes de abrir para o lado");
 	pedidos.length = 0;
-	assert.match(await falha(), /já tentei 5 caminhos/);
-	assert.equal(pedidos.length, 0, "a sexta vez nem sai do lugar");
+	assert.match(await falha(), /já tentei 3 caminhos/);
+	assert.equal(pedidos.length, 0, "a quarta vez nem sai do lugar");
 	// Outro destino, ou de outro lugar, é outro caminho.
 	await irPara(ctx, { x: 60, y: 64, z: 0 }, { cavar: false }).catch(() => undefined);
 	assert.ok(pedidos.length > 0);
@@ -121,6 +122,46 @@ test("travou no túnel e agora está na praça, a dez blocos do baú: vai direto
 	assert.equal(vezes(), 1);
 	assert.ok(pedidos.length > 0);
 	ctx.corpo.ir = ir;
+});
+
+test("minério embaixo de uma gruta: na segunda vez que não há chão para a escada, larga, e os vizinhos dele ficam para depois", async () => {
+	const w = new MundoFalso({ x: 0.5, y: 50, z: 0.5 }, () => 49);
+	for (let x = -40; x <= 40; x++) for (let z = -40; z <= 40; z++) for (let y = 34; y <= 48; y++) w.mundo.set(`${x},${y},${z}`, "air");
+	const ctx = w.contexto();
+	let pedidos = 0;
+	// O navegador anda para lá e para cá em cima da gruta e nunca acha a descida.
+	ctx.corpo.ir = async (p) => { pedidos++; return p.y >= 49 && pedidos % 2 === 0; };
+	const x = await irPara(ctx, { x: 4, y: 32, z: 4 }).then(() => undefined, (e: Error) => e);
+	assert.ok(x instanceof SemDescida, String(x));
+	assert.equal(ctx.diario.filter((l) => l.includes("oco ou molhado")).length, 2, ctx.diario.join("\n"));
+	semDescerEm(ctx, w.eu);
+	assert.equal(serve(ctx, { chave: "sem descida", x: 14, z: 4 }), false);
+	assert.equal(serve(ctx, { chave: "sem descida", x: 60, z: 4 }), true);
+});
+
+test("de pé no caminho de terra, a célula dos pés é a de cima dele", () => {
+	assert.deepEqual(pes({ x: 416.5, y: 74.9375, z: -339.5 }), { x: 416, y: 75, z: -340 });
+	assert.deepEqual(pes({ x: 0.5, y: 74.5, z: 0.5 }), { x: 0, y: 74, z: 0 });
+});
+
+test("o contorno sai do prazo de quem pediu, em vez de somar três minutos a ele", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
+	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }, () => -100);
+	const ctx = w.contexto();
+	ctx.corpo.ir = async () => false;
+	const longe = { x: 100, y: 64, z: 0 };
+	await assert.rejects(irPara(ctx, longe, { cavar: false, prazo: 90 }), SemSaida);
+	// Agora os pontos do contorno dão certo, devagar; o destino, não.
+	ctx.corpo.ir = async (p) => {
+		t.mock.timers.tick(10_000);
+		if (noPlano(p, longe) < 3) return false;
+		const f = Math.min(1, 10 / (noPlano(p, w.eu) || 1));
+		w.eu = { x: w.eu.x + (p.x - w.eu.x) * f, y: 64, z: w.eu.z + (p.z - w.eu.z) * f };
+		return true;
+	};
+	const de = Date.now();
+	await assert.rejects(irPara(ctx, longe, { cavar: false, prazo: 90 }), SemSaida);
+	assert.ok(Date.now() - de <= 130_000, `levou ${(Date.now() - de) / 1000} s`);
 });
 
 test("base embaixo da própria plantação: sai de cima dela antes de cavar a descida", async () => {

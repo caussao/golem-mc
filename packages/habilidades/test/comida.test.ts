@@ -247,3 +247,33 @@ test("sem terra onde semear, a horta não fica na memória", async () => {
 	assert.equal(await semearHorta(ctx), 0);
 	assert.equal(minhaHorta(ctx, "overworld"), undefined);
 });
+
+test("feno da vila de aldeões vira pão; o do telhado da equipe e o de um jogador ficam", async () => {
+	const fardos = { "10,64,0": "hay_block", "10,64,1": "hay_block", "10,64,2": "hay_block", "10,64,3": "hay_block" };
+	const { w, ctx, memoria } = campo(fardos);
+	assert.equal(await como(ctx), "procurar comida", "sem aldeão por perto, é de alguém");
+	memoria.lembrar({ tipo: "estrutura", chave: "vila", dimensao: "overworld", x: 30, y: 64, z: 0 });
+	const p = await planoDeComida(ctx, { quanto: 8 });
+	assert.match(p.como, /^tirar o feno em \(10 64 0\)/);
+	assert.ok("acao" in p);
+	await p.acao(ctx);
+	assert.equal([...w.mundo.values()].filter((b) => b === "hay_block").length, 1, "oito pães são três fardos");
+	w.itens.set("hay_block", 3);
+	assert.deepEqual((await planoDeComida(ctx) as { pedido: unknown }).pedido, { tipo: "ter", item: "bread", quantidade: 8 });
+	ctx.separado = new Set(["hay_block"]);
+	assert.doesNotMatch(await como(ctx), /pão/, "o que está separado para a obra não se desfaz");
+	const nossa = campo(fardos, [{ tipo: "villager", x: 14 }]);
+	nossa.memoria.guardar("protegidas", [{ dimensao: "overworld", min: { x: 8, y: 60, z: -2 }, max: { x: 14, y: 70, z: 8 } }]);
+	assert.equal(await como(nossa.ctx), "procurar comida");
+});
+
+test("sem nada para comer e com o trigo verde, diz em quantos minutos é a colheita, mesmo já longe dela", async () => {
+	const { w, ctx, memoria } = campo(horta(10, "wheat[age=5]"), [], { wooden_hoe: 1 });
+	memoria.guardar("protegidas", [{ dimensao: "overworld", min: { x: 8, y: 60, z: -2 }, max: { x: 14, y: 70, z: 8 } }]);
+	assert.equal(await como(ctx), "procurar comida");
+	w.mundo.clear();
+	ctx.procura = { item: "comida", vezes: 3 };
+	const p = await planoDeComida(ctx);
+	assert.ok("acao" in p);
+	await assert.rejects(p.acao(ctx), /falta trigo: a próxima colheita é em 7 min/);
+});

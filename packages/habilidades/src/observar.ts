@@ -3,6 +3,7 @@ import { metadePrincipal, outraMetade } from "@golem/construcao";
 import type { NovoLugar } from "@golem/memoria";
 import { chave, type Contexto, debaixoDagua, distancia, noPlano } from "./contexto.ts";
 import { juntarNaMemoria } from "./guardar.ts";
+import { anotarNoMapa, VE_BICHOS } from "./mapa.ts";
 import { lembrarSuperficie } from "./mover.ts";
 
 const MINERIOS = ["iron", "coal", "copper", "gold", "diamond", "redstone", "lapis", "emerald"].flatMap((m) => [`${m}_ore`, `deepslate_${m}_ore`]);
@@ -56,7 +57,8 @@ async function metades(ctx: Contexto, v: Varredura): Promise<Map<string, Pos>> {
 /** Olha em volta e atualiza a memória. Não usa IA nem para a tarefa em andamento. */
 export async function observar(ctx: Contexto, raio = 5): Promise<Varredura> {
 	const v = await ctx.corpo.varrer(raio, PROCURADOS, LIMITE);
-	const vivos = await ctx.corpo.entidades(48, ["passive", "hostile"]);
+	const todos = await ctx.corpo.entidades(VE_BICHOS, ["passive", "hostile"]), vivos = todos.filter((x) => !(x.distancia > 48));
+	await anotarNoMapa(ctx, v, todos);
 	const conferidas = v.parcial ? await conferirLembrancas(ctx, v) : undefined;
 	const m = ctx.memoria;
 	const duplos = await metades(ctx, v);

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
-import { Perdas } from "../src/bravos.ts";
+import { Perdas, pediuParaMorrer } from "../src/bravos.ts";
 import { type Contexto, serve } from "../src/contexto.ts";
 import { abrigar, comer, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
 import { esperandoFechado, fechadoNoChao } from "../src/subsolo.ts";
+import { acabarPorDentro } from "../src/refugio.ts";
 
 type Bicho = Pos & { uuid: string; tipo: string; vida: number; especie?: Especie; atrasDaParede?: boolean };
 
@@ -273,6 +274,19 @@ test("cada perda de vida vai para o diário com a causa provável", async () => 
 		await ficar(c, 8_000);
 		assert.equal(perdas(c).length, 1, `${causa}: ${c.diario.join(" | ")}`);
 		assert.match(perdas(c)[0]!, new RegExp(`^perdi \\d+ de vida \\(20 → \\d+\\): ${causa}$`));
+	}
+});
+
+test("o próprio /kill não é posto na conta do esqueleto que estava por perto", async () => {
+	for (const pediu of [true, false]) {
+		const c = cena([], (p) => (p.y < 60 ? "stone" : "air"));
+		c.bichos.push({ ...enderman("s", 12), tipo: "skeleton", atrasDaParede: true });
+		await ficar(c, 1_000);
+		if (pediu) pediuParaMorrer(c.ctx.memoria);
+		c.e.vida = 0;
+		await ficar(c, 8_000);
+		assert.equal(perdas(c).length, pediu ? 0 : 1, c.diario.join(" | "));
+		assert.equal(c.diario.filter((l) => l.startsWith("morri pelo meu /kill")).length, pediu ? 1 : 0);
 	}
 });
 
@@ -579,7 +593,51 @@ test("o túnel da noite não abre para uma caverna, nem para a água, nem para a
 	c.amanhece(4 * 60_000);
 	await c.agir();
 	assert.ok(c.cavados.length > 40, String(c.cavados.length));
-	assert.ok(c.cavados.every((p) => ![[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]].some(([x, y, z]) => p.y < 62 && caverna({ x: p.x + x!, y: p.y + y!, z: p.z + z! })) && !(p.x >= -10 && p.x <= -3 && p.z >= -10 && p.z <= 10)), "encostou na caverna ou na vila");
+	assert.ok(c.cavados.every((p) => ![[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]].some(([x, y, z]) => p.y < 62 && caverna({ x: p.x + x!, y: p.y + y!, z: p.z + z! })) && !(p.x >= -10 && p.x <= -3 && p.z >= -10 && p.z <= 10 && p.y >= 58)), "encostou na caverna ou no lote da vila");
+});
+
+/** O maior tempo sem abrir nem pôr bloco. */
+function semMexer(c: ReturnType<typeof noite>): () => number {
+	let ultima = Date.now(), maior = 0;
+	for (const nome of ["quebrar", "colocar"] as const) {
+		const antes = (c.corpo as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[nome]!;
+		Object.assign(c.corpo, { [nome]: async (...a: unknown[]) => { maior = Math.max(maior, Date.now() - ultima); ultima = Date.now(); return antes(...a); } });
+	}
+	return () => Math.max(maior, Date.now() - ultima);
+}
+
+test("entre os lotes da vila, com a obra em cima e um barranco de um lado: desce e cava por baixo, em vez de passar a noite parado", async () => {
+	const barranco = (p: Pos) => p.y >= 64 || (p.x >= 3 && p.y >= 40);
+	const c = noite([], { stone_pickaxe: 1 }, barranco);
+	const lote = (x0: number, z0: number, x1: number, z1: number) => ({ dimensao: "overworld", min: { x: x0, y: -64, z: z0 }, max: { x: x1, y: 320, z: z1 } });
+	const lotes = [lote(2, -9, 12, 9), lote(-20, -9, -2, 9), lote(-20, 2, 12, 20), lote(-20, -20, 12, -2)];
+	Object.assign(c.ctx, { equipe: { terras: lotes } });
+	c.ctx.memoria.guardar("protegidas", [{ dimensao: "overworld", min: { x: -20, y: 63, z: 2 }, max: { x: 12, y: 70, z: 20 } }]);
+	const parado = semMexer(c);
+	c.amanhece(5 * 60_000);
+	assert.equal(await c.agir(), true);
+	assert.ok(parado() <= 30_000, `${parado()} ms parado: ${c.diario.join("; ")}`);
+	assert.ok((c.itens.cobblestone ?? 0) > 60, JSON.stringify(c.itens));
+	assert.ok(c.cavados.every((p) => p.y < 58 || (p.x === 0 && p.z === 0)), "perto do chão, o lote dos outros fica como está");
+	assert.ok(c.diario.some((l) => /^fechado no chão em .*mais \d+ cobblestone/.test(l)), "conta o que faz lá embaixo");
+});
+
+test("com um vão atrás da parede de todos os lados, cava e tapa o furo; nada fica aberto", async () => {
+	// Um muro de pedra de dois blocos entre dois barrancos, e uma tampa nas costas dele.
+	const muro = (p: Pos) => p.y >= 64 || (!(p.z >= 0 && p.z < 2) && !(Math.floor(p.z) === -1 && Math.floor(p.x) === 0));
+	const c = noite([], { stone_pickaxe: 1, cobblestone: 40 }, muro);
+	Object.assign(c.e, { x: 0.5, y: 50, z: 0.5 });
+	const { id } = c;
+	const { blocos } = c.corpo;
+	// Já está dentro do muro, na célula em que se fechou.
+	const dentro = new Set(["0,50,0", "0,51,0"]);
+	Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => (dentro.has(`${b.x},${b.y},${b.z}`) ? { ...b, id: "air", ar: true, altura: 0 } : b)) });
+	const parado = semMexer(c);
+	c.amanhece(2 * 60_000);
+	assert.equal(await c.agir(), true);
+	assert.ok(c.cavados.length > 20 && parado() <= 30_000, `${c.cavados.length} cavados, ${parado()} ms parado: ${c.diario.join("; ")}`);
+	const aberto = new Set(c.cavados.filter((p) => id(p) === "air").map((p) => `${p.x},${p.y},${p.z}`).concat([...dentro]));
+	assert.ok(c.cavados.filter((p) => id(p) === "air").every((p) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => { const v = { x: p.x + x!, y: p.y + y!, z: p.z + z! }; return id(v) !== "air" || aberto.has(`${v.x},${v.y},${v.z}`); })), "ficou um furo");
 });
 
 test("de dia, com armadura, sem equipe ou com a cama ao lado, a noite não o tira do serviço", async () => {
@@ -1045,4 +1103,38 @@ test("quem leva as camas, com monstro no caminho: vai de /tp até o colega bem m
 	const ferido = await guiar({ vida: 7 });
 	assert.match(ferido.falha!, /^SoDeDia: fiquei com 7 de vida e há zombie por perto, a 4\d blocos do dormitório/);
 	assert.equal((await guiar({ vida: 7, longe: 100 })).falha, undefined, "ferido, mas sozinho");
+});
+
+/** Uma casa de pedra fechada, com porta, a dez blocos dele. */
+function comCasa(itens: Record<string, number>, { telhado = true } = {}) {
+	const C = { min: { x: 10, y: 63, z: -3 }, max: { x: 16, y: 68, z: 3 } };
+	const casca = (p: Pos) => p.x >= C.min.x && p.x <= C.max.x && p.z >= C.min.z && p.z <= C.max.z && p.y >= 63 && p.y <= 68 && (p.x === C.min.x || p.x === C.max.x || p.z === C.min.z || p.z === C.max.z || p.y === 63 || (p.y === 68 && telhado));
+	const c = noite([], itens, (p) => p.y >= 64 && !casca({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }));
+	const { blocos } = c.corpo;
+	Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => (b.x === 10 && b.z === 0 && (b.y === 64 || b.y === 65) ? { ...b, id: "oak_door", estado: "oak_door", ar: false } : b)) });
+	c.ctx.memoria.guardar("protegidas", [{ dimensao: "overworld", ...C }]);
+	return { ...c, C, dentro: (p: Pos) => p.x > 11 && p.x < 16 && p.z > -2 && p.z < 3 && p.y >= 64 && p.y < 68 };
+}
+
+test("com uma casa fechada da vila por perto, põe nela o que falta em vez de se enterrar; acabado isso, vai cavar", async () => {
+	const c = comCasa({ stone_pickaxe: 1, oak_planks: 2 });
+	acabarPorDentro(c.ctx as unknown as Contexto, () => [{ x: 12, y: 64, z: 2, item: "oak_planks", estado: "oak_planks" }, { x: 14, y: 64, z: 2, item: "oak_planks", estado: "oak_planks" }, { x: 40, y: 64, z: 2, item: "oak_planks", estado: "oak_planks" }]);
+	c.amanhece(5 * 60_000);
+	assert.equal(await c.agir(), true);
+	assert.deepEqual([{ x: 12, y: 64, z: 2 }, { x: 14, y: 64, z: 2 }].map((p) => c.id(p)), ["oak_planks", "oak_planks"], c.diario.join("; "));
+	const ditos = c.diario.join("; ");
+	assert.match(ditos, /passo a noite dentro da casa.*pus oak_planks.*acabei o que havia.*fechado em/);
+	assert.ok(c.cavados.every((p) => !(p.x >= 10 && p.x <= 16 && p.z >= -3 && p.z <= 3 && p.y >= 63)), "não abriu a casa");
+});
+
+test("ferido ou sem picareta espera dentro da casa, e diz uma vez por quê; casa sem telhado não serve", async () => {
+	const c = comCasa({});
+	c.amanhece(3 * 60_000);
+	assert.equal(await c.agir(), true);
+	assert.ok(c.dentro(c.e), JSON.stringify(c.e));
+	assert.equal(c.diario.filter((l) => l.startsWith("espero dentro de casa")).length, 1, c.diario.join("; "));
+	const aberta = comCasa({}, { telhado: false });
+	aberta.amanhece(60_000);
+	await aberta.agir();
+	assert.ok(!aberta.diario.some((l) => /dentro da casa/.test(l)));
 });

@@ -16,7 +16,7 @@ const pedaco = (contagem: Record<string, number>): Varredura => ({
 
 function contexto(varreduras: Varredura[], estados: Record<string, string> = {}) {
 	const memoria = new Memoria(":memory:");
-	const corpo = { varrer: async () => varreduras.shift()!, entidades: async () => [], blocos: async (ps: Pos[]) => ps.map((p) => { const estado = estados[`${p.x},${p.y},${p.z}`] ?? "chest[facing=north,type=single]"; return { ...p, carregado: true, id: "chest", estado }; }) } as unknown as Corpo;
+	const corpo = { varrer: async (_: number, quais: string[]) => (quais[0] === "sand" ? { achados: [] } : varreduras.shift()!), entidades: async () => [], blocos: async (ps: Pos[]) => ps.map((p) => { const estado = estados[`${p.x},${p.y},${p.z}`] ?? "chest[facing=north,type=single]"; return { ...p, carregado: true, id: "chest", estado }; }) } as unknown as Corpo;
 	return { memoria, corpo, evitar: new Map(), registrar: () => {} } as unknown as Contexto;
 }
 

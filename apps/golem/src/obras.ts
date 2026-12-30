@@ -37,7 +37,7 @@ const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar
  * `vistoria`: numa obra da vila, o que a última conferência deixou por consertar. `so`: já estava de pé, e ele só veio conferir.
  */
 export type ObraGuardada = Campo & Mina & {
-	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string;
+	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string; canteiros?: Caixa2[];
 	luz?: { voltas: number; tochas: number; antes: number; sobrou: number };
 	vistoria?: { so?: true; acabou?: true; erros?: number; amostra?: string[] };
 };
@@ -367,12 +367,12 @@ export class Obras {
 			delete conserto.obra;
 		}
 		try {
-			const { erros, amostra, certos, total, conserto: fazer } = await this.#ferramentas.vistoriarObra(this.#ctx, o);
+			const { erros, amostra, terra, certos, total, conserto: fazer } = await this.#ferramentas.vistoriarObra(this.#ctx, o);
 			if (this.achar(o.id) !== o) return "andou";
 			Object.assign(o, { certos, total });
 			// O dormitório que ele acabou de fechar se entrega já: por um carvão para quatro tochas, a noite chegava com as camas no baú. O chefe manda acabar depois.
 			if (fazer && !conserto && !(ehDormitorio(o.projeto!) && !v.so)) {
-				this.#ctx.registrar(`vistoria: ${o.nome} tem ${erros} blocos a consertar (${amostra.join("; ")})`);
+				this.#ctx.registrar(`vistoria: ${o.nome} tem ${erros} blocos a consertar${amostra.length > 0 ? ` (${amostra.join("; ")})` : ""}${terra > 0 ? `, e ${terra} de terra na encosta` : ""}`);
 				this.#consertos.set(o.id, { desde: Date.now(), obra: fazer });
 				this.salvar(o);
 				return "andou";
@@ -407,7 +407,7 @@ export class Obras {
 		}
 		if (o.fase !== "erguendo") delete o.luz;
 		o.area ??= this.#areaDaLuz(o);
-		const luz = await this.#ferramentas.prepararLuz(this.#ctx, o.area, o.perto.y, o.poste);
+		const luz = await this.#ferramentas.prepararLuz(this.#ctx, o.area, o.perto.y, o.poste, o.canteiros);
 		if (this.achar(o.id) !== o) return "andou";
 		// Só se sabe quantas tochas ficaram de pé quando a volta acaba.
 		const feitas = o.luz ? o.luz.tochas + Math.min(o.projeto?.blocos.filter((b) => b.estado === "torch").length ?? 0, o.certos ?? Infinity) : 0;

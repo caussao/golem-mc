@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Memoria } from "@golem/memoria";
 import { bausDoProjeto, completar, gerar, girar, materiais, outraMetade, type Obra, plantaDoEstilo, type Projeto, projetoDoDormitorio, terraEmVolta, vagasDeCama } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, esperaODia, chave, conferirObra, cruza, escolherTerreno, lerColuna, proximoLote } from "../src/index.ts";
 import { Canteiro, type Tarefinha } from "../src/canteiro.ts";
+import { Freio } from "../src/queda.ts";
 import { cabana } from "./cabana.ts";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
@@ -366,7 +368,7 @@ test("terra de baixo que o jogo recusa na primeira vez não fica oca debaixo da 
 	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
 	assert.ok(recusadas.size > 5);
 	const ocas = aterro.map((a) => ({ x: o.x + a.x, y: o.y + a.y, z: o.z + a.z })).filter((a) => m.estado(a) === "air");
-	assert.deepEqual(ocas, []);
+	assert.deepEqual(ocas, [], ctx.diario.join("\n"));
 });
 
 test("a cama que alguém armou num cômodo pronto não é tirada quando se confere a obra", async () => {
@@ -394,6 +396,38 @@ test("com escudo na outra mão, agacha para descascar a tora", async () => {
 	assert.equal(obra.certos, obra.total, ctx.diario.slice(-5).join("\n"));
 });
 
+test("buraco fundo ao lado da casa: a terra do fundo não se alcança, e a de cima não fica esperando por ela para sempre", async () => {
+	const plano = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const { origem: o, projeto: p } = await escolherTerreno(plano.contexto(), cabana(), plano.eu);
+	const buraco = { x: o.x - 1, z: o.z + 2 }, FUNDURA = 9;
+	const m = new MundoFalso({ x: o.x - 4.5, y: 64, z: o.z + 0.5 }, (x, z) => (x === buraco.x && z === buraco.z ? 63 - FUNDURA : 63)), ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const coluna = Array.from({ length: FUNDURA }, (_, i) => ({ x: -1, y: i - FUNDURA + (64 - o.y), z: 2 }));
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "casa", pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", projeto: p, origem: o, alicerce: coluna };
+	m.dar(materiais(p.blocos));
+	m.dar([["dirt", 128], ["stone_axe", 1], ["stone_pickaxe", 1], ["stone_shovel", 1]]);
+	let r = "";
+	for (let i = 0; i < 200 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar: async (ps) => {
+		const falta = ps.flatMap((x) => (x.tipo === "ter" && (m.itens.get(x.item) ?? 0) < x.quantidade ? [[x.item, x.quantidade - (m.itens.get(x.item) ?? 0)] as const] : []));
+		m.dar(falta);
+		return falta.length === 0 ? "pronto" : "andou";
+	} });
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	const semRender = ctx.diario.filter((l) => l.includes("sem render"));
+	assert.ok(semRender.length <= 2, `${semRender.length} vezes\n${semRender.join("\n")}`);
+	assert.notEqual(m.estado({ x: buraco.x, y: 63, z: buraco.z }), "air", `ficou um buraco ao lado da casa\n${ctx.diario.slice(-8).join("\n")}`);
+	// Na rua 84 da vila 240 ele andou por 44 posições em menos de um minuto sem pôr nada, e a cada vistoria outra vez.
+	const aToa = (de = 0) => ctx.diario.slice(de).filter((l) => /^obra .*: 0 de/.test(l)).length;
+	assert.ok(aToa() <= 6, `${aToa()} posições sem pôr nada\n${ctx.diario.join("\n")}`);
+	const linhas = ctx.diario.length;
+	const { partes: _, certos: _c, total: _t, ...resto } = obra;
+	r = "";
+	for (let i = 0; i < 50 && r !== "pronto"; i++) r = await avancarObra(ctx, { ...resto, fase: "erguendo", limpo: true }, { salvar: () => {}, avancar: async () => "pronto" });
+	assert.equal(r, "pronto");
+	assert.ok(ctx.diario.slice(linhas).some((l) => l.includes("esperam algo mudar em volta")), ctx.diario.slice(linhas).join("\n"));
+	assert.equal(aToa(linhas), 0, ctx.diario.slice(linhas).join("\n"));
+	assert.ok(!ctx.diario.slice(linhas).some((l) => /, sem lugar de onde|sem render|não há de onde/.test(l)), ctx.diario.slice(linhas).join("\n"));
+});
+
 test("um lugar a que ele não chega não custa os blocos que dali se alcançariam", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const contexto = m.contexto.bind(m);
@@ -412,6 +446,38 @@ test("um lugar a que ele não chega não custa os blocos que dali se alcançaria
 	assert.ok(ruins.size > 0);
 	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
 	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
+});
+
+test("parou no meio da encosta, levou um susto, ou o navegador deu por feito três blocos acima: pede de novo e desce até o lugar", async (t) => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const contexto = m.contexto.bind(m);
+	const usados = { freio: 0, susto: 0, alto: 0 };
+	let freando = false;
+	t.mock.method(Freio.prototype, "ver", async () => { const f = freando; freando = false; return f; });
+	m.contexto = () => {
+		const ctx = contexto(), { ir, teclas, navegacao } = ctx.corpo;
+		let n = 0, assustado = false, noAlto = false;
+		ctx.respirar = async () => { const a = assustado; assustado = false; return a; };
+		ctx.corpo.navegacao = async () => (assustado || freando ? { ativa: true, estado: "following", restante: 5, distancia: 5, movimento: "walk" } : navegacao());
+		ctx.corpo.ir = async (p, o) => {
+			if (o?.alcance !== 0.6 || o.empilhar) return ir(p, o);
+			const antes = m.eu;
+			if (!(await ir(p, o))) return false;
+			// Três vezes em cada quatro não acaba de primeira.
+			if (++n % 4 === 3) { usados.freio++; m.eu = antes; freando = true; } else if (n % 4 === 1) { usados.susto++; m.eu = antes; assustado = true; } else if (n % 4 === 2 && m.estado({ ...m.eu, y: m.eu.y + 3 }) === "air") { usados.alto++; m.eu = { ...m.eu, x: m.eu.x + 0.6, y: m.eu.y + 3 }; noAlto = true; }
+			return true;
+		};
+		ctx.corpo.teclas = async (t) => {
+			if (noAlto && t.frente && !t.agachar) { m.eu = { ...m.eu, x: m.eu.x - 0.6, y: m.eu.y - 3 }; noAlto = false; }
+			return teclas(t);
+		};
+		return ctx;
+	};
+	const { r, obra, ctx } = await erguer(m, cabana(), 120);
+	assert.ok(usados.susto >= 3 && usados.freio >= 3 && usados.alto >= 3, JSON.stringify(usados));
+	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+	assert.equal(obra.certos, obra.total);
+	assert.deepEqual(ctx.diario.filter((l) => l.startsWith("não cheguei")), []);
 });
 
 /** O dormitório da vila, do zero: guarda cada pedido e quanto da casca faltava quando foi feito. `minutos`: há quanto amanheceu. */
@@ -526,5 +592,40 @@ test("em equipe, a casa não espera pela cama: sem nenhuma nos baús fica de pé
 		const camas = [...m.mundo.values()].filter((e) => String(e).includes("_bed")).length;
 		assert.equal(camas, la ? 2 : 0, ctx.diario.slice(-6).join("\n"));
 		assert.equal(obra.semCama ?? false, la === 0);
+	}
+});
+
+/** Um baú lembrado, a dez passos, com estes itens. */
+function comBau(ctx: ReturnType<MundoFalso["contexto"]>, itens: Record<string, number>) {
+	const bau = { id: 1, tipo: "bau", chave: "bau", dimensao: "overworld", x: 10, y: 64, z: 0, quando: Date.now(), dados: { itens } };
+	const { guardado } = ctx.memoria;
+	Object.assign(ctx.memoria, { todos: (t: string) => (t === "bau" ? [bau] : []), guardado: (n: string) => (n === "meus" ? ["10,64,0"] : guardado(n)) });
+	return bau;
+}
+
+test("com a cama pronta no baú, ela vem na viagem do material; se um colega a levou antes, o resto vem sem ela", async () => {
+	const nome = [...materiais(cabana().blocos).keys()].find((i) => i.endsWith("_bed"))!;
+	for (const levaram of [false, true]) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), ctx = m.contexto(), bau = comBau(ctx, { [nome]: 1 });
+		const projeto = cabana(), t = await escolherTerreno(ctx, projeto, m.eu);
+		const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: projeto.nome, pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...t };
+		const viagens: string[][] = [];
+		const avancar = async (ps: readonly { item: string; quantidade: number }[]) => {
+			const falta = ps.filter((p) => (m.itens.get(p.item) ?? 0) < p.quantidade);
+			if (falta.length === 0) return "pronto" as const;
+			if (falta.some((p) => p.item === nome) && levaram && viagens.some((v) => v.includes(nome))) bau.dados.itens = {};
+			viagens.push(falta.map((p) => p.item));
+			// Com a cama no pedido e o baú já vazio, ele iria caçar: aqui só conta que foi pedido.
+			m.dar(falta.filter((p) => p.item !== nome || !levaram).map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const));
+			return "andou" as const;
+		};
+		let r = "";
+		for (let i = 0; i < 40 && r !== "pronto" && viagens.length < 12; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar });
+		const comCama = viagens.filter((v) => v.includes(nome)), so = comCama.filter((v) => v.length === 1);
+		if (!levaram) {
+			assert.equal(r, "pronto", ctx.diario.slice(-5).join("\n"));
+			assert.equal(so.length, 0, "não faz uma viagem só pela cama");
+			assert.equal(comCama.length, 1);
+		} else assert.ok(obra.certos! > obra.total! * 0.9, "a casa subiu sem esperar pela cama");
 	}
 });

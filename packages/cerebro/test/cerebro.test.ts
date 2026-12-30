@@ -313,6 +313,10 @@ test("configuração: padrões, valores próprios e erros claros", () => {
 	const c = lerConfigIA({ ligada: false, tetos: { dia: 3 }, modelos: { estrategista: "claude-sonnet-5-6" } });
 	assert.deepEqual([c.ligada, c.tetos.dia, c.tetos.hora, c.modelos.estrategista], [false, 3, 1, "claude-sonnet-5-6"]);
 	assert.throws(() => lerConfigIA({ modelos: { triagem: "gpt" } }), /"ia\.modelos\.triagem" precisa ser um destes modelos: claude-haiku-5-5/);
+	// No plano ninguém cobra por frase: o limite é só um freio, e o antigo, gravado pela tela, não conta.
+	const folga = { hora: 50, dia: 500, vidaPropriaDia: 500 };
+	assert.deepEqual([lerConfigIA({ plano: true }).tetos, lerConfigIA({ plano: true, tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 } }).tetos], [folga, folga]);
+	assert.deepEqual([lerConfigIA({ plano: true, tetos: { ...folga, hora: 3 } }).tetos.hora, lerConfigIA({}).tetos.hora], [3, 1]);
 	assert.throws(() => lerConfigIA({ tetos: { hora: "1" } }), /"ia\.tetos\.hora" precisa ser um valor em dólares/);
 	assert.throws(() => lerConfigIA({ tetos: { ora: 1 } }), /"ia\.tetos\.ora" não existe/);
 	assert.throws(() => lerConfigIA({ esforco: { triagem: "pouco" } }), /"ia\.esforco\.triagem"/);

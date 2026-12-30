@@ -127,6 +127,27 @@ test("uma árvore do bosque a que ele não chega não faz largar as outras", asy
 	assert.equal(m.estado(b), "birch_sapling", ctx.diario.join("\n"));
 });
 
+test("uma árvore cercada de folhas que voltam não o segura: em menos de um minuto larga e passa à outra", async (t) => {
+	const { m, campo, ctx, cuidar } = await fazerBosque();
+	await cuidar(true);
+	const longe = pesDoBosque(campo)[5]!;
+	for (let y = 0; y < 5; y++) m.mundo.set(chave(mais(longe, 0, y, 0)), "birch_log[axis=y]");
+	const { ir, blocos } = ctx.corpo;
+	let salto = 0;
+	const real = Date.now;
+	t.mock.method(Date, "now", () => real() + salto);
+	Object.assign(ctx.corpo, {
+		// Cada ida gasta o prazo inteiro e não chega.
+		ir: async (p: Pos, o: { segundos?: number }) => { if (Math.hypot(p.x - longe.x, p.z - longe.z) >= 3) return ir.call(ctx.corpo, p, o); salto += (o.segundos ?? 15) * 1000; return false; },
+		blocos: async (ps: readonly Pos[]) => { const l = await blocos.call(ctx.corpo, ps); return l.map((b, i) => (i === 50 && ps.length === 98 ? { ...b, id: "birch_leaves", ar: false } : b)); },
+	});
+	const antes = Date.now();
+	campo.proxima = 0;
+	await cuidar(false).catch(() => {});
+	assert.ok(ctx.diario.some((l) => l.startsWith("não chego na árvore")), ctx.diario.join("\n"));
+	assert.ok(Date.now() - antes < 60_000, `${Math.round((Date.now() - antes) / 1000)} s com uma árvore`);
+});
+
 test("em equipe, antes do dormitório não tira folha por muda: o pé fica anotado para todos, e quem cuida dos campos replanta", async () => {
 	const pasta = mkdtempSync(join(tmpdir(), "golem-tocos-"));
 	const [qa, qb] = [new Quadro(join(pasta, "q.db"), "Ana"), new Quadro(join(pasta, "q.db"), "Bia")];
@@ -211,6 +232,25 @@ test("a muda que parou na linha da cerca: chega ao lado dela, sem tentar entrar 
 	ctx.memoria.fechar();
 });
 
+test("tocos no alto a que não se chega: depois do primeiro larga os do lado, planta os outros e diz aonde vai", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") }, { ir } = ctx.corpo;
+	const altos = [0, 1, 2, 3].map((i) => ({ x: 40 + i * 3, y: 100, z: 0 })), longe = { x: 0, y: 64, z: 60 };
+	for (const p of altos) m.mundo.set(chave({ ...p, y: 99 }), "dirt");
+	for (const p of [...altos, longe]) anotarToco(ctx, "overworld", "oak_log", [p]);
+	let caro = 0;
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }),
+		ir: async (p: Pos, o?: object) => { if (p.y > 70) { if (p.y > 95) caro++; return false; } return ir(p, o); },
+	});
+	m.dar([["oak_sapling", 8]]);
+	await replantarPendentes(ctx);
+	assert.equal(m.estado(longe), "oak_sapling", ctx.diario.join("\n"));
+	assert.equal(ctx.diario.filter((l) => l.startsWith("vou replantar em")).length, 2, ctx.diario.join("\n"));
+	assert.ok(caro <= 20, `${caro} pedidos para o alto`);
+	ctx.memoria.fechar();
+});
+
 test("cuidar do bosque também replanta os pés cortados fora dele", async () => {
 	const { m, ctx, cuidar } = await fazerBosque();
 	await cuidar(true);
@@ -284,4 +324,18 @@ test("bosque da vila, sem cerca e em morro: planta no chão de cada árvore, cor
 	await cuidarDoBosque(ctx, o, meios);
 	assert.equal(m.itens.get("oak_log"), 5, ctx.diario.join("\n"));
 	assert.equal(m.estado(pe).endsWith("_sapling") || pes.filter((p) => m.estado(p).endsWith("_sapling")).length === 6, true);
+});
+
+test("replantio sem muda: diz quantos pés ficaram e segue, em vez de calar", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }), entidades: async () => [] });
+	for (const x of [4, 8, 12]) anotarToco(ctx, "overworld", "oak_log", [{ x, y: 64, z: 0 }]);
+	await replantarPendentes(ctx);
+	assert.deepEqual(ctx.diario, ["3 árvores cortadas esperam muda: vou replantar", "não tenho muda nem folha por perto de onde tirá-la: as 3 árvores ficam anotadas"]);
+	m.dar([["oak_sapling", 1]]);
+	await replantarPendentes(ctx);
+	assert.equal(ctx.diario.at(-1), "replantei 1 de 3; para 2 faltou muda, e ficam anotadas", ctx.diario.join("\n"));
+	assert.equal(tocos(ctx, { ...m.eu, dimensao: "overworld" }, 100).length, 2);
+	ctx.memoria.fechar();
 });

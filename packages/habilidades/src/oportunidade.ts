@@ -12,8 +12,10 @@ import { irPara } from "./mover.ts";
 import { conseguirSo, emCercado, estaComNome } from "./passeios.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
 import { eNoite, faltaParaNoite } from "./sobreviver.ts";
+import { type BocaAberta, Bocas, fecharBoca } from "./bocas.ts";
 import { andaAte, camaQueDa, contarCamas, faltamCamas, laParaJuntar } from "./camas.ts";
 import { noMeuCercado } from "./cercas.ts";
+import { poupado } from "./poupar.ts";
 
 interface Regra {
 	/** O que se ganha, em todas as formas: é a soma delas que se compara com `chega`. */
@@ -60,7 +62,7 @@ const DESCANSO_MS = 6_000;
 /** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
 const ESQUECE_MS = 10 * 60_000;
 
-type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco } | { arvore: Pos & { id: string } } | { cama: string } | { la: string };
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco } | { arvore: Pos & { id: string } } | { cama: string } | { la: string } | { boca: BocaAberta };
 /** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
 const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
 const PERTO_DO_CAIDO = 9;
@@ -86,6 +88,7 @@ export class Oportunidades {
 	#proxima = 0;
 	#ocupado = false;
 	#achado: Achado | undefined;
+	readonly #bocas = new Bocas();
 
 	/** `pode`: se agora é hora de se desviar. `carneQueChega`: com quantas peças de comida ele para de caçar no caminho. */
 	constructor(ctx: Contexto, { pode, carneQueChega = () => 16 }: { pode: () => boolean; carneQueChega?: () => Promise<number> | number }) {
@@ -96,6 +99,12 @@ export class Oportunidades {
 
 	/** Uma olhada rápida em volta. `true`: há algo que vale o desvio, e `pegar` vai buscar. */
 	async ver(): Promise<boolean> {
+		// Entrar no chão e sair dele se nota sempre; fechar o que ficou aberto espera a hora de se desviar.
+		const boca = this.#ocupado ? undefined : await this.#bocas.ver(this.#ctx);
+		if (boca && this.#pode()) {
+			this.#achado = { boca };
+			return true;
+		}
 		if (this.#ocupado || Date.now() < this.#proxima || !this.#pode()) return false;
 		this.#proxima = Date.now() + OLHA_A_CADA_MS;
 		const { corpo } = this.#ctx;
@@ -147,15 +156,16 @@ export class Oportunidades {
 		}
 		// À noite ele não sai atrás de ovelha; de dia, enquanto falta cama a alguém, vale um desvio bem maior.
 		const querLa = eNoite(this.#ctx) !== true && faltamCamas(this.#ctx, e.dimensao) > 0;
+		const poupa = poupado(this.#ctx, e.dimensao);
 		if (querLa) {
 			for (const x of await corpo.entidades(PERTO_DA_LA, ["passive"])) {
-				if (x.tipo !== "sheep" || Math.abs(x.y - e.y) > 10 || !this.#novo(x.uuid) || semLa(x.uuid)) continue;
+				if (x.tipo !== "sheep" || poupa(x) || Math.abs(x.y - e.y) > 10 || !this.#novo(x.uuid) || semLa(x.uuid)) continue;
 				if (intocavel(this.#ctx, e.dimensao, x) || noMeuCercado(this.#ctx, e.dimensao, x) || await emCercado(this.#ctx, x)) continue;
 				this.#achado = { bicho: x };
 				return true;
 			}
 		}
-		const bichos = vivos.filter((x) => x.tipo in BICHOS && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
+		const bichos = vivos.filter((x) => x.tipo in BICHOS && !poupa(x) && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
 		if (bichos.length === 0) return false;
 		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
 		const las = [...tem].reduce((s, [i, n]) => s + (i.endsWith("_wool") ? n : i.endsWith("_bed") ? 3 : 0), 0);
@@ -177,9 +187,10 @@ export class Oportunidades {
 		if (!a || this.#ocupado) return;
 		this.#ocupado = true;
 		let descanso = 0;
-		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "cama" in a ? a.cama : "la" in a ? a.la : "toco" in a ? chave(a.toco.pes[0]!) : "arvore" in a ? a.arvore.id : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		this.#ignorar.set("boca" in a ? chave(a.boca.boca) : "bloco" in a ? chave(a.bloco) : "cama" in a ? a.cama : "la" in a ? a.la : "toco" in a ? chave(a.toco.pes[0]!) : "arvore" in a ? a.arvore.id : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
 		try {
-			if ("caido" in a) await this.#apanhar(a.caido);
+			if ("boca" in a) await fecharBoca(this.#ctx, a.boca);
+			else if ("caido" in a) await this.#apanhar(a.caido);
 			else if ("cama" in a) await this.#fazerCama(a.cama);
 			else if ("la" in a) await this.#juntarLa(a.la);
 			else if ("toco" in a) await replantar(this.#ctx, a.toco, false);

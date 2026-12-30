@@ -5,6 +5,7 @@ import { fornadas, mesmaFornalha } from "./fornadas.ts";
 import { porBau } from "./guardar.ts";
 import { BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { apanhar, quebrar, temBloco } from "./minerar.ts";
+import { cabeMovel } from "./movel.ts";
 import { alturaEm, centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 
 /** Sala 3×2×3 cavada em terreno firme. Serve de base até a fase de construção. */
@@ -156,7 +157,7 @@ export async function colocarCama(ctx: Contexto, lugares: readonly Pos[]): Promi
 		const vaos = await ctx.corpo.blocos([pe, cabeceira, mais(pe, 0, 1, 0), mais(cabeceira, 0, 1, 0), mais(pe, 1, 0, 0), mais(pe, 1, 1, 0)]);
 		const chao = await ctx.corpo.blocos([mais(pe, 0, -1, 0), mais(cabeceira, 0, -1, 0)]);
 		// Capim e neve rasa saem na hora de pôr; bloco de verdade ou cama de outro, não.
-		if (vaos.some((b) => !b.carregado || temBloco(b) || b.id.endsWith("_bed") || b.id === "water" || b.id === "lava") || !chao.every((b) => temBloco(b))) continue;
+		if (vaos.some((b) => !b.carregado || temBloco(b) || b.id.endsWith("_bed") || b.id === "water" || b.id === "lava") || !chao.every((b) => temBloco(b)) || !(await cabeMovel(ctx, [pe, cabeceira]))) continue;
 		try {
 			await porCama(ctx, mais(pe, 1, 0, 0));
 			// De noite ele se deita ao marcá-la, e ao levantar ela pode não ter voltado ao lugar.
@@ -222,10 +223,18 @@ export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<voi
 	const { corpo } = ctx;
 	const [antes] = await corpo.blocos([cama]), id = antes!.id;
 	await corpo.quebrar(cama);
-	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) return ctx.registrar("não consegui levantar da cama");
+	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) {
+		const minha = ctx.memoria.guardado<Pos | null>("cama");
+		if ((await corpo.blocos([cama]))[0]!.id.endsWith("_bed")) return ctx.registrar("não consegui levantar da cama");
+		// Quem espera colado nela apanha o que cai. Lembrada como dele, ele se deitaria na do vizinho, e o chefe não lhe daria outra.
+		if (minha && chave(minha) === chave(cama)) ctx.memoria.guardar("cama", null);
+		return ctx.registrar("levantei, mas a cama não voltou para a mochila: quem estava ao lado a apanhou");
+	}
 	await armarDeNovo(ctx, { ...cama, estado: antes!.estado }, dePe);
 }
 
+/** No jogo de verdade o estado vem com `minecraft:`, e a mochila conta pelo nome curto: com ele, a cama nunca voltava ao lugar. */
+const itemDo = (estado: string) => estado.replace(/\[.*/, "").replace(/^minecraft:/, "");
 const LARGADA = "cama-largada";
 type CamaLargada = Pos & { estado: string };
 /** Uma ordem nova o tirou da cama desarmando-a: ela volta ao lugar antes do serviço seguinte. */
@@ -238,7 +247,7 @@ export async function rearmarCama(ctx: Contexto): Promise<void> {
 	if (!cama) return;
 	ctx.memoria.guardar(LARGADA, null);
 	const e = await ctx.corpo.estado();
-	if (noPlano(cama, e) < 6 && Math.abs(cama.y - e.y) < 3 && ((await tenho(ctx)).get(cama.estado.replace(/\[.*/, "")) ?? 0) > 0) return armarDeNovo(ctx, cama, e);
+	if (noPlano(cama, e) < 6 && Math.abs(cama.y - e.y) < 3 && ((await tenho(ctx)).get(itemDo(cama.estado)) ?? 0) > 0) return armarDeNovo(ctx, cama, e);
 	const minha = ctx.memoria.guardado<Pos | null>("cama");
 	if (minha && chave(minha) === chave(cama) && !(await ctx.corpo.blocos([cama]))[0]?.id.endsWith("_bed")) ctx.memoria.guardar("cama", null);
 }
@@ -267,7 +276,7 @@ export async function abrirCanto(ctx: Contexto): Promise<boolean> {
 
 /** `cama`: qualquer uma das metades, com o estado que tinha. Ele está em cima do lugar dela, ou ao lado. */
 async function armarDeNovo(ctx: Contexto, cama: CamaLargada, dePe: Pos): Promise<void> {
-	const { corpo } = ctx, id = cama.estado.replace(/\[.*/, "");
+	const { corpo } = ctx, id = itemDo(cama.estado);
 	const [rumo, x, z] = RUMOS.find(([r]) => cama.estado.includes(`facing=${r}`)) ?? RUMOS[3];
 	const pe = cama.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, partes = [pe, mais(pe, x, 0, z)];
 	const emCima = (p: Pos) => partes.some((c) => c.x === Math.floor(p.x) && c.z === Math.floor(p.z));

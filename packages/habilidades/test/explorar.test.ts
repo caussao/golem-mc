@@ -37,7 +37,7 @@ function andarilho(memoria: Memoria, x = 0.5) {
 		corpo: {
 			estado: async () => ({ ...e }), ir: async (p: { x: number; z: number }, o: { alcance?: number }) => { if ((o.alcance ?? 0) >= 0) { e.x = p.x; e.z = p.z; } return true; },
 			navegacao: async () => ({ ativa: false, estado: "reached", restante: 0, distancia: 0, movimento: "" }), parar: async () => {}, blocos: async (ps: object[]) => ps.map((p) => ({ ...p, id: "air", ar: true, altura: 0, carregado: true })),
-			varrer: async () => { passou.push({ x: e.x, z: e.z }); return { dimensao: "overworld", raio: 6, pedacos: [{ cx: Math.floor(e.x / 16), cz: Math.floor(e.z / 16), y: 64, contagem: {} }], pontos: [], achados: [] }; }, entidades: async () => [], inventario: async () => [],
+			varrer: async () => { if (passou.at(-1)?.x !== e.x || passou.at(-1)?.z !== e.z) passou.push({ x: e.x, z: e.z }); return { dimensao: "overworld", raio: 6, pedacos: [{ cx: Math.floor(e.x / 16), cz: Math.floor(e.z / 16), y: 64, contagem: {} }], pontos: [], achados: [] }; }, entidades: async () => [], teclas: async () => {}, inventario: async () => [],
 		},
 	} as unknown as Contexto;
 	return { ctx, passou };
@@ -49,7 +49,7 @@ test("procurando ovelha, dá voltas cada vez maiores em torno de casa e desiste 
 	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
 	memoria.guardar("rumo", 0);
 	let motivo = "";
-	for (let i = 0; i < 60 && !motivo; i++) await explorar(ctx, [], "sheep", false).catch((x: Error) => { motivo = x.message; });
+	for (let i = 0; i < 60 && !motivo; i++) await explorar(ctx, [], "sheep").catch((x: Error) => { motivo = x.message; });
 	const longe = passou.slice(1).map((p) => Math.round(Math.hypot(p.x - 10, p.z - 10)));
 	assert.match(motivo, /^procurei sheep em volta de \(10 64 10\), até 300 blocos, e não achei/);
 	assert.ok(Math.max(...longe) <= 330, longe.join());
@@ -63,22 +63,22 @@ test("achou uma ovelha e quer outra: não volta aonde já olhou; minutos depois,
 	const memoria = new Memoria(":memory:");
 	const { ctx, passou } = andarilho(memoria);
 	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
-	for (let i = 0; i < 4; i++) await explorar(ctx, [], "sheep", false);
+	for (let i = 0; i < 4; i++) await explorar(ctx, [], "sheep");
 	const antes = passou.slice(1);
 	const repetiu = () => { const p = passou.at(-1)!; return antes.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 40); };
 	acabarBusca(ctx, "sheep");
-	await explorar(ctx, [], "sheep", false);
+	await explorar(ctx, [], "sheep");
 	assert.equal(repetiu(), false);
 	const real = Date.now;
 	let passaram = 4;
 	t.mock.method(Date, "now", () => real() + passaram * 60_000);
 	acabarBusca(ctx, "sheep");
 	passaram = 7;
-	await explorar(ctx, [], "sheep", false);
+	await explorar(ctx, [], "sheep");
 	assert.equal(repetiu(), false, "conta da última que achou, e não da primeira");
 	passaram = 10;
 	antes.push(...passou);
-	await explorar(ctx, [], "sheep", false);
+	await explorar(ctx, [], "sheep");
 	assert.equal(repetiu(), true);
 	memoria.fechar();
 });
@@ -87,10 +87,10 @@ test("achou uma ovelha longe, do lado de lá: a próxima ele procura por ali, e 
 	const memoria = new Memoria(":memory:");
 	const { ctx, passou } = andarilho(memoria);
 	memoria.guardar("estoque da equipe", [{ x: 10, y: 64, z: 10 }]);
-	for (let i = 0; i < 2; i++) await explorar(ctx, [], "sheep", false);
+	for (let i = 0; i < 2; i++) await explorar(ctx, [], "sheep");
 	await ctx.corpo.ir({ x: 40, y: 64, z: 240 }, {});
 	acabarBusca(ctx, "sheep");
-	await explorar(ctx, [], "sheep", false);
+	await explorar(ctx, [], "sheep");
 	const p = passou.at(-1)!;
 	assert.ok(Math.hypot(p.x - 40, p.z - 240) < 110, JSON.stringify(p));
 	memoria.fechar();
@@ -113,7 +113,7 @@ test("dois atrás de ovelha: o ponto que um já olhou ou vai olhar o outro pula,
 		const memoria = new Memoria(":memory:"), a = andarilho(memoria, daqui);
 		const alheias = () => new Map([...doQuadro].filter(([, de]) => de !== nome));
 		Object.assign(a.ctx, { equipe: { colegas: () => [], alheias, soltarTodas() {}, pegar: (k: string) => { doQuadro.set(k, nome); return true; } } });
-		await explorar(a.ctx, [], "sheep", false).catch(() => undefined);
+		await explorar(a.ctx, [], "sheep").catch(() => undefined);
 		memoria.fechar();
 		const { x, z } = a.passou.at(-1)!;
 		return { x: Math.round(x - daqui), z: Math.round(z) };

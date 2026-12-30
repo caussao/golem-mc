@@ -1,5 +1,5 @@
 import { type Corpo, CorpoEnvolto, type Fala, type OpcoesIr, type Pos } from "@golem/corpo";
-import { type Comandos, type Contexto, cruza, dentroDe, intocavel, protegidas } from "@golem/habilidades";
+import { type Comandos, type Contexto, cruza, dentroDe, intocavel, pediuParaMorrer, protegidas } from "@golem/habilidades";
 
 /**
  * A última porta antes do jogo. As habilidades já evitam os comandos que o servidor não tem e as áreas dos
@@ -25,6 +25,7 @@ export class CorpoLimitado extends CorpoEnvolto {
 		const qual = texto === "/kill" ? "kill" : /^\/tp (?!\d+$)\w{1,16}$/.test(texto) ? "tp" : undefined;
 		if (qual && this.#comandos[qual]) {
 			this.ultimo = { qual, quando: Date.now() };
+			if (qual === "kill") pediuParaMorrer(this.#memoria.memoria);
 			return this.dentro.falar(texto);
 		}
 		this.#recusei(`o comando ${texto.split(" ")[0]} não vale neste servidor`);

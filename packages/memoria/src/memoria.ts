@@ -2,8 +2,11 @@ import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
+import { Mapa } from "./mapa.ts";
+
 export * from "./conversa.ts";
-export { lugarComum, radical, semAcento } from "./lugares.ts";
+export * from "./mapa.ts";
+export { expandir, lugarComum, radical, semAcento } from "./lugares.ts";
 export * from "./quadro.ts";
 
 export type Tipo =
@@ -82,6 +85,7 @@ export class Memoria {
 	readonly #db: DatabaseSync;
 	readonly #agora: () => number;
 	readonly #comandos = new Map<string, StatementSync>();
+	#mapa: Mapa | undefined;
 
 	constructor(arquivo: string, agora: () => number = Date.now) {
 		if (arquivo !== ":memory:") mkdirSync(dirname(arquivo), { recursive: true });
@@ -112,6 +116,11 @@ export class Memoria {
 
 	fechar(): void {
 		this.#db.close();
+	}
+
+	/** O mapa de quem joga sozinho. Em equipe vale o do quadro, que é de todos. */
+	get mapa(): Mapa {
+		return this.#mapa ??= new Mapa(this.#db, "eu", this.#agora);
 	}
 
 	#sql(texto: string): StatementSync {

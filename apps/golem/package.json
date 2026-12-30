@@ -4,6 +4,7 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@golem/atlas": "0.1.0",
 		"@golem/cerebro": "0.1.0",
 		"@golem/construcao": "0.1.0",
 		"@golem/corpo": "0.1.0",

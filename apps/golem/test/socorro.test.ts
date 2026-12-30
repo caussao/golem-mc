@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Cerebro, type PedidoDeSocorro, SemIA, type Socorro } from "@golem/cerebro";
+import { mapaDe } from "@golem/habilidades";
+import { Memoria } from "@golem/memoria";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
 import { emVolta, lerRelatorios, Pronto } from "../src/socorro.ts";
 
@@ -39,17 +41,20 @@ test("a terceira falha igual, em qualquer lugar, chama a IA; o que é do mundo n
 });
 
 test("ela vê o que há em volta e no que deu cada gesto, quebra o que prende, e o relatório só diz que resolveu depois de conferir", async () => {
-	const { m, novo, pedidos, relogio, arquivo } = cena([
+	const { m, ctx, novo, pedidos, relogio, arquivo } = cena([
 		{ gestos: [{ tipo: "quebrar", x: 1, y: 64, z: 0 }, { tipo: "quebrar", x: 9, y: 64, z: 0 }], depois: "resolvido" },
 		{ gestos: [], depois: "resolvido" },
 	]);
 	m.mundo.set("1,64,0", "oak_planks").set("0,64,1", "chest[facing=north]");
+	Object.assign(ctx.memoria, { mapa: new Memoria(":memory:").mapa });
+	mapaDe(ctx).anotar("overworld", [{ cx: 4, cz: 0, y: 64, bioma: "beach", chao: { sand: 90 } }]);
 	const p = novo();
 	p.falhou(FALHA(5), { ja: true });
 	assert.equal(await p.atender("dormir"), "resolveu");
 	assert.equal(m.estado({ x: 1, y: 64, z: 0 }), "air");
 	assert.equal(pedidos.length, 2, "um gesto falhou: ela olha de novo, mesmo tendo dito que resolvia");
 	assert.deepEqual(pedidos[0]!.destino, { x: 5, y: 64, z: 0 });
+	assert.match(pedidos[0]!.mapa!.join(), /sand a 72 ao leste/, "o que se viu por perto vai junto");
 	const letra = Object.entries(pedidos[0]!.volta.legenda).find(([, id]) => id === "oak_planks")![0];
 	assert.equal(pedidos[0]!.volta.camadas.find((c) => c.y === 64)!.linhas[7]![8], letra, "um a leste dele");
 	assert.deepEqual(pedidos[1]!.tentativas[0]!.gestos.map((g) => g.deu.slice(0, 3)), ["ok", "não"]);

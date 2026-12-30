@@ -10,7 +10,7 @@ test.afterEach(() => mock.timers.reset());
 
 /** `peloCreeper`: como na mata, o único caminho que o navegador acha para quem está perto do bicho passa por ele. */
 /** Um campo plano em que o tempo anda de verdade: o Golem corre, e o creeper o persegue, acende e explode como no jogo. */
-function campo(itens: readonly string[], onde: Pos, hora = 1_000, peloCreeper = false) {
+function campo(itens: readonly string[], onde: Pos, hora = 1_000, peloCreeper = false, preso = false) {
 	const e = { x: 0.5, y: 64, z: 0.5, vida: 20 }, c = { ...onde, vida: 20, pavio: 0, aceso: false, empurrado: 0, existe: true };
 	const diario: string[] = [], cavados: Pos[] = [];
 	let alvo: Pos | undefined, tras = false, frente = false, olha: Pos = { x: 0, y: 64, z: 0 }, ultimoGolpe = -Infinity, explodiu = false, menor = Infinity;
@@ -32,7 +32,7 @@ function campo(itens: readonly string[], onde: Pos, hora = 1_000, peloCreeper = 
 		menor = Math.min(menor, d());
 		if (d() > 7) c.aceso = false; else if (d() < 3) c.aceso = true;
 		c.pavio = Math.max(0, c.pavio + (c.aceso ? 1 : -1));
-		if (c.empurrado > 0) { anda(c, e, -0.35); c.empurrado--; } else if (!c.aceso) anda(c, e, 0.125);
+		if (c.empurrado > 0) { anda(c, e, -0.35); c.empurrado--; } else if (!c.aceso && !preso) anda(c, e, 0.125);
 		if (c.pavio < 30) return;
 		c.existe = false;
 		explodiu = true;
@@ -83,6 +83,13 @@ const LA = { x: 40.5, y: 64, z: 0.5 }, CA = { x: 0.5, y: 64, z: 0.5 };
 for (const arma of ["stone_sword", "stone_axe"]) test(`creeper no caminho, com ${arma}: mata-o sem deixar acender por perto, e a ida e volta termina inteira`, async () => {
 	const c = campo([arma], { x: 20.5, y: 64, z: 0.5 }), r = new Reflexos(c.ctx);
 	assert.ok(await c.viajar(r, LA) && await c.viajar(r, CA), c.diario.join("; "));
+	const f = c.fim();
+	assert.ok(f.matou && f.vida === 20, `${JSON.stringify(f)} ${c.diario.join("; ")}`);
+});
+
+test("creeper que não sai do lugar, preso num cercado ou num buraco: vai até ele e o mata, em vez de fugir e voltar até de manhã", async () => {
+	const c = campo(["iron_sword"], { x: 8.5, y: 64, z: 0.5 }, 1_000, false, true), r = new Reflexos(c.ctx);
+	for (const fim = Date.now() + 40_000; Date.now() < fim && c.c.existe;) { await c.ctx.respirar(200); await r.agir(); }
 	const f = c.fim();
 	assert.ok(f.matou && f.vida === 20, `${JSON.stringify(f)} ${c.diario.join("; ")}`);
 });

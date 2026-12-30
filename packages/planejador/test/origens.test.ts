@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { biomasDe, cargaDaViagem, deOnde, materiaDe, type OndeHa } from "../src/index.ts";
+import { biomasDe, CERTEZAS, cargaDaViagem, deOnde, materiaDe, type OndeHa } from "../src/index.ts";
 
 const ha = (item: string, chave: string, longe: number): OndeHa => ({ item, chave, x: longe, z: 0, longe });
 const nada = { baus: {}, farms: [], lugares: [] };
@@ -22,6 +22,13 @@ test("areia se procura em rio, praia ou deserto; minério, em qualquer lugar", (
 	assert.ok(biomasDe("clay_ball").includes("river"), "vale o bloco de onde o item sai");
 	assert.ok(biomasDe("white_wool").includes("plains"));
 	assert.deepEqual(biomasDe("raw_iron"), []);
+	for (const bicho of ["sheep", "cow", "pig", "chicken"]) {
+		assert.ok(!biomasDe(bicho).includes("snowy_plains"), `${bicho} não nasce na planície nevada`);
+		assert.ok(!biomasDe(bicho).includes("meadow") && biomasDe(bicho).includes("birch_forest"));
+	}
+	assert.deepEqual(Object.keys(CERTEZAS).filter((b) => b !== "sheep" && "meadow" in CERTEZAS[b]!), ["oak_log"], "no prado, dos bichos, só a ovelha, e pouca");
+	assert.ok(!biomasDe("oak_log").includes("plains"), "uma árvore solta não é mata");
+	assert.deepEqual(biomasDe("bell"), [], "vila não é bioma");
 	assert.deepEqual(materiaDe("glass_pane"), ["sand", 0.375]);
 	assert.deepEqual(materiaDe("red_bed"), ["white_wool", 3]);
 });

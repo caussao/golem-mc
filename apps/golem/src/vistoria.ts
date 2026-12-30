@@ -9,12 +9,16 @@ export interface Vistoria {
 	/** Quantos blocos dá para consertar, e os primeiros deles. */
 	erros: number;
 	amostra: string[];
+	/** Terra por cortar ou por aterrar longe das paredes: não fecha nem estraga nada, e não conta como erro. */
+	terra: number;
 	/** A mesma obra, sem o que um morador trocou de propósito. Ausente: nada a consertar. */
 	conserto?: Obra;
 }
 
 /** O que sobra de uma obra ou de uma explosão. Baú, tocha e cerca no caminho são de alguém. */
 const ENTULHO = /^(grass_block|(coarse_|rooted_)?dirt|podzol|mud|(red_)?sand|gravel|stone|deepslate|(\w+_)?leaves)$/;
+/** Morro que já estava lá. Pedregulho, não: esse alguém pôs. */
+const NATURAL = /^(grass_block|(coarse_|rooted_)?dirt|podzol|mud|(red_)?sand|gravel|stone|deepslate|andesite|diorite|granite|tuff|clay)$/;
 const deEntulho = (id: string) => BLOCOS_COMUNS.includes(id) || ENTULHO.test(id);
 const chave = (p: Pos) => `${p.x},${p.y},${p.z}`;
 
@@ -24,7 +28,10 @@ export async function vistoriarObra(ctx: Contexto, obra: Obra): Promise<Vistoria
 	const pronta: Obra = { ...resto, limpo: true };
 	const projeto = obra.projeto!, o = obra.origem!;
 	const quer = new Map(projeto.blocos.map((b) => [chave(b), b.estado]));
-	const r: Vistoria = { certos: 0, total: 0, erros: 0, amostra: [] };
+	const r: Vistoria = { certos: 0, total: 0, erros: 0, amostra: [], terra: 0 };
+	const { x: L, z: F } = projeto.tamanho, corte = new Set((obra.volta ?? []).map(chave)), aterro = new Set((obra.alicerce ?? []).map(chave));
+	/** Encostada na obra a terra tapa porta e parede, ou deixa vão; daí para fora é só a encosta. */
+	const daEncosta = (p: Pos, tem: string, tirar: boolean) => Math.max(-p.x, p.x - L + 1, -p.z, p.z - F + 1) > 1 && (tirar ? corte.has(chave(p)) && NATURAL.test(tem) : aterro.has(chave(p)));
 	/** O que alguém pôs no lugar de outra coisa fica como está. */
 	const ficam = new Set<string>();
 	await conferirObra(ctx, pronta);
@@ -49,11 +56,15 @@ export async function vistoriarObra(ctx: Contexto, obra: Obra): Promise<Vistoria
 				ficam.add(chave(la));
 				continue;
 			}
+			if (daEncosta(la, tem, t.fazer === "tirar")) {
+				r.terra++;
+				continue;
+			}
 			r.erros++;
 			if (r.amostra.length < 3) r.amostra.push(t.fazer === "tirar" ? `sobra ${tem} em ${t.x} ${t.y} ${t.z}` : `falta ${lerEstado(t.estado).id} em ${t.x} ${t.y} ${t.z}`);
 		}
 	}
-	if (r.erros === 0) return r;
+	if (r.erros + r.terra === 0) return r;
 	const mexe = <T extends Pos>(lista: readonly T[]) => lista.filter((p) => !ficam.has(chave(p)));
 	return { ...r, conserto: { ...pronta, projeto: { ...projeto, blocos: mexe(projeto.blocos), vazios: mexe(projeto.vazios) }, alicerce: mexe(obra.alicerce ?? []), volta: mexe(obra.volta ?? []) } };
 }

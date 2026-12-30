@@ -4,8 +4,10 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@golem/atlas": "0.1.0",
 		"@golem/cerebro": "0.1.0",
 		"@golem/corpo": "0.1.0",
+		"@golem/memoria": "0.1.0",
 		"@golem/planejador": "0.1.0"
 	}
 }

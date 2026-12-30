@@ -35,6 +35,8 @@
 [data-tom="cameras"] { --tom: #3fb3bd; }
 [data-tom="tarefas"] { --tom: #e0893a; }
 [data-tom="construcoes"] { --tom: #5b8def; }
+[data-tom="mapa"] { --tom: #b98b4e; }
+[data-tom="socorros"] { --tom: #dc5a4a; }
 [data-tom="ia"] { --tom: #a673dc; }
 [data-tom="gastos"] { --tom: #e2b13c; }
 .g0 { --dele: #6fae45; }
@@ -80,6 +82,7 @@ a { color: inherit; }
 .ajuda { flex: none; width: 1.6rem; height: 1.6rem; padding: 0; border: 2px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); color: var(--apagada); font-weight: 700; line-height: 1; }
 .ajuda:hover { color: var(--tinta); background: var(--fresta); }
 h2 .ajuda { margin-left: auto; font-size: .9rem; }
+.opcional { color: var(--apagada); font-size: .9rem; font-weight: 400; }
 .dica { inset: auto; max-width: 23rem; margin: .3rem; padding: .8rem .9rem; border: 2px solid var(--tom); background: var(--placa); color: var(--tinta); position-area: bottom; position-try-fallbacks: flip-block, flip-inline; }
 .dica p + p { margin-top: .5rem; }
 
@@ -290,6 +293,77 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 #uma-materiais li { display: flex; justify-content: space-between; gap: .6rem; padding: .15rem 0; break-inside: avoid; }
 #uma-materiais b { font-weight: 600; }
 
+/* Mapa: o terreno ocupa a tela, e o resto flutua por cima. O que ninguém viu é sempre escuro, no claro e no escuro. */
+main:has(> #mapa:not([hidden])) { max-width: none; padding: .7rem 1rem 1rem; }
+#mapa { gap: .6rem; }
+.seletor { width: auto; max-width: 16rem; }
+#onde { flex: 1 1 15rem; max-width: 30rem; margin-left: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+#onde .botao { margin-left: -2px; }
+#mapa-caixa { position: relative; height: max(22rem, calc(100dvh - var(--alto, 12rem) - 1rem)); border: 2px solid; border-color: var(--sombra) var(--luz) var(--luz) var(--sombra); background: #14160f; overflow: hidden; }
+#mapa-tela { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#mapa-tela.arrasta { cursor: grabbing; }
+#mapa-tela:focus-visible { outline-offset: -4px; }
+.flutua { position: absolute; z-index: 1; border: 2px solid; border-color: var(--luz) var(--sombra) var(--sombra) var(--luz); background: var(--placa); }
+#camadas { top: .6rem; right: .6rem; width: 12.6rem; max-height: calc(100% - 4.4rem); overflow-y: auto; }
+#camadas summary { display: flex; align-items: center; gap: .5rem; padding: .4rem .6rem; cursor: pointer; font-weight: 600; list-style: none; }
+#camadas summary::after { content: "▾"; margin-left: auto; color: var(--apagada); }
+#camadas[open] summary::after { content: "▴"; }
+#camadas label { display: grid; grid-template-columns: auto 24px minmax(0, 1fr) auto; align-items: center; gap: .5rem; padding: .22rem .6rem; min-height: 2.05rem; cursor: pointer; }
+#camadas label:hover { background: var(--fresta); }
+#camadas input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: #3f6b2c; }
+#camadas small { color: var(--apagada); font-size: .85rem; }
+#camadas p { padding: .2rem .6rem .5rem; color: var(--apagada); font-size: .9rem; }
+#achados { top: .6rem; left: .6rem; width: min(20rem, calc(100% - 15.4rem)); max-height: calc(100% - 4.4rem); overflow-y: auto; border-top: 3px solid var(--ouro); }
+#achados header { display: flex; align-items: center; gap: .5rem; padding: .4rem .5rem .4rem .6rem; }
+#achados h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; }
+#achados .ajuda { font-size: 1rem; }
+#achados li button { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: .1rem .6rem; align-items: center; width: 100%; padding: .4rem .6rem; border: 0; border-top: 2px solid var(--fresta); background: none; text-align: left; }
+#achados li button:hover { background: var(--fresta); }
+#achados small { color: var(--apagada); }
+#achados p { padding: 0 .6rem .6rem; }
+.seta { grid-row: span 2; width: 28px; height: 28px; color: var(--ouro); }
+#mapa-botoes { right: .6rem; bottom: .6rem; display: flex; }
+#mapa-botoes button { width: 2.5rem; height: 2.5rem; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+#mapa-botoes button:hover { background: var(--fresta); }
+#mapa-botoes button + button { border-left: 2px solid var(--fresta); }
+#mapa-ali { left: .6rem; bottom: .6rem; max-width: calc(100% - 9.8rem); padding: .3rem .7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mapa-ali b { font-weight: 600; }
+#mapa-vazio { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .7rem; padding: 1.5rem; text-align: center; background: #14160f; color: #e9e7de; }
+#mapa-vazio b { font-size: 1.2rem; }
+
+/* Socorros: cada caso é uma linha que abre. */
+#soc-numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; }
+.f-bom { --cor: light-dark(#5b9a3c, #8dcf62); }
+.f-ruim { --cor: var(--papoula); }
+.f-olho { --cor: var(--ouro); }
+.soc-duas { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }
+.soc-duas.so-uma { grid-template-columns: minmax(0, 1fr); }
+.caso { border-top: 2px solid var(--fresta); }
+.caso:first-child { border-top: 0; }
+.caso summary { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: .1rem .8rem; align-items: center; padding: .6rem 0; cursor: pointer; list-style: none; }
+.caso summary:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.caso b { font-weight: 600; overflow-wrap: anywhere; }
+.caso small { display: block; color: var(--apagada); font-size: .9rem; }
+.selo.voltou, .selo.g2 { color: var(--ouro); }
+.selo.voltou::before, .selo.g2::before { background: var(--ouro); }
+.selo.g3 { color: var(--perigo); }
+.selo.g3::before { background: var(--papoula); }
+.conta { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: .25rem .8rem; margin: 0 0 .9rem; }
+.conta dt { grid-column: 2; color: var(--apagada); font-size: .9rem; }
+.conta dt:not(:first-child) { margin-top: .5rem; }
+.conta dt .i { position: absolute; margin-left: -2.55rem; }
+.conta dd { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+.conta dd + dd { margin-top: .5rem; }
+.gestos { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
+.gestos li { display: flex; align-items: center; gap: .35rem; padding: .12rem .5rem; background: var(--fresta); font-size: .92rem; }
+.gestos .i { width: 1em; height: 1em; }
+.gestos .deu { color: var(--folha); }
+.gestos .nao { color: var(--perigo); }
+.regra { padding: .5rem .7rem; background: var(--fresta); border-left: 4px solid var(--ouro); }
+.nada { display: grid; justify-items: center; gap: .6rem; padding: 2.2rem 1rem; text-align: center; color: var(--apagada); }
+.nada b { color: var(--tinta); font-size: 1.15rem; font-weight: 600; }
+.nada p { max-width: 30rem; }
+
 #entrada { max-width: 34rem; margin: 12vh auto; }
 
 @media (min-width: 1400px) {
@@ -301,7 +375,7 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 	#inicio > :first-child { grid-row: 1; }
 	#conversa { height: clamp(16rem, 100dvh - 18.5rem, 60rem); }
 }
-@media (max-width: 1080px) {
+@media (max-width: 1400px) {
 	.topo { flex-wrap: wrap; }
 	nav { order: 3; flex: 1 0 100%; }
 	nav .botao { flex: 1; padding-inline: .4rem; min-height: 2.5rem; }
@@ -309,6 +383,13 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 }
 @media (max-width: 820px) {
 	:root { font-size: 15px; }
+	.soc-duas { grid-template-columns: minmax(0, 1fr); }
+	.caso summary { grid-template-columns: 28px minmax(0, 1fr); }
+	.caso .selo { grid-column: 2; justify-self: start; }
+	#onde { max-width: none; }
+	#achados { top: 3.6rem; width: auto; right: .6rem; max-height: 42%; }
+	#camadas { max-height: calc(100% - 1.2rem); }
+	#mapa-ali { max-width: calc(100% - 1.2rem); bottom: 3.8rem; }
 	.aba, #tarefas, #uma { grid-template-columns: minmax(0, 1fr); }
 	.cartoes { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
 	#inicio > :first-child, #tarefas > .alta { grid-row: auto; grid-column: 1; }
@@ -320,7 +401,7 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 	#falar.varios #para { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
-	nav { gap: .15rem; }
+	nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .2rem; }
 	nav .botao { flex: 1 1 auto; min-width: 0; padding-inline: .1rem; flex-direction: column; gap: .1rem; font-size: .78rem; }
 	#diario { height: 24rem; }
 }
@@ -354,8 +435,10 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 		<nav aria-label="Partes do programa">
 			<button type="button" class="botao" data-aba="inicio" data-tom="inicio"><span data-i="casa g"></span>Início</button>
 			<button type="button" class="botao" data-aba="cameras" data-tom="cameras"><span data-i="camera g"></span>Câmeras</button>
+			<button type="button" class="botao" data-aba="mapa" data-tom="mapa"><span data-i="mapa g"></span>Mapa</button>
 			<button type="button" class="botao" data-aba="tarefas" data-tom="tarefas"><span data-i="lista g"></span>Tarefas</button>
 			<button type="button" class="botao" data-aba="construcoes" data-tom="construcoes"><span data-i="planta g"></span>Construções</button>
+			<button type="button" class="botao" data-aba="socorros" data-tom="socorros"><span data-i="socorro g"></span>Socorros</button>
 			<button type="button" class="botao" data-aba="ia" data-tom="ia"><span data-i="brilho g"></span>IA</button>
 			<button type="button" class="botao" data-aba="gastos" data-tom="gastos"><span data-i="moeda g"></span>Gastos</button>
 		</nav>
@@ -412,6 +495,18 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 							<p>Não apareceu? Escreva o endereço e a porta que o jogo mostrou no chat.</p>
 						</div>
 					</div>
+				</section>
+				<section id="caixa-seed" class="placa vao" aria-labelledby="t-seed" hidden>
+					<h2 id="t-seed"><span data-i="bussola g"></span>Seed do mundo<span class="opcional">opcional</span><button type="button" class="ajuda" popovertarget="d-seed" aria-label="Como descobrir a seed">?</button></h2>
+					<div popover id="d-seed" class="dica">
+						<p>É o número que cria o terreno. Quem é dono do mundo vê com <code>/seed</code> no chat.</p>
+						<p>Mudou? Os Golems passam a usar quando ligarem de novo.</p>
+					</div>
+					<form id="seed-form" class="fila">
+						<input id="seed" class="campo" aria-labelledby="t-seed" autocomplete="off" spellcheck="false" maxlength="100">
+						<button class="botao">Guardar</button>
+					</form>
+					<p id="seed-nota" class="apagada">Com ela, eles acham areia, ovelhas e biomas mais depressa. Sem ela, tudo funciona.</p>
 				</section>
 				<section id="caixa-quantos" class="placa vao" aria-labelledby="t-quantos" hidden>
 					<h2 id="t-quantos"><span class="numero" aria-hidden="true">2</span>Quantos Golems<button type="button" class="ajuda" popovertarget="d-quantos" aria-label="O que muda com mais Golems">?</button></h2>
@@ -480,6 +575,37 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 				<p id="cameras-nota" class="apagada"></p>
 			</div>
 			<div id="quadros"></div>
+		</div>
+
+		<div id="mapa" class="aba larga" hidden>
+			<div class="fila">
+				<div class="fila" role="group" aria-label="De quem é o mapa">
+					<button type="button" class="botao" data-mapa="golems"><span data-i="mapa"></span>Golems</button>
+					<button type="button" class="botao" data-mapa="testes"><span data-i="papel"></span>Testes</button>
+				</div>
+				<select id="mapa-mundo" class="campo seletor" aria-label="Qual teste" hidden></select>
+				<select id="mapa-dimensao" class="campo seletor" aria-label="Qual dimensão" hidden></select>
+				<form id="onde" role="search">
+					<input id="onde-frase" class="campo" type="search" aria-label="Procurar no mapa" placeholder="Onde tem… areia, lã, ferro" autocomplete="off" maxlength="40" enterkeyhint="search">
+					<button class="botao" aria-label="Procurar"><span data-i="lupa"></span></button>
+				</form>
+			</div>
+			<div id="mapa-caixa">
+				<canvas id="mapa-tela" tabindex="0" role="application" aria-label="Mapa visto de cima. Setas andam, mais e menos aproximam."></canvas>
+				<div id="mapa-vazio" hidden><span data-i="mapa xg"></span><b id="mapa-vazio-titulo"></b><span id="mapa-vazio-texto"></span></div>
+				<section id="achados" class="flutua" aria-labelledby="achados-titulo" hidden>
+					<header><h2 id="achados-titulo"></h2><button id="achados-fechar" type="button" class="ajuda" aria-label="Fechar a busca">×</button></header>
+					<ol id="achados-lista"></ol>
+					<p id="achados-nota" class="apagada" role="status"></p>
+				</section>
+				<details id="camadas" class="flutua" open><summary><span data-i="camadas"></span>Mostrar</summary><div id="camadas-lista"></div></details>
+				<p id="mapa-ali" class="flutua" aria-live="off" hidden></p>
+				<div id="mapa-botoes" class="flutua">
+					<button id="mapa-centro" type="button" aria-label="Voltar aos Golems" title="Voltar aos Golems"><span data-i="mira g"></span></button>
+					<button id="mapa-menos" type="button" aria-label="Afastar" title="Afastar"><span data-i="menos"></span></button>
+					<button id="mapa-mais" type="button" aria-label="Aproximar" title="Aproximar"><span data-i="mais"></span></button>
+				</div>
+			</div>
 		</div>
 
 		<div id="tarefas" class="aba" hidden>
@@ -566,6 +692,32 @@ main:has(> #cameras:not([hidden])) { max-width: none; padding: .7rem 1rem; }
 					</section>
 					<div><button id="uma-apagar" type="button" class="botao">Apagar</button></div>
 				</div>
+			</div>
+		</div>
+
+		<div id="socorros" class="aba larga" hidden>
+			<div class="fila">
+				<div class="fila" role="group" aria-label="De quem">
+					<button type="button" class="botao" data-soc="golem"><span data-i="socorro"></span>Golems</button>
+					<button type="button" class="botao" data-soc="testes"><span data-i="papel"></span>Testes</button>
+				</div>
+				<button type="button" class="ajuda" popovertarget="d-socorros" aria-label="O que é um socorro">?</button>
+				<div popover id="d-socorros" class="dica">
+					<p>Quando um Golem trava e tenta a mesma coisa sem sair do lugar, a <b>IA assume o corpo dele</b>, resolve e devolve.</p>
+					<p>Depois ela escreve a <b>regra que faltava</b> no código, para isso não se repetir.</p>
+					<p>Nos testes, o <b>vigia</b> é outra IA, que lê o diário dos Golems e aponta erros.</p>
+				</div>
+			</div>
+			<div id="soc-numeros"></div>
+			<div id="soc-duas" class="soc-duas">
+				<section class="placa" aria-labelledby="t-soc">
+					<h2 id="t-soc"><span data-i="socorro g"></span>A IA assumiu</h2>
+					<div id="soc-lista"></div>
+				</section>
+				<section id="soc-vigia" class="placa" aria-labelledby="t-vigia">
+					<h2 id="t-vigia"><span data-i="olho g"></span>Erros que o vigia confirmou</h2>
+					<div id="soc-erros"></div>
+				</section>
 			</div>
 		</div>
 
@@ -776,6 +928,24 @@ const DESENHOS = {
 	papel: "............ ..SSSSSS.... ..SwwwwSS... ..SwSSwSSS.. ..SwwwwwwS.. ..SwSSSSwS.. ..SwwwwwwS.. ..SwSSSSwS.. ..SwwwwwwS.. ..SwSSwwwS.. ..SSSSSSSS.. ............",
 	livro: "............ .rrrrrrrrrr. .rRrrrrrrrr. .rRryyyyyrr. .rRrrrrrrrr. .rRryyyrrrr. .rRrrrrrrrr. .rRrrrrrrrr. .rwwwwwwwww. .rrrrrrrrrr. ............ ............",
 	certo: "............ ............ ..........x. .........xx. ........xx.. .x.....xx... .xx...xx.... ..xx.xx..... ...xxx...... ....x....... ............ ............",
+	mapa: "............ .ggg.uuu.gg. .ggGguuugGg. .gGgguubggg. .ggggubbggg. .gguuubbbgg. .guuugbrbgg. .uuuggbbggg. .uugggggGgg. .ug.ggG.ggg. ............ ............",
+	socorro: "............ .wwwwwwwwww. .wwwwrrwwww. .wwwwrrwwww. .wwwwrrwwww. .wrrrrrrrrw. .wrrrrrrrrw. .wwwwrrwwww. .wwwwrrwwww. .wwwwrrwwww. .wwwwwwwwww. ............",
+	lupa: "............ ...xxxx..... ..xx..xx.... .xx....xx... .x......x... .x......x... .xx....xx... ..xx..xxx... ...xxxxxxx.. ........xxx. .........xx. ............",
+	olho: "............ ............ ....yyyy.... ..yywwwwyy.. .ywwwuuwwwy. yywwukkuwwyy yywwukkuwwyy .ywwwuuwwwy. ..yywwwwyy.. ....yyyy.... ............ ............",
+	camadas: ".....xx..... ...xxxxxx... .xxxxxxxxxx. ...xxxxxx... .x...xx...x. .xxx....xxx. ...xxxxxx... .x...xx...x. .xxx....xxx. ...xxxxxx... .....xx..... ............",
+	mira: ".....rr..... .....rr..... ...ssrrss... ..ss....ss.. ..s......s.. rrr..rr..rrr rrr..rr..rrr ..s......s.. ..ss....ss.. ...ssrrss... .....rr..... .....rr.....",
+	mais: "............ .....xx..... .....xx..... .....xx..... .....xx..... .xxxxxxxxxx. .xxxxxxxxxx. .....xx..... .....xx..... .....xx..... .....xx..... ............",
+	menos: "............ ............ ............ ............ ............ .xxxxxxxxxx. .xxxxxxxxxx. ............ ............ ............ ............ ............",
+	cama: "............ ............ ............ .B.......... .Bwwwrrrrrr. .Bwwwrrrrrr. .Bwwwrrrrrr. .BRRRRRRRRB. .BbbbbbbbbB. .B........B. ............ ............",
+	ovelha: "............ ..wwwwwwww.. .wwwwwwwwww. .wwttttttww. .wwttttttww. .wwkwttwkww. .wwttttttww. .wwttttttww. .wwtprrptww. ..wwttttww.. ............ ............",
+	vaca: "............ .s........s. .sBBBwwBBBs. ..BBBwwBBB.. ..BkwwwwkB.. ..BBBwwBBB.. ..BBwwwwBB.. ..BttttttB.. ..BtkttktB.. ..BttttttB.. ............ ............",
+	porco: "............ ..oo....oo.. ..tttttttt.. .tttttttttt. .tkwttttwkt. .tttttttttt. .ttrrrrrrtt. .ttrRrrRrtt. .ttrrrrrrtt. ..tttttttt.. ............ ............",
+	galinha: "............ ....wwww.... ...wwwwww... ...wkwwkw... ...wwwwww... ...yyyyyy... ...yyyyyy... ....rrrr.... ...wwrrww... ...wwwwww... ............ ............",
+	bicho: "............ ..ww....ww.. .wwww..wwww. .wwww..wwww. ..ww....ww.. .....ww..... ww..wwww..ww wwwwwwwwwwww .w.wwwwww.w. ...wwwwww... ....w..w.... ............",
+	minerio: "............ .ssssssssss. .sMMssssSss. .sMMsssMMss. .ssssssMMss. .sSsMMsssss. .sssMMssSss. .ssssssssss. .sMMsssMMss. .sMMsSsMMss. .ssssssssss. ............",
+	previsto: "............ ...qqqqqq... ..qq....qq.. ..qq....qq.. ........qq.. ......qqq... .....qq..... .....qq..... ............ .....qq..... .....qq..... ............",
+	areia: "............ .yyyyyyyyyy. .yyyYyyyyyy. .yyyyyyyYyy. .yYyyyyyyyy. .yyyyyYyyyy. .yyyyyyyyYy. .yyYyyyyyyy. .yyyyyyYyyy. .yYyyyyyyyy. .yyyyyyyyyy. ............",
+	arvore: "............ ....GGGG.... ..GGggggGG.. .GggggggggG. .GgggGgggGg. .GggggggggG. ..GGGbbGGG.. .....bb..... .....bB..... .....bB..... ....bbBB.... ............",
 	trigo: "............ .....y..y... ....yy.yy... ..y.yy.yy.y. ..yy.yyy.yy. ...yyyyyyy.. .....yGy.... ....yyGyy... ......G..... ......G..... ......G..... ............",
 };
 const NS = "http://www.w3.org/2000/svg";
@@ -858,6 +1028,8 @@ function irPara(nome) {
 	if (nome === "tarefas") verDecisoes();
 	if (nome === "cameras") verCameras();
 	if (nome === "construcoes") verConstrucoes();
+	if (nome === "mapa") verMapa();
+	if (nome === "socorros") verSocorros();
 }
 for (const b of todos("[data-aba]")) b.addEventListener("click", () => irPara(b.dataset.aba));
 for (const b of todos("[data-ir]")) b.addEventListener("click", () => irPara(b.dataset.ir));
@@ -907,7 +1079,10 @@ function desenhar(e) {
 	$("trocar-dono").title = ligado && !e.lan ? "Desligue tudo para trocar" : "";
 	$("caixa-eula").hidden = !e.propria || !dono || e.eula || !!e.lan;
 	$("caixa-java").hidden = !e.propria || e.java;
-	$("caixa-lugar").hidden = $("caixa-quantos").hidden = !e.propria || !dono;
+	$("caixa-lugar").hidden = $("caixa-quantos").hidden = $("caixa-seed").hidden = !e.propria || !dono;
+	// O campo só se enche quando a seed guardada muda: não apaga o que a pessoa está escrevendo.
+	seMudou("seed", [e.seed, e.lan?.nome], () => { $("seed").value = e.seed; });
+	$("seed").placeholder = e.lan ? "-4172144997902289642" : "este PC já sabe a do mundo dele";
 	const naRede = !!e.lan || escolhendoRede;
 	$("caixa-entrar").hidden = !e.propria || !dono || naRede;
 	for (const b of todos("[data-lugar]")) {
@@ -1036,6 +1211,15 @@ for (const id of ["trocar-nome", "trocar-dono"]) $(id).addEventListener("click",
 	$("amigos").value = estado.amigos.join(", ");
 	desenhar(estado);
 	$("nome").focus();
+});
+$("seed-form").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	try {
+		await chamar("/seed", { seed: $("seed").value });
+		$("seed-form").querySelector("button").textContent = "Guardada";
+		setTimeout(() => { $("seed-form").querySelector("button").textContent = "Guardar"; }, 2000);
+	} catch (e) { avisar(explicar(e)); }
+	atualizar();
 });
 $("dono-voltar").addEventListener("click", () => { trocandoNome = false; desenhar(estado); });
 aoClicar($("eula"), () => chamar("/eula", { aceito: true }));
@@ -1799,6 +1983,836 @@ $("uma-erguer").addEventListener("click", () => {
 	$("frase").focus();
 });
 
+/* Mapa */
+/** Um pedaço são 16 por 16 blocos; um azulejo, 16 por 16 pedaços, desenhado uma vez e guardado. */
+const LADO = 256;
+const FINO = 1, GROSSO = 4;
+const ESCALAS = [0.12, 8];
+const SEM_VER = "#14160f";
+const rgb = (cor) => { const n = parseInt(cor.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const chaveDe = (x, z) => (x + 2097152) * 4194304 + (z + 2097152);
+const MINERIOS = { diamond: ["#5bd0d8", 9], emerald: ["#3ecf6b", 8], gold: ["#f5c851", 7], iron: ["#e3b594", 6], redstone: ["#dc3a2a", 5], lapis: ["#3d62d6", 4], copper: ["#e0793a", 3], coal: ["#26282a", 2], quartz: ["#f2eee8", 1] };
+const metalDe = (id) => /^(?:deepslate_|nether_)?(\w+?)_ore$/.exec(id)?.[1];
+const BICHOS = { sheep: "ovelha", cow: "vaca", mooshroom: "vaca", pig: "porco", chicken: "galinha" };
+/** Só aparecem se alguém procurar por eles. */
+const SEM_USO = new Set(["bat", "squid", "glow_squid", "dolphin", "nautilus", "tropical_fish", "pufferfish", "allay", "iron_golem"]);
+/** O que dá para mostrar por cima do terreno. Os minérios são milhares: começam desligados. */
+const CAMADAS = [
+	["golems", "Golems", "", true], ["obras", "Vila", "casa", true], ["bau", "Baús", "bau", true], ["cama", "Camas", "cama", true], ["bicho", "Bichos", "ovelha", true],
+	["minerio", "Minérios", "minerio:diamond", false], ["perigo", "Perigos", "caveira", false], ["previsto", "Previsto", "previsto", false],
+];
+const ligadas = Object.fromEntries(CAMADAS.map(([id, , , sim]) => [id, sim]));
+try { for (const [id, sim] of Object.entries(JSON.parse(localStorage.getItem("camadas") ?? "{}"))) if (id in ligadas) ligadas[id] = sim === true; } catch { /* vale o padrão */ }
+
+const M = { quais: undefined, mundos: undefined, mundo: undefined, dimensao: "overworld", x: 0, z: 0, escala: 1.5, alvo: undefined, solto: undefined, sujo: true, vez: 0 };
+/** Trocar de mundo esvazia tudo o que veio do outro. Os nomes valem para todos. */
+function zerarMapa() {
+	Object.assign(M, { vez: M.vez + 1, seq: undefined, arquivo: undefined, pedacos: new Map(), azulejos: new Map(), pontos: new Map(), grupos: undefined, golems: new Map(), obras: [], busca: undefined, previstas: new Map(), seed: undefined, semPrevisao: 0, centrado: false, carregou: false, sujo: true, ali: undefined });
+	$("achados").hidden = true;
+	$("mapa-ali").hidden = true;
+}
+const nomesDoMapa = [];
+const tela = $("mapa-tela");
+const pincel = tela.getContext("2d", { alpha: false });
+
+/* O ruído dá contorno natural ao que só se sabe por alto: quanto do pedaço é água, areia ou mata. Repete a cada azulejo. */
+const ruido = (passo, semente) => {
+	const n = LADO / passo, grade = new Float32Array(n * n), r = new Float32Array(LADO * LADO);
+	let s = semente;
+	for (let i = 0; i < grade.length; i++) { s = (Math.imul(s, 1664525) + 1013904223) | 0; grade[i] = ((s >>> 8) & 65535) / 65535; }
+	const suave = (t) => t * t * (3 - 2 * t);
+	for (let z = 0; z < LADO; z++) for (let x = 0; x < LADO; x++) {
+		const gx = Math.floor(x / passo), gz = Math.floor(z / passo), tx = suave(x / passo - gx), tz = suave(z / passo - gz), dx = (gx + 1) % n, dz = (gz + 1) % n;
+		const a = grade[gz * n + gx], b = grade[gz * n + dx], c = grade[dz * n + gx], d = grade[dz * n + dx];
+		r[z * LADO + x] = (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+	}
+	return r;
+};
+const [LARGO, OUTRO, MIUDO, GRAO] = [ruido(16, 7), ruido(16, 91), ruido(4, 23), ruido(1, 5)];
+/** Peso dos pedaços vizinhos em cada ponto, e a inclinação: a altura passa de um pedaço ao outro sem degrau. */
+const PESOS = Object.fromEntries([FINO, GROSSO].map((passo) => [passo, Array.from({ length: 16 / passo }, (_, i) => {
+	const t = (i * passo + passo / 2) / 16 - 0.5;
+	return { p: [0.5 * (0.5 - t) ** 2, 0.75 - t * t, 0.5 * (0.5 + t) ** 2], d: [-(0.5 - t), -2 * t, 0.5 + t] };
+})]));
+
+const CHAO = ["water", "lava", "ice", "snow", "sand", "red_sand", "gravel", "clay"];
+const DO_CHAO = { water: "#3e6fbf", lava: "#e0661c", ice: "#a9c6f0", snow: "#eef3f5", sand: "#dccd95", red_sand: "#bf6a35", gravel: "#8d8783", clay: "#9ea6b5" };
+const COR_DO_CHAO = CHAO.map((c) => rgb(DO_CHAO[c]));
+const FOLHAS = { birch: "#7a9f52", spruce: "#41684a", cherry: "#e3a4c1", dark_oak: "#36591f", jungle: "#3f8a22", acacia: "#7f9434", pale_oak: "#8d9488", mangrove: "#4d7a32", poplar: "#8fae45" };
+const COPA = rgb("#477a2c");
+/** O bloco do meio só diz a cor do pedaço quando é chão de verdade: uma folha ou um telhado não dizem. */
+const CHAO_DE_VERDADE = /^(?:stone|andesite|diorite|granite|deepslate|dirt|coarse_dirt|podzol|mycelium|mud|\w*terracotta|sandstone|netherrack|basalt|blackstone|end_stone|soul_sand|soul_soil|\w+_nylium|calcite|tuff|snow_block|packed_ice|moss_block)$/;
+function lerPedaco([cx, cz, y, topo, bioma, tem, visto, de]) {
+	const p = { cx, cz, y, visto, de, topo: nomesDoMapa[topo], bioma: nomesDoMapa[bioma], tem: {}, chao: undefined, mata: 0, folha: COPA };
+	let maior = 0, troncos = 0;
+	for (let i = 0; i < tem.length; i += 2) {
+		const { id } = nomesDoMapa[tem[i]], n = tem[i + 1];
+		p.tem[id] = n;
+		const c = CHAO.indexOf(id);
+		if (c >= 0) {
+			// Sem a medida (mapa antigo), o número é de blocos achados: vale só como sinal de que há.
+			(p.chao ??= new Float32Array(CHAO.length))[c] = Math.min(1, n / 100);
+		} else if (id.endsWith("_log")) {
+			troncos += n;
+			if (n > maior) { maior = n; const f = FOLHAS[id.slice(0, -4)]; p.folha = f ? rgb(f) : COPA; }
+		}
+	}
+	const agua = CHAO.indexOf(p.topo?.id);
+	if (agua >= 0 && !p.chao?.[agua]) (p.chao ??= new Float32Array(CHAO.length))[agua] = 0.55;
+	p.mata = Math.min(0.72, troncos / 70);
+	p.cor = p.topo && CHAO_DE_VERDADE.test(p.topo.id) ? p.topo.rgb : p.bioma?.rgb ?? p.topo?.rgb ?? [123, 138, 114];
+	p.nivel = y ?? 62;
+	return p;
+}
+
+const rascunho = Object.fromEntries([FINO, GROSSO].map((passo) => [passo, new ImageData(16 / passo, 16 / passo)]));
+/** Pinta um pedaço. `passo`: quantos blocos vale um ponto. */
+function pintarPedaco(p, passo) {
+	const foto = rascunho[passo], px = foto.data, n = 16 / passo, pesos = PESOS[passo];
+	const v = [];
+	let chaos = 0, mata = false;
+	for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+		const q = (i || j) ? M.pedacos.get(chaveDe(p.cx + i, p.cz + j)) ?? p : p;
+		v.push(q);
+		if (q.chao) for (let c = 0; c < CHAO.length; c++) if (q.chao[c]) chaos |= 1 << c;
+		mata ||= q.mata > 0;
+	}
+	const [ox, oz] = [((p.cx % 16) + 16) % 16 * 16, ((p.cz % 16) + 16) % 16 * 16];
+	const meio = passo >> 1;
+	for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o += 4) {
+		const { p: ax, d: dx } = pesos[i], { p: az, d: dz } = pesos[j];
+		const onde = (oz + j * passo + meio) * LADO + ox + i * passo + meio;
+		let alto = 0, sx = 0, sz = 0, cobre = 0;
+		for (let k = 0; k < 9; k++) {
+			const q = v[k], a = k % 3, b = (k / 3) | 0, w = ax[a] * az[b];
+			alto += q.nivel * w;
+			sx += q.nivel * dx[a] * az[b];
+			sz += q.nivel * ax[a] * dz[b];
+			if (mata) cobre += q.mata * w;
+		}
+		// A divisa entre dois terrenos serpenteia, em vez de seguir a grade.
+		const bx = i * passo + (LARGO[onde] - 0.5) * 22, bz = j * passo + (OUTRO[onde] - 0.5) * 22;
+		let [r, g, b] = v[(bz < 0 ? 0 : bz >= 16 ? 2 : 1) * 3 + (bx < 0 ? 0 : bx >= 16 ? 2 : 1)].cor;
+		// Um barranco não pode virar uma tarja preta.
+		let luz = 1 + 0.26 * Math.tanh((sx + sz) * 0.1) + Math.max(-0.12, Math.min(0.2, (alto - 68) * 0.003)) + (GRAO[onde] - 0.5) * 0.07;
+		let molhado = false;
+		if (chaos) {
+			const m = LARGO[onde] * 0.6 + MIUDO[onde] * 0.4;
+			let soma = 0;
+			for (let c = 0; c < CHAO.length; c++) if (chaos & (1 << c)) {
+				for (let k = 0; k < 9; k++) soma += (v[k].chao?.[c] ?? 0) * ax[k % 3] * az[(k / 3) | 0];
+				if (m * 0.96 + 0.02 < soma) {
+					[r, g, b] = COR_DO_CHAO[c];
+					if (c < 2) { luz = 1.04 - Math.min(0.24, (soma - m) * 0.4) + (GRAO[onde] - 0.5) * 0.03; molhado = true; }
+					break;
+				}
+			}
+		}
+		if (cobre > 0 && !molhado && MIUDO[onde] * 0.75 + OUTRO[onde] * 0.25 < cobre * 0.95) {
+			[r, g, b] = p.mata > 0 ? p.folha : v.find((q) => q.mata > 0).folha;
+			// A luz vem do noroeste também na copa.
+			luz += (MIUDO[onde] - MIUDO[(onde + LADO * LADO - LADO * 2 - 2) % (LADO * LADO)]) * -0.6;
+		}
+		luz = Math.max(0.55, Math.min(1.4, luz));
+		px[o] = r * luz;
+		px[o + 1] = g * luz;
+		px[o + 2] = b * luz;
+		px[o + 3] = 255;
+	}
+	return foto;
+}
+function azulejoDe(rx, rz) {
+	const c = chaveDe(rx, rz);
+	let a = M.azulejos.get(c);
+	if (!a) M.azulejos.set(c, (a = { rx, rz, pedacos: new Map(), vez: 0 }));
+	return a;
+}
+/** Quem mudou, e os vizinhos dele, que emendam a altura e a água. */
+function sujar(p) {
+	for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+		const q = i || j ? M.pedacos.get(chaveDe(p.cx + i, p.cz + j)) : p;
+		if (!q) continue;
+		const a = azulejoDe(q.cx >> 4, q.cz >> 4);
+		for (const passo of [FINO, GROSSO]) a[passo]?.sujos.add(q);
+	}
+}
+function pintarAzulejo(a, passo) {
+	let t = a[passo];
+	if (!t) {
+		const lado = LADO / passo, folha = new OffscreenCanvas(lado, lado);
+		t = a[passo] = { folha, c: folha.getContext("2d"), sujos: new Set(a.pedacos.values()) };
+	}
+	for (const p of t.sujos) t.c.putImageData(pintarPedaco(p, passo), (p.cx - a.rx * 16) * 16 / passo, (p.cz - a.rz * 16) * 16 / passo);
+	t.sujos.clear();
+	return t;
+}
+
+/** Os desenhos de 12 pontos, prontos para carimbar. `minerio:iron` sai com a cor do ferro. */
+const carimbos = new Map();
+function carimbo(como) {
+	let c = carimbos.get(como);
+	if (c) return c;
+	const [nome, metal] = como.split(":");
+	c = new OffscreenCanvas(14, 14);
+	const p = c.getContext("2d"), linhas = DESENHOS[nome].split(" ");
+	const pontos = (dx, dy, cor) => linhas.forEach((l, y) => { for (let x = 0; x < 12; x++) if (l[x] !== ".") { p.fillStyle = cor ?? (l[x] === "M" ? MINERIOS[metal]?.[0] ?? "#b9b9b3" : l[x] === "x" ? "#f2eee8" : CORES[l[x]]); p.fillRect(x + 1 + dx, y + 1 + dy, 1, 1); } });
+	// O contorno escuro separa o desenho de qualquer terreno.
+	for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) pontos(dx, dy, "#14160f");
+	pontos(0, 0);
+	carimbos.set(como, c);
+	return c;
+}
+const caras = new Map();
+/** O rosto do Golem com a borda da cor dele. */
+function caraDe(cor) {
+	let c = caras.get(cor);
+	if (c) return c;
+	c = new OffscreenCanvas(20, 20);
+	const p = c.getContext("2d");
+	p.fillStyle = "#14160f";
+	p.fillRect(0, 0, 20, 20);
+	p.fillStyle = cor;
+	p.fillRect(1, 1, 18, 18);
+	p.translate(2, 2);
+	for (const parte of $("rosto").querySelectorAll("path")) { p.fillStyle = parte.getAttribute("fill") ?? "#c2282d"; p.fill(new Path2D(parte.getAttribute("d"))); }
+	caras.set(cor, c);
+	return c;
+}
+const CORES_DOS_GOLEMS = ["#6fae45", "#4f8fe6", "#e0893a", "#b07ae0"];
+const corDoGolem = (nome) => CORES_DOS_GOLEMS[Math.max(0, (Number(/\d+$/.exec(nome)?.[0]) || 1) - 1) % 4];
+
+/** Em que camada um ponto entra, e com que desenho. */
+function vestirPonto(t) {
+	const metal = t.tipo === "recurso" && metalDe(t.id_);
+	if (metal) return ["minerio", `minerio:${metal}`, MINERIOS[metal]?.[1] ?? 1];
+	if (t.tipo === "bicho" && SEM_USO.has(t.id_)) return [undefined, "bicho", 0];
+	if (t.tipo === "bicho") return ["bicho", BICHOS[t.id_] ?? "bicho", BICHOS[t.id_] ? 3 : 1];
+	if (t.tipo === "bau") return ["bau", "bau", 5];
+	if (t.tipo === "cama") return ["cama", "cama", 4];
+	if (t.tipo === "perigo" || t.id_ === "masmorra") return ["perigo", "caveira", 6];
+	return t.tipo === "estrutura" && t.id_ === "vila" ? ["obras", "casa", 7] : [undefined, t.id_.endsWith("_log") ? "arvore" : "pino", 0];
+}
+/** Junta o que cairia um em cima do outro. A conta é por blocos, e não muda ao arrastar. */
+function agrupar() {
+	const lado = 2 ** Math.max(0, Math.ceil(Math.log2(46 / M.escala)));
+	const como = `${lado} ${CAMADAS.filter(([id]) => ligadas[id]).map(([id]) => id)}`;
+	if (M.grupos?.como === como) return M.grupos.lista;
+	const celas = new Map();
+	for (const t of M.pontos.values()) {
+		if (!t.camada || !ligadas[t.camada]) continue;
+		const c = chaveDe(Math.floor(t.x / lado), Math.floor(t.z / lado));
+		let g = celas.get(c);
+		if (!g) celas.set(c, (g = { x: 0, z: 0, n: 0, tipos: new Map() }));
+		g.x += t.x; g.z += t.z; g.n++;
+		const d = g.tipos.get(t.desenho);
+		if (!d) g.tipos.set(t.desenho, { desenho: t.desenho, peso: t.peso, pontos: [t], vivos: t.acabou ? 0 : 1 });
+		else { d.pontos.push(t); if (!t.acabou) d.vivos++; }
+	}
+	const lista = [...celas.values()].map((g) => ({ x: g.x / g.n + 0.5, z: g.z / g.n + 0.5, tipos: [...g.tipos.values()].sort((a, b) => b.peso - a.peso).slice(0, 4) }));
+	M.grupos = { como, lista };
+	return lista;
+}
+
+let pontosNaTela = [];
+/** Um quadro. Só roda quando algo mudou, e o terreno que falta pintar não segura o arrasto. */
+function desenharMapa(agora) {
+	const dpr = Math.min(devicePixelRatio, 2), [W, H] = [tela.clientWidth, tela.clientHeight];
+	if (!W || !H) return;
+	if (tela.width !== Math.round(W * dpr) || tela.height !== Math.round(H * dpr)) Object.assign(tela, { width: Math.round(W * dpr), height: Math.round(H * dpr) });
+	const e = M.escala, p = pincel;
+	const [x0, z0] = [M.x - W / 2 / e, M.z - H / 2 / e], [x1, z1] = [x0 + W / e, z0 + H / e];
+	const X = (x) => (x - x0) * e, Z = (z) => (z - z0) * e;
+	p.setTransform(dpr, 0, 0, dpr, 0, 0);
+	p.fillStyle = SEM_VER;
+	p.fillRect(0, 0, W, H);
+	// Uma grade quase apagada: onde ninguém foi também é lugar.
+	const malha = 2 ** Math.ceil(Math.log2(70 / e / 16)) * 16;
+	p.fillStyle = "#1e211a";
+	for (let x = Math.ceil(x0 / malha) * malha; x < x1; x += malha) p.fillRect(Math.round(X(x)), 0, 1, H);
+	for (let z = Math.ceil(z0 / malha) * malha; z < z1; z += malha) p.fillRect(0, Math.round(Z(z)), W, 1);
+	if (ligadas.previsto) {
+		p.globalAlpha = 0.34;
+		// Cada quadrado acaba onde o outro começa: sobrepostos, a transparência desenharia uma grade.
+		const ponto = (v) => Math.round(v * dpr) / dpr;
+		for (const c of M.previstas.values()) {
+			const [x, z, x2, z2] = [ponto(X(c.x)), ponto(Z(c.z)), ponto(X(c.x + 64)), ponto(Z(c.z + 64))];
+			if (c.cor && x < W && x2 > 0 && z < H && z2 > 0) { p.fillStyle = c.cor; p.fillRect(x, z, x2 - x, z2 - z); }
+		}
+		p.globalAlpha = 1;
+	}
+	// O terreno. O azulejo vai em pontos inteiros da tela: sem isto aparece uma linha entre eles.
+	const passo = e * dpr >= 0.8 ? FINO : GROSSO, prazo = performance.now() + 7;
+	let falta = false;
+	p.setTransform(1, 0, 0, 1, 0, 0);
+	p.imageSmoothingEnabled = e * dpr * passo < 1;
+	for (let rz = Math.floor(z0 / LADO); rz * LADO < z1; rz++) for (let rx = Math.floor(x0 / LADO); rx * LADO < x1; rx++) {
+		const a = M.azulejos.get(chaveDe(rx, rz));
+		if (!a) continue;
+		a.vez = agora;
+		let t = a[passo];
+		if (!t || t.sujos.size) {
+			if (performance.now() < prazo) t = pintarAzulejo(a, passo);
+			else { falta = true; t ??= a[passo === FINO ? GROSSO : FINO]; }
+		}
+		if (!t) continue;
+		const [esq, topo] = [Math.round(X(rx * LADO) * dpr), Math.round(Z(rz * LADO) * dpr)];
+		p.drawImage(t.folha, esq, topo, Math.round(X((rx + 1) * LADO) * dpr) - esq, Math.round(Z((rz + 1) * LADO) * dpr) - topo);
+	}
+	if (falta) M.sujo = true;
+	p.setTransform(dpr, 0, 0, dpr, 0, 0);
+	p.imageSmoothingEnabled = false;
+	p.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+	p.textBaseline = "middle";
+	pontosNaTela = [];
+	if (ligadas.obras) desenharObras(p, X, Z, e, W, H);
+	const b = M.busca;
+	if (b) desenharAchados(p, X, Z, e, W, H, agora);
+	const lado = e < 0.4 ? 14 : 21;
+	for (const g of b ? [] : agrupar()) {
+		const [cx, cz] = [X(g.x), Z(g.z)];
+		if (cx < -40 || cz < -40 || cx > W + 40 || cz > H + 40) continue;
+		const n = g.tipos.length, colunas = n > 1 ? 2 : 1, filas = Math.ceil(n / 2);
+		g.tipos.forEach((t, i) => {
+			const [x, z] = [Math.round(cx - colunas * lado / 2 + (i % 2) * lado), Math.round(cz - filas * lado / 2 + (i >> 1) * lado)];
+			p.globalAlpha = t.vivos ? 1 : 0.45;
+			p.drawImage(carimbo(t.desenho), x, z, lado, lado);
+			p.globalAlpha = 1;
+			if (t.pontos.length > 1 && n === 1 && lado > 14) placaNoMapa(p, String(t.pontos.length), x + lado - 2, z + lado - 3, "#f2eee8", 11);
+			pontosNaTela.push({ x, z, lado, t });
+		});
+	}
+	if (ligadas.golems) desenharGolems(p, X, Z, W, H);
+}
+function placaNoMapa(p, texto, x, z, cor = "#f2eee8", corpo = 13) {
+	const antes = p.font;
+	if (corpo !== 13) p.font = antes.replace("13px", `${corpo}px`);
+	const l = p.measureText(texto).width + 8;
+	p.fillStyle = "rgb(20 22 15 / .82)";
+	p.fillRect(Math.round(x - l / 2), Math.round(z - corpo / 2 - 3), Math.round(l), corpo + 5);
+	p.fillStyle = cor;
+	p.textAlign = "center";
+	p.fillText(texto, Math.round(x), Math.round(z) + 1);
+	p.font = antes;
+}
+const COR_DA_OBRA = { pronto: "#f5c851", fazendo: "#ff9d4d" };
+function desenharObras(p, X, Z, e, W, H) {
+	for (const o of M.obras) {
+		const [x, z, l, f] = [X(o.x), Z(o.z), o.largura * e, o.fundo * e];
+		if (x > W || z > H || x + l < 0 || z + f < 0 || Math.max(l, f) < 3) continue;
+		const cor = COR_DA_OBRA[o.estado], rua = o.tipo === "rua";
+		if (rua && !cor) continue;
+		p.globalAlpha = rua ? 0.55 : 1;
+		p.fillStyle = cor ? (rua ? "#a58c52" : "rgb(160 106 62 / .8)") : "rgb(242 238 232 / .08)";
+		if (o.tipo === "plantacao" && cor) p.fillStyle = "rgb(207 174 69 / .75)";
+		if (o.tipo === "bosque" || o.tipo === "cercado") p.fillStyle = "rgb(127 174 82 / .3)";
+		p.fillRect(x, z, l, f);
+		if (!rua) {
+			p.setLineDash(cor ? [] : [4, 4]);
+			p.lineWidth = 2;
+			p.strokeStyle = cor ?? "rgb(242 238 232 / .6)";
+			p.strokeRect(x, z, l, f);
+			p.setLineDash([]);
+		}
+		p.globalAlpha = 1;
+		const curto = maiuscula(o.nome.split(":")[0]);
+		if (!rua && e >= 2.2 && p.measureText(curto).width < l + 26) placaNoMapa(p, curto, x + l / 2, z + f / 2, cor ? "#f2eee8" : "#a9aba1", 12);
+	}
+}
+function desenharGolems(p, X, Z, W, H) {
+	for (const g of M.golems.values()) {
+		// Anda de uma notícia à outra, em vez de pular.
+		const [falta, sobra] = [Math.hypot(g.x - g.vx, g.z - g.vz), 0.14];
+		if (falta > 0.05 && falta < 60) { g.vx += (g.x - g.vx) * sobra; g.vz += (g.z - g.vz) * sobra; M.sujo = true; } else [g.vx, g.vz] = [g.x, g.z];
+		const [x, z] = [X(g.vx), Z(g.vz)], margem = 18;
+		const [bx, bz] = [Math.min(W - margem, Math.max(margem, x)), Math.min(H - margem, Math.max(margem, z))], fora = Math.abs(bx - x) + Math.abs(bz - z) > 14;
+		p.globalAlpha = g.agora ? (fora ? 0.8 : 1) : 0.5;
+		const lado = fora ? 20 : 30;
+		p.drawImage(caraDe(corDoGolem(g.nome)), Math.round(bx - lado / 2), Math.round(bz - lado / 2), lado, lado);
+		if (!fora) placaNoMapa(p, g.nome, bx, bz + 26);
+		p.globalAlpha = 1;
+		pontosNaTela.push({ x: bx - lado / 2, z: bz - lado / 2, lado, golem: g });
+	}
+}
+
+/* Procurar */
+const RUMOS = ["a leste", "a sudeste", "ao sul", "a sudoeste", "a oeste", "a noroeste", "ao norte", "a nordeste"];
+const rumo = (dx, dz) => RUMOS[((Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) % 8) + 8) % 8];
+/** O Golem mais perto de um lugar: é dele que se conta a distância. Sem nenhum, do meio da tela. */
+function deQuem(l) {
+	const de = [...M.golems.values()].map((g) => ({ nome: g.nome, x: g.x, z: g.z }));
+	const perto = (de.length ? de : [{ nome: "", x: M.x, z: M.z }]).map((g) => ({ ...g, longe: Math.hypot(l.x - g.x, l.z - g.z) })).sort((a, b) => a.longe - b.longe)[0];
+	return { ...l, longe: perto.longe, de: perto.nome, angulo: Math.atan2(l.z - perto.z, l.x - perto.x) };
+}
+/** Os vizinhos viram um lugar só, no ponto mais perto de alguém. */
+function juntarPerto(lugares, raio) {
+	const ficam = [];
+	for (const l of lugares.map(deQuem).sort((a, b) => a.longe - b.longe)) {
+		const perto = ficam.find((f) => f.previsto === l.previsto && Math.hypot(f.x - l.x, f.z - l.z) < raio);
+		if (perto) perto.n += l.n;
+		else ficam.push({ ...l });
+	}
+	return ficam;
+}
+async function procurar(frase) {
+	const { titulo, ids, biomas } = await chamar(`/mapa/alvo?frase=${encodeURIComponent(frase)}`);
+	const quer = new Set(ids), noBioma = (b) => b && biomas.some((x) => b.id === `bioma:${x}` || b.id.endsWith(`_${x}`));
+	const areas = [], lugares = [];
+	for (const p of M.pedacos.values()) {
+		let n = 0;
+		for (const id in p.tem) if (quer.has(id)) n += p.tem[id];
+		if (p.topo && quer.has(p.topo.id)) n = Math.max(n, 50);
+		if (!n && !noBioma(p.bioma)) continue;
+		areas.push(p);
+		lugares.push({ x: p.cx * 16 + 8, z: p.cz * 16 + 8, n: 1, nome: titulo });
+	}
+	const pontos = [...M.pontos.values()].filter((t) => quer.has(t.id_));
+	for (const t of pontos) if (!areas.length || t.tipo !== "recurso") lugares.push({ x: t.x, z: t.z, y: t.y, n: Math.max(1, t.n), nome: t.nome, acabou: t.acabou, abatidos: t.abatidos, bicho: t.tipo === "bicho" });
+	if (quer.has("obra")) for (const o of M.obras) if (o.tipo === "casa") lugares.push({ x: o.x + o.largura / 2, z: o.z + o.fundo / 2, n: 1, nome: o.nome });
+	const vistos = [...juntarPerto(lugares.filter((l) => !l.acabou), areas.length ? 96 : 48), ...juntarPerto(lugares.filter((l) => l.acabou && l.abatidos), 48)];
+	M.busca = { titulo, areas, pontos, vistos, previstos: [], ids: [...ids, ...biomas] };
+	mostrarAchados();
+	if (vistos.length) irAte(vistos[0]);
+	preverBusca(M.busca);
+}
+async function preverBusca(b, vezes = 0) {
+	const de = b.vistos.length || !M.golems.size ? { x: M.x, z: M.z } : [...M.golems.values()][0];
+	const r = await chamar("/mapa/previsto", { mundo: M.mundo, dimensao: M.dimensao, ids: b.ids, perto: { x: Math.round(de.x), z: Math.round(de.z) } }).catch(() => undefined);
+	if (M.busca !== b || !r) return;
+	M.seed = r.seed;
+	// Onde já se foi, vale o que se viu.
+	b.previstos = juntarPerto((r.pontos ?? []).filter((l) => l.certeza >= 0.3 && !M.pedacos.has(chaveDe(l.x >> 4, l.z >> 4))).map((l) => ({ x: l.x, z: l.z, n: 1, nome: r.biomas[l.chave]?.nome ?? l.chave, certeza: l.certeza, previsto: true })), 96).slice(0, 8);
+	mostrarAchados(r.espera && vezes < 20);
+	if (!b.vistos.length && b.previstos.length && !b.foi) { b.foi = true; irAte(b.previstos[0]); }
+	if (r.espera && vezes < 20) { await esperar(1500); if (M.busca === b) preverBusca(b, vezes + 1); }
+}
+function mostrarAchados(calculando = false) {
+	const b = M.busca, lista = [...b.vistos.slice(0, 6), ...b.previstos.slice(0, b.vistos.length ? 3 : 6)];
+	$("achados").hidden = false;
+	$("achados-titulo").textContent = maiuscula(b.titulo);
+	$("achados-lista").replaceChildren(...lista.map((l) => {
+		const li = novo("li"), bt = novo("button"), seta = document.createElementNS(NS, "svg"), ponta = document.createElementNS(NS, "path");
+		bt.type = "button";
+		seta.setAttribute("viewBox", "-12 -12 24 24");
+		seta.setAttribute("class", "seta");
+		seta.setAttribute("aria-hidden", "true");
+		ponta.setAttribute("d", "M10 0L-6 8L-2 0L-6 -8Z");
+		ponta.setAttribute("fill", "currentColor");
+		ponta.setAttribute("transform", `rotate(${Math.round(l.angulo * 180 / Math.PI)})`);
+		seta.append(ponta);
+		const blocos = Math.round(l.longe);
+		bt.append(seta, novo("b", blocos < 12 ? "Aqui do lado" : `${numero(blocos)} blocos ${rumo(Math.cos(l.angulo), Math.sin(l.angulo))}`));
+		bt.append(novo("small", [l.previsto ? `Previsto: ${l.nome}` : l.acabou ? `Já abateram ${l.abatidos} ali` : l.bicho ? `${l.n} ${l.n === 1 ? "visto" : "vistos"}` : "", l.de && `de ${l.de}`, l.y !== undefined && l.y < 50 ? `altura ${l.y}` : ""].filter(Boolean).join(" · ")));
+		bt.addEventListener("click", () => irAte(l));
+		li.append(bt);
+		return li;
+	}));
+	$("achados-nota").textContent = calculando ? "Calculando pela seed…" : lista.length ? "" : M.seed === false ? "Ninguém viu ainda. Com a seed do mundo (aba Início), dá para prever." : "Ninguém viu ainda.";
+	$("achados-nota").hidden = !$("achados-nota").textContent;
+	M.sujo = true;
+}
+function fecharBusca() {
+	M.busca = undefined;
+	$("achados").hidden = true;
+	$("onde-frase").value = "";
+	M.sujo = true;
+}
+function desenharAchados(p, X, Z, e, W, H, agora) {
+	const b = M.busca;
+	p.fillStyle = "rgb(12 14 9 / .5)";
+	p.fillRect(0, 0, W, H);
+	const l = Math.max(3, 16 * e);
+	p.fillStyle = "rgb(245 200 81 / .62)";
+	for (const q of b.areas) p.fillRect(Math.floor(X(q.cx * 16)), Math.floor(Z(q.cz * 16)), Math.ceil(l), Math.ceil(l));
+	const s = e < 0.4 ? 14 : 21, ocupado = new Set();
+	for (const t of b.areas.length && b.pontos[0]?.tipo === "recurso" ? [] : b.pontos) {
+		const [x, z] = [Math.round(X(t.x + 0.5) - s / 2), Math.round(Z(t.z + 0.5) - s / 2)], cela = chaveDe(x >> 4, z >> 4);
+		if (x < -s || z < -s || x > W || z > H || ocupado.has(cela)) continue;
+		ocupado.add(cela);
+		p.globalAlpha = t.acabou ? 0.45 : 1;
+		p.drawImage(carimbo(t.desenho), x, z, s, s);
+		p.globalAlpha = 1;
+		pontosNaTela.push({ x, z, lado: s, t: { desenho: t.desenho, pontos: [t] } });
+	}
+	// O mais perto pulsa; quem pediu menos movimento vê um anel parado.
+	const parado = matchMedia("(prefers-reduced-motion: reduce)").matches, fase = parado ? 0.5 : (agora % 1600) / 1600;
+	for (const [i, a] of [...b.vistos.slice(0, 6), ...b.previstos].entries()) {
+		const [x, z] = [X(a.x), Z(a.z)];
+		p.lineWidth = i === 0 ? 3 : 2;
+		p.strokeStyle = a.previsto ? "#e3cbfb" : "#f5c851";
+		p.setLineDash(a.previsto ? [5, 4] : []);
+		p.globalAlpha = i === 0 ? 1 - fase * 0.7 : 0.85;
+		p.beginPath();
+		p.arc(x, z, i === 0 ? 14 + fase * 16 : 14, 0, Math.PI * 2);
+		p.stroke();
+		p.setLineDash([]);
+		p.globalAlpha = 1;
+	}
+	if (!parado && b.vistos.length + b.previstos.length) M.sujo = true;
+}
+
+/* Andar pelo mapa */
+const limitar = (e) => Math.min(ESCALAS[1], Math.max(ESCALAS[0], e));
+function irAte({ x, z }) {
+	const escala = Math.max(M.escala, 1), estreita = tela.clientWidth < 700;
+	// Na tela estreita a lista cobre o alto: o lugar fica no meio do que sobra.
+	M.alvo = { x, z: z - (estreita ? tela.clientHeight * 0.2 / escala : 0), escala };
+	M.solto = undefined;
+	M.sujo = true;
+}
+function aproximar(vezes, x = tela.clientWidth / 2, z = tela.clientHeight / 2) {
+	const antes = M.alvo?.zoom ? M.alvo.escala : M.escala, escala = limitar(antes * vezes);
+	M.alvo = { zoom: true, escala, px: x, pz: z };
+	M.sujo = true;
+}
+/** O ponto debaixo do cursor não sai do lugar. */
+function mudarEscala(escala, px, pz) {
+	const [dx, dz] = [px - tela.clientWidth / 2, pz - tela.clientHeight / 2];
+	M.x += dx / M.escala - dx / escala;
+	M.z += dz / M.escala - dz / escala;
+	M.escala = escala;
+}
+function andar(passou) {
+	const a = M.alvo, k = 1 - Math.exp(-passou / 70);
+	if (a) {
+		if (a.zoom) mudarEscala(M.escala * (a.escala / M.escala) ** k, a.px, a.pz);
+		else { M.x += (a.x - M.x) * k; M.z += (a.z - M.z) * k; M.escala *= (a.escala / M.escala) ** k; }
+		if (Math.abs(a.escala / M.escala - 1) < 0.002 && (a.zoom || Math.hypot(a.x - M.x, a.z - M.z) * M.escala < 0.5)) { if (a.zoom) mudarEscala(a.escala, a.px, a.pz); M.alvo = undefined; }
+		M.sujo = true;
+	} else if (M.solto) {
+		M.x += M.solto.x * passou;
+		M.z += M.solto.z * passou;
+		const freio = Math.exp(-passou / 160);
+		M.solto.x *= freio;
+		M.solto.z *= freio;
+		if (Math.hypot(M.solto.x, M.solto.z) * M.escala < 0.02) M.solto = undefined;
+		M.sujo = true;
+	}
+}
+/** Enquadra os Golems e a vila; sem eles, o que se conhece. */
+function centrar(pulo = false) {
+	const g = [...M.golems.values()].filter((x) => x.agora), quem = g.length ? g : [...M.golems.values()];
+	let ps = [...quem.map((x) => [x.x, x.z]), ...M.obras.filter((o) => o.estado !== "livre").map((o) => [o.x + o.largura / 2, o.z + o.fundo / 2])];
+	if (!ps.length) ps = [...M.pedacos.values()].map((p) => [p.cx * 16 + 8, p.cz * 16 + 8]);
+	if (!ps.length) return;
+	const [xs, zs] = [ps.map((q) => q[0]).sort((a, b) => a - b), ps.map((q) => q[1]).sort((a, b) => a - b)];
+	const vao = (l, tamanho) => tamanho / (l.at(-1) - l[0] + 160);
+	const alvo = { x: (xs[0] + xs.at(-1)) / 2, z: (zs[0] + zs.at(-1)) / 2, escala: Math.min(2.5, Math.max(0.5, Math.min(vao(xs, tela.clientWidth), vao(zs, tela.clientHeight)))) };
+	if (pulo) Object.assign(M, alvo, { alvo: undefined });
+	else M.alvo = alvo;
+	M.sujo = true;
+}
+const dedos = new Map();
+let puxao;
+tela.addEventListener("pointerdown", (ev) => {
+	tela.setPointerCapture(ev.pointerId);
+	dedos.set(ev.pointerId, { x: ev.offsetX, z: ev.offsetY });
+	M.alvo = M.solto = undefined;
+	puxao = { t: ev.timeStamp, vx: 0, vz: 0, andou: 0 };
+	tela.classList.add("arrasta");
+});
+tela.addEventListener("pointermove", (ev) => {
+	const d = dedos.get(ev.pointerId);
+	if (!d) return olharAli(ev.offsetX, ev.offsetY);
+	const [dx, dz] = [ev.offsetX - d.x, ev.offsetY - d.z];
+	if (dedos.size === 2) {
+		const outro = [...dedos.values()].find((o) => o !== d), antes = Math.hypot(d.x - outro.x, d.z - outro.z), agora = Math.hypot(ev.offsetX - outro.x, ev.offsetY - outro.z);
+		if (antes > 10) mudarEscala(limitar(M.escala * agora / antes), (ev.offsetX + outro.x) / 2, (ev.offsetY + outro.z) / 2);
+		M.x -= dx / 2 / M.escala;
+		M.z -= dz / 2 / M.escala;
+	} else {
+		M.x -= dx / M.escala;
+		M.z -= dz / M.escala;
+		const passou = Math.max(1, ev.timeStamp - puxao.t);
+		puxao = { t: ev.timeStamp, vx: puxao.vx * 0.6 - dx / passou * 0.4, vz: puxao.vz * 0.6 - dz / passou * 0.4, andou: puxao.andou + Math.hypot(dx, dz) };
+	}
+	d.x = ev.offsetX;
+	d.z = ev.offsetY;
+	M.sujo = true;
+});
+const soltarDedo = (ev) => {
+	if (!dedos.delete(ev.pointerId) || dedos.size) return;
+	tela.classList.remove("arrasta");
+	if (puxao.andou < 6) olharAli(ev.offsetX, ev.offsetY);
+	else if (ev.timeStamp - puxao.t < 60 && !matchMedia("(prefers-reduced-motion: reduce)").matches) M.solto = { x: puxao.vx / M.escala, z: puxao.vz / M.escala };
+	M.sujo = true;
+};
+for (const nome of ["pointerup", "pointercancel"]) tela.addEventListener(nome, soltarDedo);
+tela.addEventListener("wheel", (ev) => { ev.preventDefault(); aproximar(Math.exp(-Math.max(-120, Math.min(120, ev.deltaY)) * 0.0028), ev.offsetX, ev.offsetY); }, { passive: false });
+tela.addEventListener("dblclick", (ev) => aproximar(2, ev.offsetX, ev.offsetY));
+tela.addEventListener("keydown", (ev) => {
+	const passo = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+	if (passo) M.alvo = { x: (M.alvo?.x ?? M.x) + passo[0] * 90 / M.escala, z: (M.alvo?.z ?? M.z) + passo[1] * 90 / M.escala, escala: M.escala };
+	else if (ev.key === "+" || ev.key === "=") aproximar(1.6);
+	else if (ev.key === "-") aproximar(1 / 1.6);
+	else return;
+	ev.preventDefault();
+	M.sujo = true;
+});
+$("mapa-mais").addEventListener("click", () => aproximar(1.8));
+$("mapa-menos").addEventListener("click", () => aproximar(1 / 1.8));
+$("mapa-centro").addEventListener("click", () => centrar());
+
+const faz = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "agora" : m < 60 ? `há ${m} min` : m < 2880 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} dias`; };
+/** O que há debaixo do cursor: a coordenada sempre, e o que se sabe dali. */
+function olharAli(px, pz) {
+	const x = Math.floor(M.x + (px - tela.clientWidth / 2) / M.escala), z = Math.floor(M.z + (pz - tela.clientHeight / 2) / M.escala);
+	const em = pontosNaTela.findLast((q) => px >= q.x && px <= q.x + q.lado && pz >= q.z && pz <= q.z + q.lado);
+	const partes = [];
+	if (em?.golem) partes.push(novo("b", em.golem.nome), em.golem.agora ? "" : ` visto ${faz(em.golem.quando)}`);
+	else if (em) {
+		const { pontos } = em.t, t = pontos[0], n = pontos.reduce((s, q) => s + Math.max(1, q.n), 0);
+		const nome = legivel(t.tipo === "recurso" ? t.nome.replace(/^minério de /, "") : t.nome), mais = t.tipo === "bau" || t.tipo === "cama" ? pontos.length : n;
+		partes.push(novo("b", t.acabou && t.abatidos ? `${maiuscula(nome)}: ${t.abatidos} abatidos` : `${maiuscula(nome)}${mais > 1 ? ` × ${numero(mais)}` : ""}`), ` ${[faz(Math.max(...pontos.map((q) => q.visto))), t.de].filter(Boolean).join(", ")}`);
+	} else {
+		const o = ligadas.obras && M.obras.find((q) => x >= q.x && x < q.x + q.largura && z >= q.z && z < q.z + q.fundo && q.tipo !== "rua");
+		const p = M.pedacos.get(chaveDe(x >> 4, z >> 4)), previsto = !p && ligadas.previsto && M.previstas.get(chaveDe(x >> 6, z >> 6));
+		partes.push(novo("b", o ? maiuscula(o.nome) : p ? maiuscula(p.bioma?.nome ?? p.topo?.nome ?? "Visto") : previsto?.nome ? `Previsto: ${previsto.nome}` : "Ninguém foi aqui"));
+		if (o) partes.push(` ${{ pronto: "pronta", fazendo: "em obra" }[o.estado] ?? "ainda não começou"}`);
+		else if (p) partes.push(` ${p.y === null ? "" : `altura ${p.y}, `}${faz(p.visto)}`);
+	}
+	$("mapa-ali").replaceChildren(novo("span", `x ${x}  z ${z}  `, "apagada"), ...partes);
+	$("mapa-ali").hidden = false;
+}
+
+/* O que o programa conta */
+function receberMapa(r) {
+	nomesDoMapa.splice(r.desdeNome, Infinity, ...r.nomes.map((n) => ({ ...n, rgb: rgb(n.cor) })));
+	M.seq = r.seq;
+	for (const cru of r.pedacos) {
+		const p = lerPedaco(cru), c = chaveDe(p.cx, p.cz), antes = M.pedacos.get(c), a = azulejoDe(p.cx >> 4, p.cz >> 4);
+		if (antes) for (const passo of [FINO, GROSSO]) a[passo]?.sujos.delete(antes);
+		M.pedacos.set(c, p);
+		a.pedacos.set(c, p);
+	}
+	// Só depois de todos no lugar: cada um olha para os vizinhos.
+	for (const cru of r.pedacos) sujar(M.pedacos.get(chaveDe(cru[0], cru[1])));
+	for (const [id, tipo, nome, x, y, z, n, visto, de, acabou, abatidos] of r.pontos) {
+		if (acabou && !abatidos) { M.pontos.delete(id); continue; }
+		const t = { id, tipo, x, y, z, n, visto, de, acabou: !!acabou, abatidos, id_: nomesDoMapa[nome].id, nome: nomesDoMapa[nome].nome };
+		[t.camada, t.desenho, t.peso] = vestirPonto(t);
+		M.pontos.set(id, t);
+	}
+	if (r.pontos.length) M.grupos = undefined;
+	const vivos = M.mundo === "casa" ? (estado?.golems ?? []).filter((g) => g.retrato?.corpo?.dimensao === M.dimensao).map((g) => ({ nome: g.nome, ...g.retrato.corpo, quando: Date.now(), agora: true })) : [];
+	const golems = new Map([...r.golems, ...vivos].map((g) => [g.nome, g]));
+	for (const nome of [...M.golems.keys()]) if (!golems.has(nome)) M.golems.delete(nome);
+	for (const g of golems.values()) {
+		const antes = M.golems.get(g.nome);
+		if (antes) Object.assign(antes, { x: g.x, z: g.z, y: g.y, quando: g.quando, agora: g.agora });
+		else M.golems.set(g.nome, { ...g, vx: g.x, vz: g.z });
+	}
+	M.obras = r.obras;
+	if (r.dimensoes) seMudou("dimensoes", [r.dimensoes, M.dimensao], () => {
+		$("mapa-dimensao").replaceChildren(...r.dimensoes.map((d) => { const o = novo("option", maiuscula(LUGARES[d] ?? legivel(d))); o.value = d; return o; }));
+		$("mapa-dimensao").value = M.dimensao;
+		$("mapa-dimensao").hidden = r.dimensoes.length < 2;
+	});
+	M.sujo = true;
+}
+let lendoMapa = false;
+async function lerNovidades() {
+	if (lendoMapa || !M.mundo) return;
+	lendoMapa = true;
+	const { vez } = M;
+	try {
+		for (let mais = true; mais;) {
+			const r = await chamar(`/mapa/ler?mundo=${M.mundo}&dimensao=${M.dimensao}&nomes=${nomesDoMapa.length}${M.seq ? `&desde=${encodeURIComponent(JSON.stringify(M.seq))}` : ""}`);
+			if (vez !== M.vez) return;
+			if (r.vazio) break;
+			if (M.arquivo && M.arquivo !== r.arquivo) { zerarMapa(); return; }
+			M.arquivo = r.arquivo;
+			receberMapa(r);
+			mais = r.mais;
+		}
+		if (!M.centrado && (M.pedacos.size || M.golems.size)) { M.centrado = true; centrar(true); }
+		M.carregou = true;
+		if (M.pedacos.size + M.golems.size) vazioNoMapa();
+		else vazioNoMapa("Ainda não há mapa", "Ele se desenha sozinho enquanto os Golems andam.");
+		contarCamadas();
+		preverTela();
+	} catch (e) { if (vez === M.vez && !M.carregou) vazioNoMapa("Não consegui ler o mapa", explicar(e)); } finally { lendoMapa = false; }
+}
+function vazioNoMapa(titulo, texto = "") {
+	$("mapa-vazio").hidden = !titulo;
+	$("mapa-vazio-titulo").textContent = titulo ?? "";
+	$("mapa-vazio-texto").textContent = texto;
+}
+/** Pede o bioma previsto só do que está na tela e ninguém viu. */
+let prevendo = false;
+async function preverTela() {
+	if (!ligadas.previsto || prevendo || M.escala < 0.2 || M.seed === false) return;
+	const meia = [tela.clientWidth / 2 / M.escala, tela.clientHeight / 2 / M.escala], faltam = [];
+	for (let cz = (M.z - meia[1]) >> 6; cz * 64 < M.z + meia[1]; cz++) for (let cx = (M.x - meia[0]) >> 6; cx * 64 < M.x + meia[0]; cx++) if (!M.previstas.has(chaveDe(cx, cz))) faltam.push([cx, cz]);
+	if (!faltam.length) return;
+	prevendo = true;
+	const { vez } = M, longe = ([x, z]) => Math.hypot(x * 64 - M.x, z * 64 - M.z);
+	try {
+		const r = await chamar("/mapa/previsto", { mundo: M.mundo, dimensao: M.dimensao, celulas: faltam.sort((a, b) => longe(a) - longe(b)).slice(0, 500) });
+		if (vez !== M.vez) return;
+		M.seed = r.seed;
+		M.semPrevisao = r.celulas?.length ? 0 : (M.semPrevisao ?? 0) + 1;
+		for (const [cx, cz, b] of r.celulas ?? []) M.previstas.set(chaveDe(cx, cz), { x: cx * 64, z: cz * 64, ...r.biomas[b] });
+		contarCamadas();
+		M.sujo = true;
+	} catch { /* tenta na próxima */ } finally { prevendo = false; }
+}
+
+const linhasDasCamadas = new Map();
+for (const [id, nome, desenho] of CAMADAS) {
+	const l = novo("label"), c = novo("input"), n = novo("small");
+	Object.assign(c, { type: "checkbox", checked: ligadas[id] });
+	c.addEventListener("change", () => {
+		ligadas[id] = c.checked;
+		localStorage.setItem("camadas", JSON.stringify(ligadas));
+		M.sujo = true;
+		contarCamadas();
+		if (id === "previsto") preverTela();
+	});
+	l.append(c, desenho ? icone(`${desenho.split(":")[0]} g`) : rosto("", "g0"), novo("span", nome), n);
+	linhasDasCamadas.set(id, n);
+	$("camadas-lista").append(l);
+}
+const notaDaSeed = novo("p");
+$("camadas-lista").append(notaDaSeed);
+function contarCamadas() {
+	const n = { golems: M.golems.size, obras: M.obras.filter((o) => o.estado !== "livre" && o.tipo !== "rua").length };
+	for (const t of M.pontos.values()) if (t.camada && !t.acabou) n[t.camada] = (n[t.camada] ?? 0) + (t.tipo === "bicho" ? t.n : 1);
+	for (const [id, e] of linhasDasCamadas) { const texto = id === "previsto" ? "" : numero(n[id] ?? 0); if (e.textContent !== texto) e.textContent = texto; }
+	notaDaSeed.hidden = !ligadas.previsto;
+	notaDaSeed.textContent = M.seed === false ? "Falta a seed do mundo, na aba Início." : M.previstas.size ? "Pela seed. Ninguém foi lá." : M.semPrevisao > 20 ? "A previsão não respondeu. Tento de novo sozinho." : "Calculando…";
+}
+if (matchMedia("(max-width: 820px)").matches) $("camadas").open = false;
+
+function trocarDeMundo(id) {
+	if (id && id === M.mundo) return;
+	M.mundo = id;
+	M.dimensao = "overworld";
+	zerarMapa();
+	vazioNoMapa(id ? "Abrindo o mapa…" : "Ainda não há mapa", id ? "" : M.quais === "testes" ? "Nenhum teste guardou um mapa." : "Ligue os Golems: ele se desenha sozinho enquanto eles andam.");
+	lerNovidades();
+}
+/** O mapa vai até o fim da janela, tenha o que tiver por cima dele. */
+const caberNaTela = () => { if (aba === "mapa") $("mapa-caixa").style.setProperty("--alto", `${Math.round($("mapa-caixa").getBoundingClientRect().top + scrollY)}px`); };
+addEventListener("resize", caberNaTela);
+let escolheuMapa = false;
+async function verMapa() {
+	M.sujo = true;
+	try { M.mundos = await chamar("/mapa/mundos"); } catch (e) { return avisar(explicar(e)); }
+	const { casa, testes } = M.mundos;
+	// Sem um mapa da pessoa, ou com só os testes jogando, o que há para ver são os testes.
+	if (!escolheuMapa) M.quais = (!casa || (!casa.vivo && testes[0]?.vivo)) && testes.length ? "testes" : "golems";
+	mostrarMundos();
+}
+function mostrarMundos() {
+	const { casa, testes } = M.mundos;
+	for (const b of todos("[data-mapa]")) b.setAttribute("aria-pressed", b.dataset.mapa === M.quais);
+	const s = $("mapa-mundo"), antes = s.value;
+	seMudou("mapa-mundos", testes.map((t) => [t.id, t.vivo]), () => {
+		s.replaceChildren(...testes.map((t) => { const o = novo("option", `${t.titulo}${t.vivo ? " · jogando" : `, ${faz(t.quando)}`}`); o.value = t.id; return o; }));
+		if (testes.some((t) => t.id === antes)) s.value = antes;
+	});
+	s.hidden = M.quais !== "testes" || !testes.length;
+	caberNaTela();
+	trocarDeMundo(M.quais === "testes" ? s.value || undefined : casa?.id);
+}
+for (const b of todos("[data-mapa]")) b.addEventListener("click", () => { M.quais = b.dataset.mapa; escolheuMapa = true; mostrarMundos(); });
+$("mapa-mundo").addEventListener("change", () => mostrarMundos());
+$("mapa-dimensao").addEventListener("change", () => { M.dimensao = $("mapa-dimensao").value; zerarMapa(); lerNovidades(); });
+$("onde").addEventListener("submit", async (ev) => {
+	ev.preventDefault();
+	const frase = $("onde-frase").value.trim();
+	if (!frase) return fecharBusca();
+	try { await procurar(frase); } catch (e) { avisar(explicar(e)); }
+});
+$("onde-frase").addEventListener("input", () => { if (!$("onde-frase").value) fecharBusca(); });
+$("achados-fechar").addEventListener("click", fecharBusca);
+new ResizeObserver(() => { M.sujo = true; }).observe(tela);
+zerarMapa();
+let quadroAntes = 0;
+function quadroDoMapa(agora) {
+	requestAnimationFrame(quadroDoMapa);
+	const passou = Math.min(60, agora - quadroAntes);
+	quadroAntes = agora;
+	if (aba !== "mapa") return;
+	andar(passou);
+	if (!M.sujo) return;
+	M.sujo = false;
+	desenharMapa(agora);
+}
+requestAnimationFrame(quadroDoMapa);
+
+/* Socorros */
+let socDe;
+const DESFECHOS = { resolveu: ["ligado", "Resolveu"], voltou: ["voltou", "Travou de novo"], desistiu: ["erro", "Não deu"], "sem IA": ["erro", "Sem IA"], interrompido: ["", "Interrompido"], "não conferido": ["", "Sem conferir"] };
+const GRAVIDADES = ["", "Pequeno", "Médio", "Grave"];
+const nada = (desenho, titulo, texto) => { const d = novo("div", undefined, "nada"); d.append(icone(`${desenho} xg`), novo("b", titulo), novo("p", texto)); return d; };
+const semLugar = (t) => maiuscula(t.replace(/\s*(?:em )?\(-?\d+ -?\d+ -?\d+\)/g, "").trim());
+/** Uma pergunta e a resposta dela, com o desenho ao lado. */
+function parteDaConta(conta, desenho, nome, ...respostas) {
+	const dt = novo("dt");
+	dt.append(icone(`${desenho} g`), nome);
+	conta.append(dt, ...respostas.map((r) => { const dd = novo("dd"); dd.append(r); return dd; }));
+}
+function casoDeSocorro(s) {
+	const d = novo("details", undefined, "caso"), topo = novo("summary"), texto = novo("span"), [classe, fim] = DESFECHOS[s.desfecho] ?? ["", s.desfecho];
+	d.dataset.id = `${s.quando} ${s.golem}`;
+	texto.append(novo("b", semLugar(s.problema)), novo("small", [s.golem, s.mundo, quandoFoi(s.quando), `${s.segundos} s`, s.vezes > 1 ? `${s.vezes}ª vez que acontece` : ""].filter(Boolean).join(" · ")));
+	topo.append(rosto(s.golem, `g${Math.max(0, (Number(/\d+$/.exec(s.golem)?.[0]) || 1) - 1)}`), texto, selo(classe, fim));
+	const conta = novo("dl", undefined, "conta");
+	parteDaConta(conta, "picareta", "O que ele fazia", maiuscula(s.servico || "não sei"));
+	parteDaConta(conta, "brilho", "O que a IA fez", ...(s.passos.length ? s.passos.map((p) => {
+		const caixa = novo("div", p.ideia), l = novo("ul", undefined, "gestos");
+		l.append(...p.gestos.map((g) => { const li = novo("li", undefined, ""); const i = icone(g.deu ? "certo" : "mais"); i.classList.add(g.deu ? "deu" : "nao"); li.append(i, g.texto + (g.deu ? "" : `: ${g.motivo}`)); return li; }));
+		if (p.gestos.length) caixa.append(l);
+		return caixa;
+	}) : ["Nada: ela não respondeu."]));
+	if (s.regra) { parteDaConta(conta, "livro", "A regra que faltava no código", s.regra); conta.lastChild.className = "regra"; }
+	d.append(topo, conta);
+	return d;
+}
+function casoDoVigia(e) {
+	const d = novo("details", undefined, "caso"), topo = novo("summary"), texto = novo("span");
+	d.dataset.id = `${e.quando} ${e.golem} ${e.erro}`;
+	texto.append(novo("b", maiuscula(e.erro)), novo("small", [maiuscula(e.golem), e.mundo, e.quando ? quandoFoi(e.quando) : ""].filter(Boolean).join(" · ")));
+	topo.append(icone("alerta g"), texto, selo(`g${e.gravidade}`, GRAVIDADES[e.gravidade]));
+	const conta = novo("dl", undefined, "conta");
+	if (e.causa) parteDaConta(conta, "lupa", "Por quê", maiuscula(e.causa));
+	if (e.regra) { parteDaConta(conta, "livro", "A regra que falta no código", maiuscula(e.regra)); conta.lastChild.className = "regra"; }
+	if (e.prova) parteDaConta(conta, "papel", "No diário", novo("code", e.prova));
+	d.append(topo, conta);
+	return d;
+}
+/** Troca a lista sem fechar o que a pessoa abriu. */
+function porCasos(onde, casos) {
+	const abertos = new Set([...onde.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+	onde.replaceChildren(...casos);
+	for (const d of casos) if (abertos.has(d.dataset.id)) d.open = true;
+}
+async function verSocorros() {
+	let r;
+	try {
+		if (!socDe) {
+			r = await chamar("/socorros?de=golem");
+			socDe = "golem";
+			// Sem nada dos Golems da pessoa, os testes têm o que mostrar.
+			if (!r.socorros.length) { const t = await chamar("/socorros?de=testes"); if (t.socorros.length + t.erros.length) { r = t; socDe = "testes"; } }
+		} else { const de = socDe; r = await chamar(`/socorros?de=${de}`); if (de !== socDe) return; }
+	} catch (e) { return avisar(explicar(e)); }
+	const testes = socDe === "testes";
+	for (const b of todos("[data-soc]")) b.setAttribute("aria-pressed", b.dataset.soc === socDe);
+	$("soc-vigia").hidden = !testes;
+	$("soc-duas").classList.toggle("so-uma", !testes);
+	seMudou("socorros", [socDe, r], ({ 1: { socorros, erros } }) => {
+		const quantos = (...fins) => socorros.filter((s) => fins.includes(s.desfecho)).length, sim = quantos("resolveu"), nao = quantos("voltou", "desistiu", "sem IA");
+		const ficha = (desenho, n, nome, classe) => { const d = novo("div", undefined, `ficha ${classe}`), l = novo("span"); l.append(icone(desenho), nome); d.append(novo("b", numero(n)), l); return d; };
+		$("soc-numeros").hidden = !socorros.length && !erros.length;
+		$("soc-numeros").replaceChildren(ficha("socorro", socorros.length, socorros.length === 1 ? "socorro" : "socorros", ""), ficha("certo", sim, sim === 1 ? "resolvido" : "resolvidos", "f-bom"), ficha("alerta", nao, "sem solução", "f-ruim"), ...(testes ? [ficha("olho", erros.length, erros.length === 1 ? "erro do vigia" : "erros do vigia", "f-olho")] : []));
+		porCasos($("soc-lista"), socorros.length ? socorros.map(casoDeSocorro) : [nada("certo", testes ? "Nenhum teste precisou de socorro" : "Nenhum Golem precisou de socorro", "Se um deles travar, a IA assume, resolve e conta aqui o que fez.")]);
+		porCasos($("soc-erros"), erros.length ? erros.map(casoDoVigia) : [nada("olho", "Nenhum erro confirmado", "Uma IA assiste aos testes. O que ela apontar e outra confirmar aparece aqui.")]);
+	});
+}
+for (const b of todos("[data-soc]")) b.addEventListener("click", () => { socDe = b.dataset.soc; verSocorros(); });
+
 /* Gastos */
 let de = "golem";
 let periodo = "hoje";
@@ -1892,6 +2906,9 @@ else {
 	setInterval(() => { if (token && !document.hidden && aba === "gastos") abrirGastos(true); }, 5000);
 	setInterval(() => { if (token && !document.hidden && aba === "cameras") verCameras(); }, 3000);
 	setInterval(() => { if (token && !document.hidden && aba === "construcoes") verConstrucoes(); }, 1500);
+	setInterval(() => { if (token && !document.hidden && aba === "mapa") lerNovidades(); }, 1000);
+	setInterval(() => { if (token && !document.hidden && aba === "mapa") verMapa(); }, 10000);
+	setInterval(() => { if (token && !document.hidden && aba === "socorros") verSocorros(); }, 5000);
 	setInterval(verMundos, 2000);
 	for (let i = 0; i < 4; i++) filmar();
 }

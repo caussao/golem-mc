@@ -1,6 +1,6 @@
-import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
+import { type BlocoDoProjeto, type Caixa2, type CampoDaVila, itemDe, lerEstado, type LugarDeBau, type Obra, type Projeto, type Relevo, type Rumo, RUMOS, TIPOS_DE_CAMPO } from "@golem/construcao";
 import type { Estado, Pos } from "@golem/corpo";
-import { acertarRelogio, chave, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, tenho, terraFirme } from "@golem/habilidades";
+import { acertarRelogio, chave, type Caixa, type Contexto, type Elos, eNoite, faltaClarear, faltaParaNoite, fechadoNoChao, ISCAS, itensDoBau, lugaresPlanos, meusBaus, ondeHa, proteger, resumoDoMapa, tenho, terraFirme } from "@golem/habilidades";
 import type { OndeHa } from "@golem/planejador";
 import { diario } from "./diario.ts";
 import type { Dono, Fila, Trabalho } from "./fila.ts";
@@ -19,7 +19,8 @@ export type ObraDaEquipe = Required<Pick<Obra, "nome" | "dimensao" | "projeto" |
 };
 
 /** A área da vila a clarear, com tochas em postes desta madeira. `y`: a altura do chão no meio. */
-export interface LuzDaEquipe { chave: string; nome: string; dimensao: string; area: Caixa2; y: number; poste?: string }
+/** `canteiros`: onde ainda se vai erguer. Tocha ali some na obra, e a limpeza em volta dela desfaz a parede do colega. */
+export interface LuzDaEquipe { chave: string; nome: string; dimensao: string; area: Caixa2; y: number; poste?: string; canteiros?: Caixa2[] }
 
 /** O que o chefe entrega a um Golem. `chave` identifica esta entrega: a mesma, de novo, não vira outro pedido. */
 export type TarefaDeEquipe = {
@@ -35,9 +36,10 @@ export type TarefaDeEquipe = {
 	/** `rumo`: por onde começar a procurar, para dois atrás da mesma coisa não olharem o mesmo lado. */
 	| { tipo: "juntar"; item: string; quantidade: number; baus: LugarDeBau[]; longe?: true; rumo?: Pos; /** O que mais trazer da mesma viagem, se houver por lá. */ tambem?: { item: string; quantidade: number }[] }
 	/** Pegar no estoque estas ferramentas e armar a cama na vila. */
-	| { tipo: "equipar"; itens: string[]; camas: Pos[] }
-	/** Passar a dormir numa casa pronta, na cama que já está nela. */
-	| { tipo: "morar"; cama: Pos }
+	/** `nova`: a cama que ele diz ser sua é de um colega. Fica lá, e ele pega outra. */
+	| { tipo: "equipar"; itens: string[]; camas: Pos[]; nova?: true }
+	/** Passar a dormir numa casa pronta, na cama que já está nela ou na que ele levar. `rumo`: para onde vai a cabeceira. */
+	| { tipo: "morar"; cama: Pos; rumo?: Rumo }
 	/** Esvaziar a mochila nos baús de todos e pôr cada coisa no seu baú. */
 	/** `soEsvaziar`: vários de uma vez, cada um só com a própria mochila. */
 	| { tipo: "arrumar"; baus: LugarDeBau[]; soEsvaziar?: true }
@@ -99,6 +101,8 @@ export interface RetratoDaEquipe {
 	leva?: Record<string, number>;
 	/** Quando morreu e como, no último dia do jogo ou pouco mais. */
 	mortes?: { quando: number; como: string; onde?: Pos }[];
+	/** O creeper que explodiu perto dele e não o matou, na última meia hora. */
+	explosoes?: { quando: number; onde: Pos }[];
 	/** Ausente quando ele não sabe a hora. `falta`: ms até anoitecer. `clareia`: ms até o sol nascer. */
 	hora?: { noite: boolean; falta: number; clareia?: number };
 	/** Segura o lugar de um colega longe de casa, ou foi em casa enquanto um colega segura o seu. `noite`: até clarear. */
@@ -109,6 +113,8 @@ export interface RetratoDaEquipe {
 	fechado?: boolean;
 	/** Do que só há em certos lugares, o mais perto da vila que a equipe conhece. */
 	fontes?: OndeHa[];
+	/** O que a equipe já viu em volta da vila, em poucas linhas, para a IA do chefe. */
+	mapa?: string[];
 }
 
 /** O lado da equipe na porta local. */
@@ -184,8 +190,10 @@ export class TarefasDaEquipe {
 			this.#obras.receberCampo(this.#dono, t.obra);
 			// Com um cercado de vacas e outro de ovelhas, o mais perto dele podia ser o errado.
 			trabalho = entrar({ tipo: "cuidar", de: t.obra.campo, onde: t.obra.origem });
-		} else if (t.tipo === "equipar") trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
-		else if (t.tipo === "morar") trabalho = entrar({ tipo: "equipar", itens: [], camas: [t.cama], pronta: true });
+		} else if (t.tipo === "equipar") {
+			if (t.nova) memoria.guardar("cama", null);
+			trabalho = entrar({ tipo: "equipar", itens: t.itens, camas: t.camas });
+		} else if (t.tipo === "morar") trabalho = entrar({ tipo: "equipar", itens: [], camas: [t.cama], pronta: true, ...(t.rumo ? { rumo: t.rumo } : {}) });
 		else if (t.tipo === "arrumar") trabalho = entrar({ tipo: "arrumar", baus: t.baus, ...(t.soEsvaziar ? { soEsvaziar: true } : {}) });
 		else if (t.tipo === "dormir") trabalho = entrar({ tipo: "dormir", ...(t.lugar ? { lugar: t.lugar } : {}) });
 		else trabalho = entrar(t.tipo === "juntar" ? { tipo: "abastecer", item: t.item, quantidade: t.quantidade, baus: t.baus, ...(t.longe ? { longe: true } : {}), ...(t.rumo ? { rumo: t.rumo } : {}), ...(t.tambem?.length ? { tambem: t.tambem } : {}) } : { tipo: "olhar", centro: t.centro, raio: t.raio });
@@ -251,7 +259,7 @@ export class TarefasDaEquipe {
 	}
 
 	/** Como ele está, para o chefe perceber quem precisa de ajuda. */
-	async sinais(e: Estado): Promise<Pick<RetratoDaEquipe, "corpo" | "leva" | "mortes" | "hora" | "fechado" | "fontes">> {
+	async sinais(e: Estado): Promise<Pick<RetratoDaEquipe, "corpo" | "leva" | "mortes" | "explosoes" | "hora" | "fechado" | "fontes" | "mapa">> {
 		const agora = Date.now();
 		await acertarRelogio(this.#ctx);
 		const noite = eNoite(this.#ctx, agora);
@@ -259,22 +267,26 @@ export class TarefasDaEquipe {
 		const mortes = diario(this.#ctx.memoria).filter((a) => a.tipo === "morte" && a.quando > agora - MORTE_RECENTE);
 		const lugares = mortes.length > 0 ? this.#ctx.memoria.todos("acontecimento").filter((l) => l.chave === "morte") : [];
 		const ondeFoi = (quando: number) => { const l = lugares.find((x) => Math.abs(x.vistoUltimo - quando) < MESMA_MORTE); return l ? { onde: { x: Math.floor(l.x), y: Math.floor(l.y), z: Math.floor(l.z) } } : {}; };
+		const explosoes = this.#ctx.memoria.todos("acontecimento").filter((l) => l.chave === "explosao" && l.vistoUltimo > agora - MORTE_RECENTE).map((l) => ({ quando: l.vistoUltimo, onde: { x: Math.floor(l.x), y: Math.floor(l.y), z: Math.floor(l.z) } }));
 		return {
+			...(explosoes.length > 0 ? { explosoes } : {}),
 			corpo: { vida: Math.round(e.vida), fome: e.fome }, ...(itens ? { leva: Object.fromEntries(itens) } : {}),
 			mortes: mortes.map((a) => ({ quando: a.quando, como: a.texto, ...ondeFoi(a.quando) })),
 			...(noite === undefined ? {} : { hora: { noite, falta: faltaParaNoite(this.#ctx, agora) ?? 0, clareia: faltaClarear(this.#ctx, agora) ?? 0 } }),
-			fechado: await fechadoNoChao(this.#ctx, e).catch(() => false), fontes: this.#fontes(e, agora),
+			fechado: await fechadoNoChao(this.#ctx, e).catch(() => false), ...this.#doMundo(e, agora),
 		};
 	}
 
-	#sabidas: { ate: number; fontes: OndeHa[] } | undefined;
+	#sabidas: { ate: number; fontes: OndeHa[]; mapa: string[] } | undefined;
 	/** O chefe pergunta a cada dois segundos, e isto muda devagar. */
-	#fontes(e: Estado, agora: number): OndeHa[] {
+	#doMundo(e: Estado, agora: number): { fontes: OndeHa[]; mapa: string[] } {
 		if ((this.#sabidas?.ate ?? 0) <= agora) {
 			const [bau] = this.#ctx.memoria.guardado<Pos[]>(ESTOQUE_DA_EQUIPE) ?? [];
-			this.#sabidas = { ate: agora + FONTES_VALEM, fontes: ondeHa(this.#ctx, { ...(bau ?? e), dimensao: "overworld" }) };
+			const daqui = { ...(bau ?? e), dimensao: "overworld" };
+			this.#sabidas = { ate: agora + FONTES_VALEM, fontes: ondeHa(this.#ctx, daqui), mapa: resumoDoMapa(this.#ctx, daqui) };
 		}
-		return this.#sabidas!.fontes;
+		const { fontes, mapa } = this.#sabidas!;
+		return { fontes, mapa };
 	}
 
 	estoque(dimensao: string): Record<string, number> {
@@ -379,6 +391,7 @@ function lerLuz(x: unknown): LuzDaEquipe {
 		chave: palavra(o.chave, "chave da luz", 64), nome: palavra(o.nome, "nome da luz"), dimensao: id(o.dimensao, "dimensão"), y: inteiro(o.y, "y", -4096, 4096),
 		area: pedaco(o.area, "área"),
 		...(o.poste === undefined ? {} : { poste: id(o.poste, "madeira do poste") }),
+		...(o.canteiros === undefined ? {} : { canteiros: lista(o.canteiros, "canteiros", 200).map((c) => pedaco(c, "canteiro")) }),
 	};
 }
 
@@ -406,8 +419,8 @@ export function lerTarefa(x: unknown): TarefaDeEquipe {
 			return { ...base, tipo: "cuidar", obra: { ...obra, campo: obra.campo ?? recusar("só se cuida de um campo") } };
 		}
 		case "juntar": return { ...base, tipo: "juntar", item: id(o.item, "item"), quantidade: inteiro(o.quantidade, "quantidade", 1, 1024), baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.longe === true ? { longe: true } : {}), ...(o.rumo === undefined ? {} : { rumo: lugar(o.rumo, "rumo") }), ...(o.tambem === undefined ? {} : { tambem: lista(o.tambem, "também", 6).map((x) => { const f = objeto(x, "também"); return { item: id(f.item, "item"), quantidade: inteiro(f.quantidade, "quantidade", 1, 256) }; }) }) };
-		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")) };
-		case "morar": return { ...base, tipo: "morar", cama: lugar(o.cama, "cama") };
+		case "equipar": return { ...base, tipo: "equipar", itens: lista(o.itens, "itens", 12).map((i) => id(i, "item")), camas: lista(o.camas, "camas", 16).map((c) => lugar(c, "cama")), ...(o.nova === true ? { nova: true } : {}) };
+		case "morar": return { ...base, tipo: "morar", cama: lugar(o.cama, "cama"), ...(o.rumo === undefined ? {} : { rumo: RUMOS.find((r) => r === o.rumo) ?? recusar("o rumo da cama não existe") }) };
 		case "arrumar": return { ...base, tipo: "arrumar", baus: lista(o.baus, "baús", 64).map(lerBau), ...(o.soEsvaziar === true ? { soEsvaziar: true } : {}) };
 		case "dormir": {
 			const l = o.lugar === undefined ? undefined : objeto(o.lugar, "lugar de dormir");

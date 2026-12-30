@@ -71,6 +71,10 @@ export class Cena {
 	por(p: Pos, estado: Estado): void {
 		if (this.dentro(p)) this.celulas[this.indice(p)] = traduzir(estado);
 	}
+	/** Um bicho cabe nesta célula: não há bloco nem líquido nela. */
+	cabe(p: Pos): boolean {
+		return this.dentro(p) && (this.celulas[this.indice(p)]! & CABE) !== 0;
+	}
 }
 
 export interface PedidoDeLuz {

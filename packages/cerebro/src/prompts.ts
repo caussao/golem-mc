@@ -144,7 +144,7 @@ O que chega:
 - O que está vazio não vem. metas: o que ainda falta à vila, da mais urgente para a menos.
 - problemas: o que o código já notou. Nem todo problema pede uma decisão: veja se já há alguém resolvendo.
 - golems: fazendo e servico dizem o que cada um faz; ha é há quantos minutos, e sem_avanco há quantos minutos nada anda. leva é o que tem na mochila, mochila são as pilhas ocupadas, de 36. falta é o equipamento de ferro que ele não tem: "tudo" são as três ferramentas, a armadura inteira, a espada e o escudo. cama só vem quando ele não tem a dele armada na vila. nao_pode são serviços que acabaram de dar errado com ele.
-- estoque: o que há nos baús da equipe. fontes: o que as obras ainda vão gastar e não há neles, e de onde vem cada coisa: um campo da vila, um lugar conhecido perto, outra madeira que serve, ou uma viagem a um bioma longe. O que é de viagem se pede uma vez só e em quantidade, de dia: quem vai já traz junto o que mais há por lá. lotes: as obras do plano, cada uma com o seu número; por_comecar, as que ninguém começou. servicos: os ids do que dá para mandar fazer agora: "erguer 5" é a obra 5; "cuidar 11", colher e replantar o campo 11, ou trabalhar nele se é a mina; "vistoriar 3", conferir e consertar a obra 3; "iluminar 1", pôr tochas nessa parte da vila; "equipar", pegar nos baús o ferro que falta a ele; "arrumar", esvaziar a mochila e pôr os baús em ordem.
+- estoque: o que há nos baús da equipe. fontes: o que as obras ainda vão gastar e não há neles, e de onde vem cada coisa: um campo da vila, um lugar conhecido perto, outra madeira que serve, ou uma viagem a um bioma longe. O que é de viagem se pede uma vez só e em quantidade, de dia: quem vai já traz junto o que mais há por lá. mapa: o que a equipe já viu em volta da vila, o mais perto de cada coisa, com distância em blocos, rumo e (x, z); para onde quase ninguém olhou pode haver mais. lotes: as obras do plano, cada uma com o seu número; por_comecar, as que ninguém começou. servicos: os ids do que dá para mandar fazer agora: "erguer 5" é a obra 5; "cuidar 11", colher e replantar o campo 11, ou trabalhar nele se é a mina; "vistoriar 3", conferir e consertar a obra 3; "iluminar 1", pôr tochas nessa parte da vila; "equipar", pegar nos baús o ferro que falta a ele; "arrumar", esvaziar a mochila e pôr os baús em ordem.
 - decisoes: as últimas entregas que não deram certo, e as suas, que trazem "por você". pedidos: o que os donos pediram. anotacoes: o que você pediu para lembrar.
 
 Decisões:
@@ -216,7 +216,7 @@ ${DADOS}
 
 O que chega:
 - problema e vezes: a falha, e quantas vezes se repetiu. destino: aonde ele queria chegar. cama: onde ele renasce.
-- situacao: posição dos pés, vida, fome, inventário, o que faz. recentes: o diário, do mais antigo ao mais novo.
+- situacao: posição dos pés, vida, fome, inventário, o que faz. recentes: o diário, do mais antigo ao mais novo. mapa: o que a equipe já viu por perto, com distância, rumo e (x, z).
 - volta: os blocos em volta, uma camada por altura. Cada linha é um z, do norte para o sul, a primeira em "norte"; cada letra é um x, do oeste para o leste, a primeira em "oeste". "." é vazio, "?" é o que ele não vê. legenda diz o bloco de cada letra.
 - tentativas: o que você já mandou neste socorro e no que deu. Não repita o que não deu certo.
 - antes: o que já se tentou contra este mesmo problema em outros dias, e se resolveu.
@@ -265,6 +265,8 @@ ${GUIA_DA_PLANTA}`;
 
 const cortar = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const linhas = (l: readonly string[], quantas: number) => l.slice(0, quantas).map((s) => cortar(s, 200));
+/** Cada linha do mapa junta várias coisas; no pior caso, umas quinhentas fichas. */
+const doMapa = (l: readonly string[] | undefined, quantas: number) => (l ?? []).slice(0, quantas).map((s) => cortar(s, 350));
 
 /** Limita o que vai para a IA: o custo máximo de cada chamada depende disso. */
 const enxuta = (s: Situacao): Situacao => ({
@@ -294,7 +296,7 @@ export const dadosDaRonda = (q: QuadroDaEquipe) => {
 		golems: q.golems.slice(0, 16).map(({ leva, falta, cama, ...g }) => cheio({
 			...g, fazendo: cortar(g.fazendo, 160), leva: conta(leva ?? {}, 8), falta: (falta?.length ?? 0) >= DE_FERRO ? "tudo" : (falta ?? []).map((f) => f.replace("iron_", "")).join(", "), cama: cama === "na vila" ? "" : cama ?? "",
 		})),
-		estoque: conta(q.estoque, 40), fontes: linhas(q.fontes ?? [], 8), lotes: lotes!, por_comecar: livres!.map((l) => l.replace(", por começar", "")).join("; "),
+		estoque: conta(q.estoque, 40), fontes: linhas(q.fontes ?? [], 8), mapa: doMapa(q.mapa, 4), lotes: lotes!, por_comecar: livres!.map((l) => l.replace(", por começar", "")).join("; "),
 		// O nome de cada lote já está acima.
 		servicos: q.servicos.slice(0, 40).map((s) => (s.id === "equipar" ? `${s.id} (${s.oque})` : s.id)).join("; "),
 		decisoes: linhas(q.decisoes.slice(-14), 14), pedidos: linhas(q.pedidos, 10), anotacoes: linhas(q.anotacoes, 10), conversa: linhas(q.conversa.slice(-6), 6),
@@ -307,7 +309,7 @@ export const dadosDaRevisao = (p: PedidoDeRevisao) => dados({
 
 export const dadosDoSocorro = (p: PedidoDeSocorro) => dados({
 	problema: cortar(p.problema, 300), vezes: p.vezes, ...(p.destino ? { destino: p.destino } : {}), ...(p.cama ? { cama: p.cama } : {}),
-	situacao: enxuta(p.situacao), volta: p.volta, recentes: linhas(p.recentes.slice(-25), 25), tentativas: p.tentativas.slice(-6), antes: linhas(p.antes, 6),
+	situacao: enxuta(p.situacao), volta: p.volta, recentes: linhas(p.recentes.slice(-25), 25), ...(p.mapa?.length ? { mapa: doMapa(p.mapa, 3) } : {}), tentativas: p.tentativas.slice(-6), antes: linhas(p.antes, 6),
 });
 
 const doProjeto = (p: PedidoDeProjeto) => ({

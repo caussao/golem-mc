@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ConfigIA, lerConfigIA, lerUso } from "@golem/cerebro";
+import type { CursorDoMapa } from "@golem/memoria";
+import { seedDoMundo as seedDaqui } from "@golem/atlas";
 import type { ArquivoDaPorta } from "../../golem/src/porta.ts";
 import type { Camera } from "./cameras.ts";
 import { type Casa, mudarModo } from "./casa.ts";
-import { CHAVE, escreverConfig, type IA, iaDoGolem, lerIA, nomeValido, salvarEscolhas } from "./configuracao.ts";
+import { CHAVE, comSeed, escreverConfig, type IA, iaDoGolem, lerIA, nomeValido, salvarEscolhas, seedDoMundo } from "./configuracao.ts";
 import { Construcoes, type OpcoesDasConstrucoes } from "./construcoes.ts";
 import { type De, gastos, type Periodo, usoDeCada } from "./gastos.ts";
 import { acesso, guardarChave, temChave, testar } from "./ia.ts";
+import { acharAlvo, CASA, Mapa } from "./mapa.ts";
+import { conferirSeed, mundoDoServidor, Previsao, seedDoTeste } from "./previsao.ts";
+import { socorros } from "./socorros.ts";
 import type { Acoes } from "./tela.ts";
 
 export interface MundoNaLan { nome: string; endereco: string; daqui: boolean }
@@ -48,6 +53,17 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 	const obras = new Construcoes({
 		pasta: casa.pastas.construcoes ?? join(raiz, "construcoes"), dados, jar: () => casa.jar, ia: () => (casa.propria ? iaDoGolem(casa.escolhas.ia, chave).config : iaDaPessoa()), ...(cerebro ? { cerebro } : {}),
 	});
+	const mapa = new Mapa(casa, new Previsao({
+		pasta: join(dados, "atlas"), jar: () => casa.jar,
+		seedDe: (m) => (m === CASA ? seedDaqui({ escrita: seedDoMundo(casa.escolhas), mundo: casa.escolhas.lan ? undefined : mundoDoServidor(join(casa.pastas.casa, "servidor")) }) : seedDoTeste(join(raiz, "run", "teste"), m)),
+	}));
+	const lerCursor = (v: unknown): CursorDoMapa | undefined => {
+		if (v === undefined) return undefined;
+		const { pedacos, lugares, bichos } = JSON.parse(String(v)) as CursorDoMapa;
+		if (![pedacos, lugares, bichos].every(Number.isSafeInteger)) throw new Error("não entendi desde quando");
+		return { pedacos, lugares, bichos };
+	};
+	const DIMENSAO = /^\w{1,40}$/;
 	const qual = (id: unknown): string => { if (typeof id !== "string") throw new Error("falta dizer qual construção"); return id; };
 	return {
 		"GET /construcoes": () => obras.listar(),
@@ -58,9 +74,34 @@ export function montarAcoes(casa: Casa, { cameras, lan }: Olhos, abrir: (url: st
 		"POST /construcao/cancelar": () => obras.cancelar(),
 		"POST /construcao/desfazer": ({ id }) => obras.desfazer(qual(id)),
 		"POST /construcao/apagar": ({ id }) => obras.apagar(qual(id)),
+		"GET /mapa/mundos": () => mapa.mundos(),
+		"GET /mapa/ler": ({ mundo, dimensao = "overworld", desde, nomes }) => {
+			if (typeof mundo !== "string" || typeof dimensao !== "string" || !DIMENSAO.test(dimensao)) throw new Error("falta dizer qual mapa");
+			return mapa.ler({ mundo, dimensao, desde: lerCursor(desde), nomes: Math.max(0, Math.trunc(Number(nomes)) || 0) });
+		},
+		"GET /mapa/alvo": ({ frase }) => {
+			const a = acharAlvo(texto(frase) ?? "");
+			if (!a) throw new Error("não conheço isso; tente areia, lã, ferro ou floresta");
+			return a;
+		},
+		"POST /mapa/previsto": ({ mundo, dimensao = "overworld", ids, perto, celulas }) => {
+			const inteiros = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(Number.isSafeInteger);
+			const p = perto as { x?: unknown; z?: unknown } | undefined;
+			if (typeof mundo !== "string" || typeof dimensao !== "string" || !DIMENSAO.test(dimensao)) throw new Error("falta dizer qual mapa");
+			return mapa.previsto({ mundo, dimensao, ...(Array.isArray(ids) ? { ids: ids.filter((i) => typeof i === "string") } : {}), ...(Number.isFinite(p?.x) && Number.isFinite(p?.z) ? { perto: { x: Number(p!.x), z: Number(p!.z) } } : {}), ...(Array.isArray(celulas) ? { celulas: celulas.filter(inteiros) } : {}) });
+		},
+		"GET /socorros": ({ de }) => {
+			if (de !== "golem" && de !== "testes") throw new Error("falta dizer de quem");
+			return socorros(de, casa.pastas);
+		},
+		// Vale quando os Golems religarem: a seed vai na configuração deles.
+		"POST /seed": ({ seed }) => {
+			if (!casa.propria) throw new Error("o seu data/golem.json foi escrito à mão, e eu não mexo nele");
+			salvarEscolhas(dados, comSeed(casa.escolhas, conferirSeed(seed)));
+		},
 		"GET /estado": async () => {
 			const { dono, amigos = [], ia, esconder, modpack } = casa.escolhas;
-			return { ...await casa.estado(), dono, amigos, esconder, modpack, eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
+			return { ...await casa.estado(), dono, amigos, esconder, modpack, seed: seedDoMundo(casa.escolhas) ?? "", eula: casa.eula, java: casa.java !== undefined, comIA: casa.propria ? ia.escolha !== "desligada" : iaDaPessoa().ligada };
 		},
 		"POST /dono": ({ nome, amigos = casa.escolhas.amigos ?? [] }) => {
 			if (!nomeValido(nome)) throw new Error("o nome do Minecraft tem de 3 a 16 letras, números ou _, e não pode ser Golem");

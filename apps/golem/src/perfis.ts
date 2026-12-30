@@ -11,10 +11,14 @@ export interface Perfil {
 	guard?: boolean;
 	comandos?: Partial<Comandos>;
 	areas?: (Caixa & { dono: string })[];
+	/** A semente do mundo, para ele saber onde cada bioma deve estar. Entre aspas: um número deste tamanho perde casas. */
+	semente?: string;
+	/** `false`: não usa a semente, mesmo sabendo qual é. */
+	atlas?: boolean;
 }
 
 const DIMENSOES = ["overworld", "the_nether", "the_end"];
-const CAMPOS = ["nome", "donos", "percepcao", "guard", "comandos", "areas"];
+const CAMPOS = ["nome", "donos", "percepcao", "guard", "comandos", "areas", "semente", "atlas"];
 
 class PerfilErrado extends Error {}
 const errado = (onde: string, motivo: string): never => { throw new PerfilErrado(`perfis.json, ${onde}: ${motivo}`); };
@@ -31,6 +35,11 @@ const nomeado = (v: unknown, onde: string): string => (typeof v === "string" && 
 
 export function lerPercepcaoDoArquivo(v: unknown, onde: string): Percepcao {
 	return v === "total" || v === "justo" ? v : errado(onde, 'use "total" ou "justo"');
+}
+
+export function lerSemente(v: unknown, onde: string): string {
+	// Acima disto o JSON já arredondou o número, e o mapa sairia de outro mundo.
+	return typeof v === "string" && v.trim() ? v.trim() : Number.isSafeInteger(v) ? String(v) : errado(onde, "escreva a semente entre aspas");
 }
 
 export function lerDonos(v: unknown, onde: string): Dono[] {
@@ -80,6 +89,8 @@ export function lerPerfis(texto: string): Map<string, Perfil> {
 			...(p.guard === undefined ? {} : { guard: simNao(p.guard, `${mundo}.guard`) }),
 			...(comandos ? { comandos: Object.fromEntries((["kill", "tp"] as const).filter((c) => comandos[c] !== undefined).map((c) => [c, simNao(comandos[c], `${mundo}.comandos.${c}`)])) } : {}),
 			...(p.areas === undefined ? {} : { areas: lista(p.areas, `${mundo}.areas`).map((a, i) => lerArea(a, `${mundo}.areas[${i}]`)) }),
+			...(p.semente === undefined ? {} : { semente: lerSemente(p.semente, `${mundo}.semente`) }),
+			...(p.atlas === undefined ? {} : { atlas: simNao(p.atlas, `${mundo}.atlas`) }),
 		}];
 	}));
 }

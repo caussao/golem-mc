@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Bloco, Corpo, Pos } from "@golem/corpo";
+import type { Bloco, Corpo, OpcoesIr, Pos } from "@golem/corpo";
 import { chave, Falha } from "../src/contexto.ts";
 import { Memoria } from "@golem/memoria";
 import { longeQueVale } from "../src/explorar.ts";
 import { lembrarSuperficie } from "../src/mover.ts";
 import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, noFundo, semOsDoFundo, tempoAte } from "../src/minerar.ts";
 import { proteger, protegerArea } from "../src/protegidas.ts";
+import { semCaminhoDaqui } from "../src/semcaminho.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
@@ -328,6 +329,51 @@ test("cortou a árvore por madeira e tem a muda: replanta no lugar; sem muda del
 	assert.equal(await cortar((m) => m.dar([["oak_sapling", 2]])), "oak_sapling");
 	assert.equal(await cortar((m) => m.dar([["birch_sapling", 2]])), "air", "muda de outra árvore não vai no lugar");
 	assert.equal(await cortar(() => {}), "air");
+});
+
+test("árvore no alto a que não chega: tenta uma vez, larga as do lado dela, e o colega que sai do mesmo lugar nem tenta", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const pes = [{ x: 20, y: 90, z: 0 }, { x: 24, y: 90, z: 4 }, { x: 70, y: 64, z: 0 }];
+	const troncos = pes.flatMap((p) => [0, 1, 2, 3].map((h) => ({ ...p, y: p.y + h })));
+	for (const p of pes.slice(0, 2)) m.mundo.set(chave({ ...p, y: 89 }), "dirt");
+	for (const p of troncos) m.mundo.set(chave(p), "oak_log[axis=y]");
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const { ir } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 16, pedacos: [], pontos: [], achados: troncos.filter((p) => m.estado(p).startsWith("oak_log")).map((p) => ({ ...p, id: "oak_log", exposto: true })) }),
+		quebrar: async (p: Pos) => { if (m.estado(p).startsWith("oak_log")) m.dar([["oak_log", 1]]); m.mundo.set(chave(p), "air"); },
+		ir: async (p: Pos, o?: OpcoesIr) => p.y <= 68 && ir(p, o),
+	});
+	await coletar(ctx, "oak_log", 4, ["oak_log"]);
+	assert.equal(m.itens.get("oak_log"), 4, ctx.diario.join("\n"));
+	assert.deepEqual(ctx.diario.filter((l) => /^árvore em/.test(l)).map((l) => /\((\d+)/.exec(l)![1]), ["20", "70"], ctx.diario.join("\n"));
+	const colega = { memoria: ctx.memoria };
+	const barrado = semCaminhoDaqui(colega, { x: 3, y: 64, z: 3, dimensao: "overworld" });
+	assert.deepEqual(pes.map(barrado), [true, true, false]);
+	assert.equal(semCaminhoDaqui(colega, { x: 30, y: 90, z: 0, dimensao: "overworld" })(pes[0]!), false, "quem já está lá em cima corta");
+	assert.equal(semCaminhoDaqui(colega, { x: 3, y: 64, z: 3, dimensao: "overworld" }, Date.now() + 30 * 60_000)(pes[0]!), false, "meia hora depois vale tentar");
+	ctx.memoria.fechar();
+});
+
+test("nenhum minério se alcança e cada ida leva meio minuto: devolve o serviço na quarta, e não na décima terceira", async (t) => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ferros = Array.from({ length: 16 }, (_, i) => ({ x: 20 + 20 * (i % 4), y: 64, z: 20 * Math.floor(i / 4) }));
+	for (const p of ferros) m.mundo.set(chave(p), "iron_ore");
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	m.dar([["stone_pickaxe", 1]]);
+	let agora = Date.now();
+	t.mock.method(Date, "now", () => (agora += 20));
+	Object.assign(ctx.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 16, pedacos: [], pontos: [], achados: ferros.map((p) => ({ ...p, id: "iron_ore", exposto: true })) }),
+		// Anda sempre um pouco, e nunca chega.
+		ir: async () => { agora += 10_000; m.eu = { ...m.eu, z: m.eu.z - 3 }; return false; },
+	});
+	await assert.rejects(coletar(ctx, "raw_iron", 4, ["iron_ore"]), Falha);
+	const idas = ctx.diario.filter((l) => l.startsWith("indo até")).length;
+	assert.ok(idas >= 2 && idas <= 4, `${idas} idas\n${ctx.diario.join("\n")}`);
+	ctx.memoria.fechar();
 });
 
 test("ovelhas só marrons: com lã de outra cor que já baste, para em vez de matar o rebanho atrás da branca", async () => {

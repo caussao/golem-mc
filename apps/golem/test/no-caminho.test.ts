@@ -59,3 +59,29 @@ test("o que ele pega no caminho conta no pedido: leva o veio inteiro e não vai 
 	assert.ok(diario.some((d) => d.startsWith("no caminho: iron_ore")), tudo);
 	assert.deepEqual(m.sobrou(), ["20,64,0"], tudo);
 });
+
+test("o passo parou na pedra por falta de picareta: ela entra no plano antes do resto", async () => {
+	const m = mundoVazio(), areia = { x: 6, y: 44, z: 0 }, diario: string[] = [], memoria = new Memoria(":memory:");
+	const mapa: Partial<Corpo> = {
+		blocos: async (ps) => ps.map((p) => {
+			const id = chave(p) === chave(areia) ? "sand" : p.y < 64 ? "stone" : "air";
+			return { ...p, id, estado: id, ar: id === "air", carregado: true, altura: id === "air" ? 0 : 1, dureza: 1.5, soltaItem: true } as Bloco;
+		}),
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [{ ...areia, id: "sand", exposto: true }] }),
+	};
+	const corpo = new Proxy(m.corpo, { get: (b, nome) => Reflect.get(mapa, nome) ?? Reflect.get(b, nome) });
+	const comPicareta = new Jogo([{ id: "wooden_pickaxe", onde: "mesa", resultado: "wooden_pickaxe", quantidade: 1, largura: 1, grade: [["oak_log"]], cabeNoInventario: true }, { id: "sandstone", onde: "mesa", resultado: "sandstone", quantidade: 1, largura: 1, grade: [["sand"]], cabeNoInventario: true }], new Map([["stone", "pickaxe"], ["sand", "shovel"], ["oak_log", "axe"]]), new Map());
+	const g = new Gerente({ corpo, memoria, jogo: comPicareta, donos, modo: "ajudante", registrar: (t) => void diario.push(t) });
+	const rodando = g.rodar(), achou = () => diario.findIndex((d) => /preciso de uma picareta .* Faço uma antes de continuar/.test(d));
+	try {
+		await dormir(100);
+		m.dizer("Ana", "pega 2 sand");
+		for (let i = 0; i < 600 && !(achou() >= 0 && diario.length > achou() + 1); i++) await dormir(100);
+	} finally {
+		g.encerrar();
+		await rodando;
+		memoria.fechar();
+	}
+	assert.ok(achou() >= 0 && diario.slice(achou()).some((d) => d.includes("oak_log")), [...diario, ...m.ditos].join("\n"));
+	assert.deepEqual(m.acoes.filter((a) => a === "quebrar"), [], "não bateu na pedra com a mão");
+});

@@ -3,6 +3,8 @@ import { test, type TestContext } from "node:test";
 import { Cena, escurosEm, type Obra, obraDeLuz, type PedidoDeObra } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { avancarObra, escolherTerreno, Falha, lembrarTochasDificeis, prepararLuz, prepararPlano, proteger, protegerArea, protegidas, type Terreno } from "../src/index.ts";
+import { Memoria } from "@golem/memoria";
+import { pontosDificeis } from "../src/semcaminho.ts";
 import { cabana } from "./cabana.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -138,4 +140,58 @@ test("na luz, só faltando a tocha do fundo do barranco, ele entrega o resto em 
 	const { r, obra } = await fazer(m, ctx, { terreno: "luz" }, { projeto, origem, alicerce: [], chao: { x: origem.x, z: origem.z, largura: 1, alturas: [63] } });
 	assert.equal(r, "pronto", ctx.diario.slice(-10).join("\n"));
 	assert.equal(obra.certos, 0);
+});
+
+test("tocha a que não se chega: tenta de mais de uma posição, marca, e o colega nem vai até lá", async (t) => {
+	relogioRapido(t);
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), memoria = new Memoria(":memory:");
+	const longe = { x: 30, y: 64, z: 0 };
+	const servico = async () => {
+		const ctx = { ...m.contexto(), memoria }, idas = new Set<string>(), { ir } = ctx.corpo;
+		m.eu = { x: 0.5, y: 64, z: 0.5 };
+		// Há um penhasco no caminho: o navegador diz que chegou, e ele está doze blocos antes.
+		ctx.corpo.ir = async (p, o) => {
+			if (p.x < 20) return ir(p, o);
+			idas.add(`${Math.floor(p.x)},${Math.floor(p.z)}`);
+			return ir({ x: 18.5, y: 64, z: 0.5 }, o);
+		};
+		const { projeto, origem } = obraDeLuz([{ x: 3, y: 64, z: 3, estado: "torch" }, { ...longe, estado: "torch" }]);
+		const { r, obra } = await fazer(m, ctx, { terreno: "luz" }, { projeto, origem, alicerce: [], chao: { x: origem.x, z: origem.z, largura: 1, alturas: [63] } });
+		assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
+		return { idas, obra, diario: ctx.diario };
+	};
+	const a = await servico();
+	assert.ok(a.idas.size >= 2, `tentou de ${[...a.idas].join(" e ")}`);
+	assert.equal(a.obra.certos, 1);
+	assert.deepEqual(pontosDificeis({ memoria }, { ...longe, dimensao: "overworld" }).map((p) => p.x), [longe.x]);
+	const b = await servico();
+	assert.deepEqual([...b.idas], [], b.diario.join("\n"));
+	assert.equal(pontosDificeis({ memoria }, { ...longe, dimensao: "overworld" }, undefined, Date.now() + 40 * 60_000).length, 0, "meia hora depois vale tentar de novo");
+	memoria.fechar();
+});
+
+test("luz em vários pedaços, com duas tochas na mão: uma ida ao baú traz tudo, e não uma por pedaço", async (t) => {
+	relogioRapido(t);
+	// Do começo, e retomada depois de já ter posto alguma.
+	for (const retomada of [false, true]) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const ctx = m.contexto();
+		const luz = await prepararLuz(ctx, { x: -45, z: -10, largura: 90, fundo: 20 }, 64);
+		m.dar([["torch", 2]]);
+		const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: "luz", pedido: { terreno: "luz" }, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", limpo: true, ...(retomada ? { certos: 1 } : {}), ...luz.obra! };
+		let idas = 0, r = "", antes = -1;
+		const avancar = async (ps: readonly { item: string; quantidade: number }[]) => {
+			const falta = ps.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
+			if (falta.length === 0) return "pronto" as const;
+			if (idas++ === 0) antes = [...m.mundo.values()].filter((e) => String(e) === "torch").length;
+			m.dar(falta);
+			return "andou" as const;
+		};
+		for (let i = 0; i < 60 && r !== "pronto"; i++) r = await avancarObra(ctx, obra, { salvar: () => {}, avancar });
+		assert.equal(r, "pronto", ctx.diario.slice(-6).join("\n"));
+		assert.ok(obra.partes!.length >= 2 && luz.tochas > 4, `${obra.partes?.length} pedaços, ${luz.tochas} tochas`);
+		assert.equal(obra.certos, obra.total);
+		if (!retomada) assert.equal(antes, 0, "vai ao baú antes de pôr a primeira");
+		assert.equal(idas, 1, `foi ${idas} vezes ao baú`);
+	}
 });

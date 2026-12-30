@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Cerebro, type Gesto, type PedidoDeSocorro, SemIA, type Situacao, type Tentativa } from "@golem/cerebro";
 import type { Pos } from "@golem/corpo";
-import { beirada, centro, colocar, type Contexto, distancia, Falha, irPara, mais, Morreu, olhos, pes, quebrar, texto } from "@golem/habilidades";
+import { beirada, centro, colocar, type Contexto, distancia, Falha, irPara, mais, Morreu, olhos, pes, quebrar, resumoDoMapa, texto } from "@golem/habilidades";
 
 /**
  * A exceção que o código não previu: a IA assume o corpo, resolve e devolve. Cada vez vira um relatório, com a regra
@@ -14,6 +14,8 @@ const MINUTO = 60_000;
 const VEZES = 3;
 const JANELA = 10 * MINUTO;
 const RODADAS = 6;
+/** Preso, só interessa o que há ali em volta. */
+const PERTO_DELE = 160;
 const TEMPO = 4 * MINUTO;
 /** Sem a mesma falha por este tempo depois do socorro, resolveu. */
 const CONFERIR = 3 * MINUTO;
@@ -63,6 +65,8 @@ export interface MeiosDoSocorro {
 	recentes(): readonly string[];
 	/** Renasce na cama. `false`: agora não dá. */
 	paraCama(): Promise<boolean>;
+	/** "é noite, faltam 4 min para clarear". */
+	hora?(): string;
 	agora?: () => number;
 }
 
@@ -139,8 +143,8 @@ export class Pronto {
 			while (r.rodadas.length < RODADAS && this.#agora() - comeco < TEMPO) {
 				const agora = await ctx.corpo.estado();
 				const s = await this.#perguntar(cerebro, {
-					problema: c.problema, vezes: c.vezes, situacao: await this.#m.situacao(), ...(c.destino ? { destino: c.destino } : {}), ...(cama ? { cama } : {}),
-					volta: r.rodadas.length === 0 ? r.volta : await emVolta(ctx, agora), recentes: this.#m.recentes().slice(-25), tentativas: r.rodadas, antes,
+					problema: this.#m.hora ? `${c.problema} (${this.#m.hora()})` : c.problema, vezes: c.vezes, situacao: await this.#m.situacao(), ...(c.destino ? { destino: c.destino } : {}), ...(cama ? { cama } : {}),
+					volta: r.rodadas.length === 0 ? r.volta : await emVolta(ctx, agora), recentes: this.#m.recentes().slice(-25), mapa: resumoDoMapa(ctx, agora, PERTO_DELE), tentativas: r.rodadas, antes,
 				});
 				if (s.codigo) r.codigo = s.codigo;
 				ctx.registrar(`IA no comando: ${s.ideia}`);

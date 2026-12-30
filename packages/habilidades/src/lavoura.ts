@@ -189,7 +189,7 @@ export async function encherBalde(ctx: Contexto): Promise<void> {
 			const [bioma] = ctx.memoria.buscar({ tipo: "bioma", chaves: ["river", "swamp", "beach", "ocean", "deep_ocean", "lukewarm_ocean", "cold_ocean", "mangrove_swamp"], perto: e, limite: 1 });
 			const alvo = molhado?.dimensao === e.dimensao && noPlano(molhado, e) > 24 ? molhado : bioma && noPlano(bioma, e) > 24 ? bioma : undefined;
 			if (alvo) await irPara(ctx, alvo, { alcance: 14, prazo: 60 + noPlano(alvo, e) }).catch((x) => { if (!(x instanceof Falha)) throw x; });
-			if (!alvo || noPlano(await ctx.corpo.estado(), alvo) > 24) await explorar(ctx, ["river", "swamp", "beach"], "water", false);
+			if (!alvo || noPlano(await ctx.corpo.estado(), alvo) > 24) await explorar(ctx, ["river", "swamp", "beach"], "water");
 			continue;
 		}
 		ctx.registrar(`enchendo o balde em ${texto(agua)}`);
@@ -239,7 +239,7 @@ export async function juntarSementes(ctx: Contexto, quantidade: number): Promise
 		const capim = (await ctx.corpo.varrer(4, CAPIM, 500)).achados.filter((p) => Math.abs(p.y - e.y) < 14 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1)));
 		if (capim.length === 0) {
 			if (++vazias > 10) throw new Falha("não achei capim para tirar sementes");
-			await explorar(ctx, ["plains", "savanna", "meadow"], TRIGO, false);
+			await explorar(ctx, ["plains", "savanna", "meadow"], TRIGO);
 			// Volta ao planejador de vez em quando: uma vila ou plantação no caminho pode mudar o plano.
 			if (vazias % 3 === 0) return;
 			continue;
@@ -401,8 +401,16 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 	meiosDaObra.salvar();
 	if (comecar && (s.molhar.length > 0 || s.crescendo < Math.min(SEMENTES_PARA_COMECAR, vagas) * 0.8)) return "andou";
 	await sairDoCampo(ctx, cerca);
-	await replantarPendentes(ctx);
-	return entregarColheita(ctx, meiosDaObra);
+	return entregarEReplantar(ctx, meiosDaObra, PERTO_DO_CAMPO);
+}
+
+/** Dali o replantio ainda é caminho de quem colheu. Mais longe, ele largava doze trigos na mochila para subir um morro a 130 blocos, e a colheita não acabava nunca. */
+const PERTO_DO_CAMPO = 40;
+/** Primeiro o que o campo deu vai para os baús, que é o que os outros esperam; as mudas, com o que sobrar de tempo. */
+export async function entregarEReplantar(ctx: Contexto, meios: MeiosDaObra, raio?: number): Promise<Avanco> {
+	const r = await entregarColheita(ctx, meios);
+	if (r === "pronto") await replantarPendentes(ctx, raio);
+	return r;
 }
 
 /** Onde o app guarda o lugar dos baús comuns da vila. */
@@ -420,15 +428,18 @@ export async function entregarColheita(ctx: Contexto, meios: MeiosDaObra): Promi
 	const tem = await tenho(ctx);
 	const trigo = tem.get("wheat") ?? 0;
 	const e = await ctx.corpo.estado();
+	// O dos bichos já está nos baús: o resto é pão. Reservado a cada visita, uma colheita de treze pés não dava pão nenhum.
+	const guardado = ctx.memoria.todos("bau", e.dimensao).filter((b) => !b.esgotado).reduce((n, b) => n + (itensDoBau(b).get("wheat") ?? 0), 0);
+	const dosBichos = Math.max(0, TRIGO_DOS_BICHOS - guardado);
 	// Sem bancada por perto nem madeira para uma, o trigo vai como está: outro faz o pão.
 	const daPao = tem.has("crafting_table") || [...tem].some(([i, n]) => i.endsWith("_log") || (i.endsWith("_planks") && n >= 4))
 		|| estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && noPlano(l, e) < BANCADA_PERTO);
 	try {
-		if (trigo >= TRIGO_DOS_BICHOS + 3 && daPao) {
+		if (trigo >= dosBichos + 3 && daPao) {
 			const mesa = estacoes(ctx, e.dimensao).filter((l) => l.chave === "crafting_table").sort((a, b) => noPlano(a, e) - noPlano(b, e))[0];
 			// Só conta como bancada a que está ali do lado; levar o trigo até ela é mais barato que fazer outra.
 			if (mesa && !tem.has("crafting_table") && noPlano(mesa, e) < BANCADA_PERTO && noPlano(mesa, e) > 8) await irPara(ctx, mesa, { alcance: 3, prazo: 40 });
-			const r = await meios.avancar([{ tipo: "fazer", item: "bread", quantidade: Math.min(PAES_POR_VEZ, Math.floor((trigo - TRIGO_DOS_BICHOS) / 3)) }]);
+			const r = await meios.avancar([{ tipo: "fazer", item: "bread", quantidade: Math.min(PAES_POR_VEZ, Math.floor((trigo - dosBichos) / 3)) }]);
 			if (r !== "pronto") return r;
 		}
 	} catch (x) {
@@ -470,6 +481,13 @@ function casaDeOutro(ctx: Contexto, dimensao: string, p: Pos): boolean {
 	return (["bau", "estacao"] as const).some((t) => ctx.memoria.todos(t, dimensao).some((l) => !meus.has(chave(l)) && noPlano(l, p) < 16));
 }
 
+/** Fica numa vila de aldeões: há um deles por perto, ou ele se lembra da vila. */
+export async function deAldeao(ctx: Contexto, dimensao: string): Promise<(p: Pos) => boolean> {
+	const aldeoes = [...(await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === "villager").map((x) => ({ p: x as Pos, ate: ALDEAO_PERTO })),
+		...ctx.memoria.todos("estrutura", dimensao).filter((l) => l.chave === "vila").map((l) => ({ p: l as Pos, ate: VILA_PERTO }))];
+	return (p) => aldeoes.some((a) => noPlano(a.p, p) <= a.ate);
+}
+
 /** As plantas maduras que ele pode colher: as da equipe, a da horta dele e as de uma vila de aldeões. As outras são de algum jogador. */
 export async function plantasMaduras(ctx: Contexto, raio = 6): Promise<Planta[]> {
 	const e = await ctx.corpo.estado();
@@ -477,9 +495,8 @@ export async function plantasMaduras(ctx: Contexto, raio = 6): Promise<Planta[]>
 	if (vistas.length === 0) return [];
 	const minha = new Set(minhaHorta(ctx, e.dimensao)?.celulas.map((c) => chave(mais(c, 0, 1, 0))));
 	const nossas = protegidas(ctx, e.dimensao).filter((c) => !c.dono);
-	const aldeoes = [...(await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === "villager").map((x) => ({ p: x as Pos, ate: ALDEAO_PERTO })),
-		...ctx.memoria.todos("estrutura", e.dimensao).filter((l) => l.chave === "vila").map((l) => ({ p: l as Pos, ate: VILA_PERTO }))];
-	const pode = vistas.filter((p) => minha.has(chave(p)) || nossas.some((c) => dentroDe(c, p)) || aldeoes.some((a) => noPlano(a.p, p) <= a.ate))
+	const deles = await deAldeao(ctx, e.dimensao);
+	const pode = vistas.filter((p) => minha.has(chave(p)) || nossas.some((c) => dentroDe(c, p)) || deles(p))
 		.sort((a, b) => distancia(a, e) - distancia(b, e)).slice(0, 200);
 	const blocos = pode.length === 0 ? [] : await ctx.corpo.blocos(pode);
 	return pode.filter((_, i) => blocos[i]!.id in DE_COMER && lerEstado(blocos[i]!.estado).props.age === MADURO[blocos[i]!.id]);

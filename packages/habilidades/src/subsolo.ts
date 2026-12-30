@@ -1,14 +1,15 @@
 import type { Bloco, Estado, Pos } from "@golem/corpo";
 import type { Perdas } from "./bravos.ts";
 import { hostil } from "./bravos.ts";
-import { centro, chave, type Contexto, contar, distancia, esperarAte, mais, Morreu, noPlano, pes, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, pes, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
 import { faltaAr } from "./folego.ts";
 import { BLOCOS_COMUNS, melhorArma } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
-import { alturaEm, centralizar, DE_ALGUEM, esquecerBecos } from "./mover.ts";
+import { alturaEm, centralizar, DE_ALGUEM, esquecerBecos, irPara } from "./mover.ts";
 import { fazerFechado, madeiraAntesDoChao, nichosPara, proximaPeca, reservaDoServico } from "./oficina.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
+import { noRefugio } from "./refugio.ts";
 import { armadurado } from "./vestir.ts";
 import { abrigar, acertarRelogio, comer, dormirNaCama, eNoite, faltaClarear, naMira, estaFechado, viraTampa } from "./sobreviver.ts";
 
@@ -27,10 +28,18 @@ const PASSOS_POR_MINUTO = 10;
 const RAIO_DA_NOITE = 72;
 export const raioDaNoite = (falta: number | undefined): number => Math.max(RAIO, Math.min(RAIO_DA_NOITE, ((falta ?? 0) / 60_000 - 1) * PASSOS_POR_MINUTO));
 /** Com tanta pedra, ou com a mochila quase cheia, cava devagar: só para não ficar parado. */
-const PEDRA_QUE_BASTA = 320;
+const PEDRA_QUE_BASTA = 640;
 const MOCHILA_CHEIA = 34;
 /** A vigia estranha quem passa 100 s sem sair do lugar nem mexer na mochila. */
-const DEVAGAR_MS = 25_000;
+const DEVAGAR_MS = 20_000;
+/** Com vida para cavar, isto sem abrir nem andar uma célula é estar parado: o lugar não serve, e ele o larga. */
+const TRAVADO_MS = 20_000;
+/** De quanto em quanto diz o que faz lá embaixo: quem olha de fora só vê alguém sumido no chão. */
+const CONTAR_MS = 50_000;
+/** Mais fundo que isto, um túnel fechado não atrapalha a obra que ainda vem em cima. */
+const FUNDO_DO_LOTE = 6;
+/** Furos na parede da célula nova que valem uma tampa. Mais que isto é a beira de um barranco. */
+const FUROS_A_TAPAR = 3;
 /** Longe assim dele o jogo cria monstro no escuro: o túnel que ficou para trás é tapado antes disso. */
 const TAPAR_A_CADA = 10;
 /** Abaixo da terra já há pedra, e carvão e ferro ao alcance do raio-X. */
@@ -55,11 +64,19 @@ interface Vao {
 	passos: number;
 	/** Antes disto não cava de novo. */
 	proximo: number;
+	/** Quando abriu ou andou uma célula pela última vez. */
+	rendeu: number;
+	/** Nada ali serve para cavar: desde quando ele sabe. */
+	travado?: number | undefined;
+	/** Células que nem com tampa se abriram. */
+	naoTapa: Set<string>;
+	/** O que tinha quando contou pela última vez o que faz ali, e quando foi. */
+	contou?: { quando: number; tinha: ReadonlyMap<string, number> };
 }
 const vaos = new WeakMap<object, Vao>();
 const fechados = new WeakSet<object>();
 /** Está fechado no chão de propósito: ficar horas ali não é estar preso, e tirá-lo dali à força é o que mata. */
-export const esperandoFechado = (ctx: Pick<Contexto, "corpo">): boolean => fechados.has(ctx.corpo);
+export const esperandoFechado = (ctx: Pick<Contexto, "corpo">): boolean => fechados.has(ctx.corpo) && vaos.get(ctx.corpo)?.travado === undefined;
 /** Com esta vida ou menos ele não cava: um golpe a mais é o último. */
 const VIDA_PARA_CAVAR = 8;
 /** Uma sobra de túnel, e não uma caverna. */
@@ -109,7 +126,7 @@ async function vaoFechado(ctx: Contexto): Promise<Vao | undefined> {
 	}
 	const abertas = await completar(ctx, daqui);
 	if (!abertas) return undefined;
-	const novo: Vao = { dimensao: e.dimensao, abertas, casa: p, rumo: -1, teimou: 0, semCaminho: new Set(), visitas: new Map(), passos: 0, proximo: 0 };
+	const novo: Vao = { dimensao: e.dimensao, abertas, casa: p, rumo: -1, teimou: 0, semCaminho: new Set(), visitas: new Map(), passos: 0, proximo: 0, rendeu: Date.now(), naoTapa: new Set() };
 	vaos.set(ctx.corpo, novo);
 	return novo;
 }
@@ -120,14 +137,26 @@ export async function fechadoNoChao(ctx: Contexto, e: Estado): Promise<boolean> 
 	return (v !== undefined && v.dimensao === e.dimensao && v.abertas.has(chave(pes(e)))) || estaFechado(ctx);
 }
 
-/** Nem obra, nem terreno da vila: um buraco ali seria trabalho para os outros. */
-function deObra(ctx: Contexto, dimensao: string): (p: Pos) => boolean {
-	const caixas = [...protegidas(ctx, dimensao), ...(ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao)];
-	return (p) => caixas.some((c) => dentroDe(c, p, 1));
+/**
+ * Nem obra, nem terreno da vila: um buraco ali seria trabalho para os outros. O lote vai do fundo do mundo ao céu, e a vila é
+ * toda feita deles: bem abaixo do chão ele cava, senão passaria a noite parado entre um lote e outro. `boca`: onde se fechou.
+ */
+function deObra(ctx: Contexto, dimensao: string, boca?: Pos): (p: Pos) => boolean {
+	const obras = protegidas(ctx, dimensao), lotes = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao);
+	const fundo = (p: Pos) => {
+		const chao = Math.min(alturaEm(dimensao, p) ?? Infinity, boca ? boca.y + POCO : Infinity);
+		return Number.isFinite(chao) && p.y < chao - FUNDO_DO_LOTE;
+	};
+	return (p) => obras.some((c) => dentroDe(c, p, 1)) || (!fundo(p) && lotes.some((c) => dentroDe(c, p, 1)));
 }
+/** O poço em que ele se enterra. */
+const POCO = 3;
 
-/** Cava o que falta para o corpo ir para a célula ao lado, na mesma altura, um acima ou um abaixo. Só se tudo em volta for sólido. */
-async function passo(ctx: Contexto, v: Vao, rumo: number, dy: -1 | 0 | 1, naMao: boolean): Promise<number> {
+/**
+ * Cava o que falta para o corpo ir para a célula ao lado, na mesma altura, um acima ou um abaixo. Só se tudo em volta for sólido;
+ * com `tampa`, também onde faltam uns poucos blocos da parede, que ele põe assim que abre.
+ */
+async function passo(ctx: Contexto, v: Vao, rumo: number, dy: -1 | 0 | 1, naMao: boolean, tampa?: string): Promise<number> {
 	const { corpo } = ctx;
 	const de = pes(await corpo.estado());
 	const [x, z] = LADOS[rumo]!;
@@ -136,16 +165,25 @@ async function passo(ctx: Contexto, v: Vao, rumo: number, dy: -1 | 0 | 1, naMao:
 	const cavar = passagem.filter((p) => !v.abertas.has(chave(p)));
 	if (cavar.length === 0) return 0;
 	const depois = new Map([...v.abertas, ...cavar.map((p) => [chave(p), p] as const)]);
-	const obra = deObra(ctx, v.dimensao);
-	if (cavar.some(obra)) return 0;
+	const obra = deObra(ctx, v.dimensao, v.casa);
+	if (cavar.some(obra) || (tampa && v.naoTapa.has(chave(c)))) return 0;
 	const volta = casca(depois, cavar);
 	const [alvos, paredes] = await Promise.all([corpo.blocos(cavar, true), corpo.blocos(volta, true)]);
 	if (!alvos.every((b) => temBloco(b) && vale(b, naMao) && !DE_ALGUEM.test(b.id))) return 0;
-	if (!paredes.every((b) => temBloco(b) && !(CAI.test(b.id) && cavar.some((p) => p.x === b.x && p.z === b.z && p.y < b.y)))) return 0;
+	const furos = paredes.filter((b) => !temBloco(b));
+	if (furos.length > 0 && !(tampa && furos.length <= FUROS_A_TAPAR && furos.every((b) => b.carregado && b.altura === 0 && !/water|lava|fire/.test(b.id)))) return 0;
+	if (paredes.some((b) => CAI.test(b.id) && cavar.some((p) => p.x === b.x && p.z === b.z && p.y < b.y))) return 0;
 	// De cima para baixo: o que está sobre a cabeça não cai nele.
 	for (const p of cavar.toSorted((a, b) => b.y - a.y)) {
 		if (!(await quebrar(ctx, p))) return 0;
 		v.abertas.set(chave(p), p);
+	}
+	for (const f of furos) {
+		if (await colocar(ctx, { x: f.x, y: f.y, z: f.z }, tampa!)) continue;
+		// Não tapou: devolve o que abriu, e ali não tenta mais.
+		v.naoTapa.add(chave(c));
+		for (const p of cavar) if (await colocar(ctx, p, tampa!)) v.abertas.delete(chave(p));
+		return 0;
 	}
 	let tirados = cavar.length;
 	for (const b of paredes) {
@@ -189,7 +227,7 @@ async function nicho(ctx: Contexto, v: Vao, quantos: number): Promise<boolean> {
 	await centralizar(ctx, p);
 	const lados = LADOS.map(([x, z]) => mais(p, x, 0, z));
 	let livres = lados.filter((c) => v.abertas.has(chave(c)) && !v.abertas.has(chave(mais(c, 0, -1, 0)))).length;
-	const obra = deObra(ctx, v.dimensao);
+	const obra = deObra(ctx, v.dimensao, v.casa);
 	const vistos = (await ctx.corpo.blocos(lados, true)).filter((b) => temBloco(b) && vale(b, true) && !DE_ALGUEM.test(b.id) && !CAI.test(b.id) && !obra(b));
 	for (const b of vistos.sort((a, c) => Number(c.soltaItem === true) - Number(a.soltaItem === true) || a.dureza - c.dureza)) {
 		if (livres >= quantos) break;
@@ -207,7 +245,7 @@ async function nicho(ctx: Contexto, v: Vao, quantos: number): Promise<boolean> {
 async function descer(ctx: Contexto, v: Vao, naMao: boolean): Promise<number> {
 	const p = pes(await ctx.corpo.estado());
 	const chao = mais(p, 0, -1, 0);
-	if (v.abertas.has(chave(chao)) || deObra(ctx, v.dimensao)(chao)) return 0;
+	if (v.abertas.has(chave(chao)) || deObra(ctx, v.dimensao, v.casa)(chao)) return 0;
 	const [b] = await ctx.corpo.blocos([chao], true);
 	const depois = new Map([...v.abertas, [chave(chao), chao] as const]);
 	if (!temBloco(b) || !vale(b!, naMao) || !(await solidos(ctx, casca(depois, [chao]))) || !(await quebrar(ctx, chao))) return 0;
@@ -232,7 +270,7 @@ async function taparAtras(ctx: Contexto, v: Vao): Promise<void> {
 
 /** Para onde fica o minério mais perto que dá para alcançar por dentro. */
 async function minerioPerto(ctx: Contexto, v: Vao, e: Estado, pular: ReadonlySet<string>): Promise<Pos | undefined> {
-	const obra = deObra(ctx, v.dimensao);
+	const obra = deObra(ctx, v.dimensao, v.casa);
 	const vistos = (await ctx.corpo.varrer(2, MINERIOS, 300)).achados
 		.filter((b) => noPlano(b, v.casa) <= raioDaNoite(faltaClarear(ctx)) && Math.abs(b.y - e.y) <= 24 && b.y < (alturaEm(v.dimensao, b) ?? e.y + 6) - 4 && !b.exposto && !pular.has(chave(b)) && !obra(b));
 	const custo = (b: Pos) => noPlano(b, e) + Math.abs(b.y - e.y) * 1.5;
@@ -245,6 +283,8 @@ export interface ComoTrabalhar {
 	calado?: boolean;
 	/** Cava para longe daqui, com qualquer vida: lá em cima há quem o mate de longe. */
 	fugirDe?: Pos;
+	/** Sem ter para onde cavar, devolve o corpo a quem chamou, que procura outro lugar. */
+	largar?: boolean;
 	/** Já pode sair? Perguntado a cada passo. */
 	pode: (e: Estado, calmoHa: number, armado: boolean) => boolean;
 }
@@ -265,7 +305,7 @@ export async function trabalharFechado(ctx: Contexto, como: ComoTrabalhar): Prom
 	}
 }
 
-async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, pode }: ComoTrabalhar): Promise<boolean> {
+async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, largar, pode }: ComoTrabalhar): Promise<boolean> {
 	const { corpo } = ctx;
 	let quieto = false;
 	let oficina = 0;
@@ -275,6 +315,11 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 	let maior = 0;
 	let perigo = Date.now();
 	let procurar = 0;
+	// Em rodadas curtas, a conta passa de uma para a outra.
+	if (!v.contou || Date.now() - v.contou.quando > CONTAR_MS * 2) v.contou = { quando: Date.now(), tinha: antes };
+	// O tempo em que ele esteve fazendo outra coisa não conta como parado aqui.
+	v.rendeu = Date.now();
+	v.travado = undefined;
 	while (Date.now() - inicio < TETO_MS) {
 		const e = await corpo.estado();
 		await perdas?.ver(ctx, e);
@@ -288,6 +333,11 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 		await acertarRelogio(ctx);
 		const pilhas = await corpo.inventario();
 		if (pode(e, Date.now() - perigo, melhorArma(pilhas) !== undefined)) break;
+		if (Date.now() - v.contou.quando >= CONTAR_MS) {
+			const tem = contar(pilhas), veio = ganhos(v.contou.tinha, tem);
+			v.contou = { quando: Date.now(), tinha: tem };
+			ctx.registrar(`fechado no chão em ${texto(e)}: ${veio ? `mais ${veio}` : e.vida <= VIDA_PARA_CAVAR ? `quieto, com ${Math.round(e.vida)} de vida` : pilhas.length >= MOCHILA_CHEIA ? "mochila cheia, cavo devagar" : "nada de novo"}`);
+		}
 		// Antes de comer: a carne crua que ele engoliria agora enche três vezes mais assada.
 		const reserva = reservaDoServico(ctx);
 		const peca = Date.now() > oficina && pilhas.length < MOCHILA_CHEIA ? proximaPeca(contar(pilhas), {
@@ -340,15 +390,30 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 			fez ||= await passo(ctx, v, i, altura, false);
 			if (fez) { v.rumo = i; break; }
 		}
-		fez ||= await descer(ctx, v, false);
+		// Abaixo de zero vem a lava, e a subida já custa a manhã.
+		if (p.y > 0) fez ||= await descer(ctx, v, false);
+		const tem = contar(pilhas);
+		// Do lado de um barranco ou de uma caverna, a pedra boa fica atrás de uma parede furada: cava e tapa. Com alguém lá fora, não.
+		const tampa = fez || fugirDe || deles.length > 0 ? undefined : BLOCOS_COMUNS.find((b) => (tem.get(b) ?? 0) > FUROS_A_TAPAR * 2);
+		if (tampa) for (const altura of dy > 0 ? [1, 0, -1] as const : [-1, 0, 1] as const) for (const i of ordem) {
+			if (!fez && (fez = await passo(ctx, v, i, altura, false, tampa)) > 0) v.rumo = i;
+		}
 		// Só pedra em volta e nada na mão: devagar, mas sem ficar parado.
 		if (!fez) for (const i of ordem) if ((fez ||= await passo(ctx, v, i, 0, true)) > 0) break;
 		const andou = !fez && await voltar(ctx, v, v.visitas);
+		if (fez) {
+			v.rendeu = Date.now();
+			v.travado = undefined;
+		} else if (v.travado === undefined && !fugirDe && Date.now() - v.rendeu >= TRAVADO_MS) {
+			// Andar de um lado para o outro no próprio túnel não é trabalho.
+			v.travado = Date.now();
+			ctx.registrar(`fechado em ${texto(e)} e não há para onde cavar: ${await oQueImpede(ctx, v, p)}`);
+			if (largar) return true;
+		}
 		if (alvo && (v.teimou += fez ? 1 : 6) > 40) {
 			v.semCaminho.add(chave(alvo));
 			v.alvo = undefined;
 		}
-		const tem = contar(pilhas);
 		if (fez && ++v.passos >= TAPAR_A_CADA) {
 			v.passos = 0;
 			v.visitas.clear();
@@ -357,15 +422,27 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, fugirDe, 
 			await colocar(ctx, p, "torch");
 		}
 		// Já voltou pelo túnel inteiro mais de uma vez: ali não há mais por onde.
-		v.proximo = andou ? Date.now() + ((v.visitas.get(chave(p)) ?? 0) > 2 ? 5_000 : 300) : !fez || (!alvo && (tem.get("cobblestone") ?? 0) >= PEDRA_QUE_BASTA) || pilhas.length >= MOCHILA_CHEIA ? Date.now() + DEVAGAR_MS : 0;
+		v.proximo = andou ? Date.now() + ((v.visitas.get(chave(p)) ?? 0) > 2 ? 5_000 : 300) : !fez ? Date.now() + TRAVADO_MS / 4 : (!alvo && (tem.get("cobblestone") ?? 0) >= PEDRA_QUE_BASTA) || pilhas.length >= MOCHILA_CHEIA ? Date.now() + DEVAGAR_MS : 0;
 		await ctx.respirar(60);
 	}
 	esquecerBecos(ctx);
 	if (calado) return true;
-	const agora = contar(await corpo.inventario());
-	const ganhou = [...agora].map(([i, n]) => [i, n - (antes.get(i) ?? 0)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
-	ctx.registrar(`saio de onde me fechei depois de ${Math.round((Date.now() - inicio) / 1000)} s, com ${ganhou.map(([i, n]) => `${n} ${i}`).join(", ") || "nada de novo"}`);
+	ctx.registrar(`saio de onde me fechei depois de ${Math.round((Date.now() - inicio) / 1000)} s, com ${ganhos(antes, contar(await corpo.inventario())) || "nada de novo"}`);
 	return true;
+}
+const ganhos = (antes: ReadonlyMap<string, number>, agora: ReadonlyMap<string, number>): string =>
+	[...agora].map(([i, n]) => [i, n - (antes.get(i) ?? 0)] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([i, n]) => `${n} ${i}`).join(", ");
+
+/** O que há em volta dele, para o diário: sem isto, de fora só se vê alguém parado. */
+async function oQueImpede(ctx: Contexto, v: Vao, p: Pos): Promise<string> {
+	const obra = deObra(ctx, v.dimensao, v.casa);
+	const volta = (await ctx.corpo.blocos([mais(p, 0, 2, 0), mais(p, 0, -1, 0), ...LADOS.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, 1, z)])], true)).filter((b) => !v.abertas.has(chave(b)));
+	const conta = new Map<string, number>();
+	for (const b of volta) {
+		const que = obra(b) ? "terreno ou obra da vila" : /water|lava/.test(b.id) ? b.id : !temBloco(b) ? "vão aberto" : !vale(b, true) ? `${b.id} que não sai com o que tenho` : "pedra com um vão ou uma obra atrás";
+		conta.set(que, (conta.get(que) ?? 0) + 1);
+	}
+	return [...conta].sort((a, b) => b[1] - a[1]).map(([q, n]) => `${n} ${q}`).join(", ");
 }
 
 /** Está à vista do que anda na superfície: sem uns blocos de chão por cima, e fora de qualquer casa. */
@@ -552,6 +629,33 @@ function naoServiu(ctx: Contexto, onde: Pos): false {
 	return false;
 }
 
+/** Longe assim, o chão já é outro. */
+const OUTRO_CHAO = 8;
+/** Entre uma mudança de buraco e outra. */
+const MUDAR_DE_NOVO_MS = 60_000;
+const mudou = new WeakMap<object, number>();
+/** Onde se fechou não há por onde cavar: com calma em volta, sai e se fecha em outro chão. Senão espera ali, e a vigia sabe que é à toa. */
+async function outroLugar(ctx: Contexto, perdas: Perdas | undefined, clareou: () => boolean): Promise<boolean> {
+	const e = await ctx.corpo.estado(), daqui = pes(e);
+	const bravos = (await ctx.corpo.entidades(24, ["hostile"])).some((x) => hostil(ctx.corpo, x) && x.y > e.y - 4);
+	if (!bravos && e.vida > VIDA_PARA_CAVAR && Date.now() - (mudou.get(ctx.corpo) ?? -Infinity) > MUDAR_DE_NOVO_MS) {
+		mudou.set(ctx.corpo, Date.now());
+		const onde = await acharOnde(ctx, { ...e, y: (alturaEm(e.dimensao, e) ?? e.y + POCO) + 1 }, [16, 24], (c) => noPlano(c, daqui) >= OUTRO_CHAO, true);
+		if (onde) {
+			ctx.registrar(`vou me fechar em outro chão, em ${texto(onde)}`);
+			try {
+				await irPara(ctx, centro(onde), { alcance: 1.5, prazo: 30 });
+				if (await enterrarSe(ctx, onde, perdas)) return trabalharFechado(ctx, { ...(perdas ? { perdas } : {}), pode: clareou });
+			} catch (x) {
+				if (!(x instanceof Falha)) throw x;
+				ctx.registrar(x.message);
+			}
+			return true;
+		}
+	}
+	return trabalharFechado(ctx, { ...(perdas ? { perdas } : {}), pode: clareou });
+}
+
 /**
  * Escureceu e ele está ao relento sem a armadura inteira: entra no chão ali mesmo e trabalha fechado até clarear. Devolve
  * `false` se não era o caso, ou se não achou onde.
@@ -559,7 +663,10 @@ function naoServiu(ctx: Contexto, onde: Pos): false {
 export async function noiteAdentro(ctx: Contexto, e: Estado, { perdas, aVista = false, longeDe }: { perdas?: Perdas; aVista?: boolean; longeDe?: Pos | undefined } = {}): Promise<boolean> {
 	if (e.dimensao !== "overworld") return false;
 	const clareou = () => eNoite(ctx) !== true;
-	const trabalhar = () => trabalharFechado(ctx, { ...(perdas ? { perdas } : {}), pode: clareou });
+	const trabalhar = async (): Promise<boolean> => {
+		const fez = await trabalharFechado(ctx, { ...(perdas ? { perdas } : {}), largar: true, pode: clareou });
+		return fez && !clareou() && vaos.get(ctx.corpo)?.travado !== undefined ? outroLugar(ctx, perdas, clareou) : fez;
+	};
 	if (!aVista && await emCasa(ctx, e)) return passarANoiteEmCasa(ctx, perdas, clareou);
 	if (await vaoFechado(ctx)) return trabalhar();
 	if (!(await exposto(ctx, e))) {
@@ -574,7 +681,9 @@ export async function noiteAdentro(ctx: Contexto, e: Estado, { perdas, aVista = 
 	// Com eles à vista, só um chão a que ele chegue bem antes deles.
 	const deles = aVista ? (await ctx.corpo.entidades(24, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 10) : [];
 	if (!aVista) {
-		await madeiraAntesDoChao(ctx, e);
+		// Perto da vila, a casa que já fecha serve melhor que um buraco: enterrar-se é para quem está longe.
+		if (await noRefugio(ctx, e, { perdas, pode: clareou, marcar: (dentro) => void (dentro ? fechados.add(ctx.corpo) : fechados.delete(ctx.corpo)) }) === "ficou") return true;
+		await madeiraAntesDoChao(ctx, await ctx.corpo.estado());
 		e = await ctx.corpo.estado();
 	}
 	const onde = await acharOnde(ctx, e, aVista ? [4, 12] : [4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR), !aVista);

@@ -9,6 +9,7 @@ import { setTimeout as esperar } from "node:timers/promises";
 import type { Pos } from "@golem/corpo";
 import { conferirNoServidor } from "./conferir-vila.ts";
 import { TESTE } from "./jogo-de-teste.ts";
+import { separarEscuros } from "./luz-da-cena.ts";
 import { abrirMundo } from "./mundo-gravado.ts";
 import { ate, DE_FERRO, DE_PEDRA, type Itens, type Palco, texto } from "./palco.ts";
 
@@ -225,23 +226,108 @@ function mudanca(): CenaDoPalco {
 const BAGUNCA: Itens = { oak_log: 20, cobblestone: 90, dirt: 40, iron_ingot: 6, bread: 5, wheat_seeds: 12, bone: 4, stone_pickaxe: 1, sand: 18, string: 3, oak_sapling: 5, coal: 9 };
 /** Além da área que se confere: a luz de fora entra. O chefe clareia 16 blocos em volta das obras. */
 const FOLGA_DA_LUZ = 14, EM_VOLTA = 16;
+/** A vila como o servidor acabou de gravar, pronta para a conta de luz do próprio projeto. */
+async function lerVila(p: Palco) {
+	p.m.comando("save-all flush");
+	await esperar(6_000);
+	const { areaDaVila, Cena } = p.codigo.construcao, area = areaDaVila(p.vila, EM_VOLTA), mundo = abrirMundo(join(TESTE, `servidor${p.vaga}`, "world"));
+	const ys = p.vila.lotes.filter((l) => l.projeto).map((l) => [l.origem!.y, l.origem!.y + l.projeto!.tamanho.y]).flat();
+	const min = { x: area.x - FOLGA_DA_LUZ, y: Math.min(...ys) - 6, z: area.z - FOLGA_DA_LUZ };
+	const cena = new Cena(min, { x: area.largura + 2 * FOLGA_DA_LUZ, y: Math.max(...ys) + 24 - min.y, z: area.fundo + 2 * FOLGA_DA_LUZ });
+	for (let i = 0; i < cena.celulas.length; i++) {
+		const c = cena.posicao(i), e = mundo.estado(c);
+		if (e !== undefined) cena.por(c, e);
+	}
+	return { area, mundo, cena };
+}
+
+/** Tudo de pé e claro desde ontem, menos duas tochas que caíram e uma escada que alguém deixou aberta. */
+function ronda(): CenaDoPalco {
+	let caidas: Pos[] = [], tampas: Pos[] = [], semJeito = 0, partes = 0, comecou = 0, durou: number | undefined;
+	const conferidas = (p: Palco) => Object.values((p.estado() as unknown as { rondaDeLuz?: { partes: Record<string, { quando: number }> } }).rondaDeLuz?.partes ?? {}).filter((x) => x.quando > comecou).length;
+	return {
+		oque: "vila clara, sem duas tochas e com uma escada aberta no chão: a ronda de luz repõe e fecha", ponto: "vila-777", hora: 500, prazo: 600,
+		culpa: [/falhou|não consegui|desisti/, /de volta para a fila: conferir a luz/, /luz: \d+ pontos/],
+		async montar(p) {
+			p.semServico();
+			p.soLotes((l) => l.projeto !== undefined);
+			p.erguer(p.vila.lotes.filter((l) => l.estado !== "pronto"));
+			p.chefe.fase = "pronta";
+			p.emDia();
+			p.porCamas(true);
+			for (const n of p.nomes) p.vestir(n, DE_FERRO, true);
+			naPraca(p);
+			const { planejarLuz, escurosEm } = p.codigo.construcao, { cena, area, mundo } = await lerVila(p);
+			const plano = planejarLuz(cena, { area, poste: p.vila.madeira });
+			semJeito = plano.semJeito.length;
+			for (const b of plano.blocos) cena.por(b, b.estado);
+			const escuros = () => escurosEm(cena, { area }).length;
+			const claro = escuros();
+			// A escada: num chão plano de grama, fora dos lotes, onde do terceiro degrau em diante a luz não chega.
+			const livre = (x: number, z: number) => !p.vila.lotes.some((l) => x >= l.area.x - 5 && x < l.area.x + l.area.largura + 5 && z >= l.area.z - 5 && z < l.area.z + l.area.fundo + 5);
+			const chaoEm = (x: number, z: number) => { for (let y = cena.min.y + cena.tam.y - 1; y > cena.min.y; y--) if (!/^(?:air|short_grass|tall_grass)/.test(mundo.estado({ x, y, z }) ?? "air")) return y; return -99; };
+			const natural = (c: Pos) => /^(?:grass_block|dirt|stone|andesite|diorite|granite|coal_ore|iron_ore)/.test(mundo.estado(c) ?? "");
+			let abrir: Pos[] = [];
+			busca: for (let x = area.x + 4; x < area.x + area.largura - 12; x += 2) for (let z = area.z + 4; z < area.z + area.fundo - 4; z += 2) {
+				const y = chaoEm(x, z), degraus = [0, 1, 2, 3, 4, 5];
+				if (!degraus.every((d) => livre(x + d, z) && [-1, 0, 1].every((l) => chaoEm(x + d, z + l) === y && /^grass_block/.test(mundo.estado({ x: x + d, y, z: z + l }) ?? "")) && Array.from({ length: 8 }, (_, n) => ({ x: x + d, y: y - n, z })).every(natural))) continue;
+				if (plano.blocos.some((b) => Math.abs(b.z - z) <= 1 && b.x >= x - 1 && b.x <= x + 6)) continue;
+				const tira = degraus.flatMap((d) => [0, 1, 2].map((n) => ({ x: x + d, y: y - d + n, z }))).filter((c) => c.y <= y);
+				for (const c of tira) cena.por(c, "air");
+				if (escuros() > claro) {
+					abrir = tira;
+					tampas = [1, 2].map((d) => ({ x: x + d, y, z }));
+					break busca;
+				}
+				for (const c of tira) cena.por(c, mundo.estado(c)!);
+			}
+			if (abrir.length === 0) throw new Error("não achei onde abrir a escada");
+			for (const b of plano.blocos.filter((x) => x.estado === "torch")) {
+				if (caidas.length === 2) break;
+				if ([...caidas, ...tampas].some((c) => Math.hypot(c.x - b.x, c.z - b.z) < 30)) continue;
+				const antes = escuros();
+				cena.por(b, "air");
+				if (escuros() > antes + 5) caidas.push({ x: b.x, y: b.y, z: b.z });
+				else cena.por(b, b.estado);
+			}
+			if (caidas.length < 2) throw new Error("nenhuma tocha faz falta sozinha");
+			p.m.comando(...plano.blocos.filter((b) => !caidas.some((c) => texto(c) === texto(b))).map((b) => `setblock ${texto(b)} ${b.estado}`), ...abrir.map((c) => `setblock ${texto(c)} air`));
+			partes = Math.ceil(area.largura / 96) * Math.ceil(area.fundo / 96);
+			const ontem = Date.now() - 25 * 60_000;
+			comecou = Date.now();
+			Object.assign(p.chefe, { escura: false, luz: { faltam: [], prontos: p.vila.lotes.length, vistos: Array.from({ length: partes }, (_, i) => i) }, rondaDeLuz: { vila: p.chefe.vila, partes: Object.fromEntries(Array.from({ length: partes }, (_, i) => [i, { quando: ontem }])) } });
+			encher(p, { torch: 32, oak_fence: 16, dirt: 64, bread: 32 });
+			console.log(`montada: ${partes} partes, tochas tiradas em ${caidas.map(texto).join(" e ")}, escada em ${texto(abrir[0]!)}, ${escuros()} pontos escuros`);
+		},
+		olhar(p) {
+			if (conferidas(p) < partes) return undefined;
+			durou = p.s;
+			return {};
+		},
+		async medir(p) {
+			const { cena, area, mundo } = await lerVila(p);
+			const escuros = p.codigo.construcao.escurosEm(cena, { area }).filter((c) => mundo.luz(c) === 0), abertas = tampas.filter((c) => /^(?:air|cave_air)/.test(mundo.estado(c) ?? "air"));
+			const medidas = { "partes conferidas": `${conferidas(p)} de ${partes}`, durou, "pontos escuros": escuros.length, "sem jeito no plano": semJeito, "tochas tiradas": caidas.map((c) => `${texto(c)}: ${mundo.estado(c)}`), "boca da escada": tampas.map((c) => `${texto(c)}: ${mundo.estado(c)}`) };
+			const erros = [...(escuros.length > semJeito ? [`${escuros.length} pontos escuros, o primeiro em ${texto(escuros[0]!)}`] : []), ...(abertas.length > 0 ? [`a escada ficou aberta em ${texto(abertas[0]!)}`] : [])];
+			return { medidas, ...(erros.length > 0 ? { fim: { porque: erros.join("; "), linha: p.culpa(/luz: \d+ pontos/) } } : {}) };
+		},
+	};
+}
+
 function vila(): CenaDoPalco {
 	const quando: Record<string, number> = {};
 	let plantacao: Palco["vila"]["lotes"][number], pes: Pos[] = [], semJeito = 0, baus: Pos[] = [], iguais: string | undefined, acesas: Pos[] = [];
+	/** O mundo como a montagem o deixou, e o pedaço que a equipe tem de clarear. */
+	let montada: InstanceType<Palco["codigo"]["construcao"]["Cena"]>, clareado = { x: 0, largura: 0 };
 	/** A luz que o servidor calculou, no que ele acabou de gravar, com a conta do próprio projeto para dizer onde monstro nasce. */
 	const medirLuz = async (p: Palco, faz: "planejar" | "conferir") => {
-		p.m.comando("save-all flush");
-		await esperar(6_000);
-		const { areaDaVila, Cena, planejarLuz, escurosEm } = p.codigo.construcao, area = areaDaVila(p.vila, EM_VOLTA), mundo = abrirMundo(join(TESTE, `servidor${p.vaga}`, "world"));
-		const ys = p.vila.lotes.filter((l) => l.projeto).map((l) => [l.origem!.y, l.origem!.y + l.projeto!.tamanho.y]).flat();
-		const min = { x: area.x - FOLGA_DA_LUZ, y: Math.min(...ys) - 6, z: area.z - FOLGA_DA_LUZ };
-		const cena = new Cena(min, { x: area.largura + 2 * FOLGA_DA_LUZ, y: Math.max(...ys) + 24 - min.y, z: area.fundo + 2 * FOLGA_DA_LUZ });
-		for (let i = 0; i < cena.celulas.length; i++) {
-			const c = cena.posicao(i), e = mundo.estado(c);
-			if (e !== undefined) cena.por(c, e);
+		const { planejarLuz, escurosEm } = p.codigo.construcao, { area, mundo, cena } = await lerVila(p);
+		if (faz === "planejar") {
+			montada = cena;
+			return { ...planejarLuz(cena, { area, poste: p.vila.madeira }), abertosDepois: [], apagadas: [] };
 		}
-		if (faz === "planejar") return { ...planejarLuz(cena, { area, poste: p.vila.madeira }), apagadas: [] };
-		return { blocos: [], semJeito: escurosEm(cena, { area }).filter((c) => mundo.luz(c) === 0), apagadas: acesas.filter((c) => !/torch|lantern/.test(mundo.estado(c) ?? "")) };
+		const { daLuz, abertosDepois } = separarEscuros(escurosEm(cena, { area }).filter((c) => mundo.luz(c) === 0), montada, clareado);
+		return { blocos: [], semJeito: daLuz, abertosDepois, apagadas: acesas.filter((c) => !/torch|lantern/.test(mundo.estado(c) ?? "")) };
 	};
 	return {
 		oque: "vila pronta: trigo colhido e replantado, baús em ordem, nenhum ponto escuro, e nunca dois na mesma tarefa", ponto: "vila-777", hora: 500, prazo: 900,
@@ -266,6 +352,7 @@ function vila(): CenaDoPalco {
 			const a = p.codigo.construcao.areaDaVila(p.vila, EM_VOLTA), partes = Math.ceil(a.largura / 96), lado = Math.ceil(a.largura / partes);
 			// O chefe manda clarear pedaço por pedaço: o trecho escuro fica inteiro dentro de um, sem encostar no vizinho.
 			const parte = Math.floor((escuro.x - a.x) / lado), de = a.x + parte * lado, meio = Math.min(Math.max(escuro.x + escuro.largura / 2, de + 24), de + lado - 24);
+			clareado = { x: de, largura: lado };
 			const postas = plano.blocos.filter((b) => Math.abs(b.x - meio) > 14);
 			acesas = postas.filter((b) => /torch|lantern/.test(b.estado));
 			p.m.comando(...postas.map((b) => `setblock ${texto(b)} ${b.estado}`));
@@ -289,8 +376,8 @@ function vila(): CenaDoPalco {
 			p.m.comando(...["trigo", "maduro"].map((n) => `scoreboard players set ${n} cena 0`), ...pes.flatMap((c) => [`execute if block ${texto(c)} wheat run scoreboard players add trigo cena 1`, `execute if block ${texto(c)} wheat[age=7] run scoreboard players add maduro cena 1`]));
 			const [havia, trigo, maduro] = [await p.conta("pes"), await p.conta("trigo"), await p.conta("maduro")];
 			const tipos = (await Promise.all(baus.map((b) => p.noBau(b)))).map((itens) => new Set(itens.map(p.codigo.baus.tipoDoItem)).size);
-			const misturados = tipos.filter((n) => n > 2).length, { semJeito: escuros, apagadas } = await medirLuz(p, "conferir");
-			const medidas = { ...quando, trigo: `${trigo} de ${havia} pés, ${maduro} maduros`, "baús misturados": `${misturados} de ${tipos.filter(Boolean).length}`, "pontos escuros": escuros.length, "sem jeito no plano": semJeito, ...(apagadas.length > 0 ? { "tochas que sumiram": apagadas.map(texto) } : {}) };
+			const misturados = tipos.filter((n) => n > 2).length, { semJeito: escuros, abertosDepois, apagadas } = await medirLuz(p, "conferir");
+			const medidas = { ...quando, trigo: `${trigo} de ${havia} pés, ${maduro} maduros`, "baús misturados": `${misturados} de ${tipos.filter(Boolean).length}`, "pontos escuros": escuros.length, "sem jeito no plano": semJeito, ...(abertosDepois.length > 0 ? { "escuros em cova nova": abertosDepois.map(texto) } : {}), ...(apagadas.length > 0 ? { "tochas que sumiram": apagadas.map(texto) } : {}) };
 			const erros = [
 				...(trigo < havia * 0.9 || maduro > havia * 0.1 ? [[`o trigo ficou com ${trigo} de ${havia} pés, ${maduro} ainda por colher`, /colhi \d+ pés/] as const] : []),
 				...(misturados > 0 ? [[`${misturados} baús com mais de dois tipos de coisa`, /arrumou os baús|arrumando o baú/] as const] : []),
@@ -302,7 +389,7 @@ function vila(): CenaDoPalco {
 }
 
 export const CENAS: Record<string, (() => CenaDoPalco) | CenaDeProva> = {
-	noite, abrigo, casa: () => casa(true), "casa-vazia": () => casa(false), vila, equipar, mudanca,
+	noite, abrigo, casa: () => casa(true), "casa-vazia": () => casa(false), vila, ronda, equipar, mudanca,
 	// O mutirão sem os programas nem a IA, e com um creeper na porta. Fora do `--cenas todas`: a cena `noite` já o cobre com a equipe de verdade.
 	mutirao: { oque: "o mutirão da cama com um creeper do lado de fora", prova: "prova-mutirao.ts", args: ["--noites", "1", "--cedo", "--creeper"], prazo: 900 },
 	posto: { oque: "o checkpoint: um colega vem de /tp, e o primeiro volta à casa e retorna", prova: "prova-posto.ts", args: ["--cenas", "troca"], prazo: 900 },

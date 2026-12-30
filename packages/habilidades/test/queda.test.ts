@@ -9,17 +9,19 @@ import { Reflexos } from "../src/sobreviver.ts";
 
 /**
  * O corpo com a física do jogo, tique a tique, e um navegador que corre para +z sem olhar onde pisa.
- * `chao(z)` é a altura dos pés em cada fileira.
+ * `chao(z)` é a altura dos pés em cada fileira. `para`: o lado para que o navegador empurra, quando não é só +z.
  */
-function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined as undefined | { tipo: string; z: number }, caminho = true, daqui = -5.5, passo = (_z: number): string => "fall" } = {}) {
-	const e = { x: 0.5, y: chao(Math.floor(daqui)), z: daqui, vy: 0, vz: 0, noChao: true };
+function encosta(chao: (z: number, x: number) => number, { para = (_x: number, _z: number) => ({ x: 0, z: 1 }), x: deX = 0.5, vida = 20, inimigo = undefined as undefined | { tipo: string; z: number }, caminho = true, daqui = -5.5, passo = (_z: number): string => "fall" } = {}) {
+	const e = { x: deX, y: chao(Math.floor(daqui), Math.floor(deX)), z: daqui, vx: 0, vy: 0, vz: 0, noChao: true };
 	let nav = !inimigo;
 	let teclas = { frente: false, agachar: false, pular: false };
-	let rumo = 1;
+	let rumo = { x: 0, z: 1 };
 	let pico = e.y;
 	let resto = 0;
 	const quedas: number[] = [];
-	const embaixo = (z: number) => Math.max(chao(Math.floor(z - 0.3)), chao(Math.floor(z + 0.3)));
+	/** De que alturas saiu para o ar com o navegador empurrando. */
+	const levado: number[] = [];
+	const embaixo = (z: number, x = e.x) => Math.max(...[-0.3, 0.3].flatMap((a) => [-0.3, 0.3].map((b) => chao(Math.floor(z + a), Math.floor(x + b)))));
 	let tiques = 0;
 	/** O jogo só levanta o corpo no tique seguinte ao de soltar a tecla. */
 	let agachado = false;
@@ -27,11 +29,16 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 		tiques++;
 		agachado = teclas.agachar;
 		if (teclas.pular && e.noChao) Object.assign(e, { vy: 0.42, noChao: false });
-		const frente = nav ? 1 : teclas.frente ? rumo : 0;
-		e.vz += frente * (e.noChao ? 0.127 : 0.0255) * (teclas.agachar ? 0.3 : 1);
+		const frente = nav ? para(e.x, e.z) : teclas.frente ? rumo : { x: 0, z: 0 }, forca = (e.noChao ? 0.127 : 0.0255) * (teclas.agachar ? 0.3 : 1);
+		e.vx += frente.x * forca;
+		e.vz += frente.z * forca;
+		const x = e.x + e.vx, topoX = embaixo(e.z, x);
+		if (topoX > e.y + 0.01) e.vx = 0;
+		// Agachado na quina ele não anda, mas guarda o embalo: solto, escorrega.
+		else if (!(teclas.agachar && e.noChao && topoX < e.y - 0.6)) e.x = x;
 		let z = e.z + e.vz;
 		if (embaixo(z) > e.y + 0.01) { z = e.z; e.vz = 0; }
-		if (teclas.agachar && e.noChao && embaixo(z) < e.y - 0.6) { z = e.z; e.vz = 0; }
+		if (teclas.agachar && e.noChao && embaixo(z) < e.y - 0.6) z = e.z;
 		e.z = z;
 		const y = e.y + e.vy;
 		const topo = embaixo(e.z);
@@ -40,10 +47,12 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 			Object.assign(e, { y: topo, vy: 0, noChao: true });
 			pico = topo;
 		} else {
+			if (e.noChao && nav && !teclas.pular) levado.push(e.y);
 			Object.assign(e, { y, noChao: false });
 			pico = Math.max(pico, y);
 		}
 		e.vy = (e.vy - 0.08) * 0.98;
+		e.vx *= e.noChao ? 0.546 : 0.91;
 		e.vz *= e.noChao ? 0.546 : 0.91;
 		if (e.z > 12) nav = false;
 	};
@@ -51,13 +60,19 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 		estado: async () => ({ x: e.x, y: e.y, z: e.z, vida, vidaMaxima: 20, fome: 20, ar: 300, dimensao: "overworld", noChao: e.noChao, naAgua: false }) as Estado,
 		inventario: async () => (inimigo?.tipo === "skeleton" ? [{ espaco: 0, item: "iron_sword", quantidade: 1 }] : []), selecionar: async () => {},
 		navegacao: async () => ({ ativa: nav, estado: nav ? "" : "reached", restante: 9, distancia: 12 - e.z, movimento: passo(e.z) }),
-		parar: async () => { nav = false; }, fechar: async () => {}, vestido: async () => [], atacar: async () => false,
+		parar: async () => {
+			nav = false;
+			teclas = { frente: false, agachar: false, pular: false };
+			// Até a tecla seguinte chegar, com a máquina cheia, passam uns tiques.
+			await Promise.resolve();
+			for (let i = 0; i < 3; i++) tique();
+		}, fechar: async () => {}, vestido: async () => [], atacar: async () => false,
 		ir: async () => nav = caminho,
 		entidades: async () => (inimigo && tiques < 80 ? [{ ...inimigo, uuid: "m", especie: "hostile", x: 0.5, y: e.y, distancia: Math.abs(inimigo.z - e.z), vida: 20 }] : []),
-		olhar: async (p: Pos) => { rumo = (p.z - e.z) / Math.hypot(p.x - e.x, p.z - e.z); },
+		olhar: async (p: Pos) => { const d = Math.hypot(p.x - e.x, p.z - e.z); rumo = { x: (p.x - e.x) / d, z: (p.z - e.z) / d }; },
 		teclas: async (t: Partial<typeof teclas>) => { teclas = { frente: t.frente ?? false, agachar: t.agachar ?? false, pular: t.pular ?? false }; },
 		blocos: async (ps: readonly Pos[]) => ps.map((p) => {
-			const cheio = p.y < chao(p.z);
+			const cheio = p.y < chao(p.z, p.x);
 			return { ...p, carregado: true, id: cheio ? "stone" : "air", estado: "", ar: !cheio, altura: cheio ? 1 : 0, dureza: 1 } satisfies Bloco;
 		}),
 	};
@@ -66,7 +81,7 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 		for (resto += ms + 30; resto >= 50; resto -= 50) tique();
 		return false;
 	} } as unknown as Contexto;
-	return { ctx, e, quedas, agachado: () => agachado, andar: () => { nav = e.z < 12; }, parar: () => { nav = false; }, tiques: () => tiques };
+	return { ctx, e, quedas, levado, agachado: () => agachado, andar: () => { nav = e.z < 12; }, parar: () => { nav = false; }, tiques: () => tiques };
 }
 
 test("descendo a encosta, não junta duas quedas em uma", async () => {
@@ -104,6 +119,64 @@ test("o caminho insiste em descer um paredão: não pula nem na quinta vez, e co
 		await m.ctx.corpo.ir({ x: 0.5, y: 48, z: 9 });
 	}
 	assert.ok(freio.abismos >= 3, `contou ${freio.abismos}`);
+});
+
+test("barranco de 18 com um degrau de um bloco antes do vazio: nem insistindo ele sai correndo de um para o outro", async () => {
+	// Medido em (398 90 -343) da semente 31337: dois Golems caíram ali com meio minuto de diferença, 14 de vida cada um.
+	const caiu: string[] = [];
+	for (const [nome, passo] of [["fall", () => "fall"], ["walk", () => "walk"], ["fall e walk", (z: number) => (z < 0.3 ? "fall" : "walk")], ["walk e fall", (z: number) => (z < 0.3 ? "walk" : "fall")]] as const) for (const daqui of [-5.5, -1.5, -0.1]) for (const largo of [1, 2, 4]) for (const degrau of [1, 2, 3]) {
+		// O navegador só chama de andar a descida de um bloco.
+		if (degrau > 1 && passo(-1) === "walk") continue;
+		const m = encosta((z) => (z < 0 ? 90 : z < largo ? 90 - degrau : 71), { passo, daqui }), freio = new Freio(), vezes: string[] = [];
+		m.parar();
+		await freio.preparar(m.ctx);
+		m.andar();
+		for (let vez = 0; vez < 4 && m.e.y > 80; vez++) {
+			await aguardarTrajeto(m.ctx, 10, { freio });
+			vezes.push(`${m.e.y} ${m.e.z.toFixed(2)}`);
+			await freio.preparar(m.ctx);
+			await m.ctx.corpo.ir({ x: 0.5, y: 71, z: 9 });
+			await m.ctx.respirar(100);
+		}
+		// Quem já parte da beira sabe do vazio: desce pelas próprias pernas, também quando o caminho insiste.
+		if (daqui === -0.1 && largo === 1 && m.levado.length > 0) caiu.push(`${nome}, degrau de ${degrau}: levado de ${m.levado.join(", ")}`);
+		if (m.quedas.some((q) => q > 3)) caiu.push(`${nome} de ${daqui}, degrau de ${degrau} com ${largo} de largura: ${m.quedas.join(", ")} em ${vezes.join("; ")}`);
+	}
+	assert.deepEqual(caiu, []);
+});
+
+test("um salto de 6 blocos o navegador não planeja: nem insistindo ele pula", async () => {
+	// Medido em (400 89 -336) da semente 31337: mirava a copa de uma árvore, e caiu 9 e 11 blocos.
+	for (const passo of ["jump", "fall", "walk"]) {
+		const m = encosta((z) => (z < -4 ? 90 : z < 0 ? 89 : 83), { passo: () => passo }), freio = new Freio();
+		for (let vez = 0; vez < 6; vez++) {
+			await aguardarTrajeto(m.ctx, 10, { freio });
+			await freio.preparar(m.ctx);
+			await m.ctx.corpo.ir({ x: 0.5, y: 83, z: 9 });
+			await m.ctx.respirar(100);
+		}
+		assert.ok(m.e.y === 89, `${passo}: caiu ${m.quedas.join(", ")}`);
+	}
+});
+
+test("andando rente à escarpa, o caminho vira para o degrau de fora: agachado na quina, ele sabe de que lado está o vazio", async () => {
+	// O relevo de (398 90 -343): 90 até x 397, 89 em 398 e 72 daí em diante, igual ao longo de z.
+	const altura = (_z: number, x: number) => (x < 0 ? 90 : x < 1 ? 89 : 72);
+	for (const passo of ["fall", "walk"]) for (const vira of [-2.7, -2.3]) {
+		const m = encosta(altura, { x: -0.5, daqui: -5.5, passo: () => passo, para: (_x, z) => (z < vira ? { x: 0.5, z: 1 } : { x: 1, z: 0 }) }), freio = new Freio();
+		m.parar();
+		await freio.preparar(m.ctx);
+		m.andar();
+		for (let vez = 0; vez < 8 && m.e.y > 80; vez++) {
+			await aguardarTrajeto(m.ctx, 10, { freio });
+			await freio.preparar(m.ctx);
+			await m.ctx.corpo.ir({ x: 9, y: 72, z: 0 });
+			await m.ctx.respirar(100);
+		}
+		assert.ok(m.quedas.every((q) => q <= 1), `${passo}, virando em ${vira}: caiu ${m.quedas.join(", ")}`);
+		// A quina ele já conhece: dela desce pelas próprias pernas, sem o embalo do navegador.
+		if (passo === "fall") assert.deepEqual(m.levado, [], `virando em ${vira}`);
+	}
 });
 
 test("em cima da torre que ele empilhou, o caminho novo não o leva correndo para fora dela", async () => {

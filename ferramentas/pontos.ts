@@ -90,11 +90,13 @@ export async function salvarPonto(de: string, nome: string): Promise<Ponto> {
 
 export const lerPonto = async (nome: string): Promise<Ponto> => JSON.parse(await readFile(join(PONTOS, nome, "ponto.json"), "utf8")) as Ponto;
 
-/** Uma data em ms, de 2020 a 2033: nada mais no estado chega perto deste tamanho. */
-const DATA = /\b(?:1[6-9]\d{11})\b/g;
+/** Uma data em ms, de 2020 a 2033: nada mais no estado chega perto deste tamanho, fora as casas decimais de uma coordenada (508.1603209948078). */
+const DATA = /(?<![\d.])1[6-9]\d{11}(?!\d)/g;
 const PORTA = /[A-Za-z]:(?:\\\\|\/)[^"]*?(golem\d?)(?:\\\\|\/)porta\.json/g;
 /** Adianta todas as horas do banco e troca o caminho das portas. */
-function trazerParaHoje(arquivo: string, adianta: number, pasta: string): void {
+export function trazerParaHoje(arquivo: string, quanto: number, pasta: string): void {
+	// A hora de um arquivo tem fração de milissegundo, e as do estado são inteiras.
+	const adianta = Math.round(quanto);
 	const db = new DatabaseSync(arquivo);
 	try {
 		db.function("trazer", { deterministic: true }, (t) => String(t).replace(DATA, (n) => String(Number(n) + adianta)).replace(PORTA, (_t, g: string) => JSON.stringify(join(pasta, g, "porta.json")).slice(1, -1)));
@@ -103,6 +105,10 @@ function trazerParaHoje(arquivo: string, adianta: number, pasta: string): void {
 		for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) for (const { name: coluna, type } of db.prepare(`PRAGMA table_info("${name}")`).all()) {
 			if (type === "TEXT") db.exec(`UPDATE "${name}" SET "${coluna}" = trazer("${coluna}") WHERE "${coluna}" GLOB '*1[6-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*' OR "${coluna}" LIKE '%porta.json%'`);
 			else db.exec(`UPDATE "${name}" SET "${coluna}" = "${coluna}" + ${adianta} WHERE "${coluna}" BETWEEN 1600000000000 AND 1999999999999`);
+		}
+		// O mapa da equipe guarda as horas em segundos.
+		for (const [tabela, colunas] of [["pedaco", ["visto", "bichos"]], ["bicho", ["visto", "abatido", "vazio"]]] as const) {
+			if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tabela)) for (const c of colunas) db.exec(`UPDATE "${tabela}" SET "${c}" = "${c}" + ${Math.round(adianta / 1000)} WHERE "${c}" > 0`);
 		}
 		db.exec("COMMIT");
 	} finally {

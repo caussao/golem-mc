@@ -1,16 +1,17 @@
 import type { Bloco, Pilha, Pos } from "@golem/corpo";
 import { espreitar } from "./caverna.ts";
 import { Planejador, SemPlano } from "@golem/planejador";
-import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemPicareta, SemSaida, texto } from "./contexto.ts";
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
 import { colocar } from "./fabricar.ts";
-import { refazerPicareta, usosDePicareta } from "./ferramenta.ts";
+import { fazerComOQueTem, refazerPicareta, usosDePicareta } from "./ferramenta.ts";
 import { abrirEspaco, arrumarBarra, BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { aguardarTrajeto, alturaEm, DE_ALGUEM, irPara } from "./mover.ts";
 import { dentroDe, estacoes, protegidas } from "./protegidas.ts";
 import { abrigar, recuperar } from "./sobreviver.ts";
+import { eTochaDePe, naVila } from "./tochas.ts";
 
 /**
  * Onde abrir o corredor para cada minério: a altura em que ele mais aparece, acima dos lagos de lava do
@@ -84,30 +85,21 @@ async function prepararse(ctx: Contexto): Promise<void> {
 	}
 }
 
-/** Sem picareta, cada degrau leva uns 20 s. Faz uma antes de descer, se o que ela pede já está na mochila. */
-async function garantirPicareta(ctx: Contexto): Promise<void> {
-	const planejador = new Planejador(ctx.jogo);
-	for (let i = 0; i < 6 && await usosDePicareta(ctx) < RESERVA; i++) {
-		const inventario = contar(await ctx.corpo.inventario());
-		if ((inventario.get("cobblestone") ?? 0) < 3) return;
-		const e = await ctx.corpo.estado();
-		const mesa = estacoes(ctx, e.dimensao).some((l) => l.chave === "crafting_table" && distancia(l, e) < 4);
-		try {
-			const passos = planejador.planejar({ tipo: "ter", item: "stone_pickaxe", quantidade: (inventario.get("stone_pickaxe") ?? 0) + 1 }, { inventario, estacoes: { mesa } });
-			if (passos.length === 0 || passos.some((p) => p.tipo !== "fabricar")) return;
-			await executarPasso(ctx, passos[0]!);
-		} catch (x) {
-			if (!(x instanceof SemPlano || x instanceof Falha)) throw x;
-			ctx.registrar(`desço sem picareta: ${x.message}`);
-			return;
-		}
-	}
+/** Tem com que abrir pedra? Se não tem, faz com o que está na mochila: a de pedra ou, sem pedra, a de madeira. */
+async function terPicareta(ctx: Contexto): Promise<boolean> {
+	const restam = await usosDePicareta(ctx);
+	return restam >= RESERVA || await refazerPicareta(ctx) || restam > 0 || await fazerComOQueTem(ctx, "wooden_pickaxe");
 }
 
+const DE_MACHADO = /(?:_log|_wood|_stem|_hyphae|_planks|_wool|pumpkin|melon)$/;
+/** Na mão, um destes leva de 4 a 22 s. Terra, areia, cascalho e folha levam um. */
+const dura = (b: Bloco) => b.altura > 0 && b.dureza >= 0.75 && !DE_MACHADO.test(b.id);
+
 /** Por que não dá para abrir estas células, ou `undefined` se dá. */
-function impedimento(ctx: Contexto, dimensao: string, celulas: readonly Bloco[], emVolta: readonly Bloco[]): string | undefined {
+function impedimento(ctx: Contexto, dimensao: string, celulas: readonly Bloco[], emVolta: readonly Bloco[], livre?: (p: Pos) => boolean): string | undefined {
 	const obras = protegidas(ctx, dimensao);
 	for (const b of celulas) {
+		if (b.altura > 0 && !livre?.(b) && naVila(ctx, dimensao, b) && emVolta.some((t) => t.x === b.x && t.z === b.z && t.y === b.y + 1 && eTochaDePe(t))) return "é o apoio de uma tocha da vila";
 		if (!b.carregado) return "o mapa acaba ali";
 		if (obras.some((c) => dentroDe(c, b, 3))) return "é área protegida";
 		if (LIQUIDO.test(b.id) || b.id === "fire") return `há ${b.id} no caminho`;
@@ -118,7 +110,7 @@ function impedimento(ctx: Contexto, dimensao: string, celulas: readonly Bloco[],
 }
 
 /** Abre as células, de cima para baixo, olhando atrás de cada parede antes. Cascalho que cai é tirado de novo. */
-async function abrir(ctx: Contexto, celulas: readonly Pos[]): Promise<boolean> {
+async function abrir(ctx: Contexto, celulas: readonly Pos[], livre?: (p: Pos) => boolean): Promise<boolean> {
 	const { dimensao } = await ctx.corpo.estado();
 	const minhas = new Set(celulas.map(chave));
 	const volta = celulas.flatMap(vizinhos).filter((p) => !minhas.has(chave(p)));
@@ -127,7 +119,7 @@ async function abrir(ctx: Contexto, celulas: readonly Pos[]): Promise<boolean> {
 	for (let vez = 0; vez < 24; vez++) {
 		const blocos = await ctx.corpo.blocos([...celulas, ...volta, acima]);
 		const [dentro, fora] = [blocos.slice(0, celulas.length), blocos.slice(celulas.length)];
-		const motivo = impedimento(ctx, dimensao, dentro, fora);
+		const motivo = impedimento(ctx, dimensao, dentro, fora, livre);
 		if (motivo) {
 			ctx.registrar(`não cavo em ${texto(celulas[0]!)}: ${motivo}`);
 			return false;
@@ -152,7 +144,13 @@ async function firmar(ctx: Contexto, piso: Pos): Promise<boolean> {
 	if (!b || b.altura > 0 || b.id === "lava") return false;
 	const itens = await tenho(ctx);
 	const material = BLOCOS_COMUNS.find((m) => (itens.get(m) ?? 0) > 0);
-	return material !== undefined && await colocar(ctx, piso, material);
+	if (material === undefined) return false;
+	// Degrau no ar, sem nada ao lado: o de baixo se apoia no chão em que ele está, e o degrau se apoia nele.
+	if (!(await ctx.corpo.blocos(vizinhos(piso))).some(temBloco)) {
+		const sob = mais(piso, 0, -1, 0);
+		if ((await ctx.corpo.blocos(vizinhos(sob))).some(temBloco) && !(await colocar(ctx, sob, material))) return false;
+	}
+	return colocar(ctx, piso, material);
 }
 
 const estaEm = async (ctx: Contexto, p: Pos) => {
@@ -211,6 +209,22 @@ async function colherDePassagem(ctx: Contexto, p: Pos, perto: readonly Bloco[]):
 	}
 }
 
+const CONTAR_MS = 30_000;
+/** Conta a altura que falta a cada meio minuto. Devolve se vale tentar mais um lado: quem não ganhou altura nesse tempo larga a escada. */
+function andamento(ctx: Contexto, verbo: string, ate: number | undefined): (y: number) => boolean {
+	let falou = Date.now(), ganhou = falou, altura: number | undefined;
+	return (y) => {
+		const agora = Date.now();
+		if (y !== altura) [altura, ganhou] = [y, agora];
+		const parado = agora - ganhou >= CONTAR_MS;
+		if (parado || agora - falou >= CONTAR_MS) {
+			falou = agora;
+			ctx.registrar(`${verbo} cavando: estou na altura ${y}${ate === undefined ? "" : `, faltam ${Math.abs(Math.floor(ate) - y)}`}${parado ? `; sem ganhar altura há ${Math.round((agora - ganhou) / 1000)} s: largo esta escada` : ""}`);
+		}
+		return !parado;
+	};
+}
+
 /** Sobe pela escada que abriu, sem precisar cavar. */
 async function sair(ctx: Contexto, g: Galeria): Promise<void> {
 	ctx.registrar("volto para a superfície pela galeria");
@@ -218,13 +232,15 @@ async function sair(ctx: Contexto, g: Galeria): Promise<void> {
 }
 
 /**
- * Preso, sem `/kill`: abre uma escada para cima, com a ferramenta que tiver ou com a mão. Devolve se subiu.
+ * Preso, sem `/kill`: abre uma escada para cima. Devolve se subiu.
  * Cada degrau tira três blocos: o teto de onde está e os dois do lugar para onde vai.
+ * `preso`: não há outra saída, e sem picareta vai na mão. Senão, sem ela, só por chão mole.
  */
-export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Promise<boolean> {
+export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos, preso = ate === undefined): Promise<boolean> {
 	const { corpo } = ctx;
 	const inicio = pes(await corpo.estado());
-	let rumo = 0, daParaFazer = true;
+	let rumo = 0, daParaFazer = true, picareta = true, avisou = false;
+	const segue = andamento(ctx, "subo", ate?.y);
 	for (let i = 0; i < degraus; i++) {
 		const p = pes(await corpo.estado());
 		// Um vão no caminho o faz virar; no degrau seguinte ele volta a mirar o destino, e só desfaz o último passo se não houver outro jeito.
@@ -234,13 +250,24 @@ export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Prom
 		const chao = alturaEm((await corpo.estado()).dimensao, p);
 		if (i > 0 && chao !== undefined && p.y >= chao) break;
 		// Na mão, cada degrau de pedra leva uns 20 s.
-		if (daParaFazer && await usosDePicareta(ctx) < 4) daParaFazer = await refazerPicareta(ctx);
-		let subiu = false;
+		const restam = await usosDePicareta(ctx);
+		if (daParaFazer && restam < 4) daParaFazer = await refazerPicareta(ctx) || (restam < 1 && await fazerComOQueTem(ctx, "wooden_pickaxe"));
+		picareta = restam > 0 || daParaFazer;
+		let subiu = false, barrado = false;
 		for (const r of rumos) {
-			if (subiu) break;
+			if (subiu || !segue(p.y)) break;
 			const [dx, dz] = RUMOS[r]!;
 			const para = mais(p, dx, 1, dz);
-			if (!(await abrir(ctx, [mais(p, 0, 2, 0), mais(para, 0, 1, 0), para])) || !(await firmar(ctx, mais(para, 0, -1, 0)))) continue;
+			if (!picareta && (await ctx.corpo.blocos([mais(p, 0, 2, 0), mais(para, 0, 1, 0), para])).some(dura)) {
+				if (!preso) {
+					barrado = true;
+					continue;
+				}
+				if (!avisou) ctx.registrar(`preso em ${texto(p)} e sem picareta: abro a saída na mão, uns 20 s por degrau`);
+				avisou = true;
+			}
+			// O teto dele é o mesmo para qualquer lado: com uma tocha em cima, ela cai, ou ele não sai dali.
+			if (!(await abrir(ctx, [mais(p, 0, 2, 0), mais(para, 0, 1, 0), para], (b) => b.x === p.x && b.z === p.z)) || !(await firmar(ctx, mais(para, 0, -1, 0)))) continue;
 			const meio = centro(para);
 			await corpo.olhar({ ...meio, y: para.y + 1.6 });
 			// Com um vão depois do degrau, o segundo pulo o levava até lá embaixo: alcançou a altura, segue agachado.
@@ -262,6 +289,7 @@ export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Prom
 			subiu = await esperarAte(ctx, 800, () => estaEm(ctx, para));
 			if (subiu) rumo = r;
 		}
+		if (!subiu && barrado) throw new SemPicareta(`preciso de uma picareta para subir até ${texto(ate ?? p)}: em volta de ${texto(p)} é pedra`);
 		if (!subiu) break;
 	}
 	return distancia(pes(await corpo.estado()), inicio) >= 3;
@@ -269,16 +297,19 @@ export async function subirCavando(ctx: Contexto, degraus = 12, ate?: Pos): Prom
 
 /**
  * Desce em escada na direção de `ate`, com a mesma cautela da galeria: nunca abre parede com lava ou água atrás.
- * Serve quando o navegador não acha por onde cavar. Devolve se desceu.
+ * Serve quando o navegador não acha por onde cavar. Devolve se desceu; `undefined`: não há chão firme onde começar.
+ * Sem picareta, só por chão mole: pela pedra seriam uns 20 s por degrau, na mão.
  */
-export async function descerCavando(ctx: Contexto, ate: Pos, degraus = 16): Promise<boolean> {
-	await garantirPicareta(ctx);
+export async function descerCavando(ctx: Contexto, ate: Pos, degraus = 16): Promise<boolean | undefined> {
+	let picareta = await terPicareta(ctx);
 	const inicio = pes(await ctx.corpo.estado());
+	const precisa = (p: Pos) => new SemPicareta(`preciso de uma picareta para descer até ${texto(ate)}: de ${texto(p)} para baixo é pedra`);
 	let p = inicio;
-	const escada = await ondeDescer(ctx, p, ate);
+	const escada = await ondeDescer(ctx, p, ate, !picareta);
 	if (!escada) {
+		if (!picareta && await ondeDescer(ctx, p, ate, false)) throw precisa(p);
 		ctx.registrar(`embaixo de ${texto(p)} é tudo oco ou molhado: não abro escada aqui`);
-		return false;
+		return undefined;
 	}
 	let rumo = escada.rumo;
 	for (let i = 0; i < escada.antes; i++) {
@@ -286,22 +317,32 @@ export async function descerCavando(ctx: Contexto, ate: Pos, degraus = 16): Prom
 		if (!foi) return false;
 		p = foi;
 	}
-	for (let i = 0; i < degraus && p.y > ate.y; i++) {
+	// Sem picareta são uns 20 s por degrau: quem pediu a descida precisa olhar o prazo dele no meio.
+	const fim = Date.now() + DESCIDA_MS, segue = andamento(ctx, "desço", ate.y);
+	for (let i = 0; i < degraus && p.y > ate.y && Date.now() < fim; i++) {
 		const [dx, dz] = [ate.x - p.x, ate.z - p.z];
 		const paraLa = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3;
 		// No começo vale o rumo que ele conferiu. Quase em cima do destino tanto faz: segue reto e volta depois.
 		const melhor = i < DEGRAUS_VISTOS || Math.hypot(dx, dz) < 10 ? rumo : paraLa;
-		let foi: Pos | undefined;
-		for (const r of [melhor, melhor + 1, melhor + 3, melhor + 2]) if ((foi = await passoFirme(ctx, p, r % 4, true))) { rumo = r % 4; break; }
+		let foi: Pos | undefined, barrado = false;
+		if (picareta && await usosDePicareta(ctx) < 1) picareta = await terPicareta(ctx);
+		for (const r of [melhor, melhor + 1, melhor + 3, melhor + 2]) if (!segue(p.y)) break;
+		else if (!picareta && (await ctx.corpo.blocos(degrauAbaixo(p, r % 4))).some(dura)) barrado = true;
+		else if ((foi = await passoFirme(ctx, p, r % 4, true))) { rumo = r % 4; break; }
+		if (!foi && barrado) throw precisa(p);
 		if (!foi) break;
 		p = foi;
 	}
 	return inicio.y - pes(await ctx.corpo.estado()).y >= 3;
 }
 
+/** O que se abre para descer um degrau. */
+const degrauAbaixo = (p: Pos, rumo: number) => [1, 0, -1].map((y) => mais(p, RUMOS[rumo]![0], y, RUMOS[rumo]![1]));
+
 const DEGRAUS_VISTOS = 8;
+const DESCIDA_MS = 60_000;
 /** De que lado, e depois de quantos passos na horizontal, há uma escada inteira de chão firme: o teto de uma caverna não serve. */
-async function ondeDescer(ctx: Contexto, p: Pos, ate: Pos): Promise<{ lado: number; antes: number; rumo: number } | undefined> {
+async function ondeDescer(ctx: Contexto, p: Pos, ate: Pos, soMole = false): Promise<{ lado: number; antes: number; rumo: number } | undefined> {
 	const perto = [0, 1, 2, 3].sort((a, b) => noPlano(mais(p, RUMOS[a]![0] * 8, 0, RUMOS[a]![1] * 8), ate) - noPlano(mais(p, RUMOS[b]![0] * 8, 0, RUMOS[b]![1] * 8), ate));
 	for (const antes of [0, 3, 6, 9, 12]) for (const lado of antes === 0 ? [0] : perto) {
 		const de = mais(p, RUMOS[lado]![0] * antes, 0, RUMOS[lado]![1] * antes);
@@ -309,7 +350,8 @@ async function ondeDescer(ctx: Contexto, p: Pos, ate: Pos): Promise<{ lado: numb
 		for (const rumo of perto) {
 			const [dx, dz] = RUMOS[rumo]!;
 			const pisos = Array.from({ length: Math.min(DEGRAUS_VISTOS, Math.max(1, p.y - ate.y)) }, (_, i) => mais(de, dx * (i + 1), -(i + 2), dz * (i + 1)));
-			if ((await ctx.corpo.blocos([...chaoAte, ...pisos])).every(temBloco)) return { lado, antes, rumo };
+			if (!(await ctx.corpo.blocos([...chaoAte, ...pisos])).every(temBloco)) continue;
+			if (!soMole || !(await ctx.corpo.blocos(pisos.flatMap((q) => [1, 2, 3].map((y) => mais(q, 0, y, 0))))).some(dura)) return { lado, antes, rumo };
 		}
 		await ctx.respirar(5);
 	}

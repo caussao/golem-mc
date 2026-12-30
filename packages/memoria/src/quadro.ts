@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { Mapa } from "./mapa.ts";
 import type { Lugar, Memoria, Tipo } from "./memoria.ts";
 
 /** Quanto uma reserva dura sem que o dono dê sinal de vida. */
@@ -34,6 +35,8 @@ function emWal(db: DatabaseSync): void {
  */
 export class Quadro {
 	readonly nome: string;
+	/** O terreno e os bichos que a equipe já viu, pedaço por pedaço. */
+	readonly mapa: Mapa;
 	readonly #db: DatabaseSync;
 	readonly #agora: () => number;
 	readonly #vida: number;
@@ -58,6 +61,7 @@ export class Quadro {
 			CREATE TABLE IF NOT EXISTS golem (nome TEXT PRIMARY KEY, dimensao TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, quando INTEGER NOT NULL) WITHOUT ROWID;
 			CREATE TABLE IF NOT EXISTS caixa (texto TEXT PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 		`);
+		this.mapa = new Mapa(this.#db, nome, agora);
 	}
 
 	fechar(): void {
@@ -157,7 +161,13 @@ export class Quadro {
 			for (const linha of deles) {
 				marca.lido = Number(linha.seq);
 				if (linha.de === this.nome) continue;
-				const l = JSON.parse(String(linha.corpo)) as LugarComum;
+				let l: LugarComum;
+				try {
+					l = JSON.parse(String(linha.corpo));
+				} catch {
+					// Uma linha estragada faria este Golem parar de ouvir os outros para sempre.
+					continue;
+				}
 				memoria.receber(l);
 				if (l.tipo === "bau" && !l.esgotado) baus.push(l.celula);
 			}

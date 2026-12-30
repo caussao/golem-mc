@@ -36,6 +36,8 @@ export interface Medidas {
 	mortes: number; quedas: number; reinicios: number;
 	/** Vezes em que alguém largou o serviço para caçar o próprio almoço. */
 	cacadas: number;
+	/** Com a vila já pronta uma vez: porcentagem do tempo com um dia de comida nos baús, e quantas vezes o chefe mandou alguém buscar comida, por hora. */
+	fartura: number; mandouCacar: number;
 	/** Porcentagem do tempo da equipe em cada tipo de serviço. */
 	tempo: Record<string, number>;
 	/** Quantas obras prontas, e de quantas. */
@@ -67,6 +69,11 @@ function terreno(c: Pos, raio: number): Relevo {
 	return { x: c.x - raio, z: c.z - raio, largura: lado, fundo: lado, colunas: Array.from({ length: lado * lado }, () => ({ y: 63, ruim: false, arvore: 0 })) };
 }
 
+/** Da vila 210: 44 pés por campo médio, 78 trigos em 57 minutos; e, acabada a caça de perto, uns três minutos por carne. */
+const AMADURECE = 32 * MIN;
+/** Minutos de cada visita, da mesma vila: nove de cada, em média 2, 4 e 8. */
+const CUIDAR: Readonly<Record<string, number>> = { plantacao: 1.8, cercado: 3.8, bosque: 7.4 };
+const CACA_PERTO = 64;
 /** O que há de comum a todos: o relógio, os baús, as obras de pé e o acaso. */
 interface Mundo {
 	agora: number;
@@ -79,6 +86,9 @@ interface Mundo {
 	/** Por obra: os blocos já no lugar, e o que cada um gasta. */
 	certos: Map<string, number>;
 	gastos: Map<string, [string, number][]>;
+	/** Quando cada plantação foi colhida pela última vez, e quanta caça já se tirou de volta da vila. */
+	colhida: Map<string, number>;
+	cacado: number;
 }
 interface Servico {
 	tarefa: TarefaDeEquipe;
@@ -138,8 +148,8 @@ class GolemSimulado implements Contato {
 			entrega.obra = { certos: Math.floor(ja), total, limpo: t.obra.limpo ?? false };
 			falta = total - ja;
 		} else {
-			const minutos = t.tipo === "juntar" ? 2 + t.quantidade * ({ [COMIDA]: 0.3, iron_ingot: 0.35, white_bed: 2 }[t.item] ?? 0.06)
-				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: 7, cuidar: 4, olhar: 0.8, arrumar: 1.5, dormir: 0.7, vistoriar: 1, morar: 0.7 }[t.tipo];
+			const minutos = t.tipo === "juntar" ? 2 + t.quantidade * ({ [COMIDA]: this.#m.cacado < CACA_PERTO ? 0.3 : 3, iron_ingot: 0.35, white_bed: 2 }[t.item] ?? 0.06)
+				: t.tipo === "equipar" ? 1.5 + t.itens.length * 0.3 : { iluminar: t.tipo === "iluminar" && t.luz.nome === "ronda de luz" ? 1.5 : 7, cuidar: t.tipo === "cuidar" ? CUIDAR[t.obra.campo ?? ""] ?? 4 : 4, olhar: 0.8, arrumar: 1.5, dormir: 0.7, vistoriar: 1, morar: 0.7 }[t.tipo];
 			falta = minutos * (0.7 + acaso() * 0.8);
 			if (t.tipo === "juntar") falta *= Math.max(0.1, 1 - (this.#leva.get(t.item) ?? 0) / t.quantidade);
 		}
@@ -249,6 +259,7 @@ class GolemSimulado implements Contato {
 		switch (t.tipo) {
 			case "juntar":
 				this.#leva.set(t.item, Math.max(t.quantidade, this.#leva.get(t.item) ?? 0));
+				if (t.item === COMIDA) this.#m.cacado += t.quantidade;
 				this.#guardar();
 				break;
 			case "equipar":
@@ -265,12 +276,19 @@ class GolemSimulado implements Contato {
 				}
 				break;
 			case "cuidar":
-				if (t.obra.campo === "plantacao") { por("bread", 10); por("wheat", 12); }
+				if (t.obra.campo === "plantacao") {
+					const { x, z } = t.obra.projeto.tamanho, pes = ((x - 2) * (z - 2) * 44) / 81, { colhida, agora } = this.#m;
+					const trigo = Math.floor(pes * Math.min(1, (agora - (colhida.get(t.obra.chave) ?? agora)) / AMADURECE));
+					colhida.set(t.obra.chave, agora);
+					const guarda = Math.min(trigo, Math.max(0, 12 - (bau.wheat ?? 0)));
+					por("wheat", guarda);
+					por("bread", Math.floor((trigo - guarda) / 3));
+				}
 				else if (t.obra.bicho === "sheep" || t.obra.bicho === "cow") {
 					por("wheat", -Math.min(6, bau.wheat ?? 0));
-					por(t.obra.bicho === "sheep" ? "white_wool" : "beef", 4);
+					// Vacas e galinhas, em cinco horas, ainda não tinham dado carne nenhuma.
+					if (t.obra.bicho === "sheep") por("white_wool", 4);
 				}
-				else por("cooked_chicken", 3);
 				break;
 			case "arrumar": this.#guardar(); break;
 			case "olhar":
@@ -313,14 +331,14 @@ class GolemSimulado implements Contato {
 export async function simular(cena: Cena): Promise<Medidas> {
 	const acaso = sorte(cena.semente * 1000 + cena.golems * 37 + cena.casas);
 	const inicio = 1_800_000_000_000;
-	const m: Mundo = { agora: inicio, bau: {}, acaso, casa: undefined, certos: new Map(), gastos: new Map(), noite: () => (m.agora - inicio) % DIA > 0.55 * DIA, ateANoite: () => Math.max(0, 0.55 * DIA - (m.agora - inicio) % DIA) };
+	const m: Mundo = { agora: inicio, bau: {}, acaso, casa: undefined, certos: new Map(), gastos: new Map(), colhida: new Map(), cacado: 0, noite: () => (m.agora - inicio) % DIA > 0.55 * DIA, ateANoite: () => Math.max(0, 0.55 * DIA - (m.agora - inicio) % DIA) };
 	const golems = Array.from({ length: cena.golems }, (_, i) => new GolemSimulado(`Golem${i + 1}`, m));
 	const memoria = new Memoria(":memory:");
 	const ana = { nome: "Ana", uuid: "a" };
 	const t0 = () => (m.agora - inicio) / MIN;
 	const r: Medidas = {
 		cena: `${cena.golems}x${cena.casas}`, colheitas: 0, maiorEsperaDoCampo: 0, paradoNaObra: 0, paradoDepois: 0, devolvidas: 0, vaiEVem: 0, viagensCurtas: 0, doisNoMesmo: 0, largada: 0,
-		semArmadura: 0, semCama: 0, comFome: 0, falasPor10: 0, piorDezMinutos: 0, silencio: 0, mortes: 0, quedas: 0, reinicios: 0, cacadas: 0, tempo: {}, obras: "", notas: [],
+		semArmadura: 0, semCama: 0, comFome: 0, falasPor10: 0, piorDezMinutos: 0, silencio: 0, mortes: 0, quedas: 0, reinicios: 0, cacadas: 0, fartura: 0, mandouCacar: 0, tempo: {}, obras: "", notas: [],
 	};
 	const nota = (x: string) => { if (r.notas.length < 40) r.notas.push(`${t0().toFixed(0).padStart(4)} min  ${x}`); };
 	const falas: number[] = [];
@@ -344,6 +362,8 @@ export async function simular(cena: Cena): Promise<Medidas> {
 	const livreDesde = new Map<string, number>(), semNinguem = new Map<number, number>(), semCuidado = new Map<number, number>();
 	const comecou = new Map<string, { quando: number; oque: string }>();
 	const curtas = new Set<string>();
+	const pedidas = new Set<string>();
+	let prontos = 0;
 	let medidos = 0, proximoReinicio = inicio + (25 + acaso() * 40) * MIN, clareando = false;
 	const fim = inicio + cena.horas * 60 * MIN;
 	while (m.agora < fim) {
@@ -364,6 +384,11 @@ export async function simular(cena: Cena): Promise<Medidas> {
 		const lotes = vila.lotes.filter((l) => l.projeto);
 		const porFazer = fase === "erguendo" && lotes.some((l) => l.estado !== "pronto");
 		if (fase === "pronta") r.pronta ??= t0();
+		if (r.pronta !== undefined) {
+			prontos++;
+			if (Object.entries(m.bau).reduce((n, [i, q]) => n + (PRONTA.test(i) ? q : 0), 0) >= 3 * cena.golems) r.fartura++;
+			for (const e of entregas) if (e.item === COMIDA && !pedidas.has(e.chave)) { pedidas.add(e.chave); r.mandouCacar++; }
+		}
 		if (lotes.some((l) => l.pedido?.modelo === "armazem" && l.estado === "pronto")) r.armazem ??= t0();
 		const ilumina = entregas.some((e) => e.tipo === "iluminar");
 		if (clareando && !ilumina) r.luz ??= t0();
@@ -418,6 +443,8 @@ export async function simular(cena: Cena): Promise<Medidas> {
 	}
 	const pct = (n: number) => Math.round((100 * n) / Math.max(1, medidos));
 	Object.assign(r, { semArmadura: pct(r.semArmadura), semCama: pct(r.semCama), comFome: pct(r.comFome) });
+	r.fartura = Math.round((100 * r.fartura) / Math.max(1, prontos));
+	r.mandouCacar /= Math.max(PASSO, prontos * PASSO) / (60 * MIN);
 	// As falas do pedido e do plano não contam.
 	const contam = falas.filter((f) => f - inicio > 3 * MIN);
 	r.falasPor10 = contam.length / (cena.horas * 6);
@@ -434,7 +461,7 @@ const inteiro = (n: number | undefined) => (n === undefined ? "-" : n.toFixed(0)
 const COLUNAS: readonly [string, (r: Medidas) => string][] = [
 	["cena", (r) => r.cena], ["obras", (r) => r.obras], ["erguem%", (r) => inteiro((100 * (r.tempo.erguer ?? 0)) / Object.values(r.tempo).reduce((s, n) => s + n, 0))], ["pronta", (r) => inteiro(r.pronta)], ["armazém", (r) => inteiro(r.armazem)], ["1ª luz", (r) => inteiro(r.luz)], ["colheitas", (r) => inteiro(r.colheitas)], ["campo só", (r) => inteiro(r.maiorEsperaDoCampo)],
 	["parado/obra", (r) => inteiro(r.paradoNaObra)], ["parado/fim", (r) => inteiro(r.paradoDepois)], ["devolv.", (r) => inteiro(r.devolvidas)], ["vai-e-vem", (r) => inteiro(r.vaiEVem)], ["curtas", (r) => inteiro(r.viagensCurtas)], ["dois", (r) => inteiro(r.doisNoMesmo)], ["largada", (r) => inteiro(r.largada)],
-	["s/armad.%", (r) => inteiro(r.semArmadura)], ["s/cama%", (r) => inteiro(r.semCama)], ["fome%", (r) => inteiro(r.comFome)], ["caçadas", (r) => inteiro(r.cacadas)], ["falas/10m", (r) => r.falasPor10.toFixed(1)], ["pior10m", (r) => inteiro(r.piorDezMinutos)], ["silêncio", (r) => inteiro(r.silencio)], ["mortes", (r) => inteiro(r.mortes)],
+	["s/armad.%", (r) => inteiro(r.semArmadura)], ["s/cama%", (r) => inteiro(r.semCama)], ["fome%", (r) => inteiro(r.comFome)], ["caçadas", (r) => inteiro(r.cacadas)], ["fartura%", (r) => (r.pronta === undefined ? "-" : inteiro(r.fartura))], ["mandou/h", (r) => (r.pronta === undefined ? "-" : r.mandouCacar.toFixed(1))], ["falas/10m", (r) => r.falasPor10.toFixed(1)], ["pior10m", (r) => inteiro(r.piorDezMinutos)], ["silêncio", (r) => inteiro(r.silencio)], ["mortes", (r) => inteiro(r.mortes)],
 ];
 
 async function principal(): Promise<void> {

@@ -162,7 +162,7 @@ test("ninguém arma cama ao ar livre: sem o dormitório de pé, ela fica na moch
 	for (const t of comCama()) if (t.tipo === "equipar") for (const c of t.camas) assert.ok(c.x > l.area.x && c.x < l.area.x + l.area.largura - 1 && c.z > l.area.z && c.z < l.area.z + l.area.fundo - 1, "dentro dele");
 });
 
-test("o armazém espera duas casas, e então vira mutirão: um na madeira, outro na pedra, nunca dois na mesma coisa", async () => {
+test("o armazém espera duas casas, e então vira mutirão: um na madeira, outro na pedra, e nunca três na mesma coisa", async () => {
 	const m = await comTudo(["G1", "G2", "G3", "G4"], (l) => l.tipo !== "casa");
 	for (const k of Object.keys(m.bau)) if (/_log|cobblestone/.test(k)) delete m.bau[k];
 	const vistos: string[] = [];
@@ -170,11 +170,13 @@ test("o armazém espera duas casas, e então vira mutirão: um na madeira, outro
 		await m.passar(m.outro);
 		for (const g of m.golems) if (nome(g) !== vistos.at(-1)) vistos.push(nome(g));
 		const juntam = m.golems.flatMap((g) => (g.atual?.tipo === "juntar" ? [g.atual.item] : []));
-		assert.equal(new Set(juntam).size, juntam.length, juntam.join());
+		for (const x of juntam) assert.ok(juntam.filter((y) => y === x).length <= 2, juntam.join());
 		if (!vistos.includes("armazém")) for (const g of m.golems) if (g.atual) m.acabar(g);
 	}
 	const casas = m.outro.vila!.lotes.filter((l) => l.tipo === "casa" && !l.dormitorio && l.estado === "pronto").length;
 	assert.ok(vistos.includes("armazém") && casas >= 2, `${casas} casas; ${vistos.join()}`);
+	// Quem já tinha saído volta de mãos vazias.
+	for (const g of m.golems) if (g.atual?.tipo === "juntar") g.acabar();
 	for (const k of Object.keys(m.bau)) if (/_log|cobblestone/.test(k)) delete m.bau[k];
 	for (let i = 0; i < 3; i++) { await m.passar(m.outro); for (const g of m.golems) if (g.atual && !["erguer", "juntar"].includes(g.atual.tipo)) m.acabar(g); }
 	const juntam = m.golems.flatMap((g) => (g.atual?.tipo === "juntar" ? [g.atual.item] : []));
@@ -226,6 +228,24 @@ test("deitar cedo: pouco antes de escurecer todos vão para a cama no dormitóri
 	const n = await tarde(naoVao["alguém apanhando"]);
 	for (let i = 0; i < 12; i++) await n.passar(n.outro);
 	assert.equal(n.dormem(), 3);
+});
+
+test("um só não consegue deitar: os outros ficam na cama, ele tenta de novo por dois minutos, e só então a noite se desfaz", async () => {
+	const m = await comTudo(["G1", "G2", "G3"], () => false);
+	for (const g of m.golems) { g.dorme = true; g.tem = { ...g.tem!, semFerro: [] }; g.mais = { corpo: { vida: 20, fome: 20 } }; g.onde = { ...g.tem!.cama!, dimensao: "overworld" }; }
+	noite(m.golems, true);
+	const dormem = () => m.golems.filter((g) => g.atual?.tipo === "dormir").map((g) => g.id);
+	for (let i = 0; i < 5 && dormem().length < 3; i++) await m.passar(m.outro);
+	assert.deepEqual(dormem(), ["G1", "G2", "G3"], m.golems.map(nome).join());
+	const chaves = m.golems.map((g) => g.atual!.chave), quando = m.relogio.agora, passou = () => (m.relogio.agora - quando) / 1000;
+	while (passou() < 130) {
+		m.golems[0]!.acabar("não consegui dormir: precisa ser noite, sem monstros por perto");
+		await m.passar(m.outro, 4000);
+		assert.deepEqual(dormem(), ["G1", "G2", "G3"], `${passou()} s`);
+	}
+	assert.deepEqual(m.golems.slice(1).map((g) => g.atual!.chave), chaves.slice(1), "quem já estava na cama não foi incomodado");
+	for (let i = 0; i < 10; i++) { if (m.golems[0]!.atual?.tipo === "dormir") m.golems[0]!.acabar("não consegui dormir"); await m.passar(m.outro, 4000); }
+	assert.deepEqual(dormem(), [], "a noite não passou: desiste");
 });
 
 test("sem o dormitório de pé, ninguém é chamado cedo para a cama", async () => {

@@ -32,7 +32,7 @@ export type Tarefa =
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. `soEsvaziar`: sem mexer no que já está neles. */
 	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[]; soEsvaziar?: true }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
-	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[]; /** A cama já está armada, numa casa pronta: é só passar a dormir nela. */ pronta?: true }
+	| { tipo: "equipar"; itens: string[]; camas: { x: number; y: number; z: number }[]; /** A cama já está armada, numa casa pronta: é só passar a dormir nela. */ pronta?: true; /** Para onde vai a cabeceira, se for ele quem a põe. */ rumo?: "north" | "east" | "south" | "west" }
 	/** Só do chefe da equipe: descreve o terreno em volta, para ele planejar. */
 	| { tipo: "olhar"; centro: { x: number; y: number; z: number }; raio: number };
 
@@ -147,6 +147,8 @@ export interface QuadroDaEquipe {
 	estoque: Readonly<Record<string, number>>;
 	/** O que as obras ainda vão gastar e não há nos baús, e de onde vem. */
 	fontes?: readonly string[];
+	/** O que a equipe já viu em volta da vila: o mais perto de cada coisa, com distância e rumo. */
+	mapa?: readonly string[];
 	lotes: readonly string[];
 	/** O que dá para mandar fazer agora. */
 	servicos: readonly { id: string; oque: string }[];
@@ -246,6 +248,8 @@ export interface PedidoDeSocorro {
 	/** Os blocos em volta dele, em camadas de letras. */
 	volta: { oeste: number; norte: number; legenda: Readonly<Record<string, string>>; camadas: readonly { y: number; linhas: readonly string[] }[] };
 	recentes: readonly string[];
+	/** O que a equipe já viu em volta dele. */
+	mapa?: readonly string[];
 	/** Neste socorro, da primeira à última. */
 	tentativas: readonly Tentativa[];
 	/** O que já resolveu, ou não, este mesmo problema em outras vezes. */

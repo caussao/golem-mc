@@ -373,7 +373,8 @@ export class MundoDeTeste {
 			for (const [i, p] of [...m.pastas.values()].entries()) pontes.push(await prepararCliente(p, 25620 + o.vaga + i, 8));
 			m.#ponte = pontes[0]!;
 			m.corpo = new CorpoMcpFabric(m.#ponte);
-			m.#cliente = o.vaga < VAGAS_DE_ENSAIO ? abrirClientes(golems.map((_, i) => `Mundo${o.vaga + i}`)) : abrirEquipe([...m.pastas], o.vaga);
+			// De Mundo1 a Mundo9 cada cliente tem o seu servidor: uma equipe ali iria cada um para uma porta.
+			m.#cliente = o.vaga < VAGAS_DE_ENSAIO && (o.vaga > 9 || golems.length === 1) ? abrirClientes(golems.map((_, i) => `Mundo${o.vaga + i}`)) : abrirEquipe([...m.pastas], o.vaga);
 			for (const nome of o.jogadores) m.jogadores.set(nome, await JogadorDeRede.entrar(nome, 25600 + o.vaga));
 			m.comando(...o.jogadores.map((n) => `gamemode creative ${n}`), "gamerule players_sleeping_percentage 1");
 			for (const [i, nome] of golems.entries()) await esperarNoMundo(pontes[i]!, nome, m.#cliente);

@@ -4,6 +4,7 @@ import { colocar } from "./fabricar.ts";
 import { BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { DE_ALGUEM } from "./mover.ts";
+import { eTochaDePe } from "./tochas.ts";
 
 /** De 300: com isto, faltam 6 segundos para começar a se afogar. */
 const POUCO_AR = 120;
@@ -181,6 +182,7 @@ export interface Degrau { sobre: Pos; piso: Pos; cavar: Pos[] }
 export function degrauParaSair(ver: (p: Pos) => Bloco | undefined, sobre: Pos): Degrau | undefined {
 	const tira = (b: Bloco | undefined) => b !== undefined && b.carregado && !molhado(b) && b.id !== "lava" && (passa(b) || (b.dureza >= 0 && b.dureza <= 5 && !DE_ALGUEM.test(b.id)));
 	const cima = mais(sobre, 0, 1, 0);
+	let comTocha: Degrau | undefined;
 	for (const [x, , z] of LADOS) {
 		const pe = mais(sobre, x, 0, z);
 		const piso = mais(pe, 0, -1, 0);
@@ -190,9 +192,12 @@ export function degrauParaSair(ver: (p: Pos) => Bloco | undefined, sobre: Pos): 
 		// Água ou lava ao lado entraria pelo buraco; a de baixo não sobe.
 		const vizinhos = abrir.flatMap((p) => [...LADOS.map(([a, , c]) => mais(p, a, 0, c)), mais(p, 0, 1, 0)]);
 		if (vizinhos.some((p) => molhado(ver(p)) || ver(p)?.id === "lava")) continue;
-		return { sobre, piso, cavar: abrir.filter((p) => !passa(ver(p))) };
+		const degrau = { sobre, piso, cavar: abrir.filter((p) => !passa(ver(p))) };
+		// Tirar o bloco dela a derrubaria: havendo outro lado, sai por ele.
+		if (!degrau.cavar.some((p) => eTochaDePe(ver(mais(p, 0, 1, 0))))) return degrau;
+		comTocha ??= degrau;
 	}
-	return undefined;
+	return comTocha;
 }
 
 /**

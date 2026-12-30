@@ -32,3 +32,11 @@ test("cancelada, a ronda vira SemIA e não trava ninguém", async (t) => {
 	const s = await servidor(t, ronda());
 	await assert.rejects(criar(s.baseURL).conduzir(quadro, AbortSignal.abort()), (e: unknown) => e instanceof SemIA);
 });
+
+test("o mapa da equipe chega à ronda, e no pior caso não passa de umas seiscentas fichas", async (t) => {
+	const s = await servidor(t, ronda());
+	await criar(s.baseURL).conduzir({ ...quadro, mapa: ["no chão, o mais perto: sand 120 a leste (120, 0)", ...Array.from({ length: 9 }, () => "x".repeat(3000))] });
+	const enviado = JSON.stringify(s.pedidos[0]);
+	assert.match(enviado, /sand 120 a leste/);
+	assert.ok((enviado.match(/x{20,}/g) ?? []).join("").length <= 1200, "três linhas cortadas");
+});

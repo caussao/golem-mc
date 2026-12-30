@@ -1,4 +1,5 @@
-import { BAU_SUMIU, abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, faltamCamas, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
+import { BAU_SUMIU, abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, faltamCamas, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, morarEm, ondeProcurar, planoDeComida, renderDeNoite, SoDeDia, tenho, tirarDoBau, trazerCama, vestir, haCamaPorAqui } from "@golem/habilidades";
+import type { Rumo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -120,7 +121,8 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 					if (rumo && !t.tomouRumo) {
 						t.tomouRumo = true;
 						meios.salvar();
-						if (tem === 0 && !(itens.get(la)! > 0) && distancia({ ...rumo, y: e.y }, e) > PERTO_DO_RUMO) {
+						// Rebanho que alguém já viu vale mais que um lado combinado às cegas.
+						if (tem === 0 && !(itens.get(la)! > 0) && distancia({ ...rumo, y: e.y }, e) > PERTO_DO_RUMO && ondeProcurar(ctx, "sheep", e, { limite: 1 })[0]?.como !== "visto") {
 							ctx.registrar(`um colega procura ovelha do outro lado: começo por (${Math.round(rumo.x)} ${Math.round(rumo.z)})`);
 							await irPara(ctx, { ...rumo, y: e.y }, { alcance: 16, prazo: 60 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
 							return "andou";
@@ -226,32 +228,26 @@ export async function equipar(ctx: Contexto, itens: readonly string[], camas: re
 	await vestir(ctx);
 	if (camas.length === 0) return "pronto";
 	if (!camaNaMao(mochila)) {
-		const { dimensao } = await ctx.corpo.estado();
-		if (await trazerCama(ctx, camas[0]!)) return "andou";
-		const guardada = meusBaus(ctx, dimensao).flatMap((b) => [...itensDoBau(b)]).find(([i, n]) => i.endsWith("_bed") && n > 0)?.[0];
-		const r = await meios.avancar({ tipo: "ter", item: guardada ?? (await daCorQueHouver(ctx, "white_bed")).item, quantidade: 1 });
-		return r === "pronto" ? "andou" : r;
+		return await trazerCama(ctx, camas[0]!) ? "andou" : conseguirCama(ctx, meios);
 	}
 	await colocarCama(ctx, camas);
 	return "pronto";
 }
 
-/** Desarma a cama dele que ficou longe das outras, para armar de novo no lugar combinado. */
-async function trazerCama(ctx: Contexto, para: Pos): Promise<boolean> {
-	const cama = ctx.memoria.guardado<Pos | null>("cama");
-	if (!cama || Math.hypot(cama.x - para.x, cama.z - para.z) > PERTO_DA_VILA) return false;
-	const e = await ctx.corpo.estado();
-	if (e.dimensao !== "overworld") return false;
-	await irPara(ctx, centro({ x: cama.x + 1, y: cama.y, z: cama.z }), { alcance: 2.5, prazo: 120 + Math.hypot(cama.x - e.x, cama.z - e.z) });
-	const [b] = await ctx.corpo.blocos([cama]);
-	if (!b?.carregado) return false;
-	// Já não está lá: não vale voltar a procurar.
-	if (!b.id.endsWith("_bed")) {
-		ctx.memoria.guardar("cama", null);
-		return false;
-	}
-	await recolher(ctx, cama, b.id);
-	const veio = camaNaMao(await tenho(ctx)) !== undefined;
-	if (veio) ctx.memoria.guardar("cama", null);
-	return veio;
+/** Do estoque, se há uma pronta; senão, com a lã que houver. */
+async function conseguirCama(ctx: Contexto, meios: Meios): Promise<Avanco> {
+	const { dimensao } = await ctx.corpo.estado();
+	const guardada = meusBaus(ctx, dimensao).flatMap((b) => [...itensDoBau(b)]).find(([i, n]) => i.endsWith("_bed") && n > 0)?.[0];
+	const r = await meios.avancar({ tipo: "ter", item: guardada ?? (await daCorQueHouver(ctx, "white_bed")).item, quantidade: 1 });
+	return r === "pronto" ? "andou" : r;
+}
+
+/** Passa a morar na casa. Sem cama nela nem na mochila, pega a que há no estoque, se nenhum colega precisa mais; não havendo, leva a sua. */
+export async function mudar(ctx: Contexto, cama: Pos, rumo: Rumo | undefined, meios: Meios): Promise<Avanco> {
+	const [b] = await ctx.corpo.blocos([cama]), itens = await tenho(ctx), { dimensao } = await ctx.corpo.estado();
+	const falta = b?.carregado === true && !b.id.endsWith("_bed") && !camaNaMao(itens);
+	const sobra = colegasSemCama(ctx) === 0 || !ctx.memoria.guardado<Pos | null>("cama");
+	if (falta && sobra && haCamaPorAqui(ctx, itens, dimensao)) return conseguirCama(ctx, meios);
+	await morarEm(ctx, cama, rumo);
+	return "pronto";
 }

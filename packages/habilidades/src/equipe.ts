@@ -1,5 +1,5 @@
 import type { Pos } from "@golem/corpo";
-import type { Colega, Quadro } from "@golem/memoria";
+import type { Colega, Mapa, Quadro } from "@golem/memoria";
 import { chave as chaveDe, type Contexto, Falha } from "./contexto.ts";
 import { type Caixa, esquecerProtegidas, proteger, todasAsProtegidas } from "./protegidas.ts";
 
@@ -7,6 +7,8 @@ import { type Caixa, esquecerProtegidas, proteger, todasAsProtegidas } from "./p
 export interface ElosDaEquipe {
 	/** Como ele se chama no quadro. */
 	readonly nome?: string;
+	/** O mapa de todos. Ausente, cada um usa o seu. */
+	readonly mapa?: Mapa;
 	/** Reserva para mim, ou renova a minha. `false`: está com outro. */
 	pegar(chave: string): boolean;
 	soltar(chave: string): void;
@@ -54,6 +56,7 @@ export class Elos implements ElosDaEquipe {
 	}
 
 	get nome(): string { return this.#quadro.nome; }
+	get mapa(): Mapa { return this.#quadro.mapa; }
 	pegar(chave: string): boolean { return this.#quadro.pegar(chave); }
 	soltar(chave: string): void { this.#quadro.soltar(chave); }
 	soltarTodas(inicio: string): void { this.#quadro.soltarTodas(inicio); }

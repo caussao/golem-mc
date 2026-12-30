@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { abrirAtlas, AtlasTardio, seedDoMundo } from "@golem/atlas";
 import { CerebroClaude, lerConfigIA } from "@golem/cerebro";
 import { CorpoMcpFabric, type Percepcao, Ponte } from "@golem/corpo";
 import { Elos, protegerDoPerfil } from "@golem/habilidades";
@@ -23,7 +24,7 @@ import type { Dono } from "./fila.ts";
 import { Gerente } from "./gerente.ts";
 import { CorpoSemGuard } from "./limites.ts";
 import type { Modo } from "./ordens.ts";
-import { acharPerfil, comandosDe, lerPercepcaoDoArquivo, lerPerfis, type Perfil } from "./perfis.ts";
+import { acharPerfil, comandosDe, lerPercepcaoDoArquivo, lerPerfis, lerSemente, type Perfil } from "./perfis.ts";
 import { abrirPorta } from "./porta.ts";
 import { travar } from "./trava.ts";
 
@@ -44,6 +45,14 @@ interface Config {
 	equipe?: string;
 	/** Com outros Golems no mundo: `@golem` é com o primeiro, e este só atende pelo próprio nome ou por `@golems`. */
 	soPeloNome?: boolean;
+	/** A semente do mundo, se a pessoa souber. Entre aspas: um número deste tamanho perde casas. */
+	semente?: string;
+	/** Pasta do mundo, quando ele é deste computador: a semente sai de lá. */
+	mundo?: string;
+	/** `false`: não usa a semente, mesmo sabendo qual é. */
+	atlas?: boolean;
+	/** Anota por onde anda, em `passos.jsonl`, ao lado da memória. Só os testes ligam. */
+	passos?: boolean;
 	/** Arquivo da porta do chefe, para levar a ele o que os donos pedirem pelo chat. */
 	chefe?: string;
 }
@@ -62,6 +71,7 @@ if (config.donos.some((d) => !d.nome || !/^[0-9a-f-]{36}$/i.test(d.uuid))) falha
 let perfis = new Map<string, Perfil>();
 try {
 	if (config.percepcao !== undefined) lerPercepcaoDoArquivo(config.percepcao, "percepcao");
+	if (config.semente !== undefined) config.semente = lerSemente(config.semente, "semente");
 	if (existsSync(values.perfis)) perfis = lerPerfis(await readFile(values.perfis, "utf8"));
 	else if (values.perfil !== undefined) falhar(`Crie ${values.perfis}. O modelo é docs/perfis.exemplo.json.`);
 	if (values.perfil !== undefined) acharPerfil(perfis, "", values.perfil);
@@ -82,7 +92,8 @@ const guard = perfil?.guard ?? config.guard === true;
 const corpo = guard ? jogador : new CorpoSemGuard(jogador);
 const donos = perfil?.donos ?? config.donos;
 const percepcaoPadrao = perfil?.percepcao ?? config.percepcao;
-const jogo = await Jogo.doJar(resolve(RAIZ, config.jogo ?? "run/servidor/versions/26.4.1/server-26.4.1.jar"));
+const jar = resolve(RAIZ, config.jogo ?? "run/servidor/versions/26.4.1/server-26.4.1.jar");
+const jogo = await Jogo.doJar(jar);
 const arquivoDaMemoria = join(PASTA, "mundos", `${mundo}.db`);
 const memoria = new Memoria(arquivoDaMemoria);
 await memoria.copiar(arquivoDaMemoria).catch((e) => console.error(`Não consegui fazer a cópia de segurança da memória: ${(e as Error).message}`));
@@ -94,12 +105,25 @@ const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
 // O nome do mundo não serve de nome aqui: cada jogo o embaralha com uma chave própria, e o mesmo mundo tem um nome para cada Golem.
 const quadro = config.equipe === undefined ? undefined : new Quadro(join(resolve(RAIZ, config.equipe), "quadro.db"), config.golem);
 const portaDoChefe = config.chefe === undefined ? undefined : resolve(RAIZ, config.chefe);
+// A pasta é de todos os Golems do computador: o que um calcula serve aos outros.
+const semente = { escrita: perfil?.semente ?? config.semente, mundo: config.mundo === undefined ? undefined : resolve(RAIZ, config.mundo) };
+const comAtlas = (perfil?.atlas ?? config.atlas) !== false && (semente.escrita !== undefined || semente.mundo !== undefined);
+const atlas = !comAtlas ? undefined : new AtlasTardio(() => {
+	const seed = seedDoMundo(semente);
+	return seed === undefined ? undefined : abrirAtlas({ seed, pasta: join(RAIZ, "data", "atlas"), jar, registrar }).then((a) => {
+		// Já vai calculando em volta: na primeira busca o mapa está pronto.
+		if (a) void corpo.estado().then((e) => a.esperar(e, 2000)).catch(() => undefined);
+		return a;
+	});
+});
+// A primeira pergunta abre o mapa, se a semente já está à mão.
+atlas?.biomaEm(0, 0);
 const gerente = new Gerente({
-	corpo, memoria, jogo, donos, comandos: comandosDe(guard, perfil), nome: config.golem, registrar, socorros: join(PASTA, "socorros.jsonl"), plantas: join(RAIZ, "data", "plantas"), construcoes: join(RAIZ, "construcoes", "minhas"),
+	corpo, memoria, jogo, donos, comandos: comandosDe(guard, perfil), nome: config.golem, registrar, socorros: join(PASTA, "socorros.jsonl"), ...(config.passos ? { passos: join(PASTA, "passos.jsonl") } : {}), plantas: join(RAIZ, "data", "plantas"), construcoes: join(RAIZ, "construcoes", "minhas"),
 	...(values.modo ? { modo: values.modo as Modo } : {}),
 	...(values.percepcao ? { percepcao: values.percepcao as Percepcao } : {}), ...(percepcaoPadrao ? { percepcaoPadrao } : {}),
 	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(PASTA, "gasto.json"), registrar }) } : {}),
-	...(quadro ? { elos: new Elos(quadro) } : {}),
+	...(quadro ? { elos: new Elos(quadro) } : {}), ...(atlas ? { atlas } : {}),
 	...(portaDoChefe ? { chefe: async (dono, frase) => (await chamarPorta<{ resposta: string }>(portaDoChefe, "POST /pedir", { dono: dono.nome, frase }, 60_000)).resposta } : {}),
 });
 const arquivoDaPorta = join(PASTA, "porta.json");
@@ -119,6 +143,7 @@ try {
 	await gerente.rodar();
 } finally {
 	await porta.fechar();
+	atlas?.fechar();
 	memoria.fechar();
 	quadro?.fechar();
 	destravar();

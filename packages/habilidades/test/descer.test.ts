@@ -5,6 +5,7 @@ import { MundoFalso } from "./mundo-falso.ts";
 
 /** No mundo de papel as teclas não movem ninguém: aqui, andar para a frente leva ao meio do bloco mirado. */
 function comTeclas(w: MundoFalso) {
+	w.dar([["stone_pickaxe", 1]]);
 	const ctx = w.contexto();
 	ctx.corpo.teclas = async (t) => {
 		if (!t.frente) return;
@@ -48,7 +49,7 @@ test("em cima de uma caverna não abre o chão: anda até onde há pedra embaixo
 	assert.equal(await descerCavando(comTeclas(estreita), { x: 20, y: 50, z: 0 }), true);
 	assert.ok(estreita.eu.x > 5 && estreita.eu.y < 60, JSON.stringify(estreita.eu));
 	const larga = oco(30);
-	assert.equal(await descerCavando(comTeclas(larga), { x: 5, y: 45, z: 0 }), false);
+	assert.equal(await descerCavando(comTeclas(larga), { x: 5, y: 45, z: 0 }), undefined, "diz que ali não há por onde");
 	assert.deepEqual(larga.eu, { x: 0.5, y: 64, z: 0.5 });
 	assert.equal(larga.estado({ x: 1, y: 63, z: 0 }), "grass_block");
 });

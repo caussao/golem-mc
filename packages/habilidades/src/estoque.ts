@@ -1,12 +1,12 @@
 import type { LugarDeBau, Relevo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { type BauVisto, combinarTipos, escolherBau, faltaPor, type ForaDoLugar, foraDoLugar, pilhasDe, type TipoDeBau, tipoDoItem, verBaus } from "./baus.ts";
+import { type BauVisto, casaDoItem, combinarTipos, escolherBau, faltaPor, type ForaDoLugar, foraDoLugar, pilhasDe, repartidos, type TipoDeBau, tipoDoItem, verBaus } from "./baus.ts";
 import { centro, type Contexto, distancia, esperarAte, Falha, noPlano, texto } from "./contexto.ts";
 import { aoRelento, bauEm, deixarNoBau, meusBaus, porBau, sumiuBau, tirarParaArrumar } from "./guardar.ts";
 import { recolher } from "./fabricar.ts";
 import { aoEncher, cabeNaMochila, eCrua, forca, maxPilha, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
-import { indefesoNoEscuro, naSuperficie, PERTO_NO_ESCURO } from "./noite.ts";
+import { escurecendo, horaDeVoltar, indefesoNoEscuro, naSuperficie, PERTO_NO_ESCURO } from "./noite.ts";
 import { entregaEsperaODia } from "./subsolo.ts";
 import { ficaComigo, guardarTudo } from "./passeios.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
@@ -87,7 +87,12 @@ export async function guardarPorTipo(ctx: Contexto, lugares: readonly LugarDeBau
 		const destinos = new Map<BauVisto, [TipoDeBau, Map<string, number>]>();
 		let falta = false;
 		for (const tipo of new Set(levar.map(([i]) => tipoDoItem(i)))) {
-			const destes = new Map(levar.filter(([i]) => tipoDoItem(i) === tipo));
+			const doTipo = new Map(levar.filter(([i]) => tipoDoItem(i) === tipo));
+			// Cada coisa vai para junto das iguais; o que ainda não tem onde fica segue a regra do tipo.
+			const casas = new Map([...doTipo.keys()].map((i) => [i, casaDoItem(i, dePe)]));
+			for (const casa of new Set(casas.values())) if (casa && !destinos.has(casa)) destinos.set(casa, [tipo, new Map([...doTipo].filter(([i]) => casas.get(i) === casa))]);
+			const destes = new Map([...doTipo].filter(([i]) => !casas.get(i)));
+			if (destes.size === 0) continue;
 			let bau = escolherBau(tipo, destes, baus);
 			if (bau && faltaPor(bau, destes) && !novo) {
 				// Sem baú nem madeira à mão, um baú de outra coisa ainda é melhor que o chão.
@@ -290,6 +295,9 @@ const ARRUMAR = "arrumar os baús";
 const MESMA_SALA = 24;
 /** Com menos espaço que isto a viagem não paga: antes, ele deixa o que carrega. */
 const VALE_A_VIAGEM = 12;
+/** Com a noite chegando, só o que está à mão: o resto espera a manhã. */
+const A_MAO = 24;
+const LONGE_PARA_OLHAR = 48;
 
 /**
  * Enche a mochila com o que está nos baús de um depósito e vai para o armazém, passando de baú em baú: a ida pode ter cem blocos.
@@ -344,13 +352,15 @@ export async function arrumarBaus(ctx: Contexto, combinados: readonly LugarDeBau
 		// Os baús podem ficar espalhados: olha o chão em volta de cada grupo deles.
 		const olhados: Pos[] = [];
 		const vistos = new Set<string>(), semLevar = new Set<string>();
-		let antes = Infinity, antesDeMudar = Infinity;
+		let antes = Infinity, antesDeMudar = Infinity, juntando = false;
 		for (let viagem = 0; viagem < viagens;) {
 			const baus = await verAgora(ctx, lugares);
-			const e = await ctx.corpo.estado();
+			const e = await ctx.corpo.estado(), tarde = escurecendo(ctx), daTempo = (b: BauVisto) => distancia(b.onde, e) <= A_MAO || !tarde && !horaDeVoltar(ctx, 2 * distancia(b.onde, e));
 			// Primeiro o que vai para o armazém: olhar os baús de lá e voltar seriam duas viagens à toa.
-			const mudar = porMudar(baus);
-			const porVer = baus.filter((b) => b.dePe && !vistos.has(b.chave) && !(b.armazem && mudar.length > 0) && (b.visto < Date.now() - VISTO_HA_POUCO_MS || !b.emOrdem)).sort((a, b) => distancia(a.onde, e) - distancia(b.onde, e))[0];
+			const mudar = porMudar(baus).filter((f) => daTempo(f.de));
+			// Só para dar uma olhada ninguém atravessa a vila: longe, só o baú bagunçado ou de que há o que trazer.
+			const valeIr = (b: BauVisto) => daTempo(b) && (distancia(b.onde, e) <= LONGE_PARA_OLHAR || !b.emOrdem || foraDoLugar(baus).some((f) => f.de === b));
+			const porVer = baus.filter((b) => b.dePe && valeIr(b) && !vistos.has(b.chave) && !(b.armazem && mudar.length > 0) && (b.visto < Date.now() - VISTO_HA_POUCO_MS || !b.emOrdem)).sort((a, b) => distancia(a.onde, e) - distancia(b.onde, e))[0];
 			if (porVer) {
 				vistos.add(porVer.chave);
 				await tirarParaArrumar(ctx, porVer.onde, new Map()).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`não olhei o baú em ${texto(porVer.onde)}: ${x.message}`); });
@@ -378,7 +388,7 @@ export async function arrumarBaus(ctx: Contexto, combinados: readonly LugarDeBau
 				if (await guardarPorTipo(ctx, lugares, (i) => (veio.has(i) ? Math.min(itens.get(i) ?? 0, uso(i)) : uso(i))) === "falta-bau") return "falta-bau";
 				continue;
 			}
-			const canto = baus.find((b) => b.dePe && !olhados.some((o) => distancia(o, b.onde) < NO_CHAO - 2));
+			const canto = baus.find((b) => b.dePe && valeIr(b) && !olhados.some((o) => distancia(o, b.onde) < NO_CHAO - 2));
 			if (canto) {
 				olhados.push(canto.onde);
 				if (distancia(e, canto.onde) > 4) await irPara(ctx, centro(canto.onde), { alcance: 3, prazo: 60 }).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; });
@@ -387,15 +397,20 @@ export async function arrumarBaus(ctx: Contexto, combinados: readonly LugarDeBau
 			}
 			// Todos vistos: a divisão se decide uma vez, com tudo à vista.
 			combinarTipos(ctx, e.dimensao, baus);
-			const vazio = baus.find((b) => b.dePe && b.relento && b.itens.size === 0 && !semLevar.has(b.chave) && baus.some((o) => !o.relento && (o.dePe || o.vago)));
+			const vazio = baus.find((b) => b.dePe && daTempo(b) && b.relento && b.itens.size === 0 && !semLevar.has(b.chave) && baus.some((o) => !o.relento && (o.dePe || o.vago)));
 			if (vazio) {
 				semLevar.add(vazio.chave);
 				await levarOBau(ctx, vazio.onde).catch((x: unknown) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`o baú em ${texto(vazio.onde)} fica ali: ${x.message}`); });
 				continue;
 			}
-			const fora = foraDoLugar(baus).filter((f) => !f.mudanca);
+			const errados = foraDoLugar(baus).filter((f) => !f.mudanca && daTempo(f.de)), fora = errados.length > 0 ? errados : repartidos(baus).filter((f) => daTempo(f.de));
 			const pilhas = fora.reduce((s, f) => s + f.pilhas, 0);
 			if (pilhas === 0) return "pronto";
+			if (errados.length === 0 && !juntando) {
+				// Tudo no baú do tipo certo: agora as coisas iguais que ficaram em dois.
+				juntando = true;
+				antes = Infinity;
+			}
 			if (pilhas >= antes) {
 				ctx.registrar(`ficam ${pilhas} pilhas fora do lugar: não há baú para elas`);
 				return "pronto";
@@ -419,8 +434,19 @@ export async function arrumarBaus(ctx: Contexto, combinados: readonly LugarDeBau
 				tirar.set(i, Math.min(n, cabem * maxPilha(i)));
 				cabem -= pilhasDe(i, tirar.get(i)!);
 			}
-			ctx.registrar(de.relento ? `o baú de ${de.tipo} em ${texto(de.onde)} está no mato: levo ${espaco - cabem} pilhas para debaixo de um teto` : `arrumando o baú de ${de.tipo} em ${texto(de.onde)}: tiro ${espaco - cabem} pilhas que não são dele`);
+			ctx.registrar(de.relento ? `o baú de ${de.tipo} em ${texto(de.onde)} está no mato: levo ${espaco - cabem} pilhas para debaixo de um teto` : `arrumando o baú de ${de.tipo} em ${texto(de.onde)}: tiro ${espaco - cabem} pilhas que ${juntando ? "têm iguais em outro" : "não são dele"}`);
 			await tirarParaArrumar(ctx, de.onde, tirar, de.tipo);
+			// Das coisas iguais são poucas pilhas por baú: tira de todos os que estão ali e guarda de uma vez.
+			if (juntando) for (const [b, dali] of cada) {
+				if (b === de || distancia(b.onde, de.onde) > MESMA_SALA) continue;
+				const mais = new Map(dali.flatMap((f) => [...f.itens]).filter(([i, n]) => pilhasDe(i, n) <= cabem));
+				if (mais.size === 0) continue;
+				for (const [i, n] of mais) {
+					cabem -= pilhasDe(i, n);
+					tirar.set(i, (tirar.get(i) ?? 0) + n);
+				}
+				await tirarParaArrumar(ctx, b.onde, mais, b.tipo);
+			}
 			viagem++;
 			const [ficou] = await verAgora(ctx, [de.onde]);
 			if (de.relento && ficou?.dePe && ficou.itens.size === 0) await levarOBau(ctx, de.onde);

@@ -202,6 +202,46 @@ test("vários itens num plano só: uma viagem de madeira, e o separado para um n
 	assert.deepEqual(new Planejador(mini).planejarVarios(pedidos, { inventario: inv }), []);
 });
 
+test("tábuas para muitas peças saem numa fornada só, até onde os troncos da mão dão", () => {
+	const planejador = new Planejador(mini);
+	const pedidos = [["crafting_table", 1], ["stick", 8], ["wooden_pickaxe", 2], ["oak_planks", 30]].map(([item, quantidade]) => ({ tipo: "ter" as const, item: item as string, quantidade: quantidade as number }));
+	const fornadas = (passos: Passo[]) => passos.filter((p) => p.tipo === "fabricar" && p.receita.resultado === "oak_planks").map((p) => (p as Extract<Passo, { tipo: "fabricar" }>).vezes);
+	for (const troncos of [64, 14, 5, 0]) {
+		const s = situacao({ oak_log: troncos }), passos = planejador.planejarVarios(pedidos, s), fim = simular(passos, s);
+		for (const p of pedidos) assert.ok((fim.get(p.item) ?? 0) >= p.quantidade, `${p.item} com ${troncos} troncos`);
+		assert.ok(fornadas(passos).length <= (troncos >= 14 ? 1 : 2), `${troncos} troncos: ${fornadas(passos)}`);
+	}
+	// Quem pede uma bancada de enfeite faz as duas de uma vez.
+	const duas = planejador.planejarVarios(pedidos, situacao({ oak_log: 64 })).filter((p) => p.tipo === "fabricar" && p.receita.resultado === "crafting_table");
+	assert.equal(duas.length, 1);
+});
+
+/** Como o gerente: faz só o primeiro passo e planeja de novo. */
+function passoAPasso(planejador: Planejador, pedidos: readonly { tipo: "ter"; item: string; quantidade: number }[], inventario: Record<string, number>): string[] {
+	let s = situacao(inventario);
+	const feitos: string[] = [];
+	for (let i = 0; i < 80; i++) {
+		const [p] = planejador.planejarVarios(pedidos, s);
+		if (!p) return feitos;
+		feitos.push(p.tipo === "fabricar" ? `${p.vezes * p.receita.quantidade} ${p.receita.resultado}` : p.tipo);
+		s = situacao(Object.fromEntries(simular([p], s)));
+	}
+	return assert.fail(`não termina: ${feitos.slice(0, 12).join(", ")}`);
+}
+const ter = (item: string, quantidade: number) => ({ tipo: "ter" as const, item, quantidade });
+
+test("com duas madeiras na mão, as tábuas da bancada não vão para a obra e voltam a faltar", () => {
+	const misto = new Jogo([...mini.receitas.filter((r) => r.resultado !== "oak_planks"), mesa("oak_planks", 4, ["L"], { L: ["oak_log", "stripped_oak_log", "oak_wood"] }), mesa("oak_wood", 3, ["LL", "LL"], { L: ["oak_log"] })], new Map([["stone", "pickaxe"], ["cobblestone", "pickaxe"]] as [string, Classe][]), new Map());
+	const feitos = passoAPasso(new Planejador(misto), [ter("wooden_pickaxe", 1), ter("oak_planks", 72)], { stripped_oak_log: 16 });
+	assert.ok(feitos.filter((x) => x.endsWith("oak_planks")).length <= 2, feitos.join(", "));
+	assert.ok(!feitos.some((x) => x.endsWith("oak_wood")), "tábua se faz do tronco, não da madeira de seis lados");
+});
+
+test("a bancada e a fornalha pedidas pela obra servem para trabalhar: não saem duas de cada", () => {
+	const feitos = passoAPasso(new Planejador(mini), [ter("crafting_table", 1), ter("furnace", 1), ter("wooden_pickaxe", 1), ter("iron_ingot", 2)], { oak_log: 20, cobblestone: 40, raw_iron: 2, coal: 2, stone_pickaxe: 1 });
+	assert.deepEqual(feitos.filter((x) => /crafting_table|furnace/.test(x)), ["1 crafting_table", "1 furnace"], feitos.join(", "));
+});
+
 test("fornalha acesa com o mesmo item: pouca coisa entra nela; muita pede outra", () => {
 	const p = new Planejador(mini);
 	const tem = { raw_iron: 12, coal: 4, cobblestone: 16, crafting_table: 1 };
@@ -259,4 +299,13 @@ test("carne para assar, sem carvão: um tronco vira tábua; não vai atrás de b
 		assert.deepEqual(colhe, [`oak_log ${n === 4 ? 1 : 3}`], JSON.stringify(passos.map((p) => p.tipo)));
 		assert.ok(!passos.some((p) => p.tipo === "fabricar" && /bamboo|_wood$/.test(p.receita.resultado)));
 	}
+});
+
+test("fardo de feno na mochila vira trigo e pão, mesmo sem ninguém saber onde há trigo no mundo", () => {
+	const p = new Planejador(new Jogo([mesa("bread", 1, ["WWW"], { W: ["wheat"] }), mesa("wheat", 9, ["H"], { H: ["hay_block"] })], new Map(), new Map()));
+	const mesaPronta = { estacoes: { mesa: true, fornalha: false } };
+	const pede = (itens: Record<string, number>) => p.planejar({ tipo: "ter", item: "bread", quantidade: 3 }, situacao(itens, mesaPronta)).map((x) => x.tipo === "fabricar" && `${x.vezes} ${x.receita.resultado}`);
+	assert.deepEqual(pede({ hay_block: 1 }), ["1 wheat", "3 bread"]);
+	assert.deepEqual(pede({ hay_block: 1, wheat: 2 }), ["1 wheat", "3 bread"]);
+	assert.throws(() => p.planejar({ tipo: "ter", item: "bread", quantidade: 4 }, situacao({ hay_block: 1 }, mesaPronta)), SemPlano);
 });

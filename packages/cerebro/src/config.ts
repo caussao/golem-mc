@@ -44,6 +44,10 @@ const PADRAO: ConfigIA = {
 const TRIAGEM_DO_PLANO = "claude-sonnet-5-6";
 /** O normal é de 2 a 5 s, mas com o computador cheio de jogos abertos ele já passou de 15. */
 const PRAZO_DO_PLANO = 30;
+/** No plano o dólar é só estimativa: ninguém cobra por frase. Fica um freio para o caso de um laço sem fim. */
+const TETOS_DO_PLANO: Tetos = { hora: 50, dia: 500, vidaPropriaDia: 500 };
+/** Até 30/12/2026 a tela gravava os limites de quem paga por uso também para quem usa o plano. */
+const tetosDoPlano = (t: unknown) => (JSON.stringify(t) === JSON.stringify(PADRAO.tetos) ? undefined : t);
 
 /** Lê o campo `ia` de `data/golem.json`. O que faltar vem do padrão; o que estiver errado vira um erro claro. */
 export function lerConfigIA(bruto: unknown): ConfigIA {
@@ -60,7 +64,7 @@ export function lerConfigIA(bruto: unknown): ConfigIA {
 		modelos: outro ? grupo(ia.modelos, "modelos", (v) => typeof v === "string" && v !== "", "o nome de um modelo", { triagem: outro.modelo, estrategista: outro.modelo, arquiteto: outro.modelo })
 			: grupo(ia.modelos, "modelos", (v) => MODELOS.includes(v as string), `um destes modelos: ${MODELOS.join(", ")}`, ia.plano ? { ...PADRAO.modelos, triagem: TRIAGEM_DO_PLANO } : PADRAO.modelos),
 		esforco: grupo(ia.esforco, "esforco", (v) => ESFORCOS.includes(v as Esforco), `um destes: ${ESFORCOS.join(", ")}`),
-		tetos: grupo(ia.tetos, "tetos", (v) => Number.isFinite(v) && (v as number) >= 0, "um valor em dólares, zero ou mais"),
+		tetos: grupo(ia.plano ? tetosDoPlano(ia.tetos) : ia.tetos, "tetos", (v) => Number.isFinite(v) && (v as number) >= 0, "um valor em dólares, zero ou mais", ia.plano ? TETOS_DO_PLANO : PADRAO.tetos),
 		prazos: grupo(ia.prazos, "prazos", (v) => Number.isFinite(v) && (v as number) >= 1 && (v as number) <= 600, "um número de segundos, de 1 a 600", ia.plano ? { ...PADRAO.prazos, triagem: PRAZO_DO_PLANO } : PADRAO.prazos),
 	};
 }

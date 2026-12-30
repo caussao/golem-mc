@@ -8,6 +8,7 @@ import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } fr
 import { abrirEspaco, arrumarBarra, BARRA, cabeNaMochila, maxPilha, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
 import { fazerComOQueTem, refazerPicareta } from "./ferramenta.ts";
+import { Redondeza } from "./movel.ts";
 import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
 import { type Caixa, dentroDe, estacoes, intocavel } from "./protegidas.ts";
 import { vestir } from "./vestir.ts";
@@ -117,11 +118,12 @@ async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promi
 	const alguem = (c: Pos) => corpos.some((x) => Math.abs(x.x - c.x - 0.5) < 0.5 + MEIO_CORPO && Math.abs(x.z - c.z - 0.5) < 0.5 + MEIO_CORPO && x.y < c.y + 1 && x.y + 1.8 > c.y);
 	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
 	const blocos = await ctx.corpo.blocos(celulas);
-	const portas = new Set((await ctx.corpo.blocos(Array.from({ length: 49 }, (_, i) => mais(p, i % 7 - 3, 0, Math.floor(i / 7) - 3)))).filter((b) => b.id.endsWith("_door")).map(chave));
-	const naPorta = (c: Pos) => portas.size > 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => portas.has(chave(mais(c, x!, 0, z!))));
-	for (let i = 0; i < lados.length; i++) {
+	const volta = await Redondeza.ver(ctx, p);
+	const podem = lados.map((_, i) => i).filter((i) => temBloco(blocos[i * 2 + 1]) && !reservadoNaBase(ctx, e.dimensao, blocos[i * 2]!) && !alguem(blocos[i * 2]!) && !volta.naPorta([blocos[i * 2]!]));
+	// Num túnel sem saída qualquer lugar fecha o fundo dele: ali vale o que houver, por último.
+	const tranca = new Set(podem.filter((i) => volta.tranca([blocos[i * 2]!])));
+	for (const i of [...podem.filter((i) => !tranca.has(i)), ...tranca]) {
 		const onde = blocos[i * 2]!;
-		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde) || alguem(onde) || naPorta(onde)) continue;
 		const livre = onde.ar || CEDE_O_LUGAR.test(onde.id);
 		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
 		if (await colocar(ctx, onde, item)) return onde;

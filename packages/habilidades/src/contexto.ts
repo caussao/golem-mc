@@ -1,3 +1,4 @@
+import type { Atlas } from "@golem/atlas";
 import type { Corpo, Estado, Pilha, Pos } from "@golem/corpo";
 import type { Memoria } from "@golem/memoria";
 import type { Jogo } from "@golem/planejador";
@@ -11,6 +12,10 @@ export class Falha extends Error {
 }
 /** Não conseguiu sair do lugar ou chegar aonde ia. Várias seguidas, no mesmo ponto, são sinal de que está preso. */
 export class SemSaida extends Falha {}
+/** Embaixo é água ou vazio: daqui não se desce até lá, nem até o que está ao lado de lá. */
+export class SemDescida extends SemSaida {}
+/** Há pedra no caminho e nenhuma picareta, nem com que fazer uma. Quem pediu o serviço busca madeira antes. */
+export class SemPicareta extends SemSaida {}
 /** Um dono mandou parar, ou entrou algo mais urgente. Não é erro: a tarefa volta depois. */
 /** O motivo da vigia para interromper: ele não saiu do lugar por tempo demais. */
 export const PARADO = "parado demais";
@@ -43,6 +48,8 @@ export interface Contexto {
 	readonly comandos?: Comandos | undefined;
 	/** Reservas e terras combinadas com os outros Golems. Ausente em quem joga sozinho. */
 	readonly equipe?: ElosDaEquipe | undefined;
+	/** Onde cada coisa deve estar, pela semente do mundo. Ausente quando ninguém a disse. */
+	readonly atlas?: Atlas | undefined;
 }
 
 export interface Comandos {
@@ -85,18 +92,20 @@ export class ContextoVivo implements Contexto {
 	oportunidades: Contexto["oportunidades"];
 	readonly comandos: Comandos | undefined;
 	readonly equipe: ElosDaEquipe | undefined;
+	readonly atlas: Atlas | undefined;
 	#reflexo: Reflexo = async () => false;
 	#parar: string | undefined;
 	#dentroDoReflexo = false;
 	#ultimoReflexo = 0;
 
-	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined; equipe?: ElosDaEquipe | undefined }) {
+	constructor(p: { corpo: Corpo; memoria: Memoria; jogo: Jogo; registrar: (texto: string) => void; comandos?: Comandos | undefined; equipe?: ElosDaEquipe | undefined; atlas?: Atlas | undefined }) {
 		this.corpo = p.corpo;
 		this.memoria = p.memoria;
 		this.jogo = p.jogo;
 		this.registrar = p.registrar;
 		this.comandos = p.comandos;
 		this.equipe = p.equipe;
+		this.atlas = p.atlas;
 	}
 
 	usarReflexo(r: Reflexo): void {
@@ -136,7 +145,8 @@ export const distancia = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.
 export const noPlano = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z);
 export const centro = (b: Pos): Pos => ({ x: Math.floor(b.x) + 0.5, y: Math.floor(b.y) + 0.5, z: Math.floor(b.z) + 0.5 });
 export const olhos = (e: Estado): Pos => ({ x: e.x, y: e.y + 1.62, z: e.z });
-export const pes = (p: Pos): Pos => ({ x: Math.floor(p.x), y: Math.floor(p.y + 0.01), z: Math.floor(p.z) });
+/** A célula dos pés. O caminho de terra e a terra arada têm 15/16 de altura: de pé neles, a célula é a de cima. */
+export const pes = (p: Pos): Pos => ({ x: Math.floor(p.x), y: Math.floor(p.y + 0.07), z: Math.floor(p.z) });
 export const mais = (p: Pos, x: number, y: number, z: number): Pos => ({ x: p.x + x, y: p.y + y, z: p.z + z });
 export const chave = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
 export const texto = (p: Pos) => `(${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)})`;

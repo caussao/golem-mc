@@ -72,11 +72,31 @@ test("cama encostada na parede da casa: ele entra e para ao lado dela, e não do
 	}
 });
 
-test("casa sem a cama ainda: não passa a morar nela, e a cama de antes continua a dele", async () => {
-	const m = new MundoFalso({ x: 0.5, y: 64, z: 6.5 }), ctx = m.contexto();
-	ctx.memoria.guardar("cama", { x: 9, y: 64, z: 9 });
-	await assert.rejects(morarEm(ctx, { x: 0, y: 64, z: 0 }), /ainda não tem cama/);
-	assert.deepEqual(ctx.memoria.guardado("cama"), { x: 9, y: 64, z: 9 });
+test("casa sem a cama: leva a da mochila ou a dele, virada como no projeto; sem nenhuma, ou com outro dormindo nela, diz que falta", async () => {
+	const la = { x: 0, y: 64, z: 0 }, antiga = { x: 9, y: 64, z: 9 };
+	const mudar = async (o: { mochila?: boolean; armada?: boolean; ocupada?: boolean; rumo?: "south" | "east" }) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 6.5 }), ctx = m.contexto();
+		if (o.mochila) m.dar([["brown_bed", 1]]);
+		if (o.armada) m.mundo.set("9,64,9", "white_bed[facing=north,part=foot]").set("9,64,8", "white_bed[facing=north,part=head]");
+		if (o.ocupada) ctx.corpo.entidades = async () => [{ uuid: "b", tipo: "player", especie: "player", x: 9.5, y: 64.69, z: 8.8, distancia: 3 }] as never;
+		ctx.memoria.guardar("cama", antiga);
+		const erro = await morarEm(ctx, la, o.rumo).then(() => "", (x: Error) => x.message);
+		return { erro, la: m.estado(la), antiga: m.estado(antiga), cama: ctx.memoria.guardado("cama") };
+	};
+	const sua = await mudar({ armada: true, rumo: "south" });
+	assert.equal(sua.erro, "");
+	assert.match(sua.la, /^white_bed\[.*facing=south/);
+	assert.equal(sua.antiga, "air");
+	assert.deepEqual(sua.cama, la);
+	const mochila = await mudar({ mochila: true, armada: true, rumo: "east" });
+	assert.match(mochila.la, /^brown_bed\[.*facing=east/);
+	assert.match(mochila.antiga, /_bed/, "a de antes fica para quem precisar");
+	assert.match((await mudar({ mochila: true })).la, /_bed/, "sem saber o rumo, um que caiba");
+	assert.match((await mudar({})).erro, /ainda não tem cama/);
+	const ocupada = await mudar({ armada: true, ocupada: true });
+	assert.match(ocupada.erro, /ainda não tem cama/);
+	assert.match(ocupada.antiga, /_bed/);
+	assert.deepEqual(ocupada.cama, antiga);
 });
 
 test("quanto mais noite pela frente, mais longe vai o túnel", () => {

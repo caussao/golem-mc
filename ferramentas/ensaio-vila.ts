@@ -246,7 +246,7 @@ try {
 	await esperar(3_000);
 	for (const n of nomes) {
 		await mkdir(pastaDe(n), { recursive: true });
-		await writeFile(join(pastaDe(n), "config.json"), JSON.stringify({ ponte: join(m.pastas.get(n)!, "config", "mcpfabric.config.json"), golem: n, donos, guard: true, pasta: pastaDe(n), porta: 0, equipe: pastaDe("equipe"), chefe: portaDoChefe, ...(ia ? { ia } : {}) }));
+		await writeFile(join(pastaDe(n), "config.json"), JSON.stringify({ ponte: join(m.pastas.get(n)!, "config", "mcpfabric.config.json"), golem: n, donos, guard: true, passos: true, pasta: pastaDe(n), porta: 0, equipe: pastaDe("equipe"), chefe: portaDoChefe, semente: values.semente, ...(ia ? { ia } : {}) }));
 	}
 	await mkdir(pastaDe("chefe"), { recursive: true });
 	await writeFile(join(pastaDe("chefe"), "config.json"), JSON.stringify({ donos, golems: nomes.map((n) => join(pastaDe(n), "porta.json")), pasta: pastaDe("chefe"), porta: 0, ...(ia ? { ia } : {}) }));

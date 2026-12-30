@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Sem isto o jogo criaria uma pasta logs/ e escreveria na saída por onde vêm as respostas. -->
+<Configuration status="OFF"><Loggers><Root level="OFF"/></Loggers></Configuration>

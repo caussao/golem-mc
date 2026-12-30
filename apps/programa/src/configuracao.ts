@@ -33,8 +33,18 @@ export interface Escolhas {
 	esconder: boolean;
 	/** O jogo do Golem abre com o modpack de otimização. */
 	modpack: boolean;
+	/** A seed de cada mundo, por `chaveDoMundo`. Sem ela, os Golems só sabem o que viram. */
+	seeds?: Record<string, string>;
 	/** Resumo do `golem.json` que este programa escreveu. Se o arquivo mudou, alguém mexeu nele à mão. */
 	marca?: string;
+}
+
+const chaveDoMundo = (e: Escolhas) => (e.lan ? `lan:${e.lan.nome}` : "casa");
+/** A seed do mundo escolhido agora. */
+export const seedDoMundo = (e: Escolhas): string | undefined => e.seeds?.[chaveDoMundo(e)];
+export function comSeed(e: Escolhas, seed: string | undefined): Escolhas {
+	const { [chaveDoMundo(e)]: _, ...outras } = e.seeds ?? {};
+	return { ...e, seeds: { ...outras, ...(seed ? { [chaveDoMundo(e)]: seed } : {}) } };
 }
 
 export const MAX_GOLEMS = 4;
@@ -108,7 +118,7 @@ const donos = (e: ComDono, lugar?: Lugar) => [{ nome: e.dono, uuid: lugar?.uuidD
 	...(e.amigos ?? []).filter((n) => nomeValido(n) && n.toLowerCase() !== e.dono.toLowerCase()).map((nome) => ({ nome, uuid: uuidOffline(nome) }))];
 const daRaiz = (raiz: string, ...p: string[]) => relative(raiz, join(...p)).replaceAll("\\", "/") || ".";
 /** A pasta em que os Golems do mesmo mundo se combinam. Cada mundo tem a sua. */
-const pastaDaEquipe = (dados: string, e: Escolhas) => join(dados, e.lan ? `equipe-lan-${createHash("sha256").update(e.lan.nome).digest("hex").slice(0, 12)}` : "equipe");
+export const pastaDaEquipe = (dados: string, e: Escolhas) => join(dados, e.lan ? `equipe-lan-${createHash("sha256").update(e.lan.nome).digest("hex").slice(0, 12)}` : "equipe");
 export const pastaDoChefe = (dados: string): string => join(dados, "chefe");
 
 /** O arquivo do Golem de número `i`. */
@@ -117,8 +127,12 @@ export function montarConfig({ raiz, dados, casa }: Pastas, e: ComDono, arquivoD
 	return {
 		ponte: daRaiz(raiz, pastaDoJogo(casa, i), "config", "mcpfabric.config.json"), golem: nomesDosGolems(MAX_GOLEMS)[i], donos: donos(e, lugar),
 		jogo: daRaiz(raiz, lugar?.jar ?? join(casa, "servidor", "versions", "26.4.1", "server-26.4.1.jar")), guard: lugar?.guard ?? true, pasta: daRaiz(raiz, minha), ia: iaDoGolem(e.ia, arquivoDaChave).bruto,
+		// Só no mundo da casa: do mundo de outra pessoa não se procura a semente.
+		...(e.lan ? {} : { mundo: daRaiz(raiz, join(casa, "servidor", "world")) }),
 		...(e.golems > 1 ? { equipe: daRaiz(raiz, pastaDaEquipe(dados, e)), chefe: daRaiz(raiz, pastaDoChefe(dados), "porta.json"), porta: 0 } : {}),
 		...(i > 0 ? { soPeloNome: true } : {}),
+		// A que a pessoa escreveu, para este mundo.
+		...(seedDoMundo(e) ? { semente: seedDoMundo(e) } : {}),
 	};
 }
 

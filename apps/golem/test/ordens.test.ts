@@ -6,7 +6,7 @@ import { lerFala, lerOrdem, pedeJogador, pedeTp } from "../src/ordens.ts";
 
 const itens = new Set([
 	"torch", "iron_ingot", "raw_iron", "gold_ingot", "coal", "cobblestone", "stone", "dirt", "egg", "arrow", "bread", "cooked_beef", "oak_log", "spruce_log", "spruce_planks", "birch_log",
-	"red_bed", "white_bed", "chest", "shield", "diamond",
+	"red_bed", "white_bed", "sand", "chest", "shield", "diamond",
 	...["wooden", "stone", "iron", "diamond"].flatMap((m) => ["pickaxe", "axe", "sword", "helmet", "chestplate", "leggings", "boots"].map((p) => `${m}_${p}`)),
 ]);
 const jogo = { conhece: (i: string) => itens.has(i) } as unknown as Jogo;
@@ -53,6 +53,10 @@ const ENTENDE: readonly (readonly [string, ...Ordem[]])[] = [
 	["pega um pack de terra", obter("dirt", 64)],
 	["pega 2 packs de madeira", obter("oak_log", 128)],
 	["corta 5 madeiras", obter("oak_log", 5)],
+	["pega 10 de areia", obter("sand", 10)],
+	["pega 10 areias", obter("sand", 10)],
+	["me traz 5 de carvão", obter("coal", 5, true)],
+	["pega 20 de madeira", obter("oak_log", 20)],
 	["pega meia dúzia de ovos", obter("egg", 6)],
 	["pega uma dúzia de flechas", obter("arrow", 12)],
 	["pega vinte carvões", obter("coal", 20)],
@@ -105,7 +109,7 @@ const NAO_ENTENDE = [
 	// O contrário do que parece
 	"não pega ferro", "nunca pega 3 ferros", "para de seguir", "para de me seguir", "não me segue", "não para", "para de cavar aí", "pega 6 ferros sem morrer",
 	// Falta dizer quanto, qual ou onde
-	"pega ferro", "pega madeira", "pega o ferro", "faz umas tochas", "faz uma picareta", "pega 2 de ferro", "mata as vacas", "mantém tochas", "vai pra lá", "vai pra frente", "lembra daqui", "esquece isso", "volta",
+	"pega ferro", "pega madeira", "pega o ferro", "faz umas tochas", "faz uma picareta", "pega 2 de ferro", "pega duas de areia", "pega 10 da areia", "mata as vacas", "mantém tochas", "vai pra lá", "vai pra frente", "lembra daqui", "esquece isso", "volta",
 	// Quantidade que não dá para levar a sério
 	"pega 0 ferros", "pega 9999 ferros", "pega 1.000 ferros", "pega 1,5 ferros", "pega 50% do ferro", "pega -5 ferros",
 	// Tem mais coisa na frase

@@ -9,7 +9,7 @@ import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, 
 import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_RONDA, ESQUEMA_SOCORRO, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
 import { anotarUso, arquivoDeUso } from "./uso.ts";
-import { type Apontamento, comProva, type Conferido, ESQUEMA_FISCAL, ESQUEMA_VIGIA, type PedidoDeFiscal, type PedidoDeVigia, SISTEMA_FISCAL, SISTEMA_VIGIA } from "./vigia.ts";
+import { type Apontamento, comProva, comTrecho, type Conferido, ESQUEMA_FISCAL, ESQUEMA_VIGIA, type PedidoDeFiscal, type PedidoDeVigia, SISTEMA_FISCAL, SISTEMA_VIGIA, trechoDe } from "./vigia.ts";
 import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaRonda, dadosDaVisita, dadosDoChefe, dadosDoProjeto, dadosDoSocorro, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_RONDA, SISTEMA_SOCORRO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
@@ -127,7 +127,10 @@ export class CerebroClaude implements Cerebro {
 		const lista = apontamentos.map(({ conhecido: _, ...a }) => a);
 		const r = await this.#perguntar<{ conferidos: Pick<Conferido, "procede" | "chave" | "causa" | "regra">[]; faltou: Omit<Conferido, "procede">[] }>(
 			{ papel: "estrategista", sistema: SISTEMA_FISCAL, esquema: ESQUEMA_FISCAL, dados: JSON.stringify({ ...p, apontamentos: lista }), vidaPropria: true, assunto: `fiscal: ${p.vila}`, maximo: MAXIMO_DO_VIGIA }, sinal);
-		return [...lista.flatMap((a, i) => (r.conferidos[i] ? [{ ...a, ...r.conferidos[i] }] : [])), ...comProva(r.faltou, tudoDe(p)).slice(0, 3).map((f) => ({ ...f, procede: true }))];
+		return [
+			...lista.flatMap((a, i) => (r.conferidos[i] ? [comTrecho({ ...a, ...r.conferidos[i] }, trechoDe(a, p, p.auditoria?.[i]))] : [])),
+			...comProva(r.faltou, tudoDe(p)).slice(0, 3).map((f) => comTrecho({ ...f, procede: true }, trechoDe(f, p))),
+		];
 	}
 
 	async socorrer(p: PedidoDeSocorro, sinal?: AbortSignal): Promise<Socorro> {

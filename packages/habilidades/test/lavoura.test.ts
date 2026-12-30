@@ -163,3 +163,29 @@ test("na equipe, o trigo vira pão e a colheita não fica na mochila; sem servi�
 	assert.equal(pedidos.length, 1);
 	assert.equal(m.postos, antes, "nada a colher: não entrou");
 });
+
+test("colheu: o pão e o trigo vão para os baús antes de qualquer muda, e a muda longe do campo não é deste serviço", async () => {
+	for (const [longe, replanta] of [[30, true], [130, false]] as const) {
+		const { m, campo, ctx, cuidar } = await plantar();
+		await cuidar(true);
+		const l = lavouraDe(campo);
+		const pes = celulasDe(l).map((p) => chave(mais(p, 0, 1, 0))).filter((c) => m.mundo.get(c)?.startsWith("wheat"));
+		for (const c of pes.slice(0, 13)) m.mundo.set(c, "wheat[age=7]");
+		// Já passou a primeira hora, há cama, e uma árvore cortada espera muda.
+		ctx.memoria.guardar("cama", { x: 0, y: 64, z: 9 });
+		ctx.memoria.guardar("primeiro toco", Date.now() - 61 * 60_000);
+		ctx.memoria.guardar("estoque da equipe", [{ x: 5, y: 64, z: -400 }]);
+		ctx.memoria.todos = (tipo) => (tipo === "bau" ? [{ esgotado: false, dados: { itens: { wheat: 40 } } } as unknown as Lugar] : []);
+		ctx.memoria.buscar = (({ raio }: { raio?: number }) => ((raio ?? Infinity) < longe ? [] : [{ id: 1, dimensao: "overworld", dados: { toco: JSON.stringify({ madeira: "oak", pes: [{ x: longe, y: 64, z: 0 }] }) } }])) as unknown as typeof ctx.memoria.buscar;
+		Object.assign(ctx.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
+		m.dar([["crafting_table", 1]]);
+		const paes: number[] = [];
+		assert.equal(await cuidarDaLavoura(ctx, campo, { salvar: () => {}, avancar: async (ps) => {
+			assert.ok(!ctx.diario.some((t) => /esperam muda/.test(t)), "o pão vem antes da muda");
+			for (const p of ps) if (p.item === "bread") paes.push(p.quantidade);
+			return "pronto";
+		} }), "pronto");
+		assert.deepEqual(paes, [4], "treze trigos, com o dos bichos já guardado, são quatro pães");
+		assert.equal(ctx.diario.some((t) => /esperam muda/.test(t)), replanta, `a ${longe} blocos: ${ctx.diario.join("\n")}`);
+	}
+});

@@ -1,5 +1,6 @@
 import type { Pos } from "@golem/corpo";
 import { noPlano } from "./contexto.ts";
+import { type Caixa, cruza, dentroDe } from "./protegidas.ts";
 
 /**
  * As contas do creeper. Ele acende a menos de três blocos de quem está vendo, para de andar e explode em um segundo e meio.
@@ -43,7 +44,8 @@ export class Pavio {
 		if (distancia < QUASE_ACENDE) this.#chegou = agora;
 		if (onde && (!this.#onde || Math.hypot(onde.x - this.#onde.x, onde.y - this.#onde.y, onde.z - this.#onde.z) > 0.12)) [this.#onde, this.#parou] = [{ ...onde }, agora];
 		const desde = Math.min(this.#chegou, this.#parou);
-		if (onde && !this.#aceso && seVeem && distancia <= APAGA_A && agora - this.#parou >= QUIETO_MS && agora - this.#chegou < PAVIO_MS) {
+		// Quieto há mais do que o pavio dura, já teria explodido: esse está é preso num buraco ou num cercado.
+		if (onde && !this.#aceso && seVeem && distancia <= APAGA_A && agora - this.#parou >= QUIETO_MS && agora - this.#parou < PAVIO_MS + 500 && agora - this.#chegou < PAVIO_MS) {
 			this.#aceso = true;
 			this.#queimou = agora - desde;
 			return PAVIO_MS - this.#queimou;
@@ -84,4 +86,20 @@ export function rumosDeDesvio(e: Pos, creeper: Pos, frente: number, naAgua = fal
 	const virada = (a: number) => Math.abs(Math.atan2(Math.sin(a - frente), Math.cos(a - frente)));
 	const vale = new Map(Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).map((a) => [a, Math.min(PASSA_LONGE + 1, passaA(e, creeper, a, naAgua)) * 1.5 - virada(a)]));
 	return [...vale.keys()].sort((p, q) => vale.get(q)! - vale.get(p)!);
+}
+
+/** A explosão abre um buraco de uns quatro blocos para cada lado. */
+const ESTRAGO = 5;
+/** Se ele está ao lado de uma obra, o lugar aberto mais perto em que a explosão não a alcançaria, sem passar rente ao creeper. */
+export function abertoPerto(e: Pos, creeper: Pos, obras: readonly Caixa[]): Pos | undefined {
+	const casas = obras.filter((c) => !c.dono), junto = (p: Pos, folga = ESTRAGO) => casas.some((c) => dentroDe(c, p, folga));
+	if (!junto(e)) return undefined;
+	// Quem explode é o creeper, uns três blocos à frente dele: o lugar da briga fica essa distância mais longe.
+	// Ele vem atrás em linha reta: dar a volta na casa o traria rente à parede. Se já está rente a ela, basta tirá-lo dali.
+	for (const folga of [ESTRAGO, 0]) for (const d of [5, 8, 11, 14]) {
+		const [melhor] = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).map((a) => ({ a, p: { x: e.x + Math.cos(a) * d, y: e.y, z: e.z + Math.sin(a) * d } }))
+			.filter(({ a, p }) => !junto(p, ESTRAGO + 3) && !cruza(casas, creeper, p, folga) && passaA(e, creeper, a) >= PASSA_LONGE - 0.5).sort((p, q) => passaA(e, creeper, q.a) - passaA(e, creeper, p.a));
+		if (melhor) return melhor.p;
+	}
+	return undefined;
 }

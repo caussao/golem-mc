@@ -260,7 +260,7 @@ export class Palco {
 		this.#doChefe = undefined;
 		for (const memoria of this.memorias.values()) memoria.fechar();
 		const donos = [{ nome: "Ana", uuid: uuidOffline("Ana") }], de = (quem: string) => join(pasta, pastaDoGolem(quem)), comIA = ia ? { ia } : {};
-		for (const n of nomes) await writeFile(join(de(n), "config.json"), JSON.stringify({ ponte: join(m.pastas.get(n)!, "config", "mcpfabric.config.json"), golem: n, donos, guard: true, pasta: de(n), porta: 0, equipe: de("equipe"), chefe: join(de("chefe"), "porta.json"), ...comIA }));
+		for (const n of nomes) await writeFile(join(de(n), "config.json"), JSON.stringify({ ponte: join(m.pastas.get(n)!, "config", "mcpfabric.config.json"), golem: n, donos, guard: true, passos: true, pasta: de(n), semente: this.ponto.semente, porta: 0, equipe: de("equipe"), chefe: join(de("chefe"), "porta.json"), ...comIA }));
 		await mkdir(de("chefe"), { recursive: true });
 		await writeFile(join(de("chefe"), "config.json"), JSON.stringify({ donos, golems: nomes.map((n) => join(de(n), "porta.json")), pasta: de("chefe"), porta: 0, ...comIA }));
 		m.comando(`time set ${hora}`);

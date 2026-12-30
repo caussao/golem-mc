@@ -2,15 +2,19 @@ import { type BlocoDoProjeto, comoSePoe, type Conferencia, confere, ehDormitorio
 import type { Pilha, Pos } from "@golem/corpo";
 import type { Pedido } from "@golem/planejador";
 import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
-import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
+import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, pes, texto } from "./contexto.ts";
 import { lembrarTochasDificeis } from "./area.ts";
 import { levarBancada } from "./fabricar.ts";
+import { meusBaus } from "./guardar.ts";
+import { itensLivres, prometidos } from "./promessas.ts";
 import { haCamaPorAqui } from "./camas.ts";
 import { arrumarBarra, BLOCOS_COMUNS, segurar, semLevantarEscudo, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
 import { quebrarSeguidos } from "./arvore.ts";
 import { aguardarTrajeto, centralizar, irPara, soltarNaEscada } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
+import { anotarPendentes, anotarPontosDificeis, pendentes, pontosDificeis } from "./semcaminho.ts";
+import { Freio } from "./queda.ts";
 import { eNoite, faltaParaNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
 
@@ -33,6 +37,8 @@ const MAX_FALHAS = 4;
 const REPESCAGENS = 2;
 /** Idas a um posto sem que nenhum bloco a mais fique certo. */
 const MAX_VOLTAS = 12;
+/** Quantas vezes cada ponto da obra gastou essas voltas todas sem que nada saísse. */
+const semRender = new WeakMap<Obra, Map<string, number>>();
 const ACEITAVEL = 0.98;
 /** Tão abaixo do chão em volta é caverna ou barranco: ali a tocha tem uma chance só, e por último. */
 const FUNDO_DEMAIS = 12;
@@ -46,6 +52,10 @@ const SEM_OVELHAS_MS = 20 * 60_000;
 const semOvelhasAte = new WeakMap<object, number>();
 const eMachado = (item: string) => item.endsWith("_axe");
 const eCama = (item: string) => item.endsWith("_bed");
+const camasNosBaus = (ctx: Contexto, dimensao: string, item: string): number => {
+	const deles = prometidos(ctx, dimensao);
+	return meusBaus(ctx, dimensao).reduce((s, b) => s + (itensLivres(b, deles).get(item) ?? 0), 0);
+};
 const camas = new WeakMap<Obra, { desde: number; desistiu?: boolean }>();
 
 /** O que falta trazer para a próxima etapa. Fica só na memória: relendo a obra, refaz-se a conta. */
@@ -212,11 +222,26 @@ async function pasParaA(ctx: Contexto, obra: Obra, parte: ParteDaObra | undefine
 	return Math.max(1, Math.min(PAS_DE_UMA_VEZ, Math.ceil(c.pendencias().limpar.length / USOS_DA_PA)));
 }
 
+/** Obras de luz para as quais ele já juntou o material todo. */
+const luzJunta = new WeakSet<Obra>();
+/** O que levam os outros pedaços que ainda não estão prontos: um baú só, e não uma volta por pedaço. */
+function outrosPedacos(obra: Obra, parte?: ParteDaObra): Tarefinha[] {
+	const faltam = (obra.partes ?? []).filter((p) => !p.pronta && p !== parte);
+	return obra.projeto!.blocos.filter((b) => faltam.some((p) => b.x >= p.x && b.x < p.x + p.largura && b.z >= p.z && b.z < p.z + p.fundo))
+		.map((b) => ({ ...noMundo(obra, b), fazer: "por" as const, item: itemDe(b.estado).item, estado: b.estado, peso: 0 }));
+}
+
 async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte?: ParteDaObra): Promise<"pronto" | "andou" | "esperando"> {
 	const { tamanho } = obra.projeto!;
 	/** Onde fica anotado o andamento: na própria obra ou na parte dela. */
 	const ficha: { limpo?: boolean; certos?: number; total?: number } = parte ?? obra;
-	const abrigo = ehDormitorio(obra.projeto!);
+	const abrigo = ehDormitorio(obra.projeto!), luz = obra.pedido.terreno === "luz";
+	if (luz && !luzJunta.has(obra)) {
+		luzJunta.add(obra);
+		// Com três tochas na mão ele ia até lá, punha as três e voltava ao baú.
+		const itens = await tenho(ctx), tudo = obra.certos ? [] : proximoLote(outrosPedacos({ ...obra, partes: obra.partes ?? [{ x: 0, z: 0, largura: tamanho.x, fundo: tamanho.z }] }), itens, (await ctx.corpo.inventario()).length, Infinity);
+		if (tudo.some((x) => (itens.get(x.item) ?? 0) < x.quantidade)) lotes.set(obra, tudo);
+	}
 	if (abrigo && !ficha.limpo && !lotes.has(obra)) {
 		const leva = await levarParaOAbrigo(ctx, obra, parte);
 		if (leva.length > 0) lotes.set(obra, leva);
@@ -247,25 +272,39 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		cama!.desde = Date.now();
 		return "esperando";
 	} else if (lote) {
-		const r = await meios.avancar(lote);
+		// A cama do baú, que ele ia trazer junto, um colega levou antes: o resto não espera por outra.
+		const itens = await tenho(ctx), semEla = soCama ? lote : lote.filter((x) => !eCama(x.item) || (itens.get(x.item) ?? 0) + camasNosBaus(ctx, obra.dimensao, x.item) >= x.quantidade);
+		const r = await meios.avancar(semEla);
 		if (r !== "pronto") return r;
 		lotes.delete(obra);
 	}
 	await aproximar(ctx, obra, parte);
 	let c = canteiros.get(ficha);
+	const novo = !c;
 	if (!c) canteiros.set(ficha, c = new Canteiro(obra, parte));
 	await ler(ctx, c, c.celulas());
+	if (novo) {
+		const daqui = { ...await ctx.corpo.estado(), dimensao: obra.dimensao };
+		const dificeis = pontosDificeis(ctx, daqui).filter((p) => c!.dentro(p));
+		// A cada vistoria a rua voltava aos mesmos blocos enterrados, quarenta posições por vez.
+		const parados = pendentes(ctx, daqui).filter((p) => c!.dentro(p) && emVolta(c!, p) === p.volta);
+		for (const p of [...dificeis, ...parados]) c.falhas.set(c.indice(p), MAX_FALHAS);
+		deOutraVez.set(c, luz ? [...dificeis, ...parados] : parados);
+		if (parados.length > 0) ctx.registrar(`${parados.length} blocos sem lugar de onde pôr esperam algo mudar em volta deles`);
+		if (dificeis.length > 0) ctx.registrar(`${dificeis.length} pontos a que não se chegou há pouco ficam por último`);
+	}
 	if (!c.lido) throw new Falha("a obra está fora do que eu enxergo");
 	const comeco = Date.now();
 	const antes = c.conferir().certos;
 	let limpou = 0;
 	let releituras = 0;
 	let retornos = 0;
-	const luz = obra.pedido.terreno === "luz";
-	let marca = { certos: antes, limpou: 0, voltas: 0 };
+	/** Vezes seguidas em que saiu do lugar atrás da terra do fundo, sem pôr nada. */
+	let rodeios = 0;
+	let marca = { certos: antes, limpou: 0, voltas: 0, tentou: new Map<string, Tarefinha>() };
 	for (;;) {
 		const { certos, total, faltam } = c.conferir();
-		marca = certos > marca.certos || limpou > marca.limpou ? { certos, limpou, voltas: 0 } : { ...marca, voltas: marca.voltas + 1 };
+		marca = certos > marca.certos || limpou > marca.limpou ? { certos, limpou, voltas: 0, tentou: new Map() } : { ...marca, voltas: marca.voltas + 1 };
 		if (certos !== ficha.certos || total !== ficha.total) {
 			ficha.certos = certos;
 			ficha.total = total;
@@ -291,7 +330,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			meios.salvar();
 			continue;
 		}
-		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS && !(cama?.desistiu && eCama(t.item));
+		const vivo = (t: Tarefinha) => (c.falhas.get(c.indice(t)) ?? 0) < MAX_FALHAS && (semRender.get(obra)?.get(chave(t)) ?? 0) < 2 && !(cama?.desistiu && eCama(t.item));
 		// Andaime se faz com o que sobra da obra.
 		const precisa = new Map<string, number>();
 		for (const t of [...p.estrutura, ...p.mobilia]) if (t.fazer === "por") precisa.set(t.item, (precisa.get(t.item) ?? 0) + 1);
@@ -333,6 +372,7 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 				c.falhas.clear();
 				c.ruins.clear();
 				for (const b of faltam) if (!outraVez.includes(b)) c.falhas.set(c.indice(noMundo(obra, b)), MAX_FALHAS);
+				for (const q of deOutraVez.get(c) ?? []) c.falhas.set(c.indice(q), MAX_FALHAS);
 				ctx.registrar(`faltam ${faltam.length} blocos: tentando de novo`);
 				await ler(ctx, c, c.celulas());
 				continue;
@@ -360,7 +400,15 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer !== "por");
 			// Carvão que demora não segura as paredes. E o abrigo é baixo: dispensa andaime.
 			const semTocha = abrigo ? semCama.filter((t) => t.fazer === "por" && !eTocha(t.item)) : [];
-			const pedidos = proximoLote(semTocha.length > 0 ? semTocha : semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" || abrigo ? Infinity : andaime);
+			const daqui = semTocha.length > 0 ? semTocha : semCama.some((t) => t.fazer !== "tirar") ? semCama : falta;
+			const pedidos = proximoLote(luz ? [...daqui, ...outrosPedacos(obra, parte)] : daqui, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" || abrigo ? Infinity : andaime);
+			// Com uma pronta no baú, ela vem na mesma viagem: buscada no fim, custava outra ida e volta.
+			const camasQueFaltam = new Map<string, number>();
+			for (const t of falta) if (t.fazer === "por" && eCama(t.item) && !pedidos.some((x) => x.item === t.item)) camasQueFaltam.set(t.item, (camasQueFaltam.get(t.item) ?? 0) + 1);
+			for (const [item, n] of camasQueFaltam) {
+				const quantidade = Math.min(n, (itens.get(item) ?? 0) + camasNosBaus(ctx, obra.dimensao, item));
+				if (quantidade > 0 && semCama.some((t) => t.fazer === "por")) pedidos.push({ tipo: "ter", item, quantidade });
+			}
 			if (pedidos.every((x) => x.tipo === "ter" && (itens.get(x.item) ?? 0) >= x.quantidade)) {
 				// Já tem tudo e mesmo assim não alcança nada de onde está: buscar de novo não acabaria nunca.
 				const vezes = (aToa.get(obra) ?? 0) + 1;
@@ -378,13 +426,26 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		};
 		if (etapa.length === 0) return buscar();
 		if (marca.voltas > MAX_VOLTAS) {
+			// O que ele já tentou de doze lugares sai da vez de uma só vez. Na segunda, nem a repescagem o traz de volta.
+			const vezes = semRender.get(obra) ?? new Map<string, number>();
+			semRender.set(obra, vezes);
 			ctx.registrar(`trabalhando sem render em ${texto(etapa[0]!)}: deixo isso por último`);
-			for (const t of etapa) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1);
-			marca = { ...marca, voltas: 0 };
+			for (const t of marca.tentou.size > 0 ? marca.tentou.values() : etapa) {
+				// A terra de cima só espera a de baixo, que não se alcança de lugar nenhum: larga a de baixo, e a de cima já pode ir.
+				let culpado = t;
+				while (c.esperaOFundo(culpado, MAX_FALHAS)) culpado = { ...culpado, y: culpado.y - 1 };
+				c.falhas.set(c.indice(culpado), MAX_FALHAS);
+				vezes.set(chave(culpado), (vezes.get(chave(culpado)) ?? 0) + 1);
+				if (vezes.get(chave(culpado))! >= 2) pendurar(ctx, c, obra, [culpado]);
+			}
+			marca = { ...marca, voltas: 0, tentou: new Map() };
+			continue;
 		}
 		const limite = Math.min(andaime - 1, tamanho.y + 4);
 		const e = await ctx.corpo.estado();
-		const posto = c.melhorPosto(pes(e), etapa, luz ? 0 : limite);
+		// A terra que só espera a de baixo não se põe de lugar nenhum: contada aqui, ele andava por quarenta posições sem pôr nada.
+		const prontas = etapa.filter((t) => !c.esperaOFundo(t, MAX_FALHAS));
+		const posto = c.melhorPosto(pes(e), prontas.length > 0 ? prontas : etapa, luz ? 0 : limite);
 		if (!posto && c.ruins.size > 0) {
 			c.ruins.clear();
 			continue;
@@ -402,6 +463,17 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		}
 		if (!posto) {
 			if (await apoiar(ctx, c, pes(e), etapa)) continue;
+			if (prontas.length > 0 && prontas.length < etapa.length) {
+				// Talvez seja ele que não sai da vala em que está: de outro lugar a de baixo pode aparecer.
+				if (rodeios++ < RODEIOS) {
+					await soltar(ctx, c, obra, prontas);
+					continue;
+				}
+				ctx.registrar(`não há de onde pôr ${prontas[0]!.estado} em ${texto(prontas[0]!)}: tampo por cima`);
+				for (const t of prontas) c.falhas.set(c.indice(t), MAX_FALHAS);
+				pendurar(ctx, c, obra, prontas);
+				continue;
+			}
 			// O bloco que serviria de apoio é da obra, e o material dele acabou. A cama não: sem ela, sairia para buscar o que já tem.
 			if (falta.some((t) => t.fazer === "por" && !eCama(t.item) && !itens.get(t.item) || t.item === "axe" && !temMachado)) return buscar();
 			if (p.limpar.length === 0 && andaime < 12) {
@@ -414,6 +486,8 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		retornos = 0;
 		const inicio = Date.now();
 		const feitas = await trabalharNoPosto(ctx, c, posto);
+		if (feitas === 0) for (const t of posto.tarefas) marca.tentou.set(chave(t), t);
+		if (feitas > 0) rodeios = 0;
 		limpou += feitas;
 		ctx.registrar(`obra ${certos}/${total}: ${feitas} de ${posto.tarefas.length} em ${texto(posto.pe)}${posto.subir ? `, andaime ${posto.subir}` : ""}, ${((Date.now() - inicio) / 1000).toFixed(1)} s`);
 	}
@@ -468,16 +542,29 @@ export function proximoLote(falta: readonly Tarefinha[], itens: ReadonlyMap<stri
 	return pedidos;
 }
 
+const RODEIOS = 3;
+const PAROU_LONGE = 6;
+/** Mais sustos seguidos que isto, e o caminho até lá é que é ruim agora. */
+const MAX_SUSTOS = 2;
+const sustos = new WeakMap<Canteiro, number>();
+/** Tochas a que alguém já não tinha chegado quando este serviço começou: nem na repescagem ele insiste. A casa, sim, tem de ficar inteira. */
+const deOutraVez = new WeakMap<Canteiro, readonly Pos[]>();
 /** Quantos blocos quebra de uma vez, sem conferir onde está. */
 const EM_FILA = 8;
 
 /** Vai ao posto e faz tudo o que alcança dali. Devolve quantas tarefas deram certo. */
 async function trabalharNoPosto(ctx: Contexto, c: Canteiro, posto: Posto): Promise<number> {
-	const contra = (ts: readonly Tarefinha[]) => { for (const t of ts) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + 1); };
-	if (!(await chegar(ctx, c, posto))) {
-		const n = await ctx.corpo.navegacao();
-		ctx.registrar(`não cheguei a ${texto(posto.pe)} (descer ${posto.descer}, subir ${posto.subir}): estou em ${texto(await ctx.corpo.estado())}, ${n.estado} ${n.movimento}`);
-		contra(posto.tarefas);
+	const contra = (ts: readonly Tarefinha[], n = 1) => { for (const t of ts) c.falhas.set(c.indice(t), (c.falhas.get(c.indice(t)) ?? 0) + n); };
+	const chegou = await chegar(ctx, c, posto), seguidos = chegou === "interrompido" ? (sustos.get(c) ?? 0) + 1 : 0;
+	sustos.set(c, seguidos);
+	if (chegou !== "chegou") {
+		const e = await ctx.corpo.estado();
+		ctx.registrar(`${chegou === "não" ? "não cheguei a" : "fui interrompido a caminho de"} ${texto(posto.pe)} (descer ${posto.descer}, subir ${posto.subir}): estou em ${texto(e)}`);
+		// Um susto no caminho não é culpa do lugar: dali mesmo ele vai de novo.
+		if (seguidos > 0 && seguidos <= MAX_SUSTOS) return 0;
+		// Parou longe: os outros postos do mesmo bloco ficam atrás do mesmo obstáculo, e dois bastam para saber.
+		contra(posto.tarefas, distancia(e, posto.pe) > PAROU_LONGE ? MAX_FALHAS / 2 : 1);
+		if (chegou === "não") anotarPontosDificeis(ctx, e.dimensao, posto.tarefas.filter((t) => c.falhas.get(c.indice(t))! >= MAX_FALHAS));
 		c.ruins.add(c.indice(posto.pe));
 		return 0;
 	}
@@ -582,9 +669,67 @@ async function ajeitar(ctx: Contexto, c: Canteiro, t: Tarefinha, mao: number, pi
 	return t.item === "" ? clicar() : semLevantarEscudo(ctx, clicar);
 }
 
+/** O bloco e os 26 vizinhos, resumidos: enquanto não mudar, tentar de novo dá no mesmo. */
+function emVolta(c: Canteiro, p: Pos): string {
+	const ids: string[] = [];
+	for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) ids.push(c.ver(mais(p, x, y, z))?.id ?? "?");
+	return ids.join(",");
+}
+/** Tochas não: a luz já tem a conta dela, dos pontos a que não se chega. */
+function pendurar(ctx: Contexto, c: Canteiro, obra: Obra, tarefas: readonly Tarefinha[]): void {
+	if (obra.pedido.terreno !== "luz") anotarPendentes(ctx, obra.dimensao, tarefas.filter((t) => t.fazer === "por").map((t) => ({ x: t.x, y: t.y, z: t.z, volta: emVolta(c, t) })));
+}
+
+type Chegada = "chegou" | "não" | "interrompido";
+/** Num morro ele freia a cada degrau alto, e cada freada pede o caminho de novo. */
+const PARTIDAS = 12;
+const PARA_CHEGAR_MS = 40_000;
+
+/** Anda até o posto. Freada de encosta, escada de mão e susto não são o fim do caminho: pede de novo de onde parou. */
+async function andarAoPosto(ctx: Contexto, base: Pos): Promise<Chegada> {
+	const freio = new Freio(), alvo = centroDoPe(base), fim = Date.now() + PARA_CHEGAR_MS;
+	let melhor = Infinity, emVao = 0, susto = false;
+	for (let i = 0; i < PARTIDAS && Date.now() < fim; i++) {
+		let motivo: string;
+		await freio.preparar(ctx);
+		try {
+			if (!(await ctx.corpo.ir(alvo, { alcance: 0.6, cavar: false, empilhar: false, correr: false, segundos: 25 }))) return susto ? "interrompido" : "não";
+			motivo = await aguardarTrajeto(ctx, 25, { freio });
+		} finally {
+			await freio.soltar(ctx);
+		}
+		if (motivo === "reached") return "chegou";
+		if (motivo === "reflexo") await ctx.corpo.parar();
+		else if (motivo !== "freio" && motivo !== "escada") return "não";
+		susto ||= motivo === "reflexo";
+		const falta = distancia(await ctx.corpo.estado(), alvo);
+		emVao = falta < melhor - 0.5 ? 0 : emVao + 1;
+		melhor = Math.min(melhor, falta);
+		if (emVao >= 3 || freio.abismos >= 2) break;
+	}
+	return susto ? "interrompido" : "não";
+}
+
+/** O navegador dá o último passo por feito ainda na borda, três blocos acima do lugar: anda até o meio e cai nele. */
+async function cairNoPosto(ctx: Contexto, base: Pos): Promise<void> {
+	const { corpo } = ctx, e = await corpo.estado(), meio = centroDoPe(base);
+	if (e.y - base.y < 0.8 || e.y - base.y > 3.2 || noPlano(e, meio) > 1.3) return;
+	const caiu = async () => (await corpo.estado()).y < e.y - 0.3;
+	if (noPlano(e, meio) > 0.1) {
+		await corpo.olhar({ ...meio, y: e.y + 1 });
+		await corpo.teclas({ frente: true });
+	}
+	try {
+		await esperarAte(ctx, 1_000, async () => noPlano(await corpo.estado(), meio) < 0.15 || await caiu());
+	} finally {
+		await corpo.teclas({});
+	}
+	await esperarAte(ctx, 1_000, async () => (await corpo.estado()).noChao && await caiu());
+}
+
 /** Desce do andaime, anda e, se for o caso, sobe em outro. */
-async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto): Promise<boolean> {
-	for (let i = 0; i < descer; i++) if (!(await descerUm(ctx, c))) return false;
+async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto): Promise<Chegada> {
+	for (let i = 0; i < descer; i++) if (!(await descerUm(ctx, c))) return "não";
 	const base = { ...pe, y: pe.y - subir };
 	const la = async (p: Pos) => {
 		const e = await ctx.corpo.estado();
@@ -593,17 +738,15 @@ async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto):
 	if (!(await la(base))) {
 		const e = await ctx.corpo.estado();
 		if (base.y < e.y - 1) await soltarNaEscada(ctx);
-		// Uma escada de mão no meio do caminho pode pedir mais de uma partida.
-		for (let i = 0; i < 3; i++) {
-			if (!(await ctx.corpo.ir(centroDoPe(base), { alcance: 0.6, cavar: false, empilhar: false, correr: false, segundos: 25 }))) return false;
-			if (await aguardarTrajeto(ctx, 25) !== "escada") break;
-		}
+		const foi = await andarAoPosto(ctx, base);
 		await esperarAte(ctx, 600, async () => (await ctx.corpo.estado()).noChao);
+		await cairNoPosto(ctx, base);
+		if (foi !== "chegou" && !(await la(base))) return foi;
 	}
-	if (distancia(pes(await ctx.corpo.estado()), base) > 1.1) return false;
+	if (distancia(pes(await ctx.corpo.estado()), base) > 1.1) return "não";
 	await centralizar(ctx, pes(await ctx.corpo.estado()));
-	if (subir === 0) return true;
-	if (!(await la(base))) return false;
+	if (subir === 0) return "chegou";
+	if (!(await la(base))) return "não";
 	await arrumarBarra(ctx);
 	await separarAndaime(ctx, c.andaime);
 	const foi = await ctx.corpo.ir(centroDoPe(pe), { alcance: 0.6, cavar: false, empilhar: true, segundos: 8 + subir * 3 });
@@ -611,7 +754,7 @@ async function chegar(ctx: Contexto, c: Canteiro, { pe, descer, subir }: Posto):
 	await esperarAte(ctx, 600, async () => (await ctx.corpo.estado()).noChao);
 	const agora = pes(await ctx.corpo.estado());
 	await ler(ctx, c, Array.from({ length: subir + 2 }, (_, i) => ({ ...base, y: base.y + i })));
-	return foi && distancia(agora, pe) <= 1.1;
+	return foi && distancia(agora, pe) <= 1.1 ? "chegou" : "não";
 }
 
 const centroDoPe = (p: Pos): Pos => ({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 });
@@ -674,6 +817,7 @@ async function irAteUmaTocha(ctx: Contexto, c: Canteiro, obra: Obra, etapa: read
 	} catch (falha) {
 		if (!(falha instanceof Falha)) throw falha;
 		ctx.registrar(`deixo a tocha de ${texto(t)} por último: ${falha.message}`);
+		anotarPontosDificeis(ctx, e.dimensao, poste);
 		return desistir(poste);
 	}
 	await ler(ctx, c, c.celulas());
@@ -703,6 +847,7 @@ async function soltar(ctx: Contexto, c: Canteiro, obra: Obra, tarefas: readonly 
 	if (distancia(e, porta) < 2.5 || noPlano(e, porta) > 32) {
 		// Sem sair do lugar, a conta daria o mesmo outra vez.
 		for (const x of tarefas) c.falhas.set(c.indice(x), MAX_FALHAS);
+		pendurar(ctx, c, obra, tarefas);
 		return;
 	}
 	if (await ctx.corpo.ir(porta, { alcance: 1.2, cavar: true, empilhar: true, segundos: 40 })) await aguardarTrajeto(ctx, 40);

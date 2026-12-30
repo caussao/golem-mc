@@ -281,6 +281,41 @@ test("o que outro pôs há um segundo vale mais que a memória: ele abre, vê qu
 	for (const x of [a, b]) x.memoria.fechar();
 });
 
+test("coisas iguais em dois baús do mesmo tipo: o que chega vai para junto delas, e a arrumação junta o resto", async () => {
+	const c = cena();
+	const [a, b] = PRACA as [Pos, Pos];
+	c.por(a, [...pilhas("cobblestone", 64), ...pilhas("oak_planks", 5)]);
+	c.por(b, [...pilhas("oak_planks", 40), ...pilhas("oak_log", 30)]);
+	for (const p of PRACA.slice(2)) c.por(p);
+	for (let i = 0; i < 10 && await arrumarBaus(c.ctx, PRACA) !== "pronto"; i++);
+	// Um segundo baú de madeiras, com umas tábuas que alguém deixou lá.
+	const outro = PRACA.at(-1)!, tabuas = () => [...c.baus.values()].filter((x) => x.some((m) => m?.item === "oak_planks")).length;
+	c.por(outro, pilhas("oak_planks", 6));
+	c.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...outro, dados: { itens: { oak_planks: 6 }, livres: 26, emOrdem: true, tipo: "madeiras" } });
+	assert.equal(tabuas(), 2);
+	c.dar(...pilhas("oak_planks", 20));
+	await abastecer(c.ctx, "oak_planks", 20, PRACA);
+	assert.equal(total(c.baus.get(k(outro))!).oak_planks, 6, "o que chega vai para onde há mais");
+	for (let i = 0; i < 10 && await arrumarBaus(c.ctx, PRACA) !== "pronto"; i++);
+	assert.equal(tabuas(), 1, JSON.stringify([...c.baus].map(([p, x]) => [p, total(x)])));
+	assert.equal(c.tudo().oak_planks, 71);
+	c.memoria.fechar();
+});
+
+test("duas toras num baú longe não pagam a viagem; a pilha cheia de coisas, sim", () => {
+	const c = cena();
+	const longe = { x: 90, y: 64, z: 6 }, lugares = [PRACA[0]!, PRACA[1]!, longe];
+	for (const p of lugares) c.por(p);
+	const lembrar = (p: Pos, tipo: TipoDeBau, itens: Record<string, number>) => c.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...p, dados: { itens, livres: 20, emOrdem: true, tipo } });
+	lembrar(PRACA[0]!, "madeiras", { oak_log: 30 });
+	lembrar(PRACA[1]!, "pedras", { cobblestone: 30 });
+	lembrar(longe, "pedras", { cobblestone: 64, oak_log: 2 });
+	assert.equal(foraDoLugar(verBaus(c.ctx, "overworld", lugares)).length, 0);
+	lembrar(longe, "pedras", { cobblestone: 64, oak_log: 200 });
+	assert.equal(foraDoLugar(verBaus(c.ctx, "overworld", lugares)).length, 1);
+	c.memoria.fechar();
+});
+
 test("o armazém fica pronto: o que chega vai para os baús dele, que vêm antes na lista", async () => {
 	const c = cena();
 	const praca = PRACA.slice(0, 2);

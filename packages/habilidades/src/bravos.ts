@@ -100,6 +100,12 @@ const BATEM = /^(?:player|wolf|iron_golem|bee|goat|llama|trader_llama|panda|dolp
 
 interface Conta { de: number; ate: number; causas: Map<string, number>; desde: number; ultima: number }
 
+const mortesPedidas = new WeakMap<object, number>();
+/** Mandou `/kill` nele mesmo: a morte que vem não é de monstro nenhum. */
+export const pediuParaMorrer = (memoria: object, agora = Date.now()): void => void mortesPedidas.set(memoria, agora);
+/** O servidor atende na hora; mais que isto, a morte foi outra. */
+const KILL_VALE_MS = 5_000;
+
 /** Anota no diário cada perda de vida e a causa provável. O jogo só diz quanto resta: a causa sai do que há em volta. */
 export class Perdas {
 	#antes: { e: Estado; quando: number } | undefined;
@@ -118,7 +124,7 @@ export class Perdas {
 	}
 
 	/** `hostis`: os que já foram lidos agora. */
-	async ver(ctx: Pick<Contexto, "corpo" | "registrar">, e: Estado, hostis?: readonly Entidade[], agora = Date.now()): Promise<void> {
+	async ver(ctx: Pick<Contexto, "corpo" | "registrar"> & Partial<Pick<Contexto, "memoria">>, e: Estado, hostis?: readonly Entidade[], agora = Date.now()): Promise<void> {
 		const antes = this.#antes;
 		this.#antes = { e, quando: agora };
 		if (hostis) this.#lembrar(hostis, agora);
@@ -128,10 +134,18 @@ export class Perdas {
 			return;
 		}
 		const perdeu = antes.e.vida - e.vida;
+		if (e.vida <= 0 && ctx.memoria && agora - (mortesPedidas.get(ctx.memoria) ?? -Infinity) < KILL_VALE_MS) {
+			mortesPedidas.delete(ctx.memoria);
+			this.dizer(ctx);
+			ctx.registrar(`morri pelo meu /kill (${antes.e.vida.toFixed(0)} → 0)`);
+			return;
+		}
 		// Meio coração de diferença também pode ser arredondamento da cura.
 		if (perdeu >= 0.5) {
 			this.ferido = agora;
 			const causa = await this.#causa(ctx, e, antes, perdeu, agora);
+			// O chefe manda olhar a luz e as covas de onde explodiu.
+			if (causa === "creeper") ctx.memoria?.lembrar({ tipo: "acontecimento", chave: "explosao", celula: `${agora}`, dimensao: e.dimensao, x: e.x, y: e.y, z: e.z });
 			const passos = /^queda de \d\d/.test(causa) && rastroDe(ctx.corpo, agora);
 			if (passos) ctx.registrar(`caí de alto; antes disso: ${passos}`);
 			const c = (this.#conta ??= { de: antes.e.vida, ate: e.vida, causas: new Map(), desde: agora, ultima: agora });

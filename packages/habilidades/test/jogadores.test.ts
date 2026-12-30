@@ -155,6 +155,8 @@ test("sem /tp, vai até onde viu o jogador pela última vez, sem mandar comando 
 	const longe = (p: { x: number; z: number }) => Math.hypot(p.x - eu.x, p.z - eu.z);
 	const corpo = {
 		estado: async () => ({ ...eu, dimensao: "overworld", vida: 20, noChao: true }), inventario: async () => [],
+		// Chão liso: antes de andar ele olha se há um buraco à frente.
+		blocos: async (ps: { x: number; y: number; z: number }[]) => ps.map((p) => ({ ...p, id: p.y < 64 ? "stone" : "air", estado: "", carregado: true, ar: p.y >= 64, altura: p.y < 64 ? 1 : 0 })),
 		// Só a enxerga a até 16 blocos; no primeiro instante ela ainda estava à vista.
 		entidades: async () => (ana && (longe(ana) < 16 || eu.x === 0) ? [{ uuid: "aaaa", tipo: "player", ...ana, distancia: longe(ana) }] : []),
 		ir: async (p: { x: number; y: number; z: number }, o: { alcance?: number; cavar?: boolean }) => {
@@ -300,4 +302,32 @@ test("de noite, longe da cama e sem armadura: vai de /tp até o colega que já e
 	};
 	assert.deepEqual(await tentar({}), ["/tp Golem2"]);
 	assert.deepEqual([await tentar({ dia: true }), await tentar({ colega: 140 }), await tentar({ perto: true })], [[], [], []]);
+});
+
+test("colega em apuros: a recusa vale por uns segundos e o motivo é dito uma vez só, por mais que os reflexos perguntem", async () => {
+	const { emApuro } = await import("../src/jogadores.ts");
+	const m = mundo([]), ditos: string[] = [];
+	let consultas = 0, apuro = true;
+	const ctx = Object.assign(m.ctx, { registrar: (t: string) => { ditos.push(t); }, equipe: { alheias: () => { consultas++; return new Map(apuro ? [["apuro:x", "Bia"]] : []); } } }) as never;
+	const { APURO } = await import("../src/sobreviver.ts");
+	assert.ok("apuro:x".startsWith(APURO), APURO);
+	const bia = { nome: "Bia", x: 9, y: 64, z: 9, dimensao: "overworld", quando: 0 } as never, t = Date.now();
+	for (let i = 0; i < 240; i++) assert.equal(emApuro(ctx, bia, "overworld", t + i * 250), true);
+	assert.equal(ditos.length, 1, ditos.join("\n"));
+	assert.ok(consultas <= 12, `${consultas} consultas em um minuto`);
+	apuro = false;
+	assert.equal(emApuro(ctx, bia, "overworld", t + 70_000), false, "passado o apuro, pode ir");
+	m.memoria.fechar();
+});
+
+test("um /tp curto também conta: quem estava a dez blocos e caiu colado no colega chegou", async () => {
+	const { teleportar } = await import("../src/jogadores.ts");
+	const m = mundo([]), eu = { x: 0, y: 64, z: 0 };
+	Object.assign(m.ctx.corpo, {
+		estado: async () => ({ ...eu, dimensao: "overworld", vida: 20 }), nomesAVista: async () => [],
+		entidades: async () => [{ uuid: "real", tipo: "player", x: 10, y: 64, z: 0.1, distancia: Math.abs(10 - eu.x) }],
+		falar: async () => { eu.x = 10; }, ir: async () => false,
+	});
+	assert.equal(await teleportar(m.ctx, { nome: "Beto", uuid: "nome:beto" }), true);
+	m.memoria.fechar();
 });

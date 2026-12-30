@@ -1,8 +1,9 @@
+import type { Atlas } from "@golem/atlas";
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	abrirCanto, rearmarCama, acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemSaida, serve, distanciaDaFonte, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	abrirCanto, sairDoPoco, rearmarCama, acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, lugaresPlanos, meusBaus, Morreu,
+	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemPicareta, SemSaida, serve, distanciaDaFonte, subirCavando, tenho, terrenoAte, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
@@ -24,7 +25,10 @@ import { Posto } from "./posto.ts";
 import { Progresso, SemProgresso } from "./progresso.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
 import { Pronto } from "./socorro.ts";
+import { CorpoContado, Ociosidade, type Veredito } from "./ocioso.ts";
+import { Passos } from "./passos.ts";
 import { semFerro } from "./comum.ts";
+import { acabarPorDentro, deitadoEm, faltaClarear, faltaParaNoite, itensLivres, prometidos } from "@golem/habilidades";
 import { comACorDaFrase } from "./cores.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
 
@@ -72,8 +76,13 @@ const MAX_NA_OBRA = 12;
 /** A noite do jogo dura sete minutos, mais o entardecer. */
 const NOITE_INTEIRA = 10 * 60_000;
 const IDA_E_VOLTA_DA_CACA = 200;
-/** Sem sair do lugar nem mexer no inventário por este tempo, com algo a fazer, ele está preso. */
-const PARADO_DEMAIS = 100_000;
+/** Quem o cerca explica que ele não se mexa por este tempo; depois disso, ficar ali também não resolve. */
+const CERCADO_MS = 3 * 60_000;
+/** Depois de fugir, os lugares por onde passou não dizem nada do serviço. */
+const FUGA_MS = 30_000;
+const ESPERANDO_PEDIDO = "esperando um pedido";
+/** Para sair de um aperto por conta própria. */
+const SAIR_MS = 3 * 60_000;
 /** Escuro, no máximo isto para acabar de fechar o dormitório. */
 const PARA_FECHAR = 45_000;
 /** Quanto esperar antes de tentar de novo uma vontade que falhou. Dobra a cada falha seguida. */
@@ -86,6 +95,11 @@ const OBRAS_NO_PAINEL = 8;
 const passageiro = (e: unknown) => e instanceof Interrompida || (e instanceof ErroDaPonte && e.codigo === "inacessivel");
 /** O que se viu na última morte deste mundo: se renasceu sem nada. */
 const PERDE_TUDO = "perde-tudo-ao-morrer";
+/** Para a IA: de noite, esperar pode ser o certo. */
+const horaDoJogo = (ctx: Contexto): string => {
+	const minutos = (ms: number | undefined) => (ms === undefined ? "" : `, faltam ${Math.max(1, Math.round(ms / 60_000))} min`);
+	return eNoite(ctx) === true ? `é noite${minutos(faltaClarear(ctx))} para clarear` : `é dia${minutos(faltaParaNoite(ctx))} para a noite`;
+};
 const motivoDe = (e: unknown) => (e instanceof Morreu ? "morri no caminho" : (e as Error).message);
 
 export interface OpcoesGerente {
@@ -104,6 +118,8 @@ export interface OpcoesGerente {
 	plantas?: string;
 	/** Onde ficam os relatórios de cada vez que a IA o tirou de um aperto. */
 	socorros?: string;
+	/** Arquivo em que ele anota por onde andou, de dez em dez segundos. Para os jogos de teste. */
+	passos?: string;
 	/** Pasta das construções pedidas no programa. */
 	construcoes?: string;
 	/** Com raio-X ou só o que ele vê. Dito aqui, vale mais do que a última ordem do dono. */
@@ -120,6 +136,8 @@ export interface OpcoesGerente {
 	obras?: Partial<Ferramentas>;
 	/** A ligação com os outros Golems do mesmo mundo. */
 	elos?: Elos | undefined;
+	/** Onde cada bioma deve estar, pela semente do mundo. */
+	atlas?: Atlas | undefined;
 	/** Leva ao chefe da equipe o que um dono pediu a ele por aqui. */
 	chefe?: ((dono: Dono, frase: string) => Promise<string>) | undefined;
 }
@@ -189,12 +207,23 @@ export class Gerente implements Central {
 	#atividade = "começando";
 	/** O que está indo buscar no mundo agora. */
 	#busca: string | undefined;
+	/** O último passo parou na pedra por falta de picareta: ela vem antes do resto. */
+	#faltaPicareta = false;
 	#adiar = new Map<string, number>();
 	readonly #teimosia = new Map<string, number>();
 	/** A vontade que está sendo atendida, para a vigia saber do que desistir. */
 	#vontade: string | undefined;
-	/** Onde e com o que ele estava na última vez que algo mudou. */
-	#marco = { x: 0, y: 0, z: 0, itens: "", desde: Date.now(), alarmes: 0 };
+	/** Onde ele estava no último alarme, e quantos já soaram ali. */
+	#marco = { x: 0, y: 0, z: 0, alarmes: 0 };
+	readonly #ocio = new Ociosidade();
+	readonly #contado: CorpoContado;
+	readonly #passos: Passos | undefined;
+	/** O que a vigia achou, para quem vai tirá-lo dali. */
+	#ocioso: (Veredito & { servico: number | undefined }) | undefined;
+	#cercadoDesde: number | undefined;
+	#saindoAte = 0;
+	#fugiu = 0;
+	#bichos = new Map<number, number>();
 	#vigiei = 0;
 	#destravar = false;
 	readonly #repondo = new Set<string>();
@@ -206,6 +235,7 @@ export class Gerente implements Central {
 	#ultimoAviso: { texto: string; quando: number } | undefined;
 	#visto: Estado | undefined;
 	#vistoEm = 0;
+	#faltouTerreno = 0;
 	#relogio = Date.now();
 	/** Parado diante da fornalha, sem mais nada a fazer. Um pedido novo o tira dali. */
 	#plantado = false;
@@ -223,7 +253,9 @@ export class Gerente implements Central {
 		const comandos = o.comandos ?? { kill: true, tp: true };
 		this.#semProgresso = o.semProgresso ?? 5 * 60_000;
 		this.#limites = new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar });
-		this.ctx = new ContextoVivo({ corpo: this.#limites, memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
+		this.#contado = new CorpoContado(this.#limites);
+		this.#passos = o.passos === undefined ? undefined : new Passos(o.passos);
+		this.ctx = new ContextoVivo({ corpo: this.#contado, memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos, atlas: o.atlas });
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
@@ -232,6 +264,8 @@ export class Gerente implements Central {
 			const t = this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa;
 			return new Map(t?.tipo === "abastecer" || t?.tipo === "obter" ? [[t.item, t.quantidade]] : []);
 		});
+		acabarPorDentro(this.ctx, (dimensao) => this.#obras.lista.filter((o) => o.dimensao === dimensao && o.projeto && o.origem)
+			.flatMap((o) => o.projeto!.blocos.map((b) => ({ x: o.origem!.x + b.x, y: o.origem!.y + b.y, z: o.origem!.z + b.z, estado: b.estado, item: itemDe(b.estado).item }))));
 		const reflexos = new Reflexos(this.ctx, {
 			recomecar: (de) => this.#recomecarNaCama(de, "quase morto, com fome e com quem atira por perto"),
 			paraCama: async (destino) => {
@@ -259,6 +293,7 @@ export class Gerente implements Central {
 		this.ctx.usarReflexo(async () => {
 			const antes = reflexos.recuos;
 			const mexeu = await reflexos.agir();
+			if (reflexos.recuos > antes) this.#fugiu = Date.now();
 			// Quem fugiu no escuro está em outro lugar e com pouca vida: retomar a mesma coleta é voltar aos monstros.
 			if (reflexos.recuos > antes && this.#vontade !== undefined && await indefesoNoEscuro(this.ctx)) {
 				this.ctx.registrar(`fugi no escuro: largo "${this.#vontade}" e penso de novo`);
@@ -302,7 +337,7 @@ export class Gerente implements Central {
 		this.#nome = o.nome ?? "Golem";
 		this.#cerebro = o.cerebro;
 		this.#pronto = o.cerebro && new Pronto({
-			ctx: this.ctx, cerebro: o.cerebro, nome: o.nome ?? "Golem", arquivo: o.socorros, situacao: () => this.#paraIA(), recentes: () => this.#recentes,
+			ctx: this.ctx, cerebro: o.cerebro, nome: o.nome ?? "Golem", arquivo: o.socorros, situacao: () => this.#paraIA(), recentes: () => this.#recentes, hora: () => horaDoJogo(this.ctx),
 			paraCama: async () => this.#recomecarNaCama(await o.corpo.estado(), "a IA me mandou recomeçar", 3),
 		});
 		this.#revisor = o.cerebro && new Revisor({ cerebro: o.cerebro, memoria: o.memoria, registrar, ...(o.intervaloRevisao ? { intervalo: o.intervaloRevisao } : {}) });
@@ -425,10 +460,13 @@ export class Gerente implements Central {
 		const agora = Date.now();
 		passarTempo(this.ctx, e, agora - this.#relogio);
 		this.#relogio = agora;
-		if (this.#visto?.dimensao === e.dimensao && (noPlano(this.#visto, e) < (this.percepcao === "justo" ? 10 : 24) || Date.now() - this.#vistoEm < 5000)) return;
+		const parado = this.#visto?.dimensao === e.dimensao && noPlano(this.#visto, e) < (this.percepcao === "justo" ? 10 : 24);
+		if (this.#visto?.dimensao === e.dimensao && ((parado && !this.#faltouTerreno) || Date.now() - this.#vistoEm < 5000)) return;
 		this.#visto = e;
 		this.#vistoEm = Date.now();
-		await observar(this.ctx, 5);
+		// Logo depois de um /tp o terreno ainda está chegando: sem sair do lugar, ele olha de novo, algumas vezes.
+		const vez = parado ? this.#faltouTerreno : 0;
+		this.#faltouTerreno = terrenoAte(await observar(this.ctx, 5), e) < 64 && vez < 4 ? vez + 1 : 0;
 	}
 
 	/** Tem o que fazer e está parado? Muda de assunto, sai do lugar e, em último caso, usa o /kill. */
@@ -439,38 +477,113 @@ export class Gerente implements Central {
 		const { corpo, memoria, registrar } = this.ctx;
 		const [e, tem] = await Promise.all([corpo.estado(), tenho(this.ctx)]);
 		for (const item of novosMarcos(memoria, tem.keys())) anotar(memoria, "conquista", nomeEmPortugues(item, 1));
-		const itens = [...tem].map(([i, q]) => `${i}${q}`).join();
 		if (e.vida > 0 && !this.#morto) this.#comItens = tem.size > 0;
-		// Deitado à espera dos outros não está parado. Longe da cama está: aí encalhou no caminho.
-		const cama = memoria.guardado<Pos | null>("cama");
-		const deitado = cama != null && distancia(e, cama) < 4 && this.fila.itens.find((t) => t.id === this.#fazendo)?.tarefa.tipo === "dormir";
-		const quieto = deitado || this.#emSocorro || this.#posto.ocupa || this.#morto || esperandoFechado(this.ctx) || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
-			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
-		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
-			const andou = distancia(e, this.#marco) > 6;
-			this.#marco = { x: e.x, y: e.y, z: e.z, itens, desde: agora, alarmes: quieto || andou ? 0 : this.#marco.alarmes };
+		await this.#passos?.olhar(agora, e, this.#contado.mexidos + this.#contado.trocas + this.#contado.usos, () => this.#quietoPor(e));
+		if (distancia(e, this.#marco) > 6) this.#marco = { x: e.x, y: e.y, z: e.z, alarmes: 0 };
+		// Quem está saindo do aperto tenta quatro lados: interrompê-lo a cada minuto seria recomeçar sempre do primeiro.
+		if (this.#destravar || agora < this.#saindoAte) return this.#ocio.zerar();
+		// Fechado de propósito ele conta o que faz de lá; o resto é tempo que não é de serviço nenhum.
+		if (this.#morto || this.#emSocorro || esperandoFechado(this.ctx) || this.#assumido || this.#pausado || this.#seguindo !== undefined || (this.#modo === "ajudante" && this.fila.itens.length === 0 && this.#chamados.length === 0)) {
+			this.#ocio.zerar();
+			this.#marco.alarmes = 0;
 			return;
 		}
-		if (agora - this.#marco.desde < PARADO_DEMAIS) return;
-		this.#marco.desde = agora;
+		const t = this.#servico();
+		const nome = t?.texto ?? this.#vontade ?? this.#atividade;
+		const v = this.#ocio.ver({
+			agora, onde: e, servico: t ? `${t.id}` : "vida", nome, itens: tem, feito: `${this.#obras.achar(t?.obra)?.certos ?? 0},${await this.#bichosNoCercado(t, e)}`, mexeu: `${this.#contado.mexidos},${Math.round(e.vida)}`, trocas: this.#contado.trocas, blocos: this.#contado.mexidos,
+			espera: await this.#oQueEspera(e, t, agora), semViagem: t?.tarefa.tipo === "dormir" || this.#posto.ocupa || this.#posto.esperando || this.#deProposito || agora - this.#fugiu < FUGA_MS,
+		});
+		if (!v) return;
+		if (v.que === "espera") return registrar(`espero em ${texto(e)}: ${v.motivo}`);
 		this.#marco.alarmes++;
 		const [n, j] = await Promise.all([corpo.navegacao(), corpo.janela()]);
-		registrar(`parado há ${PARADO_DEMAIS / 1000} s em ${texto(e)}, fazendo: ${this.#atividade} (vida ${Math.round(e.vida)}, navegador ${n.estado} ${n.movimento}, janela ${j.tipo || "nenhuma"})`);
+		registrar(`${v.viaja ? "andando em círculos" : "parado há tempo"} em ${texto(e)}: ${v.motivo}, fazendo: ${this.#atividade} (vida ${Math.round(e.vida)}, navegador ${n.estado} ${n.movimento}, janela ${j.tipo || "nenhuma"}; por último: ${this.#ultimoTexto.slice(0, 100)})`);
 		anotar(memoria, "preso", this.#atividade);
 		if (this.#vontade) this.#adiar.set(this.#vontade, agora + 5 * 60_000);
+		this.#ocioso = { ...v, servico: t?.id };
 		this.#destravar = true;
 		this.ctx.interromper(PARADO);
+	}
+
+	#servico(): Trabalho | undefined {
+		return this.fila.itens.find((x) => x.id === this.#fazendo) ?? this.fila.itens.find((x) => x.id === this.#ultimoServico);
+	}
+
+	/** Por que ele está quieto, quando há motivo. Sem um destes, ficar parado é defeito. */
+	async #oQueEspera(e: Estado, t: Trabalho | undefined, agora: number): Promise<string | undefined> {
+		if (!this.#ocio.quieto(agora)) return undefined;
+		const motivo = await this.#motivoDeEsperar(e, t);
+		if (motivo !== undefined) return motivo;
+		const [bravo] = await this.ctx.corpo.entidades(10, ["hostile"]);
+		this.#cercadoDesde = bravo ? this.#cercadoDesde ?? agora : undefined;
+		return bravo && agora - this.#cercadoDesde! < CERCADO_MS ? `${bravo.tipo} por perto` : undefined;
+	}
+
+	/** Para a medição: o que ele espera, e também quando está quieto por ordem ou por não ter serviço. */
+	async #quietoPor(e: Estado): Promise<string | undefined> {
+		if (this.#morto) return "morto";
+		if (this.#emSocorro) return "a IA o tira de um aperto";
+		if (esperandoFechado(this.ctx)) return "fechado até o dia clarear";
+		if (this.#assumido || this.#pausado || this.#seguindo !== undefined) return "nas mãos do dono";
+		if (this.#modo === "ajudante" && this.fila.itens.length === 0 && this.#chamados.length === 0) return "sem serviço";
+		return this.#motivoDeEsperar(e, this.#servico());
+	}
+
+	async #motivoDeEsperar(e: Estado, t: Trabalho | undefined): Promise<string | undefined> {
+		// Nenhum pedido da fila tem o que fazer agora: falta o projeto, a aprovação, a mina render. Quem parou foi o serviço, e não ele.
+		if (this.#atividade === ESPERANDO_PEDIDO) return "os pedidos da fila ainda não dão para seguir";
+		// Longe da cama não é sono: encalhou no caminho.
+		if (this.#atividade === "dormir" || (t?.tarefa.tipo === "dormir" && await this.#naCama(e, t.tarefa.lugar?.cama))) return "na cama, até todos deitarem ou amanhecer";
+		if (this.#posto.ocupa) return "guardo o lugar até o colega voltar";
+		if (this.#posto.esperando) return "um colega vem me encontrar";
+		const [fogo] = fornadas(this.ctx).filter((f) => f.faltaMs > 0 && f.dimensao === e.dimensao && distancia(f.onde, e) < 6).sort((a, b) => a.faltaMs - b.faltaMs);
+		if (fogo) return `${fogo.item} sai da fornalha em ${Math.ceil(fogo.faltaMs / 1000)} s`;
+		if (this.#plantado) return "a fornalha terminar";
+		if (this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)) return "o dia clarear";
+		return e.vida < e.vidaMaxima && e.fome >= 18 ? "recuperar a vida" : undefined;
+	}
+
+	/** Ao lado da sua, ou deitado em qualquer uma: com um creeper perto da dele, dorme na de um colega. De pé no canto do dormitório, encalhou. */
+	async #naCama(e: Estado, daVez: Pos | undefined): Promise<boolean> {
+		if ([this.ctx.memoria.guardado<Pos | null>("cama"), daVez].some((c) => c != null && distancia(e, c) < 4)) return true;
+		const p = { x: Math.floor(e.x) - 1, y: Math.floor(e.y), z: Math.floor(e.z) - 1 };
+		const camas = (await this.ctx.corpo.blocos(Array.from({ length: 9 }, (_, i) => ({ x: p.x + i % 3, y: p.y, z: p.z + Math.floor(i / 3) })))).filter((b) => b.id.endsWith("_bed"));
+		for (const c of camas) if (await deitadoEm(this.ctx, c)) return true;
+		return false;
+	}
+
+	/** Bicho que entrou no cercado é serviço feito, e não aparece na mochila. De longe, vale a última conta. */
+	async #bichosNoCercado(t: Trabalho | undefined, e: Estado): Promise<number> {
+		if (t?.tarefa.tipo !== "cuidar" || t.tarefa.de !== "cercado") return 0;
+		const c = this.#obras.campo("cercado", { ...e, ...t.tarefa.onde });
+		if (c?.origem && c.projeto && noPlano(c.origem, e) < 32) {
+			const { x, z } = c.origem, { x: X, z: Z } = c.projeto.tamanho;
+			this.#bichos.set(c.id, (await this.ctx.corpo.entidades(48, ["passive"])).filter((b) => b.x >= x && b.x <= x + X && b.z >= z && b.z <= z + Z).length);
+		}
+		return this.#bichos.get(c?.id ?? -1) ?? 0;
 	}
 
 	/** Depois do alarme da vigia: anda para longe dali; se nem isso der, recomeça. */
 	async #sairDaqui(): Promise<void> {
 		const { ctx } = this;
 		this.#destravar = false;
-		const e = await ctx.corpo.estado();
-		const fazia = this.#atividade;
+		const e = await ctx.corpo.estado(), ocioso = this.#ocioso;
+		this.#ocioso = undefined;
+		const fazia = this.#atividade, dela = this.fila.itens.find((x) => x.id === ocioso?.servico && x.equipe !== undefined);
 		this.#atividade = "saindo de onde fiquei preso";
-		if (await abrirCanto(ctx)) return;
-		if (this.#pronto?.falhou(`parado sem sair do lugar, fazendo: ${fazia}`, { ja: true })) return await this.#pedirSocorro();
+		const viajava = ocioso?.viaja === true;
+		// Da primeira vez devolve: outro pode conseguir, e o chefe sabe o porquê. Repetiu, a IA olha.
+		if (dela && ocioso!.que === "larga") {
+			await this.#devolver(dela, ocioso!.motivo);
+			if (!viajava) await abrirCanto(ctx) || await sairDoPoco(ctx);
+			return;
+		}
+		if (!viajava && (await abrirCanto(ctx) || await sairDoPoco(ctx))) return;
+		if (this.#pronto?.falhou(`${ocioso?.motivo ?? "parado sem sair do lugar"}, fazendo: ${fazia}`, { ja: true })) return await this.#pedirSocorro();
+		// Sem IA, insistir seria o terceiro igual.
+		if (dela) await this.#devolver(dela, ocioso!.motivo);
+		if (viajava) return;
 		for (const [dx, dz] of [[14, 6], [-14, -6], [6, -14], [-6, 14]] as const) {
 			await irPara(ctx, { x: e.x + dx, y: e.y + 3, z: e.z + dz }, { alcance: 5, prazo: 12 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 			if (noPlano(await ctx.corpo.estado(), e) > 5) return;
@@ -485,8 +598,12 @@ export class Gerente implements Central {
 		this.#emSocorro = true;
 		const desfecho = await this.#pronto!.atender(t ? this.#textoDaFila(t) : this.#ultimoTexto).finally(() => { this.#emSocorro = false; });
 		if (desfecho !== "desistiu" || t?.equipe === undefined || !this.fila.itens.includes(t)) return;
+		await this.#devolver(t, "nem com a ajuda da IA eu passei dali");
+	}
+
+	/** O serviço volta para o chefe, com o porquê. */
+	async #devolver(t: Trabalho, motivo: string): Promise<void> {
 		this.fila.sair(t.id);
-		const motivo = "nem com a ajuda da IA eu passei dali";
 		this.#tarefas.terminou(t, motivo);
 		await this.#dizer(t.autor, `não consegui: ${t.texto}. Motivo: ${motivo}. ${this.#obras.parar(t.obra)}`.trim(), t.via);
 	}
@@ -1025,7 +1142,10 @@ export class Gerente implements Central {
 			}
 			this.#pronto?.conferir();
 			if (this.#pronto?.espera) return await this.#pedirSocorro();
-			if (this.#destravar) return await this.#sairDaqui();
+			if (this.#destravar) {
+				this.#saindoAte = Date.now() + SAIR_MS;
+				return await this.#sairDaqui().finally(() => { this.#saindoAte = 0; });
+			}
 			if (await this.#posto.vez()) return;
 			// Uma que ficou longe e espera o dia não segura a de casa.
 			// Mandado dormir, só a que está ali ao lado: por uma no fundo da mina, os outros três esperaram na cama a noite inteira.
@@ -1051,7 +1171,7 @@ export class Gerente implements Central {
 			if (this.#modo === "ajudante") {
 				const [fogo] = fornadas(ctx);
 				if (fogo) return await this.#esperarFogo();
-				this.#atividade = "esperando um pedido";
+				this.#atividade = ESPERANDO_PEDIDO;
 				await ctx.respirar(400);
 				return;
 			}
@@ -1315,6 +1435,8 @@ export class Gerente implements Central {
 		const obra = this.#obras.achar(t.obra);
 		const certos = obra?.certos ?? 0;
 		let contou = "";
+		/** Bicho a mais no cercado é avanço: trazer cada um leva minutos, e a mochila não muda. */
+		let criados = 0;
 		try {
 			if (this.#conferido !== t.id) {
 				this.#conferido = t.id;
@@ -1338,7 +1460,11 @@ export class Gerente implements Central {
 					const campo = this.#obras.campo(de, { ...await ctx.corpo.estado(), ...onde });
 					if (!campo) throw new Falha(de === "plantacao" ? "ainda não tenho plantação. Peça \"faz uma plantação\"" : de === "mina" ? "ainda não tenho mina. Peça \"faz uma mina\"" : de === "bosque" ? "ainda não tenho bosque. Peça \"faz um bosque\"" : "ainda não tenho cercado com bichos. Peça \"cria vacas\"");
 					const meios = { avancar: (ps: readonly Pedido[]) => this.#darPasso(ps, nome, loteDaObra) };
-					if (de !== "mina") return this.#obras.cuidar(campo, meios);
+					if (de !== "mina") {
+						const r = await this.#obras.cuidar(campo, meios);
+						criados = Object.keys(campo.bichos ?? {}).length;
+						return r;
+					}
 					const r = await this.#obras.minerar(t, campo, meios);
 					if (r === "pronto") contou = ` ${this.#obras.contarMina(campo)}`;
 					return r;
@@ -1350,7 +1476,7 @@ export class Gerente implements Central {
 					this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, praca, e.dimensao), e.dimensao);
 				} }),
 			});
-			await this.#conferirProgresso(t, r, obra?.certos ?? 0);
+			await this.#conferirProgresso(t, r, (obra?.certos ?? 0) + criados);
 			if (r === "esperando") return r;
 			this.#tarefas.andou(t);
 			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
@@ -1615,6 +1741,8 @@ export class Gerente implements Central {
 		const contando = new Map(tem);
 		for (const f of fogo) contando.set(f.item, (contando.get(f.item) ?? 0) + f.quantidade);
 		const agora = { ...s, inventario: contando };
+		if ([...tem.keys()].some((i) => i.endsWith("_pickaxe"))) this.#faltaPicareta = false;
+		if (this.#faltaPicareta) pedidos = [{ tipo: "ter", item: "wooden_pickaxe", quantidade: 1 }, ...pedidos];
 		const passos = pedidos.length === 1 ? this.#planejador.planejar(pedidos[0]!, agora, POLITICA) : this.#planejador.planejarVarios(pedidos, agora, POLITICA);
 		const aqui = fogo.length > 0 ? await this.ctx.corpo.estado() : undefined;
 		const possiveis = aqui ? passos.filter((p) => primeiroPossivel([p], tem) && !this.#melhorEsperar(p, passos, s, aqui)) : passos;
@@ -1639,6 +1767,11 @@ export class Gerente implements Central {
 		if (viagem.tipo === "coletar") this.#busca = viagem.item;
 		try {
 			await executarPasso(this.ctx, viagem);
+		} catch (x) {
+			// Uma vez só: se nem a madeira ele alcança sem ela, o serviço volta com o motivo.
+			if (!(x instanceof SemPicareta) || this.#faltaPicareta) throw x;
+			this.#faltaPicareta = true;
+			this.ctx.registrar(`${x.message}. Faço uma antes de continuar`);
 		} finally {
 			this.#busca = undefined;
 		}
@@ -1695,13 +1828,13 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
 		const t = this.fila.itens.find((x) => x.id === this.#fazendo), obra = t && this.#obras.erguendo(t) ? this.#obras.achar(t.obra) : undefined;
-		const canteiro = obra?.dimensao === e.dimensao ? obra.origem : undefined;
+		const canteiro = obra?.dimensao === e.dimensao ? obra.origem : undefined, deles = prometidos(ctx, e.dimensao);
 		return {
 			inventario: await tenho(ctx),
 			// Uma que já vai ficar livre conta: fazer outra custa mais que a espera.
 			estacoes: { mesa: this.#estacaoLivre("crafting_table", e), fornalha: this.#estacaoLivre("furnace", e) || this.#fogoLogo(e).length > 0 },
 			noFogo: new Map(fornadas(ctx).map((f) => [f.item, vagasNoFogo(f, e)])),
-			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + desvioAte(l, e, canteiro) / 3 })),
+			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensLivres(l, deles), custo: 4 + desvioAte(l, e, canteiro) / 3 })),
 			distancia: distanciaDaFonte(ctx, e),
 		};
 	}

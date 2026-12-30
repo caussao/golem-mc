@@ -5,7 +5,7 @@ import type { Tarefa } from "@golem/cerebro";
 import type { Janela } from "@golem/corpo";
 import { acertarRelogio, Falha } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
-import type { Pedido } from "@golem/planejador";
+import { type Pedido, SemPlano } from "@golem/planejador";
 import { MundoFalso } from "../../../packages/habilidades/test/mundo-falso.ts";
 import { semFerro } from "../src/comum.ts";
 import type { Andamento } from "../src/fila.ts";
@@ -153,7 +153,9 @@ test("viagem: vai direto ao bioma de que a equipe se lembra, por longe que seja,
 test("viagem: ninguém conhece o bioma, e ele não anda para sempre atrás dele", async () => {
 	const c = cena({ ...juntar("cherry_log", 8), longe: true } as Tarefa);
 	await assert.rejects(c.ate(), /não achei nenhum bioma com cherry_log/);
-	assert.equal(c.ctx.diario.join("\n").match(/olho terreno novo/g)?.length, 14);
+	const vezes = c.ctx.diario.join("\n").match(/olho terreno novo/g)?.length ?? 0;
+	assert.ok(vezes >= 2 && vezes <= 14, `${vezes} vezes`);
+	assert.ok(Math.hypot(c.m.eu.x, c.m.eu.z) <= 720, "cada ida longe conta por todas as caminhadas que poupa");
 	assert.deepEqual(c.pedidos, []);
 });
 
@@ -405,4 +407,25 @@ test("camas: dois atrás de lã, o segundo começa pelo seu lado, uma vez só, e
 	assert.deepEqual(c.pedidos.filter((p) => /wool|_bed/.test(p)), ["white_wool 3", "white_bed 1"], "com as três da Bia, a dele chega");
 	assert.equal(c.ctx.diario.filter((l) => l.includes("começo por")).length, 1);
 	assert.equal([...c.m.itens].filter(([i, n]) => i.endsWith("_bed") && n > 0).length, 0, "a que fez vai para o baú");
+});
+
+test("pedem pão e não há trigo: em vez de falhar ou sair atrás de pão pronto, traz comida que renda o mesmo", async () => {
+	for (const longe of [false, true]) {
+		const c = cena({ ...juntar("bread", 10), ...(longe ? { longe } : {}) } as Tarefa, (m, p) => {
+			if (p.tipo !== "ter") return;
+			if (p.item === "bread") throw new SemPlano("não sei como conseguir bread");
+			m.itens.set(p.item, p.quantidade);
+		});
+		c.m.dar([["chest", 1]]);
+		c.ctx.memoria.lembrar({ tipo: "mob", chave: "pig", dimensao: "overworld", x: 60, y: 64, z: 5 });
+		await c.ate();
+		assert.deepEqual(c.pedidos, ["bread 10", "cooked_porkchop 8", "cooked_porkchop 10"], c.ctx.diario.join("\n"));
+		assert.doesNotMatch(c.ctx.diario.join("\n"), /olho terreno novo|explorando/);
+		assert.match(c.ctx.diario.join("\n"), /não tenho com que fazer.*pães/);
+	}
+	// Com trigo na mochila, pão mesmo.
+	const c = cena(juntar("bread", 4));
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	assert.deepEqual(c.pedidos, ["bread 4"]);
 });

@@ -1,4 +1,4 @@
-import { type Lote, vagasDeCama, type Vila } from "@golem/construcao";
+import { type Lote, type Rumo, vagasDeCama, type Vila } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { COMIDA, DE_FERRO, type DeFerro, FERRAMENTAS } from "../../golem/src/comum.ts";
 import type { BauVisto, RetratoDaEquipe } from "../../golem/src/equipe.ts";
@@ -33,11 +33,11 @@ export function estoqueDaEquipe(retratos: readonly Pick<RetratoDaEquipe, "estoqu
 export const comidaNoEstoque = (e: Readonly<Record<string, number>>): number => soma(e, (i) => PRONTA.test(i));
 const custoDe = (itens: readonly string[]) => itens.reduce((s, f) => s + (DE_FERRO[f as DeFerro] ?? 0), 0);
 const ferramenta = (i: string) => i in FERRAMENTAS;
-/** `junto`: é ali que a equipe dorme. `perto`: dá para ir lá desarmar a cama e trazer. */
-export interface Onde { junto(p: Pos): boolean; perto(p: Pos): boolean }
-export const semCama = (r: RetratoDaEquipe, onde: Onde): boolean => !(r.tem?.cama && onde.junto(r.tem.cama));
+/** `junto`: é ali que a equipe dorme. `perto`: dá para ir lá desarmar a cama e trazer. `deOutro`: a que ele diz ser sua já é de um colega. */
+export interface Onde { junto(p: Pos): boolean; perto(p: Pos): boolean; deOutro?(r: RetratoDaEquipe): boolean }
+export const semCama = (r: RetratoDaEquipe, onde: Onde): boolean => !(r.tem?.cama && onde.junto(r.tem.cama)) || onde.deOutro?.(r) === true;
 /** Já tem uma, na mochila ou armada por ali: ninguém precisa sair atrás de lã por ele. */
-const temUma = (r: RetratoDaEquipe, onde: Onde) => Boolean(r.tem?.camaNaMao || (r.tem?.cama && onde.perto(r.tem.cama)));
+const temUma = (r: RetratoDaEquipe, onde: Onde) => Boolean(r.tem?.camaNaMao || (r.tem?.cama && onde.perto(r.tem.cama) && !onde.deOutro?.(r)));
 
 /**
  * O que a equipe precisa antes de se espalhar pelas obras, do mais urgente ao menos: cama para todos, para ninguém
@@ -65,14 +65,12 @@ export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readon
 	return [...dosDonos, ...daEquipe.filter((f) => !dosDonos.some((p) => p.item === f.item))].filter((f) => f.quantidade > 0).map((f) => ({ ...f, quantidade: Math.min(MAIOR_VIAGEM, f.quantidade) }));
 }
 
-/** Quem está à toa já veste parte da armadura, se ela gasta pelo menos isto de ferro: o ferro no baú não protege ninguém. */
-const PARTE_DA_ARMADURA = 12;
 
 /**
  * O que já há no estoque para este Golem pegar: as ferramentas que o ferro dá e uma cama. `prometido`: o que já é de outro.
- * `livre`: não está no meio de nada.
+ * `livre`: não está no meio de nada. `vem`: alguém está atrás de mais ferro.
  */
-export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number }, livre = false, sobrando = true): { itens: string[]; cama: boolean } | undefined {
+export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number; vem?: boolean }, livre = false, sobrando = true): { itens: string[]; cama: boolean } | undefined {
 	if (!r.tem) return undefined;
 	let ferro = (estoque[LINGOTE] ?? 0) - prometido.ferro;
 	const itens = r.tem.semFerro.filter(ferramenta).filter((f) => {
@@ -90,11 +88,13 @@ export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string,
 		let resta = ferro;
 		const parte = protecao.filter((f) => {
 			const n = dos([f]);
-			if (n > resta) return false;
+			// Sem ninguém atrás de mais ferro, esperar o que falta para o peitoral é esperar por nada: faz a peça que cabe.
+			if (n > resta) { if (prometido.vem !== false) resta = 0; return false; }
 			resta -= n;
 			return true;
 		});
-		if (parte.some((f) => dos([f]) === 0) || dos(parte) >= PARTE_DA_ARMADURA) itens.push(...parte);
+		// Peça por peça, assim que há ferro para ela, e na ordem: quem fazia primeiro a bota e o capacete ficava o dobro do tempo sem peitoral. Só pela espada ou pelo escudo ele não vai.
+		if (parte.some((f) => dos([f]) === 0) || ((parte[0] === protecao[0] || prometido.vem === false) && dos(parte) >= DE_FERRO.iron_boots)) itens.push(...parte);
 	}
 	// Por uma pá ou um machado só, a de pedra serve: ele pega na próxima vez que tiver mais a buscar.
 	if (!sobrando && itens.length === 1 && /_(?:axe|shovel)$/.test(itens[0]!)) itens.length = 0;
@@ -113,7 +113,9 @@ export function lugaresDeDormir(vila: Vila): Pos[] {
 	return abrigos.filter((l) => l.estado === "pronto" && l.projeto && l.origem).flatMap((l) => vagasDeCama(l.projeto!).map((p) => ({ x: l.origem!.x + p.x, y: l.origem!.y + p.y, z: l.origem!.z + p.z })));
 }
 
-/** As camas que já vieram com esta casa: o pé de cada uma. */
+/** As camas que o projeto desta casa tem: o pé de cada uma, e para onde vai a cabeceira. */
+export const rumoDaCama = (l: Lote, p: Pos): Rumo | undefined =>
+	/facing=(\w+)/.exec(l.projeto?.blocos.find((b) => /_bed\[.*part=foot/.test(b.estado) && l.origem!.x + b.x === p.x && l.origem!.y + b.y === p.y && l.origem!.z + b.z === p.z)?.estado ?? "")?.[1] as Rumo | undefined;
 export const camasDaCasa = (l: Lote): Pos[] => (l.tipo !== "casa" || l.dormitorio || l.estado !== "pronto" || !l.origem ? [] : (l.projeto?.blocos ?? []).filter((b) => /_bed\[.*part=foot/.test(b.estado)).map((b) => ({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z })));
 
 /** Quantos erguem ao mesmo tempo. O resto junta material: três obras sem madeira andam menos que uma com ela. */

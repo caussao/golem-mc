@@ -3,10 +3,12 @@ import type { Fonte } from "@golem/planejador";
 import { ALCANCA_DO_CHAO, colherDoAlto, peDaArvore, quebrarSeguidos } from "./arvore.ts";
 import { anotarToco, comPressa, lugaresDaMuda, mudaDe, replantar, replantarTocos, tocos } from "./bosque.ts";
 import {
-	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
+	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemDescida, SemPicareta, SemSaida, serve, texto,
 } from "./contexto.ts";
 import { CavernaCheia, cavernaRecusada, chegarPorCima, comVigia, cruzamCaverna, garantirEspada, naCaverna, passaPeloBando, penaDaCaverna, recusarCaverna } from "./caverna.ts";
 import { noMeuCercado } from "./cercas.ts";
+import { notarCorte } from "./bocas.ts";
+import { poupado } from "./poupar.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { acabarBusca, explorar, longeQueVale, matasDe } from "./explorar.ts";
 import { fabricar } from "./fabricar.ts";
@@ -20,9 +22,12 @@ import { AO_LADO, E_NOITE, indefesoNoEscuro, SoDeDia } from "./noite.ts";
 import { emCercado } from "./passeios.ts";
 import { contarCamas, faltamCamas } from "./camas.ts";
 import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
+import { anotarAbate } from "./mapa.ts";
 import { acertouRastro, bichoLembrado, conferirBichos, seguirRastro, semRastro } from "./rastro.ts";
 import { type Caixa, cruza, dentroDe, intocavel, protegidas } from "./protegidas.ts";
 import { comBando } from "./saqueadores.ts";
+import { anotarSemCaminho, semCaminhoDaqui } from "./semcaminho.ts";
+import { eTochaDePe } from "./tochas.ts";
 
 /** Um pouco menos que os 4,5 blocos do jogo, para não falhar na beirada. */
 export const ALCANCE = 4.3;
@@ -120,7 +125,10 @@ export async function quebrar(ctx: Contexto, alvo: Pos): Promise<boolean> {
 				break;
 			}
 			const [agora] = await ctx.corpo.blocos([alvo]);
-			if (agora && agora.id !== b.id) return true;
+			if (agora && agora.id !== b.id) {
+				notarCorte(ctx, e.dimensao, b);
+				return true;
+			}
 		}
 		await ctx.corpo.pararDeQuebrar();
 	}
@@ -309,6 +317,11 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 /** Mudas que ele junta de passagem: uma vai para o pé desta árvore, e as outras para os que ficaram sem. */
 const MUDAS_DE_FOLGA = 4;
 
+const LONGE_DO_PE = 6;
+const IDA_DEMORADA_MS = 15_000;
+/** Árvores seguidas a que ele não chega antes de devolver o serviço. */
+const ARVORES_PERDIDAS = 3;
+
 /**
  * Colhe a árvore toda de uma vez, com o tronco do pé servindo de base se ela for alta, e replanta ali mesmo se já tem a
  * muda. Devolve os galhos que ficaram de pé, ou `undefined` se não deu.
@@ -342,6 +355,8 @@ async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: str
 		ficaram = await colherDoAlto(ctx, [...troncos.values()], blocos, base, (id, p) => p.y < base.y + 3 && (blocos.includes(id) || id === "apple" || (comMudas && id === muda)));
 	} catch (x) {
 		if (!(x instanceof Falha)) throw x;
+		// Nem ao pé dela chegou: tentar tronco por tronco daria a mesma volta outra vez.
+		if (x instanceof SemSaida && distancia(await ctx.corpo.estado(), base) > LONGE_DO_PE) throw x;
 		ctx.registrar(x.message);
 	}
 	const colheu = ((await tenho(ctx)).get(item) ?? 0) - antes;
@@ -500,6 +515,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	/** Destinos que falharam sem ele sair do lugar: a culpa pode ser de onde ele está, e não deles. */
 	const semSair: (Pos & { id: string })[] = [];
 	let galhos = 0;
+	let perdidas = 0;
 	/** Já tentou fazer o machado com o que tinha. */
 	let semMachado = false;
 	let molhadas = 0;
@@ -567,7 +583,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				}
 			}
 			if (arvore) await replantarTocos(ctx);
-			await explorar(ctx, matasDe(blocos), item, blocos.some((b) => ANOTADO.test(b)));
+			await explorar(ctx, matasDe(blocos), item);
 			// Volta ao planejador: o que apareceu no caminho pode servir melhor.
 			return;
 		}
@@ -595,8 +611,22 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			}
 			const pe = arvore ? await peDaArvore(ctx, [...novos.values()]) : undefined;
 			if (pe) anotarToco(ctx, (await ctx.corpo.estado()).dimensao, bloco.id, lugaresDaMuda(pe, bloco.id, [...novos.values()]));
-			const ficaram = arvore ? await colherInteira(ctx, item, bloco, novos, blocos, falta) : undefined;
+			const daqui = await ctx.corpo.estado();
+			let ficaram: Pos[] | undefined;
+			try {
+				if (arvore) ficaram = await colherInteira(ctx, item, bloco, novos, blocos, falta);
+			} catch (x) {
+				if (!(x instanceof SemSaida)) throw x;
+				ctx.registrar(`${x.message}: largo esta árvore e as do lado dela`);
+				if (!(x instanceof SemPicareta)) anotarSemCaminho(ctx, daqui, bloco);
+				for (const c of novos.keys()) { veio.delete(c); pular.add(c); }
+				// O pé ficou de pé: não há o que replantar ali.
+				if (pe) for (const t of tocos(ctx, { ...pe, dimensao: daqui.dimensao }, 2)) if (t.pes.some((p) => chave(p) === chave(pe))) ctx.memoria.esgotar(t.id);
+				if (++perdidas >= ARVORES_PERDIDAS) throw x instanceof SemPicareta ? x : new SemSaida(`não chego a nenhuma árvore daqui: tentei ${perdidas}`);
+				continue;
+			}
 			if (ficaram) {
+				perdidas = 0;
 				const galhos = new Set(ficaram.map(chave));
 				for (const c of novos.keys()) if (!galhos.has(c)) veio.delete(c);
 				falhas = 0;
@@ -624,7 +654,11 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			} catch (x) {
 				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
 				if (!(x instanceof Falha)) throw x;
+				// Sem ela, os outros também estão atrás de pedra.
+				if (x instanceof SemPicareta && !arvore) throw x;
 				pular.add(chave(bloco));
+				// A gruta ou o lago embaixo dele barra também os vizinhos: por um tempo, só o que está mais alto ou em outro canto.
+				if (x instanceof SemDescida) semDescerEm(ctx, await ctx.corpo.estado());
 				// O resto do veio está atrás da mesma pedra: insistir nele dava outra volta de um minuto.
 				if (bloco.id.endsWith("_ore") && Date.now() - partida > 15_000) for (const [c, b] of veio) if (distancia(b, bloco) < RAIO_DO_VEIO * 2) { veio.delete(c); pular.add(c); }
 				ctx.registrar(x.message);
@@ -643,7 +677,8 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				else if (arvore && bloco.y - e.y > 5) {
 					if (completo && ++galhos >= 2) return replantarTocos(ctx);
 				} else if (semSair.push(bloco) >= 3) throw new SemSaida(`não consigo sair de ${texto(e)}`);
-				if (!completo && ++falhas > 12) throw new SemSaida(`não consigo chegar em nenhum ${blocos.join("/")}`);
+				// Doze idas de meio minuto eram seis minutos à toa: a demorada conta por quatro.
+				if (!completo && (falhas += Date.now() - partida > IDA_DEMORADA_MS ? 4 : 1) > 12) throw new SemSaida(`não consigo chegar em nenhum ${blocos.join("/")}`);
 				continue;
 			}
 		}
@@ -685,7 +720,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		}
 		const seguro = await seguroQuebrar(ctx, bloco);
 		if (!firme || !seguro || !(await quebrar(ctx, bloco))) {
-			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}${seguro ? "" : ": há lava encostada"}`);
+			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}${seguro ? "" : ": há lava encostada, ou uma tocha em cima"}`);
 			pular.add(chave(bloco));
 			// Boiando, cada bloco demora 25 vezes mais. O resto deste canto daria no mesmo.
 			// Um só pode ter sido azar: riscar este canto manda buscar a areia do outro lado do mapa.
@@ -716,9 +751,9 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	}
 }
 
-/** Lava ao lado escorreria para dentro do buraco. */
+/** Lava ao lado escorreria para dentro do buraco, e a tocha em cima cairia com o bloco dela. */
 export async function seguroQuebrar(ctx: Contexto, b: Pos): Promise<boolean> {
-	return !(await ctx.corpo.blocos(vizinhos(b))).some((v) => v.id === "lava");
+	return !(await ctx.corpo.blocos(vizinhos(b))).some((v) => v.id === "lava" || (v.y > b.y && eTochaDePe(v)));
 }
 
 /** Quais destes blocos têm água encostada. */
@@ -857,12 +892,20 @@ export function distanciaDaFonte(ctx: Contexto, e: Pos & { dimensao: string }): 
 	};
 }
 
+const SEM_DESCIDA = "sem descida";
+/** Até aqui ele chega sem abrir escada. */
+const DESCIDA_CURTA = 3;
+/** Marca este pedaço do mapa e os oito em volta: dali não se desce. */
+export function semDescerEm(ctx: Contexto, e: Pos): void {
+	for (const x of [-16, 0, 16]) for (const z of [-16, 0, 16]) evitarLugar(ctx, SEM_DESCIDA, { x: e.x + x, z: e.z + z });
+}
+
 /** Em `todos` deixa os outros que também servem. */
 async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true, arredores?: Arredores, todos: Alvo[] = [], falta = 1): Promise<Alvo | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
 	const daEquipe = terraDaEquipe(ctx, e.dimensao);
-	const recusado = cavernaRecusada(ctx, e.dimensao);
+	const recusado = cavernaRecusada(ctx, e.dimensao), semCaminho = blocos.some((b) => TRONCO.test(b)) ? semCaminhoDaqui(ctx, e) : () => false;
 	/** Sem armadura, o veio que dá para uma caverna custa isto a mais por peça. */
 	const pena = blocos[0]?.endsWith("_ore") ? await penaDaCaverna(ctx) : 0;
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
@@ -881,7 +924,7 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
 		// No mar a altura é a do fundo: debaixo dele também há mina.
 		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && noFundo(v.dimensao, b, e.y);
-		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !(pena > 0 && recusado(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
+		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !(pena > 0 && recusado(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b) && !semCaminho(b) && !(b.y < e.y - 1 - DESCIDA_CURTA && !serve(ctx, { chave: SEM_DESCIDA, x: b.x, z: b.z })));
 		todos.splice(0, Infinity, ...servem);
 		const emOrdem = (await semOsDoFundo(ctx, servem)).map((b) => ({ b, c: custo(b) })).sort((x, y) => x.c - y.c);
 		// Os da caverna ao lado encheriam a lista: metade dela é de enterrados.
@@ -1072,8 +1115,8 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		if (falta <= 0 && !(await ctx.corpo.entidades(20)).some((x) => mobs.includes(x.tipo) && (paraMim || vale(x)) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 8)) return;
 		// Dois atrás de lã corriam atrás da mesma ovelha: a que um persegue o outro deixa.
 		ctx.equipe?.soltarTodas("bicho:");
-		const deles = ctx.equipe?.alheias();
-		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && !deles?.has(`bicho:${x.uuid}`) && (paraMim || vale(x)) && !comBando(ctx, { ...x, dimensao: e.dimensao }) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
+		const poupa = poupado(ctx, e.dimensao);
+		const presa = (await ctx.corpo.entidades(VE_BICHO)).find((x) => mobs.includes(x.tipo) && !poupa(x, paraMim) && (paraMim || vale(x)) && !comBando(ctx, { ...x, dimensao: e.dimensao }) && !pular.has(x.uuid) && !(tesoura && semLa(x.uuid)) && Math.abs(x.y - e.y) < 20 && !noMeuCercado(ctx, e.dimensao, x));
 		if (presa && (intocavel(ctx, e.dimensao, presa) || await emCercado(ctx, presa))) {
 			// Bicho de alguém: não é caça, e ele estará ali na próxima vez também.
 			pular.add(presa.uuid);
@@ -1118,7 +1161,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 		if (aoRedor) return;
 		// Três lãs de cores diferentes também fecham uma cama, com tinta: quem pediu decide antes de ele ir mais longe.
 		if (ctx.equipe && item.endsWith("_wool") && quantasLas(await tenho(ctx)) >= Math.max(3, quantasLas(tinha) + 1)) return;
-		const l = bichoLembrado(ctx, item, mobs, e, (x) => noPlano(x, e) < LONGE_DEMAIS && vale(x) && !pular.has(`lugar${x.id}`));
+		const l = bichoLembrado(ctx, item, mobs, e, (x) => noPlano(x, e) < LONGE_DEMAIS && vale(x) && !poupa({ ...x, tipo: x.chave }, paraMim) && !pular.has(`lugar${x.id}`));
 		if (l) {
 			lembrado = l;
 			pular.add(`lugar${l.id}`);
@@ -1131,7 +1174,7 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			ctx.procura.vezes = 0;
 			throw new Falha(`não achei ${mobs.join("/")}`);
 		}
-		await explorar(ctx, [], mobs[0], false);
+		await explorar(ctx, [], mobs[0]);
 		return;
 	}
 }
@@ -1150,7 +1193,10 @@ export async function abater(ctx: Contexto, presa: Entidade, semEspada = false, 
 	for (let fim = Date.now() + 45_000; Date.now() < fim; ) {
 		const agora = (await ctx.corpo.entidades(56)).find((x) => x.uuid === presa.uuid);
 		// Sem raio-X, sumir também é passar para trás de um morro: só conta como morto se ele chegou a acertar.
-		if (!agora) return bateu || !noModoJusto(ctx);
+		if (!agora) {
+			if (bateu) await anotarAbate(ctx, presa.tipo, visto ?? presa);
+			return bateu || !noModoJusto(ctx);
+		}
 		if (visto) Object.assign(visto, { x: agora.x, y: agora.y, z: agora.z });
 		if (agora.distancia > 2.8) {
 			if (!(await ctx.corpo.ir(agora, { alcance: 1.8, segundos: 8, cavar: agora.distancia > 6 }))) {

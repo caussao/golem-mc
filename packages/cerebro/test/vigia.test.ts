@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Apontamento, comProva, contas, diarioLimpo, enxugar, fila, oQueInteressa, type PedidoDeVigia, SemIA, separar, type Visto } from "../src/index.ts";
+import { type Apontamento, type Auditoria, auditoriaDe, comProva, contas, diarioLimpo, enxugar, fila, lerAuditoria, oQueInteressa, type PedidoDeVigia, SemIA, semNumeros, semTrabalhador, separar, trabalhoEm, type Visto } from "../src/index.ts";
+import { AUDITORIA_200, AUDITORIA_240, DIARIO_200, DIARIO_240 } from "./casos-do-vigia.ts";
 import { certo, criar, erro, servidor } from "./falso.ts";
 
 const hora = (s: number) => new Date(Date.UTC(2026, 0, 1, 14, 0, s)).toISOString().slice(11, 19);
@@ -111,4 +112,77 @@ test("fila: junta a mesma causa de vilas diferentes e põe na frente a que mais 
 	const f = fila([v("feio", "200", 1), v("feio", "200", 1), v("preso", "200", 2), v("preso", "210", 3), v("so-uma", "240", 3), v("engano", "240", 3, false)]);
 	assert.deepEqual(f.map((c) => [c.chave, c.vezes, c.vilas, c.gravidade]), [["preso", 2, ["200", "210"], 3], ["so-uma", 1, ["240"], 3], ["feio", 2, ["200"], 1]]);
 	assert.equal(f[0]!.exemplo.vila, "210");
+});
+
+/** A auditoria de um caso real; os jogos foram num fuso três horas atrás do servidor. */
+const doCaso = (linhas: readonly string[]): Auditoria => {
+	const gestos = lerAuditoria(linhas), dia = Date.parse("2026-12-30T03:00:00Z");
+	return (golem, de, ate) => (golem === "Golem" ? trabalhoEm(gestos, dia + de * 1000, dia + (ate + 1) * 1000) : undefined);
+};
+const REAL_200 = suspeita({ golem: "Golem", caso: "arvores", erro: "Golem cortou 9 árvores e ficou 163 s sem registrar nada, com as mudas ainda não replantadas.", prova: "Golem sem dizer nada por 163 s, de 14:32:22 a 14:35:05; a última linha: 9 árvores cortadas esperam muda: vou replantar" });
+const REAL_240 = suspeita({ golem: "Golem", caso: "arvores", erro: "Golem cortou as árvores do bosque e ficou cerca de 4 minutos sem replantar, por falta de muda, com o serviço parado.", prova: "[chefe] 16:41:01  Golem cortou o que cresceu e replantou: bosque.", conhecido: "replantio-parado-sem-progresso" });
+const CAUSA_200 = "Depois de anunciar o replantio de 9 árvores, Golem passa 163 s sem replantar nenhuma nem registrar outra coisa. O diário não mostra onde ele travou.";
+
+test("caso real da 240: calado, mas cortando e plantando, não vira apontamento; o da 200, parado, fica", () => {
+	const r = semTrabalhador([REAL_240], DIARIO_240, doCaso(AUDITORIA_240));
+	assert.deepEqual([r.ficam.length, r.faltouDizer.length], [0, 1]);
+	assert.match(auditoriaDe(REAL_240, DIARIO_240, doCaso(AUDITORIA_240)), /^Golem, de 16:35:15 a 16:39:27: calado, mas trabalhando: quebrou \d+ blocos, pôs \d+ \(\d+ oak_sapling\)/);
+	assert.equal(semTrabalhador([REAL_200], DIARIO_200, doCaso(AUDITORIA_200)).ficam.length, 1);
+	assert.match(auditoriaDe(REAL_200, DIARIO_200, doCaso(AUDITORIA_200)), /quase nenhum trabalho/);
+	// Sem auditoria daquele tempo, nada se conclui; e a repetição continua sendo erro.
+	assert.equal(semTrabalhador([REAL_240], DIARIO_240, () => undefined).ficam.length, 1);
+	assert.equal(semTrabalhador([{ ...REAL_240, erro: "repete 'não cheguei a' parado" }], DIARIO_240, doCaso(AUDITORIA_240)).ficam.length, 1);
+});
+
+test("contas: o silêncio leva a contagem do jogo", () => {
+	assert.match(contas(DIARIO_240, doCaso(AUDITORIA_240)).join("\n"), /^Golem sem dizer nada por 252 s, .*no jogo, calado, mas trabalhando: quebrou/m);
+	assert.match(contas(DIARIO_200, doCaso(AUDITORIA_200)).join("\n"), /^Golem sem dizer nada por 172 s, .*no jogo, quase nenhum trabalho/m);
+});
+
+test("quem só andou não é acusado de parado; quem parou, sim", () => {
+	const anotado = (andando: number, parado: number): Auditoria => () => ({ ...trabalhoEm([], 0, 172_000), caminho: { andando, esperando: 0, parado, andou: andando * 4, ativo: andando > parado } });
+	// O que a IA escreveu do caso real da 200, sem ver a caminhada.
+	const erro = { ...REAL_200, erro: "O Golem passou quase três minutos sem trabalhar nem sair do lugar no cuidado da plantação, até desistir por demorar demais para chegar ao destino." };
+	assert.equal(semTrabalhador([erro], DIARIO_200, anotado(150, 22)).faltouDizer.length, 1);
+	assert.equal(semTrabalhador([erro], DIARIO_200, anotado(10, 162)).ficam.length, 1);
+	assert.match(contas(DIARIO_200, anotado(150, 22)).join("\n"), /no jogo, calado, mas andando: .*andou 600 blocos: 150 s andando, 0 s esperando com motivo, 22 s parado/);
+});
+
+test("o /kill para ir para casa não é apontado, com o texto novo nem com o antigo; a morte de verdade é", async (t) => {
+	const vezes = (oque: string) => contas(Array.from({ length: 30 }, (_, i) => linha(i, "Golem", oque))).join("\n");
+	assert.equal(vezes("morri pelo meu /kill (20 → 0)"), "");
+	assert.equal(vezes("perdi 20 de vida (20 → 0): skeleton"), "");
+	assert.match(vezes("morri em (1 2 3): queda"), /^30 vezes/m);
+	const s = await servidor(t, certo({ erros: [], notas: "" }));
+	await criar(s.baseURL).vigiar(pedido([linha(0, "Golem", "dormindo")]));
+	const sistema = s.pedidos[0]!.corpo.system.map((x) => x.text).join("\n");
+	assert.match(sistema, /"morri pelo meu \/kill \(20 → 0\)"/);
+	assert.match(sistema, /"perdi 20 de vida \(20 → 0\)"/);
+});
+
+test("trabalhoEm: insistir no mesmo bloco não é trabalhar", () => {
+	const g = Array.from({ length: 100 }, (_, i) => ({ quando: i * 1000, oque: "quebrou" as const, onde: { x: 1, y: 2, z: 3 } }));
+	assert.deepEqual([trabalhoEm(g, 0, 100_000).quebrou, trabalhoEm(g, 0, 100_000).trabalhou], [1, false]);
+});
+
+test("conferirVigia: recusa a causa com os 163 s da 200 no caso da 240, e aceita na própria 200", async (t) => {
+	const conferir = async (diario: string[], a: Apontamento, causa: string) => {
+		const s = await servidor(t, certo({ conferidos: [{ procede: true, chave: "replantio-parado-sem-progresso", causa, regra: "r" }], faltou: [] }));
+		return (await criar(s.baseURL).conferirVigia({ vila: "x", estado: [], contas: contas(diario), chaves: [], diario: enxugar(diario) }, [a]))[0]!;
+	};
+	const colada = await conferir(DIARIO_240, REAL_240, CAUSA_200);
+	assert.deepEqual([colada.procede, colada.semTrecho], [false, true]);
+	assert.match(colada.causa, /163 s/);
+	assert.equal((await conferir(DIARIO_200, REAL_200, CAUSA_200)).procede, true);
+	assert.equal((await conferir(DIARIO_240, REAL_240, "às 14:32:22 travou")).procede, false);
+	assert.equal((await conferir(DIARIO_240, REAL_240, "travou em (431 102 -480)")).procede, false);
+	assert.equal((await conferir(DIARIO_240, REAL_240, "às 16:35:15 faltou muda em (449 79 116), por cerca de 250 s")).procede, true);
+	// A linha de um colega serve perto da prova, e não de longe.
+	const colega = (h: string) => [` 1.0  [Golem2] ${h}  dormindo`, ...DIARIO_240];
+	assert.equal((await conferir(colega("16:37:07"), REAL_240, "nada até 16:37:07")).procede, true);
+	assert.equal((await conferir(colega("15:02:07"), REAL_240, "nada até 15:02:07")).procede, false);
+});
+
+test("semNumeros: o erro já conhecido vai ao vigia sem hora, lugar nem conta de outra vila", () => {
+	assert.equal(semNumeros("ficou 163 s em (1 2 -3) às 14:32:22"), "ficou N s em tal lugar às tal hora");
 });

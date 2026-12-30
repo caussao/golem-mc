@@ -1,8 +1,8 @@
 import type { Passo } from "@golem/planejador";
-import { type Contexto, Falha } from "./contexto.ts";
+import { chave, type Contexto, Falha } from "./contexto.ts";
 import { compactarNeve, fabricar, fundir, irAoSeco } from "./fabricar.ts";
 import { sairDaAgua } from "./folego.ts";
-import { tirarDoBau } from "./guardar.ts";
+import { BauComMenos, itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { abrirEspaco } from "./inventario.ts";
 import { juntarMudas } from "./bosque.ts";
 import { juntarSementes } from "./lavoura.ts";
@@ -35,7 +35,15 @@ export async function executarPasso(ctx: Contexto, p: Passo): Promise<void> {
 	switch (p.tipo) {
 		case "bau": {
 			const [x, y, z] = p.bau.split(",").map(Number) as [number, number, number];
-			return tirarDoBau(ctx, { x, y, z }, p.item, p.quantidade, true);
+			try {
+				return await tirarDoBau(ctx, { x, y, z }, p.item, p.quantidade, true);
+			} catch (falha) {
+				if (!(falha instanceof BauComMenos)) throw falha;
+				// Um colega levou antes. Só segue quem agora sabe disso: com a memória velha, ele voltaria ao mesmo baú para sempre.
+				const l = meusBaus(ctx, (await ctx.corpo.estado()).dimensao).find((b) => chave(b) === p.bau);
+				if ((l && itensDoBau(l).get(p.item) || 0) >= p.quantidade) throw falha;
+				return ctx.registrar(`${falha.message}: refaço a conta com o que há`);
+			}
 		}
 		case "coletar": return p.item === "wheat_seeds" ? juntarSementes(ctx, p.quantidade) : p.item.endsWith("_sapling") ? juntarMudas(ctx, p.item, p.quantidade) : coletar(ctx, p.item, p.quantidade, p.blocos, undefined, p.basta);
 		case "cacar": return cacar(ctx, p.item, p.quantidade, p.mobs);

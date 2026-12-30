@@ -115,3 +115,21 @@ test("dormitório da equipe fechado sem carvão: entrega na hora, com as tochas 
 	assert.ok(pedidos.has("torch"), [...pedidos].join());
 	assert.equal(depois.vistoria?.erros, 0, depois.vistoria?.amostra?.join("; "));
 });
+
+test("encosta longe da parede não é erro da casa; encostada nela, é; e pedregulho largado também", async () => {
+	const { m, ctx, obra, la } = await casaPronta();
+	const { x: L } = obra.projeto.tamanho, z = 1;
+	// A grama que já estava lá e o vão fundo do lado, como no dormitório da vila 210.
+	const grama = [{ x: -3, y: 1, z }, { x: -4, y: 1, z }], vao = [{ x: L + 4, y: -1, z }, { x: L + 5, y: -1, z }];
+	for (const p of grama) m.mundo.set(k(la(p)), "grass_block");
+	for (const p of vao) m.mundo.set(k(la(p)), "air");
+	const ver = async (volta: Pos[]) => vistoriarObra(ctx, { id: 1, dono: "x", nomeDoDono: "x", pedido: {}, fase: "pronta", desenho: "estilo", perto: obra.origem, ...obra, volta, alicerce: [...obra.alicerce, ...vao] });
+	const longe = await ver(grama);
+	assert.deepEqual([longe.erros, longe.terra], [0, 4], longe.amostra.join("; "));
+	assert.ok(longe.conserto, "quem veio conferir ainda ajeita a terra");
+	const colada = { x: -1, y: 1, z };
+	m.mundo.set(k(la(colada)), "grass_block");
+	m.mundo.set(k(la(grama[0]!)), "cobblestone");
+	const perto = await ver([...grama, colada]);
+	assert.deepEqual([perto.erros, perto.terra], [2, 3], perto.amostra.join("; "));
+});

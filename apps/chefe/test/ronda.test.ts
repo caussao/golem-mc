@@ -19,22 +19,23 @@ test("a ronda recebe a situação toda, e o que ela manda chega ao Golem com o m
 	const { quadros, cerebro } = ia((q) => {
 		if (mandou) return [];
 		mandou = true;
-		return [{ tipo: "mandar", golem: "G2", servico: "juntar coal", quantidade: 20, motivo: "sem carvão a vila fica no escuro" }, { tipo: "avisar", texto: "falta carvão, G2 vai buscar" }];
+		return [{ tipo: "mandar", golem: "G1", servico: "juntar coal", quantidade: 20, motivo: "sem carvão a vila fica no escuro" }, { tipo: "avisar", texto: "falta carvão, G1 vai buscar" }];
 	});
 	const m = await comTudo(["G1", "G2", "G3"], casa, { cerebro });
-	for (const g of m.golems) g.mais = { corpo: { vida: 18, fome: 15 }, hora: { noite: false, falta: 6 * 60_000 }, leva: { cobblestone: 12 }, mortes: [{ quando: 1_000_000, como: "morri para um creeper" }] };
+	for (const g of m.golems) g.mais = { corpo: { vida: 18, fome: 15 }, hora: { noite: false, falta: 6 * 60_000 }, leva: { cobblestone: 12 }, mapa: g.id === "G1" ? [] : ["no chão, o mais perto: sand 120 a leste (120, 0)"], mortes: [{ quando: 1_000_000, como: "morri para um creeper" }] };
 	for (let i = 0; i < 100; i++) { for (const g of m.golems) if (g.atual?.tipo === "erguer") g.andar(0); await voltas(m, 1); }
 	const q = quadros[0]!;
 	assert.equal(q.golems.length, 3);
 	assert.match(q.golems[0]!.mortes!, /creeper/);
+	assert.deepEqual(q.mapa, ["no chão, o mais perto: sand 120 a leste (120, 0)"], "de quem já tem o que contar");
 	assert.match(q.hora, /dia, faltam \d+ min/);
 	assert.ok(q.metas.length >= 6 && q.servicos.length > 0 && q.lotes.length > 0);
-	const g2 = m.golems[1]!;
+	const g2 = m.golems[0]!;
 	assert.equal(g2.atual?.tipo, "erguer", "a obra anda: ele acaba primeiro");
 	g2.acabar();
 	await voltas(m, 3);
 	assert.ok(g2.historico.some((t) => t.tipo === "juntar" && t.item === "coal" && t.quantidade === 20), g2.historico.map((t) => t.texto).join());
-	assert.equal(m.ditos.filter((d) => d === "falta carvão, G2 vai buscar").length, 1);
+	assert.equal(m.ditos.filter((d) => d === "falta carvão, G1 vai buscar").length, 1);
 });
 
 test("a IA lenta não segura a equipe, e o que ela disser de quem já mudou de serviço não vale mais", async () => {

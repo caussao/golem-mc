@@ -35,7 +35,12 @@ export function lembrarCerca(ctx: Pick<Contexto, "memoria">, nova: Cerca): void 
 export const cercado = (c: Caixa, p: Pos) =>
 	p.x >= c.min.x + 1 && p.x < c.max.x && p.z >= c.min.z + 1 && p.z < c.max.z && p.y >= c.min.y && p.y <= c.max.y + 1;
 
-const meio = (p: Pos): Pos => ({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 });
+export const meio = (p: Pos): Pos => ({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 });
+
+/** No vão da porteira ou encostado nela: nem dentro nem fora. */
+export const noVao = (c: Cerca, p: Pos) => !passou(c, p) && noPlano(meio(c.porteira), p) < 1.1 && Math.abs(p.y - c.porteira.y) < 1.6;
+/** Do vão para dentro o bastante para a porteira fechar atrás do bicho mais largo. */
+export const passou = (c: Cerca, p: Pos) => cercado(c, p) && noPlano(meio(c.porteira), p) >= 1.1;
 
 async function aberta(ctx: Contexto, c: Cerca): Promise<boolean | undefined> {
 	const [b] = await ctx.corpo.blocos([c.porteira]);

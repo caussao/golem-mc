@@ -64,9 +64,12 @@ function contar(texto: string): Contagem | undefined {
 	const m = new RegExp(`^(${NUM}) ?x? (?:(packs?|stacks?|pilhas?|duzias?) (?:de )?)?(\\S.*)$`).exec(t);
 	if (!m) return { n: undefined, resto: t, definido: artigo !== null };
 	const n = (NUMEROS.get(m[1]!) ?? Number(m[1])) * (!m[2] ? 1 : m[2].startsWith("duzia") ? 12 : 64);
-	// "duas de ferro" fala de algo dito antes.
-	return /^d[eoa]s? /.test(m[3]!) ? undefined : { n, resto: m[3]!, definido: artigo !== null };
+	const resto = m[3]!, semDe = resto.replace(/^de /, "");
+	// "Dez de areia" são dez areias. "Duas de ferro" fala de algo dito antes, como picaretas; dez de ferro, ninguém pede picareta.
+	const deAlgo = semDe !== resto && !/^duas$|^uma$/.test(m[1]!) && (n >= 8 || !FAZ_FERRAMENTA.test(semDe));
+	return /^d[eoa]s? /.test(resto) && !deAlgo ? undefined : { n, resto: semDe, definido: artigo !== null };
 }
+const FAZ_FERRAMENTA = /^(?:ferro|ouro|diamante|pedra|madeira|couro|cobre|netherita?e?)s?$/;
 
 /** Uma ordem só, já em minúsculas e sem acento. */
 function lerParte(f: string, jogo: Jogo, comoEscrito: (nome: string) => string, ctx: Contexto): Ordem[] | undefined {
