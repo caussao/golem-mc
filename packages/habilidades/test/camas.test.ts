@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Entidade, Pos } from "@golem/corpo";
 import { Memoria, Quadro } from "@golem/memoria";
-import { camaQueDa, colegasSemCama, contarCamas, faltamCamas, laParaJuntar } from "../src/camas.ts";
+import { andaAte, camaQueDa, colegasSemCama, contarCamas, faltamCamas, laParaJuntar } from "../src/camas.ts";
 import type { Contexto } from "../src/contexto.ts";
 import { Elos } from "../src/equipe.ts";
 import { cacar } from "../src/minerar.ts";
@@ -84,6 +84,14 @@ test("lã repartida: perto da noite, quem tem uma parte das três a leva ao esto
 	contarCamas(b!, tem({ white_wool: 1, white_bed: 1 }));
 	trocar();
 	assert.equal(await olhar(), false, "já há cama para as duas");
+}));
+
+test("o caminho de volta conta o /tp até o colega que está ao lado dos baús", () => equipe(["Ana", "Bia"], ([a], trocar) => {
+	trocar();
+	const longe = { x: 300, y: 64, z: 0, dimensao: "overworld" }, bau = { x: 10, y: 64, z: 0 };
+	assert.equal(andaAte(a!, longe, bau), 10);
+	assert.equal(andaAte(a!, { ...longe, x: 100 }, bau), 90, "de perto ele anda");
+	assert.equal(andaAte({ ...a!, comandos: { kill: false, tp: false, incerto: false } }, longe, bau), 290);
 }));
 
 test("sozinho, nada disso existe", () => {

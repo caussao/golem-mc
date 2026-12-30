@@ -291,11 +291,15 @@ export interface Arredores {
 const MS_POR_BLOCO = 250;
 const horaDaVolta = (e: Pos, perto?: Arredores) => perto?.ate !== undefined && Date.now() + distancia(e, perto.onde) * MS_POR_BLOCO >= perto.ate;
 
+/** Um item tão acima dos pés só se pega subindo: por uma maçã na copa da vizinha ele cavava o tronco dela e perdia meio minuto. */
+const SO_SUBINDO = 2;
+
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
 	try {
 		await minerar(ctx, item, quantidade, blocos, perto);
 		// A maçã, a muda e o carvão que caíram junto também servem a alguém. Com a mochila no fim, só o que ele veio buscar.
-		if ((await ctx.corpo.inventario()).length < 30) await apanhar(ctx, valeApanhar, 8);
+		const { y } = await ctx.corpo.estado();
+		if ((await ctx.corpo.inventario()).length < 30) await apanhar(ctx, (id, onde) => valeApanhar(id) && onde.y < y + SO_SUBINDO, 8);
 	} finally {
 		ctx.equipe?.soltarTodas("area:");
 	}
@@ -503,6 +507,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	const achados: Alvo[] = [];
 	let contou = Date.now();
 	let picaretas = 0;
+	let saidas = 0;
 	if (!perto) await garantirEspada(ctx, blocos, async (n) => minerar(ctx, "cobblestone", n, ["stone"], { onde: await ctx.corpo.estado(), raio: PEDRA_DO_MACHADO }));
 	for (;;) {
 		if (horaDaVolta(await ctx.corpo.estado(), perto)) return apanhar(ctx, item);
@@ -537,6 +542,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		if (completo && !bloco) return solto ? undefined : apanhar(ctx, item);
 		if (!bloco) {
 			if (perto) return apanhar(ctx, item);
+			if (saidas++ < 2 && blocos.some((b) => EM_TODA_PARTE.test(b)) && await sairDoTerreno(ctx)) continue;
 			if (await irAoLembrado(ctx, item, blocos, pular)) continue;
 			ctx.procura = { item, vezes: ctx.procura.item === item ? ctx.procura.vezes + 1 : 1 };
 			if (ctx.procura.vezes > 25) {
@@ -740,6 +746,40 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 	const la = { x: meio.x + ((e.x - meio.x) / d) * longe, z: meio.z + ((e.z - meio.z) / d) * longe };
 	ctx.registrar("o que há aqui está embaixo da obra: vou procurar mais longe");
 	await irPara(ctx, { ...la, y: alturaEm(obra.dimensao, la) ?? e.y }, { alcance: 5, prazo: 40 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
+}
+
+/** Pedra e terra há em toda parte: o que falta é sair do terreno da vila. */
+const EM_TODA_PARTE = /^(?:stone|dirt|grass_block)$/;
+/** A olhada traz os 500 blocos mais próximos, e de pedra isso são só uns nove passos: tão longe do terreno já sobram livres. */
+const ALEM_DO_TERRENO = 8;
+
+/**
+ * No meio dos lotes toda pedra à vista é de alguma obra. Vai ao lugar livre mais próximo, em vez de partir para longe.
+ * `false`: não está no terreno, ou não há lugar conhecido por perto.
+ */
+async function sairDoTerreno(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	const [daEquipe, obras] = [terraDaEquipe(ctx, e.dimensao), protegidas(ctx, e.dimensao)];
+	const ocupado = (p: Pos) => daEquipe(p) || obras.some((c) => dentroDe({ ...c, min: { ...c.min, y: -64 } }, p, 3));
+	const folga = (p: Pos) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([x, z]) => !ocupado(mais(p, x! * ALEM_DO_TERRENO, 0, z! * ALEM_DO_TERRENO)));
+	if (folga(e)) return false;
+	for (let raio = 12; raio <= 96; raio += 12) for (let i = 0; i < 16; i++) {
+		// No meio do pedaço do mapa: é dali que ele sabe a altura do chão.
+		const [x, z] = [e.x + Math.cos((i * Math.PI) / 8) * raio, e.z + Math.sin((i * Math.PI) / 8) * raio].map((v) => Math.floor(v / 16) * 16 + 8) as [number, number];
+		const p = { x, y: e.y, z };
+		const chao = alturaEm(e.dimensao, p);
+		if (chao === undefined || Math.abs(chao - e.y) > 20 || !folga(p) || !serve(ctx, { chave: MOLHADO, ...p }) || (await ctx.corpo.blocos([{ ...p, y: chao }, { ...p, y: chao - 1 }])).some((b) => SUBMERSO.test(b.id))) continue;
+		ctx.registrar(`aqui é tudo terreno da vila: vou até ${texto({ ...p, y: chao })}, fora dele`);
+		try {
+			await irPara(ctx, { ...p, y: chao }, { alcance: 3, prazo: 30 + raio });
+			return true;
+		} catch (x) {
+			if (!(x instanceof Falha)) throw x;
+			ctx.registrar(x.message);
+			return false;
+		}
+	}
+	return false;
 }
 
 type Alvo = Pos & { id: string; exposto: boolean };

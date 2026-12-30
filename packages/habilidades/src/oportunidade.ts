@@ -4,7 +4,6 @@ import { mudaDe, replantar, type Toco, tocos } from "./bosque.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { abastecer } from "./estoque.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
-import { LONGE_A_PE } from "./jogadores.ts";
 import { COMIDAS } from "@golem/planejador";
 import { hostil } from "./bravos.ts";
 import { tenho } from "./inventario.ts";
@@ -13,7 +12,7 @@ import { irPara } from "./mover.ts";
 import { conseguirSo, emCercado, estaComNome } from "./passeios.ts";
 import { estacoes, intocavel } from "./protegidas.ts";
 import { eNoite, faltaParaNoite } from "./sobreviver.ts";
-import { camaQueDa, contarCamas, faltamCamas, laParaJuntar } from "./camas.ts";
+import { andaAte, camaQueDa, contarCamas, faltamCamas, laParaJuntar } from "./camas.ts";
 import { noMeuCercado } from "./cercas.ts";
 
 interface Regra {
@@ -254,10 +253,7 @@ export class Oportunidades {
 	#laDaVez(e: Pos & { dimensao: string }): string | undefined {
 		const estoque = this.#ctx.memoria.guardado<Pos[]>("estoque da equipe")?.[0], falta = faltaParaNoite(this.#ctx);
 		if (!estoque || !falta || falta > JUNTAR_LA_MS) return undefined;
-		const longe = noPlano(e, estoque);
-		// De muito longe ele vai de `/tp` até o colega mais perto dos baús, e só o resto é a pé.
-		const anda = longe < LONGE_A_PE ? longe : Math.min(longe, ...(this.#ctx.equipe?.colegas?.() ?? []).filter((c) => c.dimensao === e.dimensao).map((c) => noPlano(c, estoque)));
-		return anda * MS_POR_BLOCO < falta ? laParaJuntar(this.#ctx, e.dimensao, longe < AO_LADO_DO_ESTOQUE) : undefined;
+		return andaAte(this.#ctx, e, estoque) * MS_POR_BLOCO < falta ? laParaJuntar(this.#ctx, e.dimensao, noPlano(e, estoque) < AO_LADO_DO_ESTOQUE) : undefined;
 	}
 
 	/** Deixa a sua no estoque; se com ela já há três, faz a cama ali mesmo, com a madeira dos baús. */

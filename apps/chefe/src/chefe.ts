@@ -46,7 +46,8 @@ const EVITAR_DELA = 30 * 60_000;
 
 type Fase = "sem-vila" | "olhando" | "erguendo" | "pronta";
 /** Uma tarefa nas mãos de um Golem. */
-interface Mutirao { guia: string; camas: Map<string, Pos>; desde: number; dentro: boolean }
+/** `dentro`: as camas estão armadas. `folga`: o guia já foi solto para usar o dia que sobrou. */
+interface Mutirao { guia: string; camas: Map<string, Pos>; desde: number; dentro: boolean; folga?: true }
 interface Entrega {
 	chave: string;
 	golem: string;
@@ -250,6 +251,10 @@ const PERTO_DO_DORMITORIO = 8;
 /** O que o guia anda, no escuro, ao todo. */
 const MUTIRAO_LONGE = 100;
 const MUTIRAO_GUIA = 2.5 * 60_000;
+/** Quanto falta para escurecer quando os outros são chamados, quando o guia volta e quando ainda vale soltá-lo. */
+const MUTIRAO_CHAMA = 15_000;
+const MUTIRAO_GUIA_VOLTA = 45_000;
+const MUTIRAO_FOLGA = 75_000;
 const MUTIRAO_TODOS = 2 * 60_000;
 const MUTIRAO_DE_NOVO = 60_000;
 const TENTATIVAS_POR_NOITE = 2;
@@ -1018,9 +1023,20 @@ export class Chefe implements Central {
 			// Todos já acordaram, ou ainda não escureceu e eles esperam ao lado da cama.
 			if (this.#faltaParaNoite() > MUTIRAO_ANTES) { this.#mutirao = undefined; return; }
 			m.desde = agora;
+			// Com as camas armadas e dia pela frente, o guia põe os baús em ordem em vez de esperar parado.
+			const guia = this.#contatos.find((c) => c.id === m.guia)!, r = this.#respondeu(guia.id), baus = this.#baus();
+			if (sua && r && !m.folga && this.#faltaParaNoite() > MUTIRAO_FOLGA && baus.length > 0 && r.sabe.includes("arrumar")) {
+				m.folga = true;
+				this.#devolver(sua, "as camas estão armadas, e ainda não dá para deitar", false);
+				await guia.soltar(sua.chave).catch(() => undefined);
+				await this.#entregarA(guia, r, this.#arrumar(baus));
+				return;
+			}
 		} else if (agora - m.desde > MUTIRAO_TODOS) return this.#desfazerMutirao("em dois minutos não estavam todos na cama");
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id), cama = m.camas.get(c.id);
+			// De /tp eles chegam em segundos: chamados antes, ficariam parados ao lado da cama. O guia volta a pé, e antes deles.
+			if (!noite && this.#faltaParaNoite() > (c.id === m.guia ? MUTIRAO_GUIA_VOLTA : MUTIRAO_CHAMA)) continue;
 			if (!r || !cama || r.pausado || entregas.some((e) => e.golem === c.id && e.tipo === "dormir")) continue;
 			const armada = r.tem?.cama && Math.hypot(r.tem.cama.x - cama.x, r.tem.cama.z - cama.z) < 1.5;
 			await this.#mandarDormir(c, { cama, armar: r.tem?.camaNaMao && !armada ? [cama] : [], ...(c.id === m.guia ? {} : { junto: this.#nome(m.guia) }) }, `${this.#nome(m.guia)} já está no dormitório: vai até ele`);
@@ -1288,6 +1304,8 @@ export class Chefe implements Central {
 	/** É noite, ou já vai ser, isto fica na superfície e longe, e ele não tem armadura. */
 	#noEscuro(c: Contato, item: string): boolean {
 		const r = this.#respondeu(c.id);
+		// Daqui a pouco todos vão para a cama: só o que há por perto.
+		if (this.#mutirao && item !== "cobblestone") return true;
 		if (!r || !semArmadura(r) || !(soDeDia(item, this.#estoque()) || this.#longe(item).longe)) return false;
 		return this.#eNoite() === true || (r.hora !== undefined && !r.hora.noite && r.hora.falta < ANTES_DA_NOITE);
 	}
@@ -1536,7 +1554,11 @@ export class Chefe implements Central {
 		} else if (e.tipo === "arrumar") {
 			this.#estado.arrumou = this.#agora();
 			this.#registrar(`${r.nome} arrumou os baús`);
-		} else if (e.tipo === "dormir") this.#sonoDepoisDe = this.#agora() + SONO_FEITO;
+		} else if (e.tipo === "dormir") {
+			this.#sonoDepoisDe = this.#agora() + SONO_FEITO;
+			// A hora que os outros contam ainda é a de antes: sem isto, ele os mandaria deitar outra vez.
+			this.#mutirao = undefined;
+		}
 		else {
 			if (e.adiantada) (this.#estado.adiantado ??= []).push({ golem: e.golem, item: e.item!, quantidade: e.quantidade! });
 			else this.#chegou.set(e.item!, this.#agora());

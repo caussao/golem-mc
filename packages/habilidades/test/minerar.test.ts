@@ -5,6 +5,7 @@ import { chave, Falha } from "../src/contexto.ts";
 import { Memoria } from "@golem/memoria";
 import { longeQueVale } from "../src/explorar.ts";
 import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, semOsDoFundo, tempoAte } from "../src/minerar.ts";
+import { lembrarSuperficie } from "../src/mover.ts";
 import { proteger, protegerArea } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -564,4 +565,27 @@ test("de um veio enorme de carvão ele leva o pedido e um pouco mais; o de ferro
 	const carvao = await tirar("coal_ore", "coal");
 	assert.ok(carvao >= 6 && carvao <= 14, `${carvao} carvões`);
 	assert.equal(await tirar("iron_ore", "raw_iron"), 36);
+});
+
+test("no meio da vila, toda pedra à vista é de um lote: sai do terreno e tira ali ao lado, em vez de partir para longe", async () => {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	for (let cx = -3; cx <= 3; cx++) for (let cz = -3; cz <= 3; cz++) lembrarSuperficie("overworld", cx, cz, 64);
+	const pedras: Pos[] = [];
+	for (let x = -45; x <= 45; x++) for (let z = -45; z <= 45; z++) pedras.push({ x, y: 63, z });
+	for (const p of pedras) m.mundo.set(chave(p), "stone");
+	const ctx = m.contexto();
+	const { blocos, quebrar } = ctx.corpo;
+	const perto = (p: Pos) => Math.hypot(p.x - m.eu.x, p.z - m.eu.z);
+	Object.assign(ctx, { equipe: { pegar: () => true, soltar() {}, soltarTodas() {}, alheias: () => new Map(), pulsar() {}, colegas: () => [], terras: [{ dimensao: "overworld", min: { x: -12, y: -64, z: -12 }, max: { x: 12, y: 320, z: 12 } }] } });
+	Object.assign(ctx.corpo, {
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 1.5, soltaItem: true })),
+		quebrar: async (p: Pos) => { await quebrar(p); m.dar([["cobblestone", 1]]); },
+		// Como a ponte: só os 200 mais próximos.
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: pedras.filter((p) => m.estado(p) === "stone").sort((a, b) => perto(a) - perto(b)).slice(0, 200).map((p) => ({ ...p, id: "stone", exposto: true })) }),
+	});
+	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "cobblestone", 6, ["stone"]);
+	assert.ok((m.itens.get("cobblestone") ?? 0) >= 6, ctx.diario.join("; "));
+	assert.ok(!ctx.diario.some((l) => l.startsWith("procurando")), ctx.diario.join("; "));
+	assert.ok(perto({ x: 0.5, y: 64, z: 0.5 }) < 60, `foi parar em ${m.eu.x} ${m.eu.z}`);
 });

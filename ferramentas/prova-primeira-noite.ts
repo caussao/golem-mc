@@ -125,9 +125,8 @@ try {
 			return { camas, las, cada };
 		};
 		if (repartida) {
-			m.comando(...["white_bed", "white_bed", "white_bed", "white_wool", "oak_log 16"].map((i, n) => `item replace block ${bau.x} ${bau.y} ${bau.z} container.${n} with ${i}`), "give Golem3 white_wool 2", `forceload add ${bau.x + 300} ${bau.z}`);
-			await esperar(8_000);
-			m.comando(`execute positioned ${bau.x + 300} ~ ${bau.z} positioned over motion_blocking_no_leaves run tp Golem3 ~ ~1 ~`, "forceload remove all", "time set 8500");
+			m.comando(...["white_bed", "white_bed", "white_bed", "white_wool", "oak_log 16"].map((i, n) => `item replace block ${bau.x} ${bau.y} ${bau.z} container.${n} with ${i}`), `forceload add ${bau.x + 300} ${bau.z}`);
+			m.comando("time set 8500");
 			for (const x of memorias) x.lembrar({ tipo: "bau", chave: "chest", dimensao: "overworld", ...bau, origem: "visto", dados: { itens: { white_bed: 3, white_wool: 1, oak_log: 16 } } });
 			await esperar(15_000);
 		}
@@ -137,6 +136,15 @@ try {
 			{ tipo: "juntar", texto: "juntar comida", item: "comida", quantidade: 24, ...serve }, { tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve },
 		];
 		const fins = nomes.map(async (n, i) => linha(`  ${n}, ${tarefas[i]!.texto}: ${(await mandar(n, tarefas[i]!, Number(values.minutos) * 60)).como}`));
+		if (repartida) {
+			// Só depois de começar: ao receber a tarefa com os baús longe, ele já iria de /tp até eles.
+			await esperar(8_000);
+			m.comando(`execute positioned ${bau.x + 300} ~ ${bau.z} positioned over motion_blocking_no_leaves run tp Golem3 ~ ~1 ~`, "forceload remove all");
+			await esperar(1_500);
+			const q = await m.posicao("Golem3");
+			m.comando("give Golem3 white_wool 2");
+			linha(`  Golem3 recebeu 2 lãs a ${Math.round(Math.hypot(q.x - bau.x, q.z - bau.z))} blocos do baú, aos ${segundos(inicio)} s`);
+		}
 		let feitas = { camas: 0, las: 0, cada: [] as string[] }, antes = "", todas: number | undefined;
 		while (segundos(inicio) < Number(values.minutos) * 60 && await hora() < 12_500) {
 			feitas = await contar();

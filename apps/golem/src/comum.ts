@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
+import { abastecer, andaAte, camaNaMao, centro, colegasSemCama, colocarCama, comidaPronta, completarCor, contarCamas, type Contexto, distancia, entregaEsperaODia, esperarAbrigado, Falha, faltaParaNoite, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, tirarDoBau, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -159,7 +159,7 @@ async function anoiteceNaVolta(ctx: Contexto, baus: readonly Pos[]): Promise<boo
 	const falta = faltaParaNoite(ctx);
 	if (falta === undefined) return false;
 	const e = await ctx.corpo.estado();
-	return falta < ANOITECENDO_MS + Math.min(...baus.map((b) => distancia(b, e)), 300) * MS_POR_BLOCO;
+	return falta < ANOITECENDO_MS + Math.min(...baus.map((b) => andaAte(ctx, e, b)), 300) * MS_POR_BLOCO;
 }
 
 async function buscarLaGuardada(ctx: Contexto, itens: ReadonlyMap<string, number>, la: string): Promise<boolean> {

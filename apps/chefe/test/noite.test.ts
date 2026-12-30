@@ -470,6 +470,39 @@ test("mutirão da cama: anoiteceu com as camas no baú; quem está mais perto ar
 	if (obra) assert.equal(nome(obra), nomeDela, "cada um retoma a sua obra");
 });
 
+test("mutirão da cama antes de escurecer: armadas as camas, o guia arruma os baús e os outros trabalham até dar para deitar; ao acordar ninguém é mandado deitar de novo", async () => {
+	const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
+	const [, guia] = m.golems as [GolemDeMentira, GolemDeMentira];
+	noite(m.golems, false, 2.4 * 60_000);
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G2"], m.golems.map(oque).join());
+	guia.andar();
+	noite(m.golems, false, 100_000);
+	await m.passar(1);
+	assert.equal(oque(guia), "arrumar");
+	for (const g of m.golems) g.acabar();
+	noite(m.golems, false, 60_000);
+	await m.passar(3);
+	assert.equal(m.deitam().length, 0, "ainda há dia para trabalhar");
+	assert.ok(m.golems.every((g) => g.atual?.tipo !== "juntar" || g.atual.item === "cobblestone"), `${m.golems.map(oque).join()}: nada que leve para longe`);
+	noite(m.golems, false, 40_000);
+	await m.passar(1);
+	assert.deepEqual(m.deitam(), ["G2"], "o guia volta antes");
+	noite(m.golems, false, 14_000);
+	await m.passar(1);
+	assert.equal(m.deitam().length, 4);
+	assert.ok(m.golems.every((g) => g === guia || m.lugar(g)!.junto === "G2"));
+	// Os dois minutos contam da chamada, e não de quando o guia chegou.
+	noite(m.golems, true);
+	await m.passar(1, 110_000);
+	assert.equal(m.deitam().length, 4);
+	// Acordaram, e a hora que eles contam ainda é a da noite.
+	for (const g of m.golems) { g.tem = { ...g.tem!, cama: m.lugar(g)!.cama }; g.acabar(); }
+	m.bau.white_bed = 0;
+	await m.passar(3);
+	assert.equal(m.deitam().length, 0, m.golems.map(oque).join());
+});
+
 test("mutirão da cama: não dá em dois minutos, tenta mais uma vez e não insiste; nem com pouca noite pela frente, nem com cama de menos", async () => {
 	const m = await camasNoBau([[60, 0], [-20, 0], [0, 150], [0, 90]]);
 	noite(m.golems, true);

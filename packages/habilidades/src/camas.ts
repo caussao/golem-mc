@@ -1,5 +1,7 @@
-import type { Contexto } from "./contexto.ts";
+import type { Pos } from "@golem/corpo";
+import { type Contexto, noPlano } from "./contexto.ts";
 import { itensDoBau, meusBaus } from "./guardar.ts";
+import { LONGE_A_PE } from "./jogadores.ts";
 
 /** Uma linha por Golem na memória comum: as camas que ele tem e a lã que carrega, por cor. */
 const CONTA = "camas-da-equipe";
@@ -60,6 +62,14 @@ export function laParaJuntar(ctx: Contexto, dimensao: string, aoLado: boolean): 
 	return [...new Set(todos.flatMap((c) => Object.keys(c.las)))]
 		.filter((la) => soma(la) >= LAS_DA_CAMA && ((dele.las[la] ?? 0) > 0 || (aoLado && (guardado.las[la] ?? 0) >= LAS_DA_CAMA)))
 		.sort((a, b) => soma(b) - soma(a))[0];
+}
+
+/** Quanto ele anda até o estoque: de muito longe vai de `/tp` até o colega mais perto de lá, e só o resto é a pé. */
+export function andaAte(ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos): number {
+	const longe = noPlano(e, destino);
+	if (longe < LONGE_A_PE || ctx.comandos?.tp === false) return longe;
+	const [perto = longe] = (ctx.equipe?.colegas?.() ?? []).filter((c) => c.dimensao === e.dimensao).map((c) => noPlano(c, destino)).sort((a, b) => a - b);
+	return perto + LONGE_A_PE / 2 <= longe ? perto : longe;
 }
 
 /** Quantos colegas continuam sem cama e sem lã para uma. */

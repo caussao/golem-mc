@@ -201,3 +201,15 @@ test("não conseguiu pôr os pés em cima do pé da árvore: tira o pé e sobe d
 	assert.equal(m.eu.y, 64, "desceu");
 	ctx.memoria.fechar();
 });
+
+test("terminada a coleta, recolhe o que ficou no chão em volta e deixa o que parou na copa da vizinha", async () => {
+	const { ctx } = mata([[4, 4]]);
+	const item = (uuid: string, y: number) => ({ uuid, tipo: "item", x: 6.5, y, z: 0.5, distancia: 3, item: { id: "apple", quantidade: 1 } });
+	ctx.corpo.entidades = async () => [item("chao", 64), item("copa", 67)] as unknown as Awaited<ReturnType<typeof ctx.corpo.entidades>>;
+	const { ir } = ctx.corpo;
+	const foi = new Set<number>();
+	ctx.corpo.ir = async (p, o) => { if (p.x === 6.5) foi.add(Math.floor(p.y)); return ir(p, o); };
+	await coletar(ctx, "oak_log", 4, ["oak_log"]);
+	assert.deepEqual([...foi], [64]);
+	ctx.memoria.fechar();
+});
