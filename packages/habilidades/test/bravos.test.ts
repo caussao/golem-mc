@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
-import { abrigar, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
+import { abrigar, comer, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
 import { esperandoFechado, fechadoNoChao } from "../src/subsolo.ts";
 
 type Bicho = Pos & { uuid: string; tipo: string; vida: number; especie?: Especie; atrasDaParede?: boolean };
@@ -637,4 +637,81 @@ test("o túnel da noite não abre célula encostada em lava", async () => {
 	await c.agir();
 	assert.ok(c.cavados.length > 40, String(c.cavados.length));
 	assert.ok(c.cavados.every((p) => p.y >= 62 || Math.abs(p.x - 4) > 1), JSON.stringify(c.cavados.filter((p) => Math.abs(p.x - 4) <= 1)));
+});
+
+/** Um chão com uma árvore a seis blocos, e os troncos que ele corta entram na mochila. */
+function anoitecerComArvore(bichos: Bicho[], itens: Record<string, number>) {
+	const ehTronco = (p: Pos) => Math.floor(p.x) === 6 && Math.floor(p.z) === 0 && p.y >= 64 && p.y < 69;
+	const c = noite(bichos, itens, (p) => p.y >= 64);
+	const cortados = new Set<number>();
+	const { blocos, quebrar } = c.corpo as unknown as { blocos: (ps: readonly Pos[]) => Promise<Bloco[]>; quebrar: (p: Pos) => Promise<void> };
+	const tem = (p: Pos) => ehTronco(p) && !cortados.has(Math.floor(p.y));
+	Object.assign(c.corpo, {
+		blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => (tem(b) ? { ...b, id: "oak_log", ar: false, altura: 1, dureza: 2 } : ehTronco({ ...b, y: b.y - 2 }) && b.y >= 69 ? { ...b, id: "oak_leaves", ar: false, altura: 1, dureza: 0.2 } : b)),
+		varrer: async (_: number, quais: readonly string[] = []) => ({ pontos: [], pedacos: [], achados: quais.includes("oak_log") ? [64, 65, 66, 67, 68].map((y) => ({ x: 6, y, z: 0, id: "oak_log" })).filter(tem) : [] }),
+		quebrar: async (p: Pos) => {
+			if (!tem(p)) return quebrar(p);
+			cortados.add(Math.floor(p.y));
+			itens.oak_log = (itens.oak_log ?? 0) + 1;
+		},
+	});
+	Object.assign(c.ctx, { jogo: { receitas: [], receitasDe: () => [], classeDe: () => undefined } });
+	c.amanhece(3_000);
+	return { ...c, cortados };
+}
+
+test("escureceu e não tem com que fazer picareta: corta antes a árvore ao lado; com bicho por perto, entra logo no chão", async () => {
+	const so = anoitecerComArvore([], { crafting_table: 1, oak_log: 1, dirt: 64 });
+	await so.agir();
+	assert.equal(so.itens.oak_log, 2, so.diario.join("; "));
+	assert.ok(so.diario.findIndex((l) => /corto antes/.test(l)) < so.diario.findIndex((l) => /entro no chão/.test(l)));
+	const perto = anoitecerComArvore([{ ...bicho("zombie", -14.5) }], { crafting_table: 1, oak_log: 1, dirt: 64 });
+	await perto.agir();
+	assert.equal(perto.cortados.size, 0, "zumbi a quinze blocos");
+	const equipado = anoitecerComArvore([], { stone_pickaxe: 1, dirt: 64 });
+	await equipado.agir();
+	assert.equal(equipado.cortados.size, 0, "já tem picareta");
+});
+
+test("aparece um zumbi no meio do corte: larga a madeira", async () => {
+	const c = anoitecerComArvore([], { crafting_table: 1, dirt: 64 });
+	const { ir } = c.corpo as unknown as { ir: (p: Pos) => Promise<boolean> };
+	Object.assign(c.corpo, { ir: async (p: Pos) => { if (p.x > 5) c.bichos.push(bicho("zombie", 18)); return ir(p); } });
+	await c.agir().catch(() => {});
+	assert.ok(c.cortados.size < 3, `cortou ${c.cortados.size}`);
+});
+
+test("carne crua: de sobra, come a partir de fome 6; com pouca, espera a fornalha até fome 2; e o frango cru, nunca", async () => {
+	const come = async (itens: Record<string, number>, fome: number) => {
+		const c = cenaViva([], () => false, itens);
+		let mao = "";
+		c.e.fome = fome;
+		const nomes = Object.keys(itens);
+		Object.assign(c.corpo, { selecionar: async (s: number) => { mao = nomes[s] ?? ""; }, segurarUso: async (ligado: boolean) => { if (ligado) c.e.fome += 3; } });
+		return (await comer(c.ctx)) ? mao : false;
+	};
+	assert.equal(await come({ beef: 8 }, 6), "beef");
+	assert.equal(await come({ beef: 8 }, 7), false);
+	assert.equal(await come({ beef: 7 }, 6), false);
+	assert.equal(await come({ beef: 7 }, 2), "beef");
+	assert.equal(await come({ chicken: 20, mutton: 8 }, 6), "mutton");
+	assert.equal(await come({ chicken: 20 }, 6), false);
+	assert.equal(await come({ chicken: 20 }, 0), false, "frango cru envenena: nunca");
+});
+
+test("ferido e subindo por um túnel aberto quando percebe que é noite: fecha-se ali, não segue para a superfície", async () => {
+	const tunel = (p: Pos) => p.y >= 64 || (p.z === 0 && p.x >= 0 && p.x < 40 && (p.y === 45 || p.y === 46)) || (p.x === 40 && p.z === 0 && p.y >= 45);
+	const subindo = (vida: number) => {
+		const c = noite([], { stone_pickaxe: 1, cobblestone: 20 }, tunel);
+		Object.assign(c.e, { x: 5.5, y: 45, z: 0.5, vida, fome: 10 });
+		c.amanhece(2_500);
+		return c;
+	};
+	const ferido = subindo(6);
+	const antes = Date.now();
+	assert.equal(await ferido.agir(), true, ferido.diario.join("; "));
+	assert.ok(Date.now() - antes > 1_500, "esperou clarear");
+	assert.ok(ferido.diario.some((l) => /fecho-me aqui/.test(l)));
+	const inteiro = subindo(20);
+	assert.equal(await inteiro.agir(), false, "inteiro, segue o serviço da mina");
 });

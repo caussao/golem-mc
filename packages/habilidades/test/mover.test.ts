@@ -77,6 +77,26 @@ test("caminho que falhou: a tentativa seguinte contorna, por um lado e depois pe
 	assert.ok(pedidos.length > 0);
 });
 
+test("travou no túnel e agora está na praça, a dez blocos do baú: vai direto, sem a volta de cem blocos", async () => {
+	const w = new MundoFalso({ x: 40.5, y: 40, z: 0.5 }, () => -100);
+	const ctx = w.contexto();
+	const { ir } = ctx.corpo;
+	const bau = { x: 0, y: 64, z: 0 };
+	ctx.corpo.ir = async () => false;
+	await assert.rejects(irPara(ctx, bau, { cavar: false }), SemSaida);
+	const vezes = () => ctx.diario.filter((l) => l.includes("contorno por")).length;
+	// De volta ao túnel, o beco vale.
+	await assert.rejects(irPara(ctx, bau, { cavar: false }), SemSaida);
+	assert.equal(vezes(), 1);
+	const pedidos: { x: number }[] = [];
+	ctx.corpo.ir = async (p) => { pedidos.push(p); return false; };
+	w.eu = { x: 10.5, y: 64, z: 0.5 };
+	await irPara(ctx, bau, { cavar: false }).catch(() => undefined);
+	assert.equal(vezes(), 1);
+	assert.ok(pedidos.length > 0);
+	ctx.corpo.ir = ir;
+});
+
 test("base embaixo da própria plantação: sai de cima dela antes de cavar a descida", async () => {
 	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	w.dar([["iron_pickaxe", 1], ["cobblestone", 64]]);

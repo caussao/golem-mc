@@ -49,7 +49,7 @@ test("um só junta as camas de todos, da cor que houver, e leva tudo de uma vez 
 	c.m.dar([["brown_wool", 3], ["chest", 1]]);
 	await c.ate();
 	assert.equal(c.pedidos[0], "brown_bed 1", "a lã que já tinha");
-	assert.equal(c.pedidos.length, 4, "uma cama de cada vez");
+	assert.equal(c.pedidos.filter((p) => p.includes("_bed")).length, 4, "uma cama de cada vez");
 	assert.equal([...c.m.itens].filter(([i, n]) => i.endsWith("_bed") && n > 0).length, 0, "nenhuma ficou com ele");
 	assert.ok(c.ctx.diario.some((l) => l.includes("no estoque")), c.ctx.diario.join("\n"));
 	assert.equal(descreverTarefa(juntar("white_bed", 4)), "juntar 4 camas para a equipe");
@@ -144,6 +144,7 @@ test("camas: consegue duas de três, falta lã para a última: entrega as duas",
 	await c.ate();
 	assert.equal(c.m.itens.get("white_bed") ?? 0, 0);
 	assert.match(c.ctx.diario.join("\n"), /entrego 2 de 3 white_bed/);
+	assert.equal(c.pedidos[0], "white_wool 3", "a lã vem antes da madeira: a ovelha é que pode estar longe");
 });
 
 test("camas: o colega que achou lã no caminho já tem a sua, e ele junta uma a menos", async () => {

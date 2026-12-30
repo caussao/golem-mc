@@ -65,3 +65,21 @@ test("para pouca carne não faz outra fornalha com uma acesa ao lado; sem nenhum
 	}
 	assert.equal(fezFornalha(await decide({ ...FERRAMENTAS, porkchop: 40 }, [fornada("cooked_chicken", 81_000, 3)])), true, "com muita coisa vale outra");
 });
+
+test("a pedido, sem saber onde há areia, não larga a carne que fica pronta logo: sai com ela na mochila", async () => {
+	const foi = async (faltaMs: number) => {
+		const memoria = new Memoria(":memory:");
+		memoria.guardar("amanheceu", Date.now() - 60_000);
+		memoria.guardar("fornadas", [fornada("cooked_porkchop", faltaMs, 3)]);
+		const mundo = mundoVazio();
+		mundo.trocar.blocos = () => [{ x: 3, y: 64, z: 0, id: "furnace", estado: "furnace", carregado: true, ar: false, altura: 1, dureza: 3.5 }];
+		const comAreia = new Jogo([], new Map([["sand", "shovel"]]), new Map());
+		const diario: string[] = [];
+		await comGerente("ajudante", 0, async (_, g) => { g.fila.entrar({ nome: "Ana", uuid: "a" }, "areia", { tipo: "obter", modo: "ter", item: "sand", quantidade: 3, entregar: false }); await dormir(1_500); }, { corpo: mundo.corpo, memoria, jogo: comAreia, registrar: (t) => diario.push(t) });
+		return diario;
+	};
+	const saiu = (d: string[]) => d.some((l) => l.includes("coletar 3 sand"));
+	const curta = await foi(20_000), longa = await foi(120_000);
+	assert.equal(saiu(curta), false, curta.join("\n"));
+	assert.equal(saiu(longa), true, longa.join("\n"));
+});

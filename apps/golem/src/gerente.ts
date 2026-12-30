@@ -2,7 +2,7 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
 	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
@@ -212,6 +212,11 @@ export class Gerente implements Central {
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
+		// Fechado à noite ele faz peças para si, mas não com o que o serviço de agora está juntando.
+		reservarParaServico(this.ctx, () => {
+			const t = this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa;
+			return new Map(t?.tipo === "abastecer" || t?.tipo === "obter" ? [[t.item, t.quantidade]] : []);
+		});
 		const reflexos = new Reflexos(this.ctx, {
 			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
 			noiteNaTerra: () => this.#elos !== undefined && !this.#seguindo && !this.#assumido && !this.#pausado && !this.#plantado && !/^dormir(?: aqui)?$/.test(this.#atividade)
@@ -1538,7 +1543,7 @@ export class Gerente implements Central {
 		return fornadas(this.ctx).filter((f) => f.pus && f.faltaMs > 0 && f.dimensao === e.dimensao && noPlano(f.onde, e) < 64 && !emCasa(f.onde)).sort((a, b) => a.faltaMs - b.faltaMs)[0];
 	}
 
-	#levaLonge(p: Passo, fogo: Pick<ReturnType<typeof fornadas>[number], "onde" | "dimensao">): boolean {
+	#levaLonge(p: Passo, fogo: Pick<ReturnType<typeof fornadas>[number], "onde" | "dimensao"> & { faltaMs?: number }): boolean {
 		if (p.tipo === "bau") {
 			const [x, y, z] = p.bau.split(",").map(Number) as [number, number, number];
 			return noPlano({ x, y, z }, fogo.onde) > LONGE_DO_FOGO;
@@ -1546,7 +1551,7 @@ export class Gerente implements Central {
 		if ((p.tipo !== "coletar" && p.tipo !== "cacar") || COMUM.has(p.item)) return false;
 		const [l] = this.ctx.memoria.buscar({ tipo: p.tipo === "cacar" ? "mob" : "recurso", chaves: p.tipo === "cacar" ? p.mobs : p.blocos, perto: { ...fogo.onde, dimensao: fogo.dimensao }, limite: 1, aceitar: (x) => serve(this.ctx, x) });
 		// Sem saber onde há, ele sairia explorando.
-		return l ? noPlano(l, fogo.onde) > LONGE_DO_FOGO : this.#vontade !== undefined;
+		return l ? noPlano(l, fogo.onde) > LONGE_DO_FOGO : this.#vontade !== undefined || (fogo.faltaMs ?? Infinity) <= FOGO_LOGO_MS;
 	}
 
 	/** As fornadas aqui perto que ficam prontas em instantes. */

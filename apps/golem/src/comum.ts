@@ -79,7 +79,10 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 				if (item !== COMIDA) {
 					const qual = (await daCorQueHouver(ctx, item)).item;
 					// A lã que alguém já deixou nos baús vem antes de qualquer ovelha.
-					if (await buscarLaGuardada(ctx, itens, qual.replace("_bed", "_wool"))) return "andou";
+					const la = qual.replace("_bed", "_wool");
+					if (await buscarLaGuardada(ctx, itens, la)) return "andou";
+					// Madeira há em toda parte; a ovelha pode estar longe, e o dia é curto.
+					if ((itens.get(la) ?? 0) < 3) return meios.juntar!({ tipo: "ter", item: la, quantidade: 3 });
 					return meios.juntar!({ tipo: "ter", item: qual, quantidade: (itens.get(qual) ?? 0) + 1 });
 				}
 				const plano = await planoDeComida(ctx, { quanto: Math.min(t.meta! - tem, FORNADA) });

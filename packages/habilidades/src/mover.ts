@@ -224,7 +224,10 @@ const eBeco = (onde: Pos, destino: Pos) => noPlano(onde, destino) > LONGE || Mat
 export const esquecerBecos = (ctx: Pick<Contexto, "corpo">): void => void becos.delete(ctx.corpo);
 
 const becosAte = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos) => (becos.get(ctx.corpo) ?? [])
-	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64);
+	.filter((b) => b.dimensao === e.dimensao && Date.now() - b.quando < BECO_MS && distancia(b.destino, destino) < 8 && noPlano(b.onde, e) < 64 && !jaPassou(b, e));
+/** Quase no destino e fora de onde travou, como quem saiu do túnel e está na praça: aquele beco ficou para trás. */
+const jaPassou = (b: Beco, e: Pos) => distancia(b.onde, e) > PERTO_DO_BECO && noPlano(e, b.destino) <= LONGE && Math.abs(e.y - b.destino.y) <= OUTRA_ALTURA;
+const PERTO_DO_BECO = 8;
 
 /**
  * Por onde contornar na tentativa `vez`: recua, abre para um lado e só então avança.

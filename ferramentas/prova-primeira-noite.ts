@@ -3,6 +3,7 @@
  *
  *   node ferramentas/prova-primeira-noite.ts --vaga 3 --semente 401                    do zero: um Golem, nada na mochila, ergue o dormitório
  *   node ferramentas/prova-primeira-noite.ts --vaga 240 --parte dormir --semente 401   quatro Golems dormem nele, com monstros em volta
+ *   node ferramentas/prova-primeira-noite.ts --vaga 290 --parte camas --semente 401   do zero: um junta as camas dos quatro, os outros buscam madeira e comida
  *   node ferramentas/prova-primeira-noite.ts --vaga 3 --parte buraco --semente 401     ergue a praça e tapa os buracos da natureza dentro da vila
  *
  * Os Golems recebem as mesmas tarefas que o chefe daria. Quem mede são o relógio, o placar de mortes e o mundo gravado pelo servidor.
@@ -22,15 +23,15 @@ import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
 import { abrirMundo } from "./mundo-gravado.ts";
 import { SERVIDOR_REAL } from "./servidor.ts";
 
-const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" } } });
-const dormir = values.parte === "dormir";
-const nomes = dormir ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" }, noites: { type: "string", default: "cedo,natural,cercada" } } });
+const dormir = values.parte === "dormir", equipe = dormir || values.parte === "camas";
+const nomes = equipe ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
 const pasta = join(TESTE, "primeira-noite");
 const nome = `${values.parte}-${values.semente}${values.em ? `-${values.em.replace(/[^\d-]+/g, "_")}` : ""}`;
 await mkdir(pasta, { recursive: true });
-/** O que os quatro combinam entre si, como os programas de verdade: vazio a cada rodada. */
-const quadro = join(pasta, "equipe", "quadro.db");
-await rm(join(pasta, "equipe"), { recursive: true, force: true });
+/** O que os quatro combinam entre si, como os programas de verdade: vazio a cada rodada, e só desta vaga. */
+const quadro = join(pasta, `equipe${values.vaga}`, "quadro.db");
+await rm(join(pasta, `equipe${values.vaga}`), { recursive: true, force: true });
 const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
 const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), golems: nomes, semente: values.semente, jogadores: [], donos: [], diario: `noite-${nome}` });
 const linha = (t: string) => { console.log(t); m.anotar(t); };
@@ -60,6 +61,7 @@ function semSaida(r: Relevo, v: Vila): string[] {
 }
 
 const gerentes = new Map<string, Gerente>();
+const memorias: Memoria[] = [];
 let vezes = 0;
 /** Entrega uma tarefa como o chefe faria e espera o fim. */
 async function mandar(quem: string, t: Record<string, unknown> & { tipo: string; texto: string }, prazo: number) {
@@ -81,9 +83,56 @@ try {
 	await esperar(10_000);
 	for (const n of nomes) {
 		const ponte = await Ponte.daConfiguracao(join(m.pastas.get(n)!, "config", "mcpfabric.config.json"));
-		const g = new Gerente({ corpo: new CorpoMcpFabric(ponte), memoria: new Memoria(":memory:"), jogo, donos: [{ nome: "Ana", uuid: uuidOffline("Ana") }], modo: "ajudante", ...(dormir ? { elos: new Elos(new Quadro(quadro, n)) } : {}), registrar: (t) => m.anotar(`[${n}] ${t}`) });
+		const g = new Gerente({ corpo: new CorpoMcpFabric(ponte), memoria: memorias[memorias.push(new Memoria(":memory:")) - 1]!, jogo, donos: [{ nome: "Ana", uuid: uuidOffline("Ana") }], modo: "ajudante", ...(equipe ? { elos: new Elos(new Quadro(quadro, n)) } : {}), registrar: (t) => m.anotar(`[${n}] ${t}`) });
 		gerentes.set(n, g);
 		g.rodar().catch((x: unknown) => linha(`✖ ${n} parou: ${(x as Error).message}`));
+	}
+	if (values.parte === "camas") {
+		const p = await m.posicao("Golem"), centro = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }, inicio = Date.now();
+		const { relevo, madeira = "oak" } = (await mandar("Golem", { tipo: "olhar", texto: "olhar o terreno", centro, raio: 40 }, 120)).e as { relevo: Relevo; madeira?: string };
+		// Um baú na praça, como o dormitório deixa. Tudo o mais eles conseguem.
+		// No chão: numa mata fechada eles nascem em cima das copas.
+		const chao = Array.from({ length: relevo.largura * relevo.fundo }, (_, i) => ({ x: relevo.x + i % relevo.largura, z: relevo.z + Math.floor(i / relevo.largura) }))
+			.map((c) => ({ ...c, c: colunaEm(relevo, c.x, c.z) })).filter(({ c }) => c && !c.ruim && !c.agua).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0]!;
+		const bau = { x: chao.x, y: chao.c!.y + 1, z: chao.z };
+		m.comando(`setblock ${bau.x} ${bau.y - 1} ${bau.z} dirt`, `setblock ${bau.x} ${bau.y} ${bau.z} chest`, `setblock ${bau.x} ${bau.y + 1} ${bau.z} air`);
+		for (const x of memorias) x.guardar("meus", [`${bau.x},${bau.y},${bau.z}`]);
+		/** Contado no servidor: camas prontas, e as que a lã de cada mochila já dá. */
+		const contar = async () => {
+			const textos = [(await m.perguntar(`data get block ${bau.x} ${bau.y} ${bau.z} Items`, /has the following block data: (.*)|Found no elements|is not a block entity/))[1] ?? ""];
+			for (const n of nomes) textos.push((await m.perguntar(`data get entity ${n} Inventory`, new RegExp(`${n} has the following entity data: (.*)`)))[1] ?? "");
+			let camas = 0, las = 0;
+			const cada = textos.map((t) => {
+				const soma = new Map<string, number>();
+				for (const [pilha] of t.matchAll(/\{[^{}]*\}/g)) {
+					const id = /id: "minecraft:(\w+_(?:bed|wool))"/.exec(pilha)?.[1];
+					if (id) soma.set(id, (soma.get(id) ?? 0) + Number(/count: (\d+)/.exec(pilha)?.[1] ?? 1));
+				}
+				for (const [i, q] of soma) if (i.endsWith("_bed")) camas += q; else las += Math.floor(q / 3);
+				return [...soma].map(([i, q]) => `${q} ${i}`).join(" ") || "-";
+			});
+			return { camas, las, cada };
+		};
+		const serve = { baus: [bau] };
+		const tarefas = [
+			{ tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve }, { tipo: "juntar", texto: "juntar 4 camas", item: "white_bed", quantidade: 4, ...serve },
+			{ tipo: "juntar", texto: "juntar comida", item: "comida", quantidade: 24, ...serve }, { tipo: "juntar", texto: "juntar 32 toras", item: `${madeira}_log`, quantidade: 32, ...serve },
+		];
+		const fins = nomes.map(async (n, i) => linha(`  ${n}, ${tarefas[i]!.texto}: ${(await mandar(n, tarefas[i]!, Number(values.minutos) * 60)).como}`));
+		let feitas = { camas: 0, las: 0, cada: [] as string[] }, antes = "", todas: number | undefined;
+		while (segundos(inicio) < Number(values.minutos) * 60 && await hora() < 12_500) {
+			feitas = await contar();
+			if (feitas.cada.join() !== antes) linha(`  ${segundos(inicio)} s: ${feitas.camas} camas e lã para mais ${feitas.las}; baú ${feitas.cada.join(" | ")}`);
+			antes = feitas.cada.join();
+			if (feitas.camas >= 4) { todas = segundos(inicio); break; }
+			await esperar(5_000);
+		}
+		conferir("quatro camas antes da primeira noite", todas !== undefined, `${feitas.camas} camas e lã para mais ${feitas.las} em ${todas ?? segundos(inicio)} s, hora ${await hora()}; mortes ${(await Promise.all(nomes.map(mortes)).catch(() => [])).join(" ")}`);
+		await Promise.race([Promise.all(fins), esperar(120_000)]);
+		feitas = await contar();
+		linha(`  no fim: baú ${feitas.cada.join(" | ")}`);
+		await m.fechar();
+		process.exit(falhas === 0 ? 0 : 1);
 	}
 	const casas = (["cabana", "campo", "pedra", "cabana", "campo", "pedra"] as const).map((estilo) => ({ estilo }));
 	const p = await m.posicao("Golem");
@@ -166,7 +215,8 @@ try {
 			};
 			/** Um ponto da rua, a mais de vinte blocos do dormitório. */
 			const longe = (vila.eixo === "x" ? o.x > vila.centro.x : o.z > vila.centro.z) ? -20 : 20;
-			for (const noite of ["cedo", "natural", "cercada"] as const) {
+			const deitado = async (n: string) => /following/.test((await m.perguntar(`data get entity ${n} sleeping_pos`, new RegExp(`${n} has the following|Found no elements matching sleeping_pos`)))[0]);
+			for (const [vez, noite] of values.noites.split(",").entries()) {
 				if (noite === "cedo") {
 					// O chefe chama noventa segundos antes de escurecer, e cada um está para um lado, longe.
 					m.comando("time set 9500", ...nomes.map((n, i) => `execute positioned ${o.x + [110, -110, 0, 0][i]!} ~ ${o.z + [0, 0, 110, -110][i]!} positioned over motion_blocking_no_leaves run tp ${n} ~ ~1 ~`));
@@ -177,11 +227,22 @@ try {
 					await esperar(20_000);
 				}
 				// Perto o bastante para verem os Golems, longe o bastante para o jogo deixar deitar.
-				if (noite === "cercada") m.comando(...["zombie", "zombie", "zombie", "skeleton", "creeper", "spider"].map((t, i) => `execute positioned ${o.x + (i % 2 ? 22 : -14)} ~ ${o.z + (i - 2) * 6} positioned over motion_blocking_no_leaves run summon ${t} ~ ~1 ~`));
+				if (noite === "cercada") m.comando("kill @e[type=!player,type=!item]", ...["zombie", "zombie", "zombie", "skeleton", "creeper", "spider"].map((t, i) => `execute positioned ${o.x + (i % 2 ? 22 : -14)} ~ ${o.z + (i - 2) * 6} positioned over motion_blocking_no_leaves run summon ${t} ~ ~1 ~`));
 				await esperar(1_000);
 				const antes = await Promise.all(nomes.map(mortes)).catch(() => []), perto = await monstros(), foi = Date.now();
+				let acabou = false;
+				const deitaram: string[] = [];
+				const olhando = (async () => {
+					for (const falta = new Set(nomes); falta.size > 0 && !acabou; await esperar(1_000)) for (const n of falta) if (await deitado(n)) {
+						falta.delete(n);
+						deitaram.push(`${n} às ${await hora()}, ${segundos(foi)} s`);
+					}
+				})();
 				const deitar = await Promise.all(nomes.map(async (n) => `${n} ${(await mandar(n, { tipo: "dormir", texto: "dormir até amanhecer" }, 240)).como}`));
+				acabou = true;
+				await olhando;
 				const h = await hora();
+				linha(`noite ${vez + 1}, ${noite}: deitaram ${deitaram.join("; ") || "nenhum"}`);
 				const depois: number[] = [];
 				for (const n of nomes) depois.push(await mortes(n));
 				conferir(`noite ${noite}: a noite passa com todos na cama`, h < 12_000, `${perto} monstros a menos de 48 blocos; hora ${h} depois de ${segundos(foi)} s; ${deitar.join("; ")}`);
@@ -192,13 +253,11 @@ try {
 				const fora: string[] = [];
 				for (const n of nomes) { const q: Pos = await m.posicao(n); const dentro = q.x > o.x && q.x < o.x + l.projeto.tamanho.x && q.z > o.z && q.z < o.z + l.projeto.tamanho.z; fora.push(`${n} ${dentro ? "dentro" : "fora"} (${Math.round(q.x)} ${Math.round(q.y)} ${Math.round(q.z)})`); }
 				conferir(`noite ${noite}: acordam e saem`, fora.every((f) => / fora /.test(f)), fora.join("; "));
-				if (noite === "natural") m.comando("kill @e[type=!player,type=!item]");
 			}
 			// O Golem4 nunca vem: os outros não podem ficar presos na cama, nem quem apanha.
 			m.comando("kill @e[type=!player,type=!item]", "gamerule spawn_mobs false", "time set 13500");
 			await esperar(3_000);
 			const foi = Date.now(), tarde = nomes.slice(0, 3).map(async (n) => ({ n, r: await mandar(n, { tipo: "dormir", texto: "dormir até amanhecer" }, 400), s: segundos(foi) }));
-			const deitado = async (n: string) => /following/.test((await m.perguntar(`data get entity ${n} sleeping_pos`, new RegExp(`${n} has the following|Found no elements matching sleeping_pos`)))[0]);
 			await ate(90, async () => await deitado("Golem2"), 500);
 			await esperar(8_000);
 			const estava = await deitado("Golem2"), bateu = Date.now();

@@ -28,9 +28,11 @@ const { values } = parseArgs({ options: {
 } });
 const cenas = values.so.split(",");
 const natural = cenas.includes("rio");
+/** Chão na altura de um mundo comum: tronco a -60 ele toma por escora de mina. */
+const PLANO = JSON.stringify({ biome: "minecraft:plains", layers: [["bedrock", 1], ["stone", 120], ["dirt", 3], ["grass_block", 1]].map(([block, height]) => ({ block: `minecraft:${block}`, height })) });
 const m = await MundoDeTeste.abrir({
 	vaga: Number(values.vaga), semente: values.semente, jogadores: [], donos: [], diario: `coleta-${values.vaga}-${cenas.join("-").slice(0, 40)}`,
-	...(natural ? {} : { propriedades: { "level-type": "minecraft\\:flat" } }),
+	...(natural ? {} : { propriedades: { "level-type": "minecraft:flat", "generator-settings": PLANO, "generate-structures": "false" } }),
 });
 let falhas = 0;
 const conferir = (nome: string, ok: boolean, detalhe = "") => {
@@ -40,8 +42,8 @@ const conferir = (nome: string, ok: boolean, detalhe = "") => {
 	console.log(l);
 };
 const p3 = (p: Pos) => `${p.x} ${p.y} ${p.z}`;
-/** O chão do mundo plano: os pés ficam em -60. */
-const Y = -60;
+/** O chão do mundo plano: os pés ficam em 61. */
+const Y = 61;
 
 /** Em quantos destes lugares há o bloco. */
 const quantosSao = async (lugares: readonly Pos[], bloco: string): Promise<number> => {

@@ -88,6 +88,8 @@ class Relogio {
 			set: (alvo, nome, v) => Reflect.set(alvo, nome, v, alvo),
 		});
 	}
+	/** A etapa de agora mesmo. */
+	get agora(): string { return this.#ativas.at(-1) ?? "programa"; }
 	zerar(): void { this.#anotar(); this.tempos.clear(); this.chamadas.clear(); this.idas.clear(); }
 	texto(): string {
 		this.#anotar();
@@ -147,7 +149,7 @@ try {
 		const memoria = new Memoria(":memory:");
 		let falas = 0;
 		const elos = { pegar: () => true, soltar: () => {}, soltarTodas: () => {}, alheias: () => new Map<string, string>(), terras: [] as never[] };
-		const ctx = new h.ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar: (t) => { falas++; m.anotar(t); }, ...(values.sozinho ? {} : { equipe: elos }) });
+		const ctx = new h.ContextoVivo({ corpo: m.corpo, memoria, jogo, registrar: (t) => { falas++; m.anotar(/^perdi|queda/.test(t) ? `${t} [em ${relogio.agora}, perto de ${Math.floor(ultimo.x)} ${Math.floor(ultimo.y)} ${Math.floor(ultimo.z)}]` : t); }, ...(values.sozinho ? {} : { equipe: elos }) });
 		ctx.usarReflexo(new h.Reflexos(ctx).agir);
 		const relogio = new Relogio();
 		const medido = relogio.medir(ctx);

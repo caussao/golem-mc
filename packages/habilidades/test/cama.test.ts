@@ -5,19 +5,30 @@ import { dormirNaCama } from "../src/sobreviver.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 /** Um Golem ao lado da cama, à noite. `depois(s)`: o que o jogo faz a cada segundo que passa com ele deitado. */
-async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean; hora: number }) => void, emEquipe = true) {
+async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean; hora: number }) => void, emEquipe = true, monstroAte = 0) {
 	mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
 	try {
 		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 }), ctx = m.contexto(), cama = { x: 1, y: 64, z: 0 };
+		const passou = () => (Date.now() - comeco) / 1000;
+		m.mundo.set("1,64,0", "white_bed[facing=north,occupied=true,part=foot]");
+		m.mundo.set("1,64,-1", "white_bed[facing=north,occupied=true,part=head]");
 		const jogo = { vida: 20, deitado: false, hora: 14_000 }, comeco = Date.now();
-		let fechou = 0;
+		let usou = 0;
 		const antes = ctx.corpo.estado.bind(ctx.corpo);
 		Object.assign(ctx.corpo, {
 			estado: async () => ({ ...await antes(), ...(jogo.deitado ? { x: 1.5, y: 64.5625, z: 0.5 } : {}), vida: jogo.vida }),
 			varrer: async () => ({ pontos: [{ ...cama, id: "white_bed" }], limitado: false }),
-			usarEm: async () => { jogo.deitado = true; },
+			// Com monstro perto o jogo recusa.
+			usarEm: async () => { usou++; jogo.deitado = passou() >= monstroAte; },
+			entidades: async () => passou() < monstroAte ? [{ id: "z", tipo: "zombie", x: 6.5, y: 64, z: 0.5, vida: 20 }] : [],
 			olhar: async () => {},
-			renascer: async () => { fechou++; jogo.deitado = false; },
+			// Fechar a tela da cama não levanta ninguém no jogo de verdade; perder a cama, sim, e ela vem para a mochila.
+			renascer: async () => {},
+			quebrar: async () => {
+				jogo.deitado = false;
+				for (const c of ["1,64,0", "1,64,-1"]) m.mundo.set(c, "air");
+				m.itens.set("white_bed", 1);
+			},
 			hora: async () => jogo.hora,
 		});
 		Object.assign(ctx, { ...(emEquipe ? { equipe: {} } : {}), respirar: async (ms = 100) => {
@@ -26,8 +37,9 @@ async function deitar(depois: (s: number, jogo: { vida: number; deitado: boolean
 			return false;
 		} });
 		ctx.memoria.guardar("amanheceu", null);
+		ctx.memoria.guardar("cama", cama);
 		const dormiu = await dormirNaCama(ctx);
-		return { dormiu, jogo, fechou, segundos: (Date.now() - comeco) / 1000, amanheceu: ctx.memoria.guardado<number | null>("amanheceu"), diario: ctx.diario };
+		return { dormiu, jogo, usou, camas: ["1,64,0", "1,64,-1"].map((c) => m.mundo.get(c)), minha: ctx.memoria.guardado("cama"), segundos: passou(), amanheceu: ctx.memoria.guardado<number | null>("amanheceu"), diario: ctx.diario };
 	} finally {
 		mock.timers.reset();
 	}
@@ -37,7 +49,7 @@ test("em equipe espera na cama por quem demora, e a hora que vale é a do jogo",
 	const r = await deitar((s, jogo) => { if (s >= 90) Object.assign(jogo, { deitado: false, hora: 5 }); });
 	assert.equal(r.dormiu, true, r.diario.join("\n"));
 	assert.ok(r.segundos >= 90 && r.segundos < 95 && r.amanheceu! > 1_080_000);
-	assert.equal(r.fechou, 0);
+	assert.equal(r.usou, 1);
 });
 
 test("se a noite não passa, ele se levanta em vez de ficar deitado", async () => {
@@ -45,6 +57,9 @@ test("se a noite não passa, ele se levanta em vez de ficar deitado", async () =
 	for (const [r, ate] of [[equipe, 185], [sozinho, 35]] as const) {
 		assert.deepEqual([r.dormiu, r.jogo.deitado, r.amanheceu], [false, false, null]);
 		assert.ok(r.segundos <= ate, `${r.segundos} s`);
+		// Armada de novo como estava, e ele não se deita nela outra vez.
+		assert.deepEqual(r.camas, ["white_bed[facing=north]", "white_bed[facing=north]"], r.diario.join("\n"));
+		assert.deepEqual([r.usou, r.minha], [1, { x: 1, y: 64, z: 0 }]);
 	}
 });
 
@@ -63,4 +78,11 @@ test("ordem que chega com ele deitado o levanta antes de seguir adiante", async 
 		if (s >= 10) throw new Interrompida("o chefe desistiu da noite");
 	}), Interrompida);
 	assert.equal(jogos[0]!.deitado, false);
+});
+
+test("com monstro perto da cama, espera ele ir embora em vez de desistir da noite", async () => {
+	const some = await deitar((s, jogo) => { if (s >= 40) Object.assign(jogo, { deitado: false, hora: 5 }); }, true, 20), fica = await deitar(() => {}, true, 1e9);
+	assert.equal(some.dormiu, true, some.diario.join("\n"));
+	assert.deepEqual([fica.dormiu, fica.jogo.deitado], [false, false]);
+	assert.ok(fica.segundos < 90, `${fica.segundos} s`);
 });

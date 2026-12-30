@@ -1,7 +1,7 @@
 import type { Bloco, Entidade, Estado, Pilha, Pos } from "@golem/corpo";
 import { embravecer, encostaNoQueMachuca, Golpes, hostil, MACHUCA, Perdas } from "./bravos.ts";
 import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, Morreu, noPlano, olhos, pes, texto } from "./contexto.ts";
-import { colocar } from "./fabricar.ts";
+import { colocar, RUMOS } from "./fabricar.ts";
 import { cabecaNaAgua, faltaAr, tomarFolego } from "./folego.ts";
 import { BLOCOS_COMUNS, eCrua, melhorArma, melhorComida, segurar } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
@@ -1007,12 +1007,14 @@ const ANOITECE_MS = 10.5 * 60_000;
 /** A mesma hora na conta do jogo. */
 const ESCURECE = ANOITECE_MS / 50;
 
+/** A hora pula quando todos dormem ou alguém a muda, e uma leitura pode vir atrasada: um minuto achando que é dia basta para sair do abrigo e morrer. */
+const RELER_A_HORA_MS = 15_000;
 /**
- * Lê a hora do mundo, que o golem-cliente informa, no máximo uma vez por minuto. Sem ele, só se sabe a hora
+ * Lê a hora do mundo, que o golem-cliente informa, no máximo uma vez a cada quinze segundos. Sem ele, só se sabe a hora
  * contando a partir de quando acordou em uma cama. `jaJa`: pergunta mesmo que tenha perguntado há pouco.
  */
 export async function acertarRelogio(ctx: Contexto, jaJa = false): Promise<void> {
-	if (!jaJa && Date.now() - (relogios.get(ctx.memoria) ?? 0) < 60_000) return;
+	if (!jaJa && Date.now() - (relogios.get(ctx.memoria) ?? 0) < RELER_A_HORA_MS) return;
 	relogios.set(ctx.memoria, Date.now());
 	try {
 		const hora = await ctx.corpo.hora();
@@ -1029,6 +1031,11 @@ export function eNoite(ctx: Contexto, agora = Date.now()): boolean | undefined {
 
 const ESPERA_PELA_CAMA_MS = 150_000;
 /** Há quanto tempo anoiteceu, em ms. */
+/** Quanto falta para o sol nascer. */
+export function faltaClarear(ctx: Contexto, agora = Date.now()): number | undefined {
+	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
+	return amanheceu === undefined ? undefined : DIA_MS - (agora - amanheceu) % DIA_MS;
+}
 function noiteHa(ctx: Contexto, agora = Date.now()): number | undefined {
 	const amanheceu = ctx.memoria.guardado<number>("amanheceu");
 	return amanheceu === undefined ? undefined : (agora - amanheceu) % DIA_MS - ANOITECE_MS;
@@ -1044,41 +1051,68 @@ export function faltaParaNoite(ctx: Contexto, agora = Date.now()): number | unde
 	return amanheceu === undefined ? undefined : Math.max(0, ANOITECE_MS - ((agora - amanheceu) % DIA_MS));
 }
 
-/** Tenta dormir em uma cama próxima. O jogo só deixa à noite e sem monstros por perto. */
+/** O jogo não deixa deitar com monstro a menos disto da cama. */
+const PERTO_DA_CAMA = 8;
+const ALTURA_DA_CAMA = 5;
+/** Quantas vezes, de 5 em 5 s, ele espera o monstro ir embora. */
+const ESPERAS_PELO_MONSTRO = 12;
+
+/** Tenta dormir na cama dele ou, sem ela por perto, na mais próxima. O jogo só deixa à noite e sem monstros por perto. */
 export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 	const { corpo } = ctx;
-	const e = await corpo.estado();
-	const cama = (await corpo.varrer(2)).pontos
-		.filter((p) => p.id.endsWith("_bed"))
-		.sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+	const e = await corpo.estado(), minha = ctx.memoria.guardado<Pos | null>("cama");
+	const camas = (await corpo.varrer(2)).pontos.filter((p) => p.id.endsWith("_bed")).sort((a, b) => distancia(a, e) - distancia(b, e));
+	// No dormitório a mais perto pode ser a de outro, já deitado nela.
+	const minhaCama = camas.find((p) => minha && distancia(p, minha) === 0), cama = minhaCama ?? camas[0];
 	ctx.memoria.guardar("tentouDormir", Date.now());
 	if (!cama || distancia(cama, e) > 24) return false;
-	if (distancia(olhos(e), centro(cama)) > 3) await irPara(ctx, centro(cama), { alcance: 2 });
-	await corpo.olhar(centro(cama));
-	await corpo.usarEm(cama);
 	// Deita a 0,6875 do bloco e assenta em 0,5625. Ao acordar, vai para o chão ao lado.
 	const deitado = async () => {
 		const p = await corpo.estado();
 		return p.y - cama.y > 0.5 && p.y - cama.y < 0.75 && noPlano(p, centro(cama)) < 1.6;
 	};
-	if (!(await esperarAte(ctx, 1500, deitado))) {
-		const p = await corpo.estado();
-		ctx.registrar(`não deitou: estou em ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}, cama em ${texto(cama)}, no chão: ${p.noChao}`);
-		return false;
+	const { vida } = e;
+	let ferido = false, dePe = e;
+	const apanhou = async () => ferido ||= (await corpo.estado()).vida < vida;
+	for (let vez = 0, semMotivo = 0; ; vez++) {
+		if (distancia(olhos(await corpo.estado()), centro(cama)) > 3) await irPara(ctx, centro(cama), { alcance: 2 });
+		dePe = await corpo.estado();
+		await corpo.olhar(centro(cama));
+		await corpo.usarEm(cama);
+		if (await esperarAte(ctx, 1500, deitado)) break;
+		const monstros = async () => (await corpo.entidades(24, ["hostile"])).filter((x) => hostil(corpo, x) && noPlano(x, cama) <= PERTO_DA_CAMA + 1 && Math.abs(x.y - cama.y) <= ALTURA_DA_CAMA);
+		const [perto] = await monstros();
+		// O monstro pode ter saído bem agora: sem motivo à vista, vale mais uma tentativa.
+		if ((!perto && ++semMotivo > 1) || vez >= ESPERAS_PELO_MONSTRO || await apanhou()) {
+			const p = await corpo.estado();
+			ctx.registrar(`não deitou: estou em ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}, cama em ${texto(cama)}, ${perto ? `${perto.tipo} por perto` : "nenhum monstro por perto"}`);
+			return false;
+		}
+		if (!perto) continue;
+		if (vez === 0) ctx.registrar(`${perto.tipo} perto demais da cama: espero ele ir embora`);
+		await esperarAte(ctx, 5_000, async () => await apanhou() || (await monstros()).length === 0);
 	}
 	ctx.registrar("dormindo");
-	const { vida } = await corpo.estado();
-	let ferido = false;
 	// Em equipe a noite só passa com o último na cama, e ele pode estar vindo de longe.
-	const saiu = await esperarAte(ctx, ctx.equipe ? 180_000 : 30_000, async () => (ferido ||= (await corpo.estado()).vida < vida) || !(await deitado())).catch(async (x: unknown) => {
-		// Mandaram fazer outra coisa: deitado ele não obedeceria.
-		await corpo.renascer();
+	const saiu = await esperarAte(ctx, ctx.equipe ? 180_000 : 30_000, async () => await apanhou() || !(await deitado())).catch(async (x: unknown) => {
+		// Mandaram fazer outra coisa, e deitado ele não obedeceria. Sem a cama no lugar, quem pedir cama a ele arma de novo.
+		if (await deitado()) {
+			await corpo.quebrar(cama);
+			if (cama === minhaCama) ctx.memoria.guardar("cama", null);
+		}
 		throw x;
 	});
-	// Deitado ele não anda nem luta: fechar a tela da cama é o que o levanta.
+	// Só o jogo tira alguém da cama, e a tela dela não obedece à ponte: ele a desarma embaixo de si e arma de novo igual.
 	if (await deitado()) {
-		await corpo.renascer();
-		if (!(await esperarAte(ctx, 1500, async () => !(await deitado())))) ctx.registrar("não consegui levantar da cama");
+		const [antes] = await corpo.blocos([cama]);
+		await corpo.quebrar(cama);
+		if (!(await esperarAte(ctx, 4000, async () => !(await deitado()) && (await corpo.inventario()).some((x) => x.item === cama.id)))) ctx.registrar("não consegui levantar da cama");
+		else {
+			const [rumo, x, z] = RUMOS.find(([r]) => antes?.estado.includes(`facing=${r}`)) ?? RUMOS[3];
+			await centralizar(ctx, pes(dePe));
+			// Sem clicar nela: de noite, isso o deitaria outra vez.
+			if (!(await colocar(ctx, antes?.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, cama.id, `${cama.id}[facing=${rumo}]`)) && cama === minhaCama) ctx.memoria.guardar("cama", null);
+		}
 	}
 	// Quem apanha acorda no meio da noite. A hora nova chega um instante depois de ele levantar.
 	const dia = saiu && !ferido && await esperarAte(ctx, 2000, async () => (await corpo.hora().catch(() => undefined) ?? 0) % 24_000 < ESCURECE);

@@ -7,9 +7,10 @@ import { faltaAr } from "./folego.ts";
 import { BLOCOS_COMUNS } from "./inventario.ts";
 import { quebrar, temBloco } from "./minerar.ts";
 import { alturaEm, centralizar, DE_ALGUEM, esquecerBecos } from "./mover.ts";
+import { fazerFechado, madeiraAntesDoChao, nichosPara, proximaPeca, reservaDoServico } from "./oficina.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { armadurado } from "./vestir.ts";
-import { abrigar, acertarRelogio, comer, eNoite, estaFechado, viraTampa } from "./sobreviver.ts";
+import { abrigar, acertarRelogio, comer, eNoite, faltaClarear, estaFechado, viraTampa } from "./sobreviver.ts";
 
 const LADOS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const VOLTA = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
@@ -174,6 +175,26 @@ async function voltar(ctx: Contexto, v: Vao, visitas: Map<string, number>): Prom
 /** Terra sai com a mão; pedra na mão leva sete segundos e não rende: só quando não há outra saída. */
 const vale = (b: Bloco, naMao: boolean) => b.dureza >= 0 && (b.dureza < 1 || (b.dureza <= 4.5 && b.soltaItem === true) || (naMao && b.dureza <= 2));
 
+/** Células livres ao lado dos pés, com chão, para a bancada e as fornalhas. Basta uma. */
+async function nicho(ctx: Contexto, v: Vao, quantos: number): Promise<boolean> {
+	const p = pes(await ctx.corpo.estado());
+	await centralizar(ctx, p);
+	const lados = LADOS.map(([x, z]) => mais(p, x, 0, z));
+	let livres = lados.filter((c) => v.abertas.has(chave(c)) && !v.abertas.has(chave(mais(c, 0, -1, 0)))).length;
+	const obra = deObra(ctx, v.dimensao);
+	const vistos = (await ctx.corpo.blocos(lados, true)).filter((b) => temBloco(b) && vale(b, true) && !DE_ALGUEM.test(b.id) && !CAI.test(b.id) && !obra(b));
+	for (const b of vistos.sort((a, c) => Number(c.soltaItem === true) - Number(a.soltaItem === true) || a.dureza - c.dureza)) {
+		if (livres >= quantos) break;
+		const c = { x: b.x, y: b.y, z: b.z };
+		const com = new Map([...v.abertas, [chave(c), c] as const]);
+		const volta = await ctx.corpo.blocos(casca(com, [c]));
+		if (!volta.every((x) => temBloco(x) && !(CAI.test(x.id) && x.y > c.y)) || !(await quebrar(ctx, c))) continue;
+		v.abertas.set(chave(c), c);
+		livres++;
+	}
+	return livres > 0;
+}
+
 /** Desce no lugar, quando nenhum lado serve. */
 async function descer(ctx: Contexto, v: Vao, naMao: boolean): Promise<number> {
 	const p = pes(await ctx.corpo.estado());
@@ -237,6 +258,7 @@ export async function trabalharFechado(ctx: Contexto, como: ComoTrabalhar): Prom
 async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, pode }: ComoTrabalhar): Promise<boolean> {
 	const { corpo } = ctx;
 	let quieto = false;
+	let oficina = 0;
 	await acertarRelogio(ctx, true);
 	const inicio = Date.now();
 	const antes = contar(await corpo.inventario());
@@ -256,6 +278,21 @@ async function trabalharNoVao(ctx: Contexto, v: Vao, { perdas, calado, pode }: C
 		await acertarRelogio(ctx);
 		if (pode(e, Date.now() - perigo)) break;
 		const pilhas = await corpo.inventario();
+		// Antes de comer: a carne crua que ele engoliria agora enche três vezes mais assada.
+		const reserva = reservaDoServico(ctx);
+		const peca = Date.now() > oficina && pilhas.length < MOCHILA_CHEIA ? proximaPeca(contar(pilhas), {
+			fome: e.fome, vestido: await corpo.vestido(), ultima: (faltaClarear(ctx) ?? Infinity) < 3 * 60_000, ...(reserva ? { reserva } : {}),
+		}) : undefined;
+		if (peca) {
+			oficina = Date.now() + 60_000;
+			if (await nicho(ctx, v, nichosPara(peca, contar(pilhas))) && await fazerFechado(ctx, peca)) oficina = 0;
+			// O que ficou de pé no nicho é parede.
+			const cheias = (await corpo.blocos([...v.abertas.values()].filter((c) => distancia(c, pes(e)) < 4))).filter(temBloco);
+			for (const c of cheias) v.abertas.delete(chave(c));
+			if (!(await solidos(ctx, casca(v.abertas)))) return true;
+			await ctx.respirar(60);
+			continue;
+		}
 		if (e.fome < 18 && pilhas.length > 0) await comer(ctx);
 		if (e.vida <= VIDA_PARA_CAVAR) {
 			// O túnel escuro atrás dele também cria bicho: fica só com a célula em que cabe.
@@ -458,9 +495,21 @@ export async function noiteAdentro(ctx: Contexto, e: Estado, { perdas, aVista = 
 	const clareou = () => eNoite(ctx) !== true;
 	const trabalhar = () => trabalharFechado(ctx, { ...(perdas ? { perdas } : {}), pode: clareou });
 	if (await vaoFechado(ctx)) return trabalhar();
-	if (!(await exposto(ctx, e))) return false;
+	if (!(await exposto(ctx, e))) {
+		// Debaixo da terra, mas a caminho da superfície: com pouca vida, chegar lá em cima agora é morrer.
+		if (aVista || e.vida > VIDA_PARA_CAVAR || protegidas(ctx, e.dimensao).some((c) => dentroDe(c, e, 2))) return false;
+		ctx.registrar("é noite, estou ferido e já estou debaixo da terra: fecho-me aqui até clarear");
+		await ctx.corpo.parar();
+		await ctx.corpo.fechar();
+		await abrigar(ctx);
+		return trabalhar();
+	}
 	// Com eles à vista, só um chão a que ele chegue bem antes deles.
 	const deles = aVista ? (await ctx.corpo.entidades(24, ["hostile"])).filter((x) => hostil(ctx.corpo, x) && Math.abs(x.y - e.y) < 10) : [];
+	if (!aVista) {
+		await madeiraAntesDoChao(ctx, e);
+		e = await ctx.corpo.estado();
+	}
 	const onde = await acharOnde(ctx, e, aVista ? [4, 12] : [4, 12, 24], (c) => !(longeDe && noPlano(longeDe, c) < 4) && deles.every((x) => noPlano(x, c) - noPlano(e, c) / 2 >= FOLGA_PARA_CAVAR));
 	if (!onde && aVista) return false;
 	ctx.registrar(onde ? "escureceu e estou sem armadura: entro no chão e trabalho fechado até clarear" : "escureceu, estou sem armadura e não vejo chão em que dê para me enterrar por perto");

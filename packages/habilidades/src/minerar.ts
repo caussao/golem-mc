@@ -323,7 +323,12 @@ async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: str
 		if (qual && primeiros.length >= 2 && troncos.size > primeiros.length + 1) {
 			await irPara(ctx, { ...centro(base), y: base.y }, { alcance: 1.2, prazo: 150 });
 			await quebrarSeguidos(ctx, primeiros, (id) => blocos.includes(id));
-			await apanhar(ctx, item, 4);
+			// O tronco recém-quebrado leva um instante para aparecer como item: contando antes, faltaria madeira para o machado.
+			const juntou = async () => ((await tenho(ctx)).get(item) ?? 0) >= antes + primeiros.length;
+			for (let vez = 0; vez < 3 && !(await juntou()); vez++) {
+				await esperarAte(ctx, 500, async () => await juntou() || (await ctx.corpo.entidades(4, ["item"])).some((e) => e.item?.id === item));
+				await apanhar(ctx, item, 4);
+			}
 			await garantirMachado(ctx, falta);
 		}
 		// O que parou no alto da copa desce quando as folhas caírem: subir de novo por uma peça sai caro.

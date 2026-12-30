@@ -130,6 +130,8 @@ interface Estado {
 	adiantado?: { golem: string; item: string; quantidade: number }[];
 	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
 	crescer?: { pedidos: { pedido: PedidoDeObra; vezes: number }[]; ponta: Pos; vistas: string[] };
+	/** As pontas da rua a que ninguém chegou, e até quando não se tenta de novo. */
+	semCaminho?: Record<string, number>;
 }
 /** Sem lugar para tudo, que parte do pedido tentar, e o menor que ainda é uma vila. */
 const PARTES = [1, 0.85, 0.75, 0.5, 0.35];
@@ -144,6 +146,11 @@ const LONGE = 200;
 const CHAMAR_DE_NOVO = 3 * 60_000;
 /** Com a madeira da obra na mão, a partir daqui também não volta a pé. */
 const VOLTA_DE_TP = 100;
+/** Um dia do jogo. */
+const UM_DIA = 20 * 60_000;
+const FOME = 6;
+/** Uma viagem de comida: com isto nos baús, alguém pode ir longe olhar terreno. */
+const COMIDA_DO_PASSEIO = 16;
 /** Comida, crua ou pronta. */
 const DE_COMER = /beef|porkchop|mutton|chicken|rabbit|cod$|salmon|bread|wheat$|potato|carrot|apple/;
 /** Menos terra do que isto em volta de uma casa pronta não vale a viagem. */
@@ -440,6 +447,7 @@ export class Chefe implements Central {
 		if (this.#estado.parado) return;
 		await this.#depoisDoPlano();
 		await this.#seguirRonda();
+		await this.#matarAFome();
 		await this.#dormirJuntos();
 		await this.#aoClarear();
 		await this.#voltarComMaterial();
@@ -582,7 +590,7 @@ export class Chefe implements Central {
 			if ((r.tem?.pilhas ?? 0) >= PILHAS_DEMAIS) ver(`mochila ${c.id}`, `a mochila de ${r.nome} está cheia: ${r.tem!.pilhas} de 36 pilhas`);
 			const morte = r.mortes?.at(-1);
 			if (morte) ver(`morte ${c.id} ${morte.quando}`, `${r.nome} morreu ${r.mortes!.length === 1 ? "uma vez" : `${r.mortes!.length} vezes`} na última meia hora; a última há ${emMinutos(agora - morte.quando)} min, ${morte.como}`, true);
-			if (r.corpo && r.corpo.fome <= 6) ver(`fome ${c.id}`, `${r.nome} está com fome: ${r.corpo.fome} de 20`);
+			if (r.corpo && r.corpo.fome <= FOME) ver(`fome ${c.id}`, `${r.nome} está com fome: ${r.corpo.fome} de 20`);
 			if (semArmadura(r)) expostos.push(r.nome);
 		}
 		if (noite && expostos.length > 0) ver("noite", `é noite, e estão sem a armadura completa: ${expostos.join(", ")}`);
@@ -884,6 +892,29 @@ export class Chefe implements Central {
 		}
 	}
 
+	/** Baús sem comida e dois ou mais com fome: buscar passa na frente de tudo, para um só, e de preferência para quem já leva carne. */
+	async #matarAFome(): Promise<void> {
+		const { entregas, fase } = this.#estado, comida = (r: RetratoDaEquipe) => Object.entries(r.leva ?? {}).reduce((s, [i, n]) => s + (DE_COMER.test(i) ? n : 0), 0);
+		if ((fase !== "erguendo" && fase !== "pronta") || comidaNoEstoque(this.#estoque()) > 0 || entregas.some((e) => e.item === COMIDA) || this.#equipados().filter((r) => (r.corpo?.fome ?? 20) <= FOME).length < 2) return;
+		const baus = this.#baus();
+		if (baus.length === 0) return;
+		const pode = this.#contatos.flatMap((c) => {
+			const r = this.#respondeu(c.id), e = entregas.find((x) => x.golem === c.id);
+			if (!r || r.pausado || r.fechado || !(r.livre || e) || !this.#prepara(r) || !r.sabe.includes("juntar") || this.#exposto(r) || this.#noEscuro(c, COMIDA) || this.#castigado(c.id, `juntar ${COMIDA}`)) return [];
+			if (e && (e.tipo === "equipar" || e.tipo === "dormir" || e.item === CAMA || e.lote === this.#semAbrigo()?.id && e.lote !== undefined || this.#estado.pedidos?.some((p) => p.item === e.item && !p.dela))) return [];
+			return [{ c, r, e }];
+		});
+		const [quem] = pode.sort((a, b) => Number(Boolean(a.e)) - Number(Boolean(b.e)) || comida(b.r) - comida(a.r) || Number(a.e?.tipo === "erguer") - Number(b.e?.tipo === "erguer") || (b.r.corpo?.fome ?? 0) - (a.r.corpo?.fome ?? 0));
+		if (!quem) return;
+		const { c, r, e } = quem;
+		if (e) {
+			if (e.tipo === "erguer") (this.#estado.guardadas ??= {})[c.id] = { lote: e.lote!, ate: this.#agora() + GUARDADA };
+			this.#devolver(e, "a equipe está com fome, e não há comida nos baús", false);
+			await c.soltar(e.chave).catch(() => undefined);
+		}
+		await this.#entregarA(c, r, this.#juntar({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO }, baus));
+	}
+
 	/** Com cama para todos e todos por perto, a noite passa em segundos em vez de dez minutos de monstro. */
 	async #dormirJuntos(): Promise<void> {
 		const agora = this.#agora(), { entregas, fase } = this.#estado;
@@ -1138,7 +1169,9 @@ export class Chefe implements Central {
 		for (const e of this.#estado.entregas) if (e.tipo === "juntar") vindo[e.item!] = (vindo[e.item!] ?? 0) + e.quantidade!;
 		// Acabou de chegar e o baú não mostra: alguém já usou, ou a notícia não veio. Buscar de novo em seguida não teria fim.
 		const agora = this.#agora(), dono = (item: string) => this.#estado.pedidos?.some((p) => p.item === item);
-		return oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas(sem)).filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
+		const faltas = oQuePreparar(equipe, this.#estoque(), vindo, this.#onde, this.#estado.pedidos, this.#camasDasCasas(sem));
+		if (this.#estado.crescer && !vindo[COMIDA] && comidaNoEstoque(this.#estoque()) < COMIDA_DO_PASSEIO && !faltas.some((f) => f.item === COMIDA)) faltas.push({ item: COMIDA, quantidade: COMIDA_DO_PASSEIO });
+		return faltas.filter((f) => dono(f.item) || (this.#chegou.get(f.item) ?? -Infinity) + (f.item === LINGOTE ? MAIS_FERRO : BUSCAR_DE_NOVO) < agora);
 	}
 	#camasDasCasas(sem?: Entrega): number {
 		return this.#estado.entregas.filter((e) => e !== sem && e.tipo === "erguer" && loteDe(this.#vila!, e.lote!)?.projeto?.blocos.some((b) => /_bed\b.*part=foot/.test(b.estado))).length;
@@ -1274,14 +1307,17 @@ export class Chefe implements Central {
 			const oque = this.#oque(e);
 			const n = (this.#falhas.get(oque) ?? 0) + 1;
 			this.#falhas.set(oque, n);
-			// Três idas e ninguém chegou a essa ponta: vale tentar a outra.
-			if (e.tipo === "olhar" && this.#estado.crescer && n >= 3) {
+			// Duas idas e ninguém chegou a essa ponta: vale tentar a outra. Quem já foi não volta lá.
+			if (e.tipo === "olhar" && this.#estado.crescer && n >= 2) {
+				const { ponta } = this.#estado.crescer;
 				this.#falhas.delete(oque);
+				for (const c of this.#contatos) this.#castigos.delete(`${c.id} ${oque}`);
+				(this.#estado.semCaminho ??= {})[`${ponta.x},${ponta.z}`] = this.#agora() + UM_DIA;
 				this.#cresceu({});
 				return;
 			}
 			const outros = this.#contatos.some((c) => c.id !== e.golem && this.#respondeu(c.id)?.pausado === false);
-			this.#castigos.set(`${e.golem} ${oque}`, this.#agora() + Math.min(MAX_CASTIGO, this.#prazos.castigo * (outros ? COM_OUTROS : 1) * 2 ** (n - 1)));
+			this.#castigos.set(`${e.golem} ${oque}`, this.#agora() + (e.tipo === "olhar" && this.#estado.crescer ? UM_DIA : Math.min(MAX_CASTIGO, this.#prazos.castigo * (outros ? COM_OUTROS : 1) * 2 ** (n - 1))));
 			this.#motivos.add(`${e.texto} voltou para a fila: ${motivo}`);
 			if (e.tipo === "juntar") {
 				if (n < SEM_JEITO) return this.#salvar();
@@ -1413,11 +1449,21 @@ export class Chefe implements Central {
 	}
 
 	/** Guarda o que não coube e escolhe a ponta da rua que alguém vai olhar. `false`: a rua não tem para onde ir. */
+	/** As pontas que valem olhar: sem as que ninguém alcançou no último dia. */
+	#pontas(): Pos[] {
+		return pontasDaRua(this.#vila!, this.#relevo!).filter((p) => (this.#estado.semCaminho?.[`${p.x},${p.z}`] ?? 0) < this.#agora());
+	}
+	/** Olhar o fim da rua é passeio: só com cama e comida para todos, e com dia pela frente. */
+	#podePassear(): boolean {
+		if (this.#eNoite() === true || this.#faltaParaNoite() < VAI_ANOITECER) return false;
+		const equipe = this.#equipados();
+		return equipe.length === 0 || (!this.#semAbrigo() && equipe.every((r) => !semCama(r, this.#onde)) && comidaNoEstoque(this.#estoque()) >= COMIDA_DO_PASSEIO);
+	}
 	#crescer(pedidos: { pedido: PedidoDeObra; vezes: number }[]): boolean {
 		const { crescer } = this.#estado;
 		if (crescer) crescer.pedidos.push(...pedidos);
 		else {
-			const ponta = pontasDaRua(this.#vila!, this.#relevo!)[0];
+			const ponta = this.#pontas()[0];
 			if (!ponta) return false;
 			this.#estado.crescer = { pedidos, ponta, vistas: [] };
 		}
@@ -1446,7 +1492,7 @@ export class Chefe implements Central {
 			}
 		}
 		const vistas = [...c.vistas, `${c.ponta.x},${c.ponta.z}`];
-		const ponta = faltam.length === 0 ? undefined : pontasDaRua(this.#vila, this.#relevo).find((p) => !vistas.includes(`${p.x},${p.z}`));
+		const ponta = faltam.length === 0 ? undefined : this.#pontas().find((p) => !vistas.includes(`${p.x},${p.z}`));
 		if (ponta) this.#estado.crescer = { pedidos: faltam, ponta, vistas };
 		const nomes = novas.map((l) => l.nome).join(", ");
 		if (nomes) this.#falar(this.#mudou(`a rua cresceu, e coube: ${nomes}.`));
@@ -1809,7 +1855,7 @@ export class Chefe implements Central {
 		}
 		if (!this.#vila || !this.#relevo) return undefined;
 		const { crescer } = this.#estado;
-		if (crescer && (fase === "erguendo" || fase === "pronta") && r.sabe.includes("olhar") && !entregas.some((e) => e.tipo === "olhar") && !this.#castigado(c.id, "olhar "))
+		if (crescer && (fase === "erguendo" || fase === "pronta") && r.sabe.includes("olhar") && !entregas.some((e) => e.tipo === "olhar") && !this.#castigado(c.id, "olhar ") && this.#podePassear())
 			return { tarefa: { tipo: "olhar", texto: "olhar o terreno no fim da rua", centro: crescer.ponta, raio: RAIO_DA_PONTA } };
 		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
 		if (fase === "pronta") return this.#arrumarPara(c, r) ?? this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? this.#vistoriaPara(c, r) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined) ?? this.#deSobra(c, r);
