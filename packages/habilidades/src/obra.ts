@@ -1,14 +1,15 @@
-import { comoSePoe, type Conferencia, confere, itemDe, type Obra, type ParteDaObra } from "@golem/construcao";
+import { type BlocoDoProjeto, comoSePoe, type Conferencia, confere, ehDormitorio, itemDe, type Obra, type ParteDaObra } from "@golem/construcao";
 import type { Pilha, Pos } from "@golem/corpo";
 import type { Pedido } from "@golem/planejador";
 import { Canteiro, daVez, type Posto, type Tarefinha } from "./canteiro.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, noPlano, pes, texto } from "./contexto.ts";
 import { lembrarTochasDificeis } from "./area.ts";
+import { levarBancada } from "./fabricar.ts";
 import { arrumarBarra, BLOCOS_COMUNS, segurar, semLevantarEscudo, separarAndaime, tenho } from "./inventario.ts";
 import { apanhar, quebrar } from "./minerar.ts";
 import { aguardarTrajeto, centralizar, irPara, soltarNaEscada } from "./mover.ts";
 import { proteger } from "./protegidas.ts";
-import { eNoite } from "./sobreviver.ts";
+import { eNoite, faltaParaNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
 
 export interface MeiosDaObra {
@@ -166,6 +167,7 @@ export async function avancarObra(ctx: Contexto, obra: Obra, meios: MeiosDaObra)
 	ctx.separado = new Set([...blocos.map((b) => itemDe(b.estado).item), "sand", "red_sand", "clay_ball", "cobblestone", ...(obra.pedido.terreno === "plano" ? BLOCOS_COMUNS : [])]);
 	// Entre as tochas passa gente e nascem casas: a área iluminada não é uma construção.
 	if (obra.pedido.terreno !== "luz") proteger(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
+	await levarBancada(ctx, { dimensao: obra.dimensao, min: obra.origem, max: noMundo(obra, { x: tamanho.x - 1, y: tamanho.y - 1, z: tamanho.z - 1 }) });
 	obra.comecou ??= Date.now();
 	obra.partes ??= dividir(tamanho)?.map((p) => ({ ...p, ...(obra.limpo ? { limpo: true } : {}) }));
 	if (!obra.partes) return avancarParte(ctx, obra, meios);
@@ -202,7 +204,11 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 	const { tamanho } = obra.projeto!;
 	/** Onde fica anotado o andamento: na própria obra ou na parte dela. */
 	const ficha: { limpo?: boolean; certos?: number; total?: number } = parte ?? obra;
-	if (!ficha.limpo && !lotes.has(obra)) {
+	const abrigo = ehDormitorio(obra.projeto!);
+	if (abrigo && !ficha.limpo && !lotes.has(obra)) {
+		const leva = await levarParaOAbrigo(ctx, obra, parte);
+		if (leva.length > 0) lotes.set(obra, leva);
+	} else if (!ficha.limpo && !lotes.has(obra)) {
 		// Centenas de blocos por cavar e cortar: com as mãos, cada um levaria o triplo do tempo.
 		const tem = [...(await tenho(ctx)).keys()];
 		const faltam = ["pickaxe", "axe", "shovel"].filter((f) => !tem.some((i) => i.endsWith(`_${f}`) && !/^(wooden|golden)_/.test(i)));
@@ -256,6 +262,12 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const itens = await tenho(ctx);
 		if (obra.pedido.terreno === "plano") c.aterrarCom(itens);
 		const p = c.pendencias();
+		/** Do abrigo da primeira noite, a terra de fora e o calçamento só depois de ele estar fechado. */
+		const depois: Tarefinha[] = [];
+		if (abrigo) for (const lista of ["limpar", "estrutura", "andaime"] as const) {
+			depois.push(...p[lista].filter((t) => c.ehAcabamento(t)));
+			p[lista] = p[lista].filter((t) => !c.ehAcabamento(t));
+		}
 		if (!ficha.limpo && p.limpar.length === 0) {
 			ficha.limpo = true;
 			c.limpo = true;
@@ -277,8 +289,21 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 			: p.limpar.some(vivo) ? daVez(p.limpar.filter(vivo), true)
 			: p.estrutura.some(vivo) ? daMao(daVez(p.estrutura.filter(vivo)))
 			: p.andaime.some(vivo) ? daVez(p.andaime.filter(vivo), true)
-			: daMao(p.mobilia);
-		const falta = [...p.estrutura, ...p.mobilia].filter(vivo);
+			: p.mobilia.some(vivo) ? daMao(p.mobilia)
+			: depois.some((t) => vivo(t) && t.fazer === "tirar") ? daVez(depois.filter((t) => vivo(t) && t.fazer === "tirar"), true)
+			: daMao(daVez(depois.filter(vivo)));
+		const fechar = [...p.limpar, ...p.estrutura, ...p.andaime, ...p.mobilia].filter(vivo);
+		const falta = [...p.estrutura, ...p.mobilia, ...(fechar.length > 0 ? [] : depois)].filter(vivo);
+		const tochaNaMao = fechar.length > 0 && etapa.length > 0;
+		if (abrigo && ficha.limpo && fechar.every((t) => eTocha(t.item)) && !tochaNaMao && falta.length + depois.length > 0
+			&& (faltaParaNoite(ctx) ?? Infinity) < (fechar.length > 0 ? DIA_PARA_TOCHA : DIA_PARA_ACABAR)) {
+			ctx.registrar(`o abrigo já fecha e a noite vem aí: ${fechar.length + depois.length} blocos de acabamento ficam para a vistoria`);
+			canteiros.delete(ficha);
+			ctx.separado = undefined;
+			if (!parte) obra.terminou = Date.now();
+			meios.salvar();
+			return "pronto";
+		}
 		if (etapa.length === 0 && falta.length === 0) {
 			// O que não dava para fazer lá atrás pode dar agora, com o resto de pé e o andaime fora.
 			const outraVez = luz ? faltam.filter((b) => abaixoDoChao(obra, b) <= FUNDO_DEMAIS) : faltam;
@@ -312,7 +337,9 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		const buscar = async () => {
 			// A cama por último: procurar ovelha não segura o resto da casa.
 			const semCama = falta.filter((t) => !eCama(t.item) || t.fazer !== "por");
-			const pedidos = proximoLote(semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" ? Infinity : andaime);
+			// Carvão que demora não segura as paredes. E o abrigo é baixo: dispensa andaime.
+			const semTocha = abrigo ? semCama.filter((t) => t.fazer === "por" && !eTocha(t.item)) : [];
+			const pedidos = proximoLote(semTocha.length > 0 ? semTocha : semCama.some((t) => t.fazer !== "tirar") ? semCama : falta, itens, (await ctx.corpo.inventario()).length, obra.pedido.terreno === "luz" || abrigo ? Infinity : andaime);
 			if (pedidos.every((x) => x.tipo === "ter" && (itens.get(x.item) ?? 0) >= x.quantidade)) {
 				// Já tem tudo e mesmo assim não alcança nada de onde está: buscar de novo não acabaria nunca.
 				const vezes = (aToa.get(obra) ?? 0) + 1;
@@ -369,6 +396,31 @@ async function avancarParte(ctx: Contexto, obra: Obra, meios: MeiosDaObra, parte
 		limpou += feitas;
 		ctx.registrar(`obra ${certos}/${total}: ${feitas} de ${posto.tarefas.length} em ${texto(posto.pe)}${posto.subir ? `, andaime ${posto.subir}` : ""}, ${((Date.now() - inicio) / 1000).toFixed(1)} s`);
 	}
+}
+
+const eTocha = (item: string) => item === "torch";
+/** Já fechado, o abrigo da primeira noite só espera por isto se ainda houver tanto dia pela frente. A vistoria faz o resto depois. */
+const DIA_PARA_TOCHA = 150_000;
+const DIA_PARA_ACABAR = 300_000;
+
+/**
+ * Tudo o que o abrigo pede antes de fechar, de uma vez: sair duas vezes atrás de madeira custaria meia tarde. Ferramenta de
+ * madeira basta, e sai da mesma bancada; as de pedra levavam dois minutos dos dez que ele tem.
+ */
+async function levarParaOAbrigo(ctx: Contexto, obra: Obra, parte?: ParteDaObra): Promise<Pedido[]> {
+	const c = new Canteiro(obra, parte);
+	await ler(ctx, c, c.celulas());
+	const itens = await tenho(ctx);
+	const precisa = new Map<string, number>();
+	// Tudo o que ainda falta, também onde hoje há folha ou terra por tirar: por duas lajes ele já voltou à floresta.
+	for (const b of c.lido ? c.conferir().faltam : obra.projeto!.blocos) {
+		const { item, quantidade } = itemDe(b.estado);
+		// O chão de terra e o calçamento, no nível do piso, ficam para depois de fechar.
+		if (b.y > 0 && quantidade > 0 && !eTocha(item)) precisa.set(item, (precisa.get(item) ?? 0) + quantidade);
+	}
+	const pedidos: Pedido[] = [...precisa].map(([item, quantidade]) => ({ tipo: "ter", item, quantidade }));
+	for (const f of ["axe", "shovel"]) if (![...itens.keys()].some((i) => i.endsWith(`_${f}`))) pedidos.unshift({ tipo: "ter", item: `wooden_${f}`, quantidade: 1 });
+	return pedidos.some((x) => x.tipo === "ter" && (itens.get(x.item) ?? 0) < x.quantidade) ? pedidos : [];
 }
 
 /** O material das próximas camadas, até encher a mochila. */

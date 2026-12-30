@@ -100,6 +100,15 @@ async function alimentar(ctx: Contexto, b: Entidade, isca: string): Promise<bool
 	return false;
 }
 
+const OUTRA_VEZ_MS = 20 * 60_000;
+const recusadosDe = new WeakMap<object, Map<string, number>>();
+/** Os bichos que não deu para trazer, e até quando não insistir. */
+function naoVieram(ctx: Contexto): Map<string, number> {
+	const r = recusadosDe.get(ctx.memoria) ?? new Map<string, number>();
+	recusadosDe.set(ctx.memoria, r);
+	return r;
+}
+
 /** Até aqui ele enxerga os bichos todos: o que está preso já foi visto e recusado. */
 const JA_VISTO = 40;
 
@@ -110,7 +119,8 @@ export async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promis
 	const meus = cercas(ctx, dimensao);
 	const soltos = (await ctx.corpo.entidades(56, ["passive"])).filter((x) => x.tipo === bicho && !meus.some((c) => cercado(c, x)));
 	let alvo: Entidade | undefined;
-	for (const s of soltos.slice(0, 6)) if (!(await emCercado(ctx, s))) { alvo = s; break; }
+	const recusados = naoVieram(ctx);
+	for (const s of soltos.filter((x) => (recusados.get(x.uuid) ?? 0) < Date.now()).slice(0, 6)) if (!(await emCercado(ctx, s))) { alvo = s; break; }
 	if (!alvo) {
 		// Sem isto, o que já está no cercado seria "achado" sem parar.
 		const l = await procurar(ctx, [bicho], "mob", 6, (x) => noPlano(x, inicio) > JA_VISTO && !meus.some((c) => cercado(c, x)));
@@ -121,7 +131,12 @@ export async function trazer(ctx: Contexto, cerca: Cerca, bicho: string): Promis
 	ctx.registrar(`atraindo ${bicho} de ${texto(alvo)}`);
 	await irPara(ctx, alvo, { alcance: 3, prazo: 60 });
 	if (!(await iscaNaMao(ctx, bicho))) throw new Falha("acabou a comida para atrair os bichos");
-	if (!(await conduzir(ctx, alvo, mais(cerca.fora, 0.5, 0, 0.5), bicho))) return doCercado(ctx, cerca, bicho);
+	if (!(await conduzir(ctx, alvo, mais(cerca.fora, 0.5, 0, 0.5), bicho))) {
+		// Num buraco ou ao pé de um barranco, o mais perto seria escolhido de novo para sempre.
+		recusados.set(alvo.uuid, Date.now() + OUTRA_VEZ_MS);
+		ctx.registrar(`${bicho} em ${texto(alvo)} não vem daqui: tento outro`);
+		return doCercado(ctx, cerca, bicho);
+	}
 	// Entra até o fundo, para sobrar lugar atrás dele, e espera quem vem junto.
 	const rumo = { x: Math.sign(cerca.dentro.x - cerca.fora.x), z: Math.sign(cerca.dentro.z - cerca.fora.z) };
 	const antes = (await doCercado(ctx, cerca, bicho)).length;

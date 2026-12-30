@@ -108,6 +108,8 @@ test("obra grande espera a palavra de quem pediu; os outros pedidos andam", asyn
 		mundo.dizer("Beto", "faz uma torre média");
 		await ate(async () => await fase(g) === "esperando-ok", "esperar a aprovação");
 		assert.equal(anotado.passos, 0);
+		// A fala sai no chat um pouco depois.
+		await ate(() => mundo.ditos.some((d) => d.startsWith("Beto, o projeto está pronto")), "avisar o Beto");
 		await g.pedir(ana, "vai pra mina");
 		await ate(() => g.fila.itens.length === 1, "o pedido de Ana passar na frente");
 		assert.match(await g.pedir(ana, "fila"), /esperando aprovação/);

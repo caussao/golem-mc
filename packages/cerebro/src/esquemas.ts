@@ -129,6 +129,7 @@ export const ESQUEMA_RONDA = objeto({
 			caso("estocar", { item: texto("Id do Minecraft em inglês; comida é comida"), quantidade: inteiro("Quantos a mais, até 128"), motivo }),
 			caso("acrescentar", { pedido: objeto({ campo: opcao(CAMPOS, "Ausente só no armazém"), bicho: opcao(CRIAVEIS, "Só com campo cercado"), modelo: opcao(["armazem"], "Para guardar mais coisas") }, ["campo", "bicho", "modelo"]), motivo }),
 			caso("clarear", { motivo }),
+			caso("evitar", { servico: texto("juntar e um item, como juntar iron_ingot, ou um id de servicos"), motivo }),
 			caso("avisar", { texto: texto("Para os donos: até 200 caracteres, em português simples") }),
 			caso("anotar", { texto: texto("O que vale lembrar nas próximas rondas, até 160 caracteres") }),
 		],

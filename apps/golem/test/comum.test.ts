@@ -124,6 +124,16 @@ test("não acha o resto: entrega o que já juntou se for metade ou mais; com men
 	assert.equal(pouca.m.itens.get("birch_log"), 9);
 });
 
+test("por perto já não acharam: olha terreno novo antes de juntar, e só duas vezes", async () => {
+	const c = cena({ ...juntar("birch_log", 8), longe: true } as Tarefa);
+	c.m.dar([["chest", 1]]);
+	await c.ate();
+	const diario = c.ctx.diario.join("\n");
+	assert.equal(diario.match(/olho terreno novo/g)?.length, 2, diario);
+	assert.match(diario, /explorando na direção/);
+	assert.match(diario, /deixei 8 birch_log no estoque/);
+});
+
 test("camas: consegue duas de três, falta lã para a última: entrega as duas", async () => {
 	const c = cena(juntar("white_bed", 3), (m, p) => {
 		if (p.tipo !== "ter") return;
@@ -134,4 +144,39 @@ test("camas: consegue duas de três, falta lã para a última: entrega as duas",
 	await c.ate();
 	assert.equal(c.m.itens.get("white_bed") ?? 0, 0);
 	assert.match(c.ctx.diario.join("\n"), /entrego 2 de 3 white_bed/);
+});
+
+test("carne crua e a fornalha que ele lembrava já não está lá: faz a sua e assa", async () => {
+	const pedidos: string[] = [];
+	const c = cena(juntar("comida", 4), (m, p) => {
+		if (p.tipo !== "ter") return;
+		pedidos.push(p.item);
+		if (p.item === "cooked_beef" && !m.itens.has("furnace")) throw new Falha("não tenho furnace");
+		m.itens.set(p.item, p.quantidade);
+		if (p.item === "cooked_beef") m.itens.delete("beef");
+	});
+	c.m.dar([["chest", 1], ["beef", 6]]);
+	await c.ate();
+	assert.deepEqual(pedidos.slice(0, 3), ["cooked_beef", "furnace", "cooked_beef"]);
+	assert.match(c.ctx.diario.join("\n"), /cooked_beef no estoque/);
+});
+
+test("de noite e sem armadura não sobe para entregar: segue rendendo onde está", async () => {
+	for (const [item, quantidade] of [["raw_iron", 12], ["comida", 8]] as const) for (const noite of [true, false]) {
+		const c = cena({ tipo: "abastecer", item, quantidade, baus: [{ x: 30, y: 64, z: 0 }] });
+		c.m.dar([["chest", 1], ["raw_iron", 12], ["bread", 12], ["stone_pickaxe", 1], ["cobblestone", 20]]);
+		Object.assign(c.ctx, { equipe: { terras: [], pegar: () => true, soltar: () => {}, soltarTodas: () => {}, alheias: () => new Map() } });
+		c.ctx.corpo.hora = async () => undefined as unknown as number;
+		// Falta um segundo e meio para clarear.
+		c.ctx.memoria.guardar("amanheceu", Date.now() - (noite ? 20 * 60_000 - 1_500 : 60_000));
+		if (!noite) {
+			await c.ate();
+			assert.match(c.ctx.diario.join("\n"), /no estoque/, "de dia, entrega");
+			continue;
+		}
+		assert.equal(await fazerTarefa(c.ctx, c.t, undefined, { salvar: () => {}, avancar: async () => "pronto", juntar: async () => "pronto" }), "andou", "conta como andando");
+		assert.ok(Math.abs((await c.ctx.corpo.estado()).x) < 15);
+		assert.doesNotMatch(c.ctx.diario.join("\n"), /no estoque/);
+		assert.equal(c.m.itens.get("raw_iron"), 12);
+	}
 });

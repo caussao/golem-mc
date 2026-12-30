@@ -229,7 +229,7 @@ export class MundoFalso {
 		};
 		return {
 			corpo: corpo as Corpo, jogo: { classeDe: () => undefined, receitasDe: () => [] } as never, evitar: new Map(), procura: { item: "", vezes: 0 }, diario,
-			memoria: { guardado: (n: string) => this.#guardado.get(n), guardar: (n: string, v: unknown) => void this.#guardado.set(n, v), todos: () => [] } as never,
+			memoria: { guardado: (n: string) => this.#guardado.get(n), guardar: (n: string, v: unknown) => void this.#guardado.set(n, v), todos: () => [], buscar: () => [], lembrar: () => {}, esgotar: () => {} } as never,
 			registrar: (t) => void diario.push(t),
 			respirar: async () => false,
 		};

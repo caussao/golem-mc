@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { projetoDoCampo } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { anotarToco, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantarTocos } from "../src/index.ts";
+import { anotarToco, type Campo, cercado, cercaDe, chave, cuidarDoBosque, lugaresDaMuda, mais, pesDoBosque, replantarPendentes, replantarTocos, tocos } from "../src/index.ts";
+import { Memoria, Quadro } from "@golem/memoria";
 import { erguer } from "./erguer.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
@@ -63,7 +67,7 @@ test("carvalho-escuro volta como nasceu: quatro mudas no quadrado dos quatro tro
 
 test("cortou por madeira e não caiu muda: tira das folhas que sobraram e replanta", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
-	const ctx = m.contexto();
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
 	const pe = { x: 4, y: 64, z: 0 };
 	const folhas = Array.from({ length: 27 }, (_, i) => ({ x: 3 + i % 3, y: 66 + Math.floor(i / 9), z: -1 + Math.floor(i / 3) % 3 }));
 	for (const f of folhas) m.mundo.set(chave(f), "oak_leaves");
@@ -79,7 +83,8 @@ test("cortou por madeira e não caiu muda: tira das folhas que sobraram e replan
 	assert.equal(tiradas, 0);
 	await replantarTocos(ctx);
 	assert.equal(m.estado(pe), "oak_sapling", ctx.diario.join("\n"));
-	assert.deepEqual(ctx.memoria.guardado("tocos"), []);
+	assert.deepEqual(tocos(ctx, { ...pe, dimensao: "overworld" }, 100), []);
+	ctx.memoria.fechar();
 });
 
 test("uma árvore do bosque a que ele não chega não faz largar as outras", async () => {
@@ -93,4 +98,93 @@ test("uma árvore do bosque a que ele não chega não faz largar as outras", asy
 	m.dar([["birch_sapling", 1]]);
 	await cuidar(false);
 	assert.equal(m.estado(b), "birch_sapling", ctx.diario.join("\n"));
+});
+
+test("em equipe, antes do dormitório não tira folha por muda: o pé fica anotado para todos, e quem cuida dos campos replanta", async () => {
+	const pasta = mkdtempSync(join(tmpdir(), "golem-tocos-"));
+	const [qa, qb] = [new Quadro(join(pasta, "q.db"), "Ana"), new Quadro(join(pasta, "q.db"), "Bia")];
+	const equipe = { pegar: () => true, soltar: () => {}, soltarTodas: () => {}, alheias: () => new Map(), terras: [] };
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const base = m.contexto();
+	const a = { ...base, equipe, memoria: new Memoria(":memory:") };
+	const pes = [{ x: 4, y: 64, z: 0 }, { x: 12, y: 64, z: 3 }];
+	let quebrou = 0;
+	Object.assign(base.corpo, {
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: Array.from({ length: 30 }, (_, i) => ({ x: 3 + i % 3, y: 66 + i % 4, z: i % 3, id: "acacia_leaves", exposto: true })) }),
+		quebrar: async () => { quebrou++; },
+	});
+	for (const p of pes) anotarToco(a, "overworld", "acacia_log", [p]);
+	await replantarTocos(a);
+	assert.equal(quebrou, 0, "o dormitório vem antes");
+	assert.equal(tocos(a, { ...m.eu, dimensao: "overworld" }, 100).length, 2);
+
+	// Já há cama e passou a primeira hora. Outro Golem cuida da horta: só tem uma muda de acácia e uma de carvalho.
+	const b = { ...base, equipe, memoria: new Memoria(":memory:") };
+	b.memoria.guardar("cama", { x: 0, y: 64, z: 9 });
+	b.memoria.guardar("primeiro toco", Date.now() - 61 * 60_000);
+	qa.trocar(a.memoria, new Set());
+	qb.trocar(b.memoria, new Set());
+	m.dar([["acacia_sapling", 1], ["oak_sapling", 1]]);
+	Object.assign(base.corpo, { varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: [] }) });
+	await replantarPendentes(b);
+	assert.deepEqual(pes.map((p) => m.estado(p)).sort(), ["acacia_sapling", "oak_sapling"], base.diario.join("\n"));
+	// Quem cortou fica sabendo, e ninguém vai lá de novo.
+	await new Promise((r) => setTimeout(r, 5));
+	qb.trocar(b.memoria, new Set());
+	qa.trocar(a.memoria, new Set());
+	for (const c of [a, b]) assert.equal(tocos(c, { ...m.eu, dimensao: "overworld" }, 100).length, 0);
+	for (const x of [a.memoria, b.memoria, qa, qb]) x.fechar();
+	rmSync(pasta, { recursive: true, force: true });
+});
+
+test("cuidar do bosque também replanta os pés cortados fora dele", async () => {
+	const { m, ctx, cuidar } = await fazerBosque();
+	await cuidar(true);
+	const memoria = new Memoria(":memory:");
+	const { guardado, guardar } = ctx.memoria;
+	Object.assign(ctx.memoria, { lembrar: memoria.lembrar.bind(memoria), buscar: memoria.buscar.bind(memoria), esgotar: memoria.esgotar.bind(memoria), guardado, guardar });
+	const fora = { x: -9, y: 64, z: 0 };
+	anotarToco(ctx, "overworld", "birch_log", [fora]);
+	m.dar([["birch_sapling", 1]]);
+	await cuidar(false);
+	assert.equal(m.estado(fora), "birch_sapling", ctx.diario.join("\n"));
+	memoria.fechar();
+});
+
+test("folhas baixas na passagem da porteira: tira as folhas e entra, sem mexer na cerca", async () => {
+	const { m, campo, ctx, cuidar } = await fazerBosque();
+	await cuidar(true);
+	const c = cercaDe(campo);
+	const cercas = [...m.mundo].filter(([, id]) => /_fence\b/.test(id)).length;
+	for (const p of [c.porteira, c.dentro]) m.mundo.set(chave(mais(p, 0, 1, 0)), "birch_leaves");
+	const [a] = pesDoBosque(campo) as [Pos];
+	for (let y = 0; y < 5; y++) m.mundo.set(chave(mais(a, 0, y, 0)), "birch_log[axis=y]");
+	m.dar([["birch_sapling", 1]]);
+	await cuidar(false);
+	assert.equal(m.estado(a), "birch_sapling", ctx.diario.join("\n"));
+	assert.equal([...m.mundo].filter(([, id]) => /_fence\b/.test(id)).length, cercas);
+});
+
+test("o que caiu dentro da cerca ele junta de dentro, e o que caiu fora, depois de sair", async () => {
+	const { m, campo, ctx, cuidar } = await fazerBosque();
+	await cuidar(true);
+	const c = cercaDe(campo);
+	const [a] = pesDoBosque(campo) as [Pos];
+	for (let y = 0; y < 5; y++) m.mundo.set(chave(mais(a, 0, y, 0)), "birch_log[axis=y]");
+	m.dar([["birch_sapling", 1]]);
+	const chao = new Map([["dentro", mais(c.dentro, 0.5, 0, 2.5)], ["fora", { ...c.fora, x: c.max.x + 2.5, z: c.fora.z + 0.5 }]]);
+	const errados: string[] = [];
+	const { ir } = ctx.corpo;
+	Object.assign(ctx.corpo, {
+		entidades: async (raio: number, tipos: readonly string[] = []) => (tipos.includes("item") && [...m.mundo.values()].every((id) => !id.startsWith("birch_log")) ? [...chao] : [])
+			.map(([uuid, p]) => ({ uuid, tipo: "item", ...p, distancia: Math.hypot(p.x - m.eu.x, p.z - m.eu.z), item: { id: "birch_sapling", quantidade: 1 } })).filter((x) => x.distancia <= raio),
+		ir: async (p: Pos, o: Parameters<typeof ir>[1]) => {
+			const alvo = [...chao].find(([, q]) => q.x === p.x && q.z === p.z);
+			if (!alvo) return ir(p, o);
+			if (cercado(c, m.eu) === (alvo[0] === "dentro")) chao.delete(alvo[0]); else errados.push(alvo[0]);
+			return true;
+		},
+	});
+	await cuidar(false);
+	assert.deepEqual([[...chao.keys()], errados], [[], []], ctx.diario.join("\n"));
 });

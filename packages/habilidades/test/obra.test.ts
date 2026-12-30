@@ -322,3 +322,65 @@ test("um lugar a que ele não chega não custa os blocos que dali se alcançaria
 	assert.equal(r, "pronto", ctx.diario.slice(-8).join("\n"));
 	assert.equal(obra.certos, obra.total, ctx.diario.slice(-8).join("\n"));
 });
+
+/** O dormitório da vila, do zero: guarda cada pedido e quanto da casca faltava quando foi feito. `minutos`: há quanto amanheceu. */
+async function dormitorioDoZero(minutos: number, carvao = { ha: true }, antes: (m: MundoFalso, origem: Pos) => void = () => {}) {
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	const ctx = m.contexto();
+	ctx.memoria.guardar("amanheceu", Date.now() - minutos * 60_000);
+	const projeto = projetoDoDormitorio("oak");
+	const terreno = await escolherTerreno(ctx, projeto, m.eu);
+	const obra: Obra = { id: 1, dono: "x", nomeDoDono: "Ana", nome: projeto.nome, pedido: {}, fase: "erguendo", desenho: "estilo", perto: m.eu, dimensao: "overworld", ...terreno };
+	antes(m, terreno.origem);
+	const casca = projeto.blocos.filter((b) => b.y > 0 && !/torch|chest/.test(b.estado));
+	const aberta = () => casca.filter((b) => (m.mundo.get(chave({ x: terreno.origem.x + b.x, y: terreno.origem.y + b.y, z: terreno.origem.z + b.z })) ?? "air") === "air").length;
+	const pedidos: { itens: string[]; aberta: number }[] = [];
+	const meios = {
+		salvar: () => {},
+		avancar: async (ps: readonly { item: string; quantidade: number }[]) => {
+			const falta = ps.map((p) => [p.item, p.quantidade - (m.itens.get(p.item) ?? 0)] as const).filter(([, n]) => n > 0);
+			if (falta.length === 0) return "pronto" as const;
+			pedidos.push({ itens: falta.map(([i]) => i), aberta: aberta() });
+			if (carvao.ha || !falta.some(([i]) => i === "torch")) m.dar(falta);
+			return "andou" as const;
+		},
+	};
+	const tocar = async (o: Obra) => {
+		for (let i = 0; i < 60; i++) if (await avancarObra(ctx, o, meios) === "pronto") return true;
+		return false;
+	};
+	return { pronto: await tocar(obra), obra, pedidos, aberta, ctx, tocar };
+}
+
+test("dormitório: uma viagem só, de madeira, e só depois de fechar ele pede tocha e pedra", async () => {
+	const { pronto, obra, pedidos, aberta, ctx } = await dormitorioDoZero(0);
+	assert.ok(pronto, ctx.diario.join("\n"));
+	assert.equal(aberta(), 0);
+	assert.equal(obra.certos, obra.total, "com o dia pela frente, sai tudo");
+	const antes = pedidos.filter((p) => p.aberta > 0);
+	assert.equal(antes.length, 1, JSON.stringify(pedidos));
+	assert.ok(antes[0]!.itens.every((i) => /^(?:oak_|chest$|wooden_)/.test(i)), JSON.stringify(antes));
+});
+
+test("dormitório fechado com a noite chegando: dá-se por pronto sem sair atrás de carvão, e o conserto põe o resto", async () => {
+	const carvao = { ha: false };
+	const { pronto, obra, pedidos, aberta, ctx, tocar } = await dormitorioDoZero(8.5, carvao);
+	assert.ok(pronto, ctx.diario.join("\n"));
+	assert.equal(aberta(), 0, "paredes, teto e porta de pé");
+	assert.ok(obra.certos! < obra.total!, "falta acabamento, e a conta diz");
+	assert.ok(!pedidos.some((p) => p.itens.includes("torch")), JSON.stringify(pedidos));
+	// No dia seguinte a vistoria manda consertar.
+	ctx.memoria.guardar("amanheceu", Date.now());
+	carvao.ha = true;
+	const conserto: Obra = { ...obra, id: 2, limpo: true };
+	assert.ok(await tocar(conserto));
+	assert.equal(conserto.certos, conserto.total, ctx.diario.slice(-6).join("\n"));
+});
+
+test("dormitório sob uma copa: a madeira das células com folha entra na primeira viagem", async () => {
+	const { pronto, pedidos, ctx } = await dormitorioDoZero(0, { ha: true }, (m, o) => {
+		for (let x = 0; x < 4; x++) m.mundo.set(chave({ x: o.x + x, y: o.y + 3, z: o.z }), "oak_leaves");
+	});
+	assert.ok(pronto, ctx.diario.join("\n"));
+	assert.equal(pedidos.filter((p) => p.itens.some((i) => i.startsWith("oak_"))).length, 1, JSON.stringify(pedidos));
+});

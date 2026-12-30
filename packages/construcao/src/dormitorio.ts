@@ -2,37 +2,44 @@ import type { Pos } from "@golem/corpo";
 import { chaoFirme, formaDe, tora } from "./blocos.ts";
 import type { BlocoDoProjeto, Projeto } from "./contrato.ts";
 
-/** Por dentro: duas fileiras de camas e um corredor no meio. */
-const DENTRO = { x: 8, y: 3, z: 5 };
+/** Por dentro: a menor planta em que, virada para qualquer lado, ainda cabem cinco camas. */
+const DENTRO = { x: 6, y: 2, z: 5 };
+const PORTA = 2;
+const LADOS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+const NOME = "dormitório";
+/** A obra da primeira noite: quem a ergue fecha primeiro e enfeita depois. */
+export const ehDormitorio = (p: Pick<Projeto, "nome">): boolean => p.nome === NOME;
 
 /**
- * O abrigo dos primeiros dias, com a frente para o norte: chão de terra, parede de pedra e tábua, teto de laje, porta e luz.
- * Só pede madeira, pedregulho e carvão, e do teto nenhum monstro cai: em cima de meia laje eles não nascem.
- * As camas não são do projeto: cada um traz e arma a sua.
+ * O abrigo dos primeiros dias, com a frente para o norte. Do zero, tem de estar fechado antes da primeira noite: por isso é
+ * baixo, com o chão que já está lá, e a casca só pede madeira. Do teto nenhum monstro cai: em cima de meia laje eles não nascem.
+ * Dois baús guardam as coisas da equipe até haver armazém. As camas não são do projeto: cada um traz e arma a sua.
  */
 export function projetoDoDormitorio(madeira: string): Projeto {
-	const X = DENTRO.x + 2, Z = DENTRO.z + 2, porta = DENTRO.x >> 1, teto = DENTRO.y + 1;
+	const X = DENTRO.x + 2, Z = DENTRO.z + 2, teto = DENTRO.y + 1;
 	const blocos: BlocoDoProjeto[] = [];
 	const vazios: Pos[] = [];
+	const nome = (x: number, y: number, z: number) => `${x},${y},${z}`;
+	// Baús separados, para não virarem um só, e a tocha em cima deles: ali ela não toma o lugar de ninguém.
+	const moveis: BlocoDoProjeto[] = [[1, "east"], [DENTRO.x, "west"]].flatMap(([x, facing]) => [
+		{ x: x as number, y: 1, z: 4, estado: `chest[facing=${facing}]` }, { x: x as number, y: 2, z: 4, estado: `wall_torch[facing=${facing}]` },
+	]);
+	const ocupados = new Set(moveis.map((b) => nome(b.x, b.y, b.z)));
 	// A primeira fileira é a de fora, onde ficam as tochas da porta.
 	for (let z = 0; z < Z; z++) for (let x = 0; x < X; x++) {
-		const canto = (x === 0 || x === X - 1) && (z === 0 || z === Z - 1), parede = x === 0 || z === 0 || x === X - 1 || z === Z - 1;
+		const naFrente = z === 0 && (x === 0 || x === X - 1), parede = x === 0 || z === 0 || x === X - 1 || z === Z - 1;
 		// `dirt` aceita a grama que já está lá.
 		blocos.push({ x, y: 0, z: z + 1, estado: "dirt" }, { x, y: teto, z: z + 1, estado: `${madeira}_slab[type=bottom]` });
 		for (let y = 1; y < teto; y++) {
-			if (!parede) vazios.push({ x, y, z: z + 1 });
-			else if (z === 0 && x === porta && y <= 2) blocos.push({ x, y, z: z + 1, estado: `${madeira}_door[facing=south,half=${y === 1 ? "lower" : "upper"}]` });
-			else blocos.push({ x, y, z: z + 1, estado: canto ? tora(madeira) : y === 1 ? "cobblestone" : `${madeira}_planks` });
+			if (!parede) { if (!ocupados.has(nome(x, y, z + 1))) vazios.push({ x, y, z: z + 1 }); }
+			else if (z === 0 && x === PORTA) blocos.push({ x, y, z: z + 1, estado: `${madeira}_door[facing=south,half=${y === 1 ? "lower" : "upper"}]` });
+			else blocos.push({ x, y, z: z + 1, estado: naFrente ? tora(madeira) : `${madeira}_planks` });
 		}
 	}
-	const tochas = [[1, 3, 3, "east"], [X - 2, 3, 3, "west"], [porta, 3, Z - 1, "north"], [porta - 1, 2, 0, "north"], [porta + 1, 2, 0, "north"]] as const;
-	for (const [x, y, z, facing] of tochas) blocos.push({ x, y, z, estado: `wall_torch[facing=${facing}]` });
-	for (const y of [1, 2]) vazios.push({ x: porta, y, z: 0 });
-	const comTocha = new Set(tochas.map(([x, y, z]) => `${x},${y},${z}`));
-	return {
-		nome: "dormitório", estilo: "rustico", tamanho: { x: X, y: teto + 1, z: Z + 1 }, blocos, vazios: vazios.filter((v) => !comTocha.has(`${v.x},${v.y},${v.z}`)),
-		entrada: { x: porta, y: 1, z: 0, rumo: "south" },
-	};
+	blocos.push(...moveis);
+	for (const x of [PORTA - 1, PORTA + 1]) blocos.push({ x, y: 2, z: 0, estado: "wall_torch[facing=north]" });
+	for (const y of [1, 2]) vazios.push({ x: PORTA, y, z: 0 });
+	return { nome: NOME, estilo: "rustico", tamanho: { x: X, y: teto + 1, z: Z + 1 }, blocos, vazios, entrada: { x: PORTA, y: 1, z: 0, rumo: "south" } };
 }
 
 /**
@@ -50,18 +57,26 @@ export function vagasDeCama(p: Projeto): Pos[] {
 	const dentro = new Set([...pes].filter((k) => cabeca.has(k) && cobertas.has(k) && firmes.has(k)));
 	const xs = p.vazios.map((v) => v.x), zs = p.vazios.map((v) => v.z);
 	const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
-	/** Com estas camas, da porta ainda se chega ao vão de todas? */
-	const passa = (camas: readonly Pos[]) => {
+	const baus = p.blocos.filter((b) => b.y === 1 && /^(chest|barrel)\b/.test(b.estado));
+	/** Até onde se anda, da porta para dentro, com estas camas armadas. */
+	const andar = (camas: readonly Pos[]) => {
 		const tapadas = new Set(camas.flatMap((c) => [nome(c.x, c.z), nome(c.x, c.z - 1)]));
 		const fila = portas.map((b) => [b.x, b.z] as const), visto = new Set(fila.map(([x, z]) => nome(x, z)));
-		for (const [x, z] of fila) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+		for (const [x, z] of fila) for (const [dx, dz] of LADOS) {
 			const k = nome(x + dx, z + dz);
 			if (visto.has(k) || !dentro.has(k) || tapadas.has(k)) continue;
 			visto.add(k);
 			fila.push([x + dx, z + dz]);
 		}
+		return { tapadas, visto };
+	};
+	const encosta = (b: Pos, visto: ReadonlySet<string>) => LADOS.some(([dx, dz]) => visto.has(nome(b.x + dx, b.z + dz)));
+	const vazio = andar([]).visto, usados = baus.filter((b) => encosta(b, vazio));
+	/** Com estas camas, da porta ainda se chega ao vão de todas e aos baús? */
+	const passa = (camas: readonly Pos[]) => {
+		const { tapadas, visto } = andar(camas);
 		// Diante da porta ninguém dorme.
-		return portas.every((b) => [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => !tapadas.has(nome(b.x + dx!, b.z + dz!)))) && camas.every((c) => visto.has(nome(c.x + 1, c.z)));
+		return portas.every((b) => LADOS.every(([dx, dz]) => !tapadas.has(nome(b.x + dx, b.z + dz)))) && usados.every((b) => encosta(b, visto)) && camas.every((c) => visto.has(nome(c.x + 1, c.z)));
 	};
 	let melhor: Pos[] = [];
 	for (let a = 0; a < 2; a++) for (let b = 0; b < 3; b++) for (const linhaDepoisDeLinha of [true, false]) {

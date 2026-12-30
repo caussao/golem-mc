@@ -12,9 +12,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as esperar } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { Cena, chaoDoLote, escurosEm, idDe, type Lote, lugaresDasCamas, type Obra, planejarVila, voltaDoLote } from "@golem/construcao";
+import { bausDoProjeto, Cena, chaoDoLote, escurosEm, idDe, type Lote, lugaresDasCamas, type Obra, planejarVila, type Vila, voltaDoLote } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
-import { avancarObra, colocarCama, ContextoVivo, lerRelevo, prepararLuz, Reflexos, tenho } from "@golem/habilidades";
+import { avancarObra, colocarCama, ContextoVivo, lerRelevo, guardarNoBau, prepararLuz, Reflexos, tenho } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
 import { Jogo } from "@golem/planejador";
 import { formaDe } from "../packages/construcao/src/blocos.ts";
@@ -43,6 +43,56 @@ async function fotografar(de: Pos, para: Pos, qual: string): Promise<void> {
 	await esperar(5_000);
 	await writeFile(join(pasta, `${nome}-${qual}.png`), await m.foto());
 	m.comando("time set day");
+}
+
+/** O que o servidor gravou em volta do que ficou pronto. */
+function medir(w: ReturnType<typeof abrirMundo>, vila: Vila, prontos: readonly Lote[], comLuz: boolean): void {
+	const NADA = /^(air|cave_air|void_air)$|_leaves$|_log$|(short|tall)_grass$|fern$|flower|torch$|^snow$|bush$|litter$|vine|dandelion|poppy|tulip|daisy|bluet|orchid|allium|cornflower|lily|_sapling$|_fence$|_fence_gate$|petals|mushroom$/;
+	// Beiral e parede são da obra: aqui se mede só o chão.
+	const daObra = new Set(prontos.flatMap((l) => l.projeto!.blocos.filter((b) => b.y > 0).map((b) => `${l.origem!.x + b.x},${l.origem!.y + b.y},${l.origem!.z + b.z}`)));
+	const topo = (x: number, z: number, y: number) => { for (let i = y + 14; i > y - 14; i--) if (!daObra.has(`${x},${i},${z}`) && !NADA.test(idDe(w.estado({ x, y: i, z }) ?? "air"))) return i; return y - 14; };
+	let [paredes, vaos, beiras] = [0, 0, 0];
+	const erradas: string[] = [];
+	const minhas = new Set(prontos.flatMap((l) => l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`)));
+	for (const l of prontos) for (const k of new Set(l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`))) {
+		const [x, z] = k.split(",").map(Number) as [number, number];
+		const y = l.pisos?.[k] ?? l.origem!.y;
+		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+			if (minhas.has(`${x + dx},${z + dz}`)) continue;
+			const h = topo(x + dx, z + dz, y);
+			// Água encostada fica como está.
+			if (/^(water|lava)$/.test(idDe(w.estado({ x: x + dx, y: h, z: z + dz }) ?? ""))) continue;
+			beiras++;
+			if (h - y >= 2) paredes++;
+			else if (y - h >= 2) vaos++;
+			else continue;
+			erradas.push(`${l.nome} ${x + dx} ${h} ${z + dz}`);
+		}
+	}
+	conferir("terreno em volta do que ficou pronto", paredes + vaos <= beiras * 0.02, `${paredes} paredes e ${vaos} vãos de 2 blocos ou mais em ${beiras} beiras${erradas.length ? `; ${erradas.slice(0, 8).join("; ")}` : ""}`);
+	const passa = (c: Pos) => ["nada", "porta", "portao"].includes(formaDe(w.estado(c) ?? "stone")) && !/water|lava/.test(w.estado(c) ?? "");
+	const fica = (c: Pos) => passa(c) && passa({ ...c, y: c.y + 1 }) && !passa({ ...c, y: c.y - 1 }) && !["cerca"].includes(formaDe(w.estado({ ...c, y: c.y - 1 }) ?? "air"));
+	const praca = { ...vila.centro, x: vila.centro.x + 1, y: topo(vila.centro.x + 1, vila.centro.z + 1, vila.centro.y) + 1, z: vila.centro.z + 1 };
+	const visto = new Set([`${praca.x},${praca.y},${praca.z}`]), fila = [praca];
+	for (const c of fila) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) for (const dy of [0, 1, -1]) {
+		const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }, k = `${n.x},${n.y},${n.z}`;
+		if (visto.has(k) || Math.abs(n.x - praca.x) > 90 || Math.abs(n.z - praca.z) > 90 || !fica(n) || (dy === 1 && !passa({ ...c, y: c.y + 2 }))) continue;
+		visto.add(k);
+		fila.push(n);
+	}
+	const portas = prontos.filter((l) => l.tipo !== "rua" && l.tipo !== "praca").map((l) => ({ l, p: { x: l.origem!.x + l.projeto!.entrada.x, z: l.origem!.z + l.projeto!.entrada.z } }));
+	const ilhadas = portas.filter(({ l, p }) => ![-1, 0, 1, 2].some((d) => visto.has(`${p.x},${l.origem!.y + d},${p.z}`)));
+	conferir("da praça a cada porta, andando, com degrau de um bloco no máximo", ilhadas.length === 0, `${portas.length - ilhadas.length} de ${portas.length}${ilhadas.length ? `; sem caminho: ${ilhadas.map(({ l }) => l.nome).join(", ")}` : ""}`);
+	if (comLuz) {
+		let escuros = 0;
+		for (const l of prontos) {
+			const a = { x: l.area.x - 4, z: l.area.z - 4, largura: l.area.largura + 8, fundo: l.area.fundo + 8 };
+			const c = new Cena({ x: a.x - 14, y: l.y - 14, z: a.z - 14 }, { x: a.largura + 28, y: 44, z: a.fundo + 28 });
+			for (let i = 0; i < c.celulas.length; i++) { const p = c.posicao(i), b = w.estado(p) ?? "air"; c.por(p, /torch|lantern/.test(b) ? "air" : b); }
+			escuros += escurosEm(c, { area: a }).filter((p) => w.luz(p) === 0).length;
+		}
+		conferir("nenhum ponto escuro em volta do que ficou pronto, telhado incluído", escuros === 0, `${escuros} pontos com luz 0 no servidor`);
+	}
 }
 
 try {
@@ -117,8 +167,20 @@ try {
 		const la = lugares.filter((p) => /_bed$|_bed\[(?!.*part=head)/.test(w.estado(p) ?? "") && /_bed\[.*part=head/.test(w.estado({ ...p, z: p.z - 1 }) ?? ""));
 		conferir("camas no dormitório, uma viagem para cada, vindo da praça", la.length === lugares.length && la.length >= 4, `${la.length} de ${lugares.length} no mundo gravado (${armadas} idas)`);
 		const { origem: o, projeto: p } = abrigo as Required<Lote>;
-		const dentro = p.vazios.filter((v) => v.y === 1 && p.blocos.some((b) => b.y === 4 && b.x === v.x && b.z === v.z)).map((v) => ({ x: o.x + v.x, y: o.y + 1, z: o.z + v.z }));
+		const dentro = p.vazios.filter((v) => v.y === 1 && p.blocos.some((b) => b.y === 3 && b.x === v.x && b.z === v.z)).map((v) => ({ x: o.x + v.x, y: o.y + 1, z: o.z + v.z }));
 		conferir("dormitório claro por dentro, pela luz do servidor", dentro.every((c) => w.luz(c) > 0), `luz mínima ${Math.min(...dentro.map((c) => w.luz(c)))} em ${dentro.length} células`);
+		const baus = bausDoProjeto(p).map((b) => ({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z }));
+		m.comando(`tp Golem ${vila.centro.x} ${vila.centro.y + 1} ${vila.centro.z}`, "clear Golem", "give Golem cobblestone 30");
+		if (!prontos.some((l) => l.tipo === "praca")) m.comando(`execute positioned ${vila.centro.x} ~ ${vila.centro.z} positioned over motion_blocking_no_leaves run tp Golem ~ ~1 ~`);
+		await esperar(2_500);
+		let guardou = 0;
+		for (const b of baus) try {
+			await guardarNoBau(ctx, b, new Map([["cobblestone", 20 - 10 * baus.indexOf(b)]]), () => false);
+			const dentroDele = await m.perguntar(`data get block ${b.x} ${b.y} ${b.z} Items`, /block data.*|no elements.*/);
+			if (/count: 10\b/.test(dentroDele[0])) guardou++;
+			else linha(`  baú em ${b.x} ${b.y} ${b.z}: ${dentroDele[0]}`);
+		} catch (x) { linha(`  baú em ${b.x} ${b.y} ${b.z}: ${(x as Error).message}`); }
+		conferir("baús do dormitório, com todas as camas armadas", baus.length === 2 && guardou === 2 && baus.every((b) => /chest\[/.test(w.estado(b) ?? "") || w.estado(b) === "chest"), `${baus.length} no mundo, guardou em ${guardou}`);
 		const canto = dentro.reduce((a, b) => (b.x + b.z > a.x + a.z ? b : a)), outro = dentro.reduce((a, b) => (b.x + b.z < a.x + a.z ? b : a));
 		await fotografar({ x: outro.x + 0.5, y: o.y + 1, z: outro.z + 0.5 }, { x: canto.x + 0.5, y: o.y + 1, z: canto.z + 0.5 }, "dormitorio-por-dentro");
 	}
@@ -133,52 +195,7 @@ try {
 		await erguer({ id: 900 + volta, dono: "", nomeDoDono: "", nome: "luz", pedido: { terreno: "luz" }, fase: "erguendo", desenho: "estilo", perto: vila.centro, dimensao: vila.dimensao, limpo: true, ...luz.obra }, `luz ${volta + 1}`);
 	}
 
-	// --- o que o servidor gravou ---
-	const w = await gravado();
-	const NADA = /^(air|cave_air|void_air)$|_leaves$|_log$|(short|tall)_grass$|fern$|flower|torch$|^snow$|bush$|litter$|vine|dandelion|poppy|tulip|daisy|bluet|orchid|allium|cornflower|lily|_sapling$|_fence$|_fence_gate$|petals|mushroom$/;
-	const topo = (x: number, z: number, y: number) => { for (let i = y + 14; i > y - 14; i--) if (!NADA.test(idDe(w.estado({ x, y: i, z }) ?? "air"))) return i; return y - 14; };
-	let [paredes, vaos, beiras] = [0, 0, 0];
-	const erradas: string[] = [];
-	const minhas = new Set(prontos.flatMap((l) => l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`)));
-	for (const l of prontos) for (const k of new Set(l.projeto!.blocos.filter((b) => b.y <= 2).map((b) => `${l.origem!.x + b.x},${l.origem!.z + b.z}`))) {
-		const [x, z] = k.split(",").map(Number) as [number, number];
-		const y = l.pisos?.[k] ?? l.origem!.y;
-		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-			if (minhas.has(`${x + dx},${z + dz}`)) continue;
-			const h = topo(x + dx, z + dz, y);
-			// Água encostada fica como está.
-			if (/^(water|lava)$/.test(idDe(w.estado({ x: x + dx, y: h, z: z + dz }) ?? ""))) continue;
-			beiras++;
-			if (h - y >= 2) paredes++;
-			else if (y - h >= 2) vaos++;
-			else continue;
-			erradas.push(`${l.nome} ${x + dx} ${h} ${z + dz}`);
-		}
-	}
-	conferir("terreno em volta do que ficou pronto", paredes + vaos <= beiras * 0.02, `${paredes} paredes e ${vaos} vãos de 2 blocos ou mais em ${beiras} beiras${erradas.length ? `; ${erradas.slice(0, 8).join("; ")}` : ""}`);
-	const passa = (c: Pos) => ["nada", "porta", "portao"].includes(formaDe(w.estado(c) ?? "stone")) && !/water|lava/.test(w.estado(c) ?? "");
-	const fica = (c: Pos) => passa(c) && passa({ ...c, y: c.y + 1 }) && !passa({ ...c, y: c.y - 1 }) && !["cerca"].includes(formaDe(w.estado({ ...c, y: c.y - 1 }) ?? "air"));
-	const praca = { ...vila.centro, x: vila.centro.x + 1, y: topo(vila.centro.x + 1, vila.centro.z + 1, vila.centro.y) + 1, z: vila.centro.z + 1 };
-	const visto = new Set([`${praca.x},${praca.y},${praca.z}`]), fila = [praca];
-	for (const c of fila) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) for (const dy of [0, 1, -1]) {
-		const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }, k = `${n.x},${n.y},${n.z}`;
-		if (visto.has(k) || Math.abs(n.x - praca.x) > 90 || Math.abs(n.z - praca.z) > 90 || !fica(n) || (dy === 1 && !passa({ ...c, y: c.y + 2 }))) continue;
-		visto.add(k);
-		fila.push(n);
-	}
-	const portas = prontos.filter((l) => l.tipo !== "rua" && l.tipo !== "praca").map((l) => ({ l, p: { x: l.origem!.x + l.projeto!.entrada.x, z: l.origem!.z + l.projeto!.entrada.z } }));
-	const ilhadas = portas.filter(({ l, p }) => ![-1, 0, 1, 2].some((d) => visto.has(`${p.x},${l.origem!.y + d},${p.z}`)));
-	conferir("da praça a cada porta, andando, com degrau de um bloco no máximo", ilhadas.length === 0, `${portas.length - ilhadas.length} de ${portas.length}${ilhadas.length ? `; sem caminho: ${ilhadas.map(({ l }) => l.nome).join(", ")}` : ""}`);
-	if (values.luz) {
-		let escuros = 0;
-		for (const l of prontos) {
-			const a = { x: l.area.x - 4, z: l.area.z - 4, largura: l.area.largura + 8, fundo: l.area.fundo + 8 };
-			const c = new Cena({ x: a.x - 14, y: l.y - 14, z: a.z - 14 }, { x: a.largura + 28, y: 44, z: a.fundo + 28 });
-			for (let i = 0; i < c.celulas.length; i++) { const p = c.posicao(i), b = w.estado(p) ?? "air"; c.por(p, /torch|lantern/.test(b) ? "air" : b); }
-			escuros += escurosEm(c, { area: a }).filter((p) => w.luz(p) === 0).length;
-		}
-		conferir("nenhum ponto escuro em volta do que ficou pronto, telhado incluído", escuros === 0, `${escuros} pontos com luz 0 no servidor`);
-	}
+	medir(await gravado(), vila, prontos, values.luz);
 	for (const l of prontos) await retrato(l, "depois");
 	const c = vila.centro;
 	await fotografar({ x: c.x - 40, y: c.y + 45, z: c.z - 40 }, c, "vila-depois");

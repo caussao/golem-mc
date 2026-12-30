@@ -2,7 +2,7 @@ import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
 	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
-	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
+	dentroDe, desprotegerArea, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, Reflexos, seguir, SemSaida, serve, terraDaEquipe, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
 import { anotarDito, aprender, despreferir, esquecerMarcado, licoes, marcados, marcar, type Memoria, preferencias, preferir, radical, ultimosDitos } from "@golem/memoria";
@@ -15,11 +15,12 @@ import { type Andamento, type Dono, Fila, type Trabalho, type Via } from "./fila
 import type { Contexto as ContextoDaFrase } from "./frases-de-obra.ts";
 import { CorpoLimitado } from "./limites.ts";
 import { acharDestino, dizerOnde, lugaresParaIA } from "./lugares.ts";
-import { ABRIGAR_SE, comidaGuardada, comidaParaObra, precisaComerJa, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
+import { ABRIGAR_SE, comidaGuardada, comidaParaObra, precisaComerJa, refeicaoAMao, ESPERAR_O_DIA, FOME_NO_FIM, faltaParaMeta, type Necessidade, necessidades } from "./necessidades.ts";
 import { nomeEmPortugues } from "./nomes.ts";
 import { faltaJuntar, type Ferramentas, madeiraDaRegiao, ObraInviavel, Obras, porcento } from "./obras.ts";
 import { lerOrdem, pedeJogador, pedeTp, type Modo } from "./ordens.ts";
 import { Plantas } from "./plantas.ts";
+import { Progresso, SemProgresso } from "./progresso.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
 import { semFerro } from "./comum.ts";
 import { comACorDaFrase } from "./cores.ts";
@@ -105,6 +106,8 @@ export interface OpcoesGerente {
 	comandos?: Comandos;
 	/** Avisa de cada bloco que ele passa a ver no modo justo. Para as provas. */
 	aoVer?: (v: BlocoVisto) => void;
+	/** Quanto um serviço da equipe pode girar sem mudar nada, em ms. */
+	semProgresso?: number;
 	/** Troca partes de como se constrói. Para os testes. */
 	obras?: Partial<Ferramentas>;
 	/** A ligação com os outros Golems do mesmo mundo. */
@@ -196,18 +199,24 @@ export class Gerente implements Central {
 
 	constructor(o: OpcoesGerente) {
 		const registrar = (t: string) => {
+			this.#ultimoTexto = t;
 			o.registrar?.(t);
 			if (this.#recentes.push(t) > 30) this.#recentes.shift();
 			this.#avisar("diario", t);
 		};
 		this.#visao = new CorpoJusto(o.corpo, o.aoVer ? { aoVer: o.aoVer } : {});
 		const comandos = o.comandos ?? { kill: true, tp: true };
+		this.#semProgresso = o.semProgresso ?? 5 * 60_000;
 		this.#limites = new CorpoLimitado(this.#visao, { memoria: o.memoria, comandos, recusei: registrar });
 		this.ctx = new ContextoVivo({ corpo: this.#limites, memoria: o.memoria, jogo: o.jogo, registrar, comandos, equipe: o.elos });
 		this.#percepcaoPadrao = o.percepcaoPadrao ?? "total";
 		const dita = o.memoria.guardado<{ valor: Percepcao; padrao: Percepcao }>("percepcao");
 		this.#perceber(o.percepcao ?? (dita?.padrao === this.#percepcaoPadrao ? dita.valor : this.#percepcaoPadrao));
-		const reflexos = new Reflexos(this.ctx);
+		const reflexos = new Reflexos(this.ctx, {
+			// Em equipe o serviço espera o sol. Quem segue alguém, dorme ou está nas mãos de um dono decide por si.
+			noiteNaTerra: () => this.#elos !== undefined && !this.#seguindo && !this.#assumido && !this.#pausado && !this.#plantado && !/^dormir(?: aqui)?$/.test(this.#atividade)
+				&& this.fila.itens.find((x) => x.id === this.#fazendo)?.tarefa.tipo !== "dormir",
+		});
 		this.ctx.usarReflexo(async () => {
 			const antes = reflexos.recuos;
 			const mexeu = await reflexos.agir();
@@ -512,6 +521,10 @@ export class Gerente implements Central {
 	}
 
 	/** O que o chefe da equipe vê e pede. */
+	readonly #progresso = new Progresso();
+	readonly #semProgresso: number;
+	#ultimoTexto = "";
+
 	readonly equipe: PortaDaEquipe = {
 		retrato: async () => {
 			const e = await this.ctx.corpo.estado().catch(() => undefined);
@@ -1158,6 +1171,15 @@ export class Gerente implements Central {
 		return true;
 	}
 
+	/** Um serviço da equipe que só gira volta para o chefe, com o motivo: outro pode conseguir, e este Golem serve para outra coisa. */
+	async #conferirProgresso(t: Trabalho, r: Avanco, certos: number): Promise<void> {
+		if (t.equipe === undefined || r !== "andou" || t.tarefa.tipo === "dormir") return this.#progresso.zerar();
+		const parado = this.#progresso.parado(`${t.id}`, await tenho(this.ctx), certos, await this.ctx.corpo.estado(), Date.now());
+		if (parado < this.#semProgresso) return;
+		this.#progresso.zerar();
+		throw new SemProgresso(`${Math.round(parado / 60_000)} minutos sem mudar nada; o último: ${this.#ultimoTexto}`);
+	}
+
 	async #trabalhar(t: Trabalho): Promise<Avanco> {
 		const { ctx } = this;
 		const nome = `${t.texto} (${t.autor.nome})`;
@@ -1173,7 +1195,7 @@ export class Gerente implements Central {
 				const la = obra?.dimensao === (await ctx.corpo.estado()).dimensao ? obra.origem : t.tarefa.tipo === "abastecer" ? t.tarefa.baus[0] : t.tarefa.tipo === "equipar" ? t.tarefa.camas[0] : undefined;
 				if (la) await atalhoPeloColega(ctx, la);
 			}
-			if ((this.#obras.erguendo(t) || await precisaComerJa(ctx)) && await this.#comerNaObra(nome)) return "andou";
+			if ((this.#obras.erguendo(t) || await precisaComerJa(ctx) || (t.equipe !== undefined && t.tarefa.tipo !== "dormir" && await refeicaoAMao(ctx))) && await this.#comerNaObra(nome)) return "andou";
 			if (t.tarefa.tipo === "ir") await this.#atalhoParaCasa(acharDestino(ctx, t.tarefa.lugar, await ctx.corpo.estado()));
 		} catch (e) {
 			this.#fazendo = undefined;
@@ -1197,6 +1219,7 @@ export class Gerente implements Central {
 					this.#tarefas.guardarRelevo(t, x, await madeiraDaRegiao(ctx, e, e.dimensao), e.dimensao);
 				} }),
 			});
+			await this.#conferirProgresso(t, r, obra?.certos ?? 0);
 			if (r === "esperando") return r;
 			this.#tarefas.andou(t);
 			if (obra && t.mortes && (obra.certos ?? 0) > certos) {
@@ -1242,7 +1265,7 @@ export class Gerente implements Central {
 			await this.#registrarFalha(e);
 			// Só o que se consegue tentando de novo merece insistência.
 			const limite = naObra ? MAX_NA_OBRA : t.tarefa.tipo === "obter" ? MAX_FALHAS : 2;
-			if (e instanceof ObraInviavel || e instanceof SoDeDia || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
+			if (e instanceof ObraInviavel || e instanceof SoDeDia || e instanceof SemProgresso || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
 			return "andou";
 		} finally {
 			this.#fazendo = undefined;
@@ -1531,6 +1554,7 @@ export class Gerente implements Central {
 	async situacao(): Promise<Situacao> {
 		const { ctx } = this;
 		const e = await ctx.corpo.estado();
+		const daEquipe = terraDaEquipe(ctx, e.dimensao);
 		return {
 			inventario: await tenho(ctx),
 			// Uma que já vai ficar livre conta: fazer outra custa mais que a espera.
@@ -1539,7 +1563,7 @@ export class Gerente implements Central {
 			baus: meusBaus(ctx, e.dimensao).map((l) => ({ id: `${l.x},${l.y},${l.z}`, itens: itensDoBau(l), custo: 4 + distancia(l, e) / 3 })),
 			distancia: (f: Fonte) => {
 				if (COMUM.has(f.item)) return 5;
-				const [l] = ctx.memoria.buscar({ tipo: f.tipo === "mob" ? "mob" : "recurso", chaves: f.de, perto: e, limite: 1, aceitar: (x) => serve(ctx, x) });
+				const [l] = ctx.memoria.buscar({ tipo: f.tipo === "mob" ? "mob" : "recurso", chaves: f.de, perto: e, limite: 1, aceitar: (x) => serve(ctx, x) && !(x.chave.endsWith("_log") && daEquipe(x)) });
 				return l && (noPlano(l, e) / 4 + Math.abs(l.y - e.y) / 1.2) / Math.max(0.2, l.confianca);
 			},
 		};

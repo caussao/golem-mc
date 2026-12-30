@@ -150,6 +150,8 @@ export async function colocarCama(ctx: Contexto, lugares: readonly Pos[]): Promi
 	for (const pe of lugares) {
 		// Bem no vão ao lado: um passo a mais e o corpo dele ocuparia o lugar da cama.
 		await irPara(ctx, centro(mais(pe, 1, 0, 0)), { alcance: 0.6, prazo: 120 + noPlano(await ctx.corpo.estado(), pe) });
+		// O corpo não pode invadir a célula da cama: o servidor recusa.
+		await centralizar(ctx, mais(pe, 1, 0, 0));
 		const cabeceira = mais(pe, 0, 0, -1);
 		const vaos = await ctx.corpo.blocos([pe, cabeceira, mais(pe, 0, 1, 0), mais(cabeceira, 0, 1, 0), mais(pe, 1, 0, 0), mais(pe, 1, 1, 0)]);
 		const chao = await ctx.corpo.blocos([mais(pe, 0, -1, 0), mais(cabeceira, 0, -1, 0)]);

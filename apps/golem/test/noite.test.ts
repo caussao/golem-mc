@@ -132,7 +132,9 @@ test("em serviço da equipe, caçar no escuro e sem armadura espera o dia; bicho
 	assert.deepEqual([await caca(["sheep"]), await caca(["pig"])], [false, true]);
 	ctx.corpo.entidades = async () => [];
 	await vontades({ minuto: 12, x: 5, fome: 5 });
-	assert.equal(await caca(["sheep"]), false, "com a fome no fim ele vai");
+	assert.equal(await caca(["sheep"]), true, "com fome, mas com bife pronto na mochila: come, em vez de sair");
+	await vontades({ minuto: 12, x: 5, fome: 5, itens: {} });
+	assert.equal(await caca(["sheep"]), false, "com a fome no fim e sem nada, ele vai");
 	await vontades({ minuto: 12, x: 5, armadura: true });
 	assert.equal(await caca(["sheep"]), false);
 	await vontades({ minuto: 3, x: 5 });

@@ -1,6 +1,7 @@
 import type { Pos } from "@golem/corpo";
 import { hostil } from "./bravos.ts";
 import { type Contexto, distancia, Falha, noModoJusto } from "./contexto.ts";
+import { refazerPicareta } from "./ferramenta.ts";
 import type { Fornada } from "./fornadas.ts";
 import { tenho } from "./inventario.ts";
 import { colherAVista, estaNaMina, estragaMina, minasPerto } from "./mina.ts";
@@ -38,6 +39,8 @@ const EM_EQUIPE = 3;
 export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<string, number>): Promise<boolean> {
 	if (fogo.faltaMs < VALE_SAIR_MS) return false;
 	const vezes = ctx.equipe ? EM_EQUIPE : 1;
+	/** Pronta a fornada, ele larga o que estiver fazendo e vai buscá-la. */
+	const pronta = Date.now() + fogo.faltaMs;
 	const e = await ctx.corpo.estado();
 	if (e.dimensao !== fogo.dimensao || distancia(e, fogo.onde) > RAIO * 2 || e.vida < 12) return false;
 	const longa = fogo.faltaMs > ESPERA_LONGA_MS;
@@ -52,6 +55,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 		for (const u of faltam) adiar.set(`mina ${u.item}`, Date.now() + 120_000);
 		return false;
 	}
+	if (![...(await tenho(ctx)).keys()].some((i) => i.endsWith("_pickaxe"))) await refazerPicareta(ctx);
 	const estraga = (b: Pos & { exposto: boolean }) => minas.some((t) => estragaMina(t, b));
 	const [tem, visto] = [await tenho(ctx), await ctx.corpo.varrer(longa ? 2 : 1, UTEIS.flatMap((u) => u.blocos), 500)];
 	const perto = visto.achados.filter((b) => distancia(b, fogo.onde) <= raio && (b.exposto || (longa && !noModoJusto(ctx) && b.id.endsWith("_ore") && distancia(b, e) <= ENTERRADO_ATE)) && !estraga(b));
@@ -67,7 +71,7 @@ export async function aproveitarEspera(ctx: Contexto, fogo: Fornada, adiar: Map<
 		ctx.registrar(`enquanto a fornalha esquenta (${Math.ceil(fogo.faltaMs / 1000)} s): ${u.item}`);
 		const antes = tem.get(u.item) ?? 0;
 		try {
-			await coletar(semParedes, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio });
+			await coletar(semParedes, u.item, Math.min(falta, POR_VEZ), u.blocos, { onde: fogo.onde, raio, ate: pronta });
 		} catch (x) {
 			if (!(x instanceof Falha)) throw x;
 			ctx.registrar(x.message);

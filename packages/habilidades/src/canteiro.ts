@@ -1,4 +1,4 @@
-import { type BlocoDoProjeto, comoSePoe, confere, type Estado, itemDe, lerEstado, type Obra, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
+import { type BlocoDoProjeto, comoSePoe, confere, ehDormitorio, type Estado, itemDe, lerEstado, type Obra, type ParteDaObra, PASSO, type Rumo } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
 import { BLOCOS_COMUNS } from "./inventario.ts";
 
@@ -92,6 +92,8 @@ export class Canteiro {
 	readonly #deOutra = new Set<number>();
 	/** Terra do morro encostada na casa. */
 	readonly #volta = new Set<number>();
+	/** O que fica bonito, mas não fecha nada: a terra de fora e, no abrigo da primeira noite, o calçamento. */
+	readonly #acabamento = new Set<number>();
 	/** Os blocos do projeto que cabem a este canteiro. */
 	readonly #blocos: BlocoDoProjeto[] = [];
 	/** O terreno já foi limpo: terra ou pedra fora do projeto é andaime. */
@@ -125,6 +127,7 @@ export class Canteiro {
 		this.tam = { x: ate.x - de.x, y: ate.y - de.y, z: ate.z - de.z };
 		this.#mundo = new Array(this.tam.x * this.tam.y * this.tam.z);
 		const i = (p: Pos) => this.indice({ x: o.x + p.x, y: o.y + p.y, z: o.z + p.z });
+		const abrigo = ehDormitorio(this.#obra.projeto);
 		// O vão diante da porta pode ficar fora do projeto.
 		for (const v of vazios) if (this.dentro({ x: o.x + v.x, y: o.y + v.y, z: o.z + v.z }) && (!parte || minha(v))) this.#quer.set(i(v), null);
 		for (const b of [...blocos.filter((x) => !minha(x)), ...(obra.alicerce ?? []).filter((x) => !encostada(x))]) if (this.dentro({ x: o.x + b.x, y: o.y + b.y, z: o.z + b.z })) this.#deOutra.add(i(b));
@@ -132,18 +135,22 @@ export class Canteiro {
 			if (!minha(b)) continue;
 			this.#quer.set(i(b), b.estado);
 			this.#blocos.push(b);
+			if (abrigo && b.y === 0 && b.estado !== "dirt") this.#acabamento.add(i(b));
 		}
 		for (const v of volta) {
 			const p = { x: o.x + v.x, y: o.y + v.y, z: o.z + v.z };
 			if (!this.dentro(p) || this.#quer.has(this.indice(p)) || this.#deOutra.has(this.indice(p))) continue;
 			this.#quer.set(this.indice(p), null);
 			this.#volta.add(this.indice(p));
+			this.#acabamento.add(this.indice(p));
 		}
 		// Debaixo do piso ninguém vê: vai pedregulho. O que tapa vão em volta é terra, e com o tempo vira grama.
 		const comPiso = new Set(blocos.filter((b) => b.y <= 2).map((b) => b.x * 4096 + b.z));
 		for (const a of alicerce) {
-			this.#quer.set(i(a), comPiso.has(a.x * 4096 + a.z) ? "cobblestone" : "dirt");
+			const embaixo = comPiso.has(a.x * 4096 + a.z);
+			this.#quer.set(i(a), embaixo && !abrigo ? "cobblestone" : "dirt");
 			this.#alicerce.add(i(a));
+			if (!embaixo) this.#acabamento.add(i(a));
 		}
 	}
 
@@ -226,6 +233,8 @@ export class Canteiro {
 		const altura = p.x < chao.x || p.x >= chao.x + chao.largura ? undefined : chao.alturas[(p.z - chao.z) * chao.largura + (p.x - chao.x)];
 		return altura !== undefined && p.y > altura;
 	}
+
+	ehAcabamento(p: Pos): boolean { return this.#acabamento.has(this.indice(p)); }
 
 	conferir(): { total: number; certos: number; faltam: BlocoDoProjeto[]; sobram: Pos[] } {
 		const { origem: o } = this.#obra;

@@ -16,7 +16,7 @@ const MAIOR_VIAGEM = 32;
 const COMIDA_POR_VIAGEM = 16;
 const FERRO_DE_FERRAMENTA = 12;
 /** A mina fica longe: ninguém desce por um ferro só. O que sobrar conserta a próxima ferramenta. */
-const FERRO_DE_ARMADURA = 16;
+const FERRO_DE_ARMADURA = 32;
 
 const soma = (estoque: Readonly<Record<string, number>>, serve: (i: string) => boolean) => Object.entries(estoque).reduce((s, [i, n]) => s + (serve(i) ? n : 0), 0);
 const eCama = (i: string) => i.endsWith("_bed");
@@ -42,11 +42,13 @@ export function oQuePreparar(equipe: readonly RetratoDaEquipe[], estoque: Readon
 	const ferro = custoDe(equipe.flatMap((r) => (r.tem?.semFerro ?? []).filter(ferramenta))) - ha, jaVem = (vindo[LINGOTE] ?? 0) > 0;
 	const armadura = custoDe(equipe.flatMap((r) => r.tem?.semFerro ?? [])) - ha;
 	const comida = comidaNoEstoque(estoque) + (vindo[COMIDA] ?? 0);
+	// As primeiras picaretas saem logo; depois disso, a descida à mina rende mais trazendo o dobro.
+	const viagem = equipe.some((r) => r.tem?.semFerro.includes("iron_pickaxe")) ? FERRO_DE_FERRAMENTA : FERRO_DE_FERRAMENTA * 2;
 	const daEquipe = [
-		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? FERRO_DE_FERRAMENTA : 0 },
+		{ item: CAMA, quantidade: camas }, { item: LINGOTE, quantidade: ferro > 0 && !jaVem ? viagem : 0 },
 		{ item: COMIDA, quantidade: comida < COMIDA_POUCA * equipe.length ? Math.min(COMIDA_POR_VIAGEM, COMIDA_POR_GOLEM * equipe.length - comida) : 0 },
 		// Um segundo atrás de ferro, só depois de alguém cuidar da comida.
-		{ item: LINGOTE, quantidade: ferro > 0 ? (jaVem ? FERRO_DE_FERRAMENTA : 0) : armadura > 0 ? FERRO_DE_ARMADURA : 0 },
+		{ item: LINGOTE, quantidade: ferro > 0 ? (jaVem ? viagem : 0) : armadura > 0 ? FERRO_DE_ARMADURA : 0 },
 	];
 	// O que um dono pediu para a equipe vem antes do que o chefe acha.
 	const dosDonos = pedidos.map((p) => ({ ...p, quantidade: p.quantidade - (vindo[p.item] ?? 0) }));
@@ -60,7 +62,7 @@ const PARTE_DA_ARMADURA = 12;
  * O que já há no estoque para este Golem pegar: as ferramentas que o ferro dá e uma cama. `prometido`: o que já é de outro.
  * `livre`: não está no meio de nada.
  */
-export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number }, livre = false): { itens: string[]; cama: boolean } | undefined {
+export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string, number>>, onde: Onde, prometido: { camas: number; ferro: number }, livre = false, sobrando = true): { itens: string[]; cama: boolean } | undefined {
 	if (!r.tem) return undefined;
 	let ferro = (estoque[LINGOTE] ?? 0) - prometido.ferro;
 	const itens = r.tem.semFerro.filter(ferramenta).filter((f) => {
@@ -84,6 +86,8 @@ export function paraEquipar(r: RetratoDaEquipe, estoque: Readonly<Record<string,
 		});
 		if (parte.some((f) => dos([f]) === 0) || dos(parte) >= PARTE_DA_ARMADURA) itens.push(...parte);
 	}
+	// Por uma pá ou um machado só, a de pedra serve: ele pega na próxima vez que tiver mais a buscar.
+	if (!sobrando && itens.length === 1 && /_(?:axe|shovel)$/.test(itens[0]!)) itens.length = 0;
 	const cama = semCama(r, onde) && (temUma(r, onde) || camasNoEstoque(estoque) - prometido.camas > 0);
 	return itens.length > 0 || cama ? { itens, cama } : undefined;
 }

@@ -11,6 +11,8 @@ import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
 import { Freio, rumoSeguro } from "./queda.ts";
 import { semChegada } from "./chegada.ts";
+import { levarBancada } from "./fabricar.ts";
+import { refazerPicareta } from "./ferramenta.ts";
 
 /** O navegador da ponte procura até 12 mil células: perto disso é melhor ir por partes. */
 const TRECHO = 40;
@@ -57,14 +59,21 @@ export class PuloInutil {
 	}
 }
 
-/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso e `degrau`, um pulo impossível; `escada`, caiu nos degraus, e `freio`, parou em um degrau do morro: é só pedir de novo. */
+/** `comPicareta`: sem ela, chegar lá não adianta. */
+type Ida = OpcoesIr & { prazo?: number; comPicareta?: boolean };
+const VER_PICARETA_MS = 2_000;
+
+/** Espera o trajeto acabar. Devolve o motivo do fim; `reached` é sucesso, `picareta`, a última quebrou no caminho, e `degrau`, um pulo impossível; `escada`, caiu nos degraus, e `freio`, parou em um degrau do morro: é só pedir de novo. */
 export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarDeMao = true, espiar = false, freio = new Freio() } = {}): Promise<string> {
 	const fim = Date.now() + segundos * 1000;
 	let melhor = Infinity;
 	let restante = Infinity;
 	let progresso = Date.now();
 	// O navegador só troca de item quando ganha velocidade. Com a mão livre, terra não gasta a picareta.
-	const livre = trocarDeMao ? espacoSemDesgaste(await ctx.corpo.inventario()) : undefined;
+	const pilhas = await ctx.corpo.inventario();
+	const livre = trocarDeMao ? espacoSemDesgaste(pilhas) : undefined;
+	const tinha = pilhas.some((p) => p.item.endsWith("_pickaxe"));
+	let conferiu = Date.now();
 	let cavou = true;
 	const pulo = new PuloInutil();
 	for (;;) {
@@ -74,6 +83,13 @@ export async function aguardarTrajeto(ctx: Contexto, segundos: number, { trocarD
 		const cavando = n.movimento === "dig";
 		if (cavou && !cavando && livre !== undefined) await ctx.corpo.selecionar(livre);
 		cavou = cavando;
+		if (cavando && tinha && Date.now() - conferiu > VER_PICARETA_MS) {
+			conferiu = Date.now();
+			if (!(await ctx.corpo.inventario()).some((p) => p.item.endsWith("_pickaxe"))) {
+				await ctx.corpo.parar();
+				return "picareta";
+			}
+		}
 		if (n.restante < restante || n.distancia < melhor - 0.3 || cavando) {
 			restante = Math.min(restante, n.restante);
 			melhor = Math.min(melhor, n.distancia);
@@ -226,8 +242,9 @@ export function desvio(e: Pos & { dimensao: string }, destino: Pos, vez: number,
  * Vai até perto do destino, em trechos, refazendo o caminho quando algo muda.
  * O que não deu certo há pouco fica lembrado: a tentativa seguinte contorna, e depois de algumas ele desiste na hora.
  */
-export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number } = {}): Promise<void> {
+export async function irPara(ctx: Contexto, destino: Pos, o: Ida = {}): Promise<void> {
 	if (ctx.equipe?.colegas && noPlano(await ctx.corpo.estado(), destino) >= LONGE_A_PE) await atalhoPeloColega(ctx, destino);
+	await levarBancada(ctx, destino);
 	const e = await ctx.corpo.estado();
 	const antes = becosAte(ctx, e, destino);
 	if (antes.length >= (noPlano(e, destino) > LONGE ? MAX_BECOS : MAX_BECOS_PERTO)) throw new SemSaida(`já tentei ${antes.length} caminhos até ${texto(destino)} e nenhum chega lá`);
@@ -257,7 +274,7 @@ export async function irPara(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?
 const fechado = (ctx: Contexto, e: Pos & { dimensao: string }, destino: Pos, o: OpcoesIr) =>
 	semChegada(ctx, e, destino, { alcance: o.alcance ?? 2, cavar: o.cavar !== false, empilhar: o.empilhar !== false }, protegidas(ctx, e.dimensao));
 
-async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }): Promise<void> {
+async function andarAte(ctx: Contexto, destino: Pos, o: Ida): Promise<void> {
 	const freio = new Freio();
 	try {
 		await andarFreando(ctx, destino, o, freio);
@@ -266,7 +283,7 @@ async function andarAte(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: num
 	}
 }
 
-async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?: number }, freio: Freio): Promise<void> {
+async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): Promise<void> {
 	const alcance = o.alcance ?? 2;
 	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
@@ -362,7 +379,11 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: OpcoesIr & { prazo?:
 			}
 		}
 		if (motivo === "reflexo") await ctx.corpo.parar();
-		else if (motivo === "oportunidade") {
+		else if (motivo === "picareta") {
+			// Com a mão, cada bloco de pedra leva 7 s, e o minério do fim do caminho não solta nada.
+			if (await refazerPicareta(ctx)) ctx.registrar("a picareta acabou: fiz outra ali mesmo");
+			else if (o.comPicareta) throw new Falha(`a picareta acabou no caminho até ${texto(destino)}`);
+		} else if (motivo === "oportunidade") {
 			const antes = Date.now();
 			await ctx.oportunidades?.pegar();
 			// O desvio não conta no prazo de quem estava andando.

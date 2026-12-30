@@ -45,3 +45,15 @@ test("a fornalha que fica livre logo conta como fornalha; a demorada e a distant
 		assert.equal((await g.situacao()).estacoes?.fornalha, false, "a que ferve longe não serve");
 	});
 });
+
+test("árvore no terreno da vila não conta como madeira perto: ele não pode cortá-la", async () => {
+	await comGerente("ajudante", 0, async (_, g, memoria) => {
+		memoria.lembrar({ tipo: "recurso", chave: "oak_log", dimensao: "overworld", x: 60, y: 64, z: 0 });
+		memoria.lembrar({ tipo: "recurso", chave: "dark_oak_log", dimensao: "overworld", x: 10, y: 64, z: 0 });
+		const custa = async (tora: string) => (await g.situacao()).distancia!({ tipo: "bloco", item: tora, de: [tora] } as never);
+		assert.ok((await custa("dark_oak_log"))! < (await custa("oak_log"))!);
+		Object.assign(g.ctx, { equipe: { terras: [{ dimensao: "overworld", min: { x: 5, y: 60, z: -5 }, max: { x: 20, y: 70, z: 5 } }], alheias: () => new Map() } });
+		assert.equal(await custa("dark_oak_log"), undefined, "a do terreno sai da conta");
+		assert.ok((await custa("oak_log"))! > 0, "a de fora continua");
+	});
+});

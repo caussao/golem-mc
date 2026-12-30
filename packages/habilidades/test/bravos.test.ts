@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Bloco, Entidade, Especie, Estado, Pos } from "@golem/corpo";
 import type { Contexto } from "../src/contexto.ts";
-import { Reflexos } from "../src/sobreviver.ts";
+import { abrigar, Reflexos, voltaAoPerigo } from "../src/sobreviver.ts";
 
 type Bicho = Pos & { uuid: string; tipo: string; vida: number; especie?: Especie; atrasDaParede?: boolean };
 
@@ -24,6 +24,7 @@ function cena(bichos: Bicho[], bloco: (p: Pos) => string = (p) => (p.y < 64 ? "s
 	const corpo = {
 		estado: async () => ({ ...e, vidaMaxima: 20, dimensao: "overworld", noChao: true, naAgua: false, usando: false, espaco: 0 }) as Estado,
 		inventario: async () => [{ espaco: 0, item: "iron_sword", quantidade: 1 }, ...(e.paes > 0 ? [{ espaco: 1, item: "bread", quantidade: e.paes }] : [])],
+		vestido: async () => [],
 		segurarUso: async (ligado: boolean) => { if (ligado && e.paes > 0) { e.paes--; e.fome = Math.min(20, e.fome + 5); } },
 		navegacao: async () => ({ ativa: false, estado: "", restante: 0, distancia: 0, movimento: "" }),
 		selecionar: async () => {}, parar: async () => {}, fechar: async () => {}, olhar: async () => {}, teclas: async () => {},
@@ -42,9 +43,10 @@ function cena(bichos: Bicho[], bloco: (p: Pos) => string = (p) => (p.y < 64 ? "s
 		}),
 	};
 	const memoria = { guardado: () => undefined, todos: () => [] };
-	const ctx = { corpo, memoria, registrar: (t: string) => diario.push(t), respirar } as unknown as Contexto;
-	const r = new Reflexos(ctx);
-	return { e, bichos, golpes, idas, diario, reflexos: r, respirar, daqui: (ms: number, faz: () => void) => depois.push({ em: Date.now() + ms, faz }), agir: async () => { await respirar(250); return r.agir(); } };
+	const ctx = { corpo, memoria, evitar: new Map<string, number>(), registrar: (t: string) => diario.push(t), respirar } as unknown as Contexto;
+	const r = new Reflexos(ctx, { noiteNaTerra: () => equipe.tem });
+	const equipe = { tem: false };
+	return { equipe, e, bichos, golpes, idas, diario, corpo, ctx, reflexos: r, respirar, daqui: (ms: number, faz: () => void) => depois.push({ em: Date.now() + ms, faz }), agir: async () => { await respirar(250); return r.agir(); } };
 }
 const enderman = (uuid: string, x: number): Bicho => ({ uuid, tipo: "enderman", vida: 40, x, y: 64, z: 0.5 });
 
@@ -343,4 +345,248 @@ test("a cura que não anda tem fim: solta a tarefa e só tenta de novo depois", 
 	assert.equal(await c.agir(), true);
 	assert.ok(Date.now() - inicio < 90_000, `${Date.now() - inicio} ms`);
 	for (let i = 0; i < 20; i++) assert.equal(await c.agir(), false);
+});
+
+/** A mesma cena, mas em que ele cava, põe blocos e anda de verdade. */
+function cenaViva(bichos: Bicho[], aberto: (p: Pos) => boolean, itens: Record<string, number>) {
+	const mudou = new Map<string, string>();
+	const k = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
+	const id = (p: Pos) => mudou.get(k(p)) ?? (aberto(p) ? "air" : "dirt");
+	const c = cena(bichos, id);
+	const postos: Pos[] = [];
+	const cavados: Pos[] = [];
+	let hora = 18_000;
+	const cai = () => { while (id({ ...c.e, y: c.e.y - 1 }) === "air" && c.e.y > 0) c.e.y--; };
+	const { blocos } = c.corpo;
+	Object.assign(c.corpo, {
+		blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => ({ ...b, dureza: 0.5, soltaItem: true })),
+		inventario: async () => Object.entries(itens).filter(([, n]) => n > 0).map(([item, quantidade], espaco) => ({ item, quantidade, espaco })),
+		hora: async () => hora, pararDeQuebrar: async () => {}, falar: async () => {}, trocar: async () => {}, varrer: async () => ({ pontos: [], achados: [], pedacos: [] }),
+		colocar: async (p: Pos, item: string) => {
+			if (id(p) !== "air") return { aceito: false, motivo: "CANNOT_PLACE" };
+			mudou.set(k(p), item);
+			itens[item]!--;
+			postos.push(p);
+			return { aceito: true };
+		},
+		quebrar: async (p: Pos) => { mudou.set(k(p), "air"); cavados.push(p); cai(); },
+		ir: async (p: Pos) => { c.idas.push(p); if (id(p) === "air") Object.assign(c.e, { x: p.x, z: p.z }); return true; },
+	});
+	Object.assign(c.ctx.memoria, { guardar: (nome: string, v: unknown) => { guardados.set(nome, v); }, guardado: (nome: string) => guardados.get(nome) });
+	const guardados = new Map<string, unknown>();
+	return { ...c, postos, cavados, id, hora: (h: number) => { hora = h; } };
+}
+const tunel = (p: Pos) => p.z >= 0 && p.z < 1 && p.x >= 0 && p.x < 7 && (Math.floor(p.y) === 64 || Math.floor(p.y) === 65);
+const bicho = (tipo: string, x: number, z = 0.5, vida = 20): Bicho => ({ uuid: `${tipo}${x},${z}`, tipo, vida, x, y: 64, z });
+
+test("creeper num túnel sem saída: fecha o túnel e bate pela fresta, em vez de tentar correr", async () => {
+	const c = cenaViva([bicho("creeper", 4.5)], tunel, { stone_pickaxe: 1, cobblestone: 8 });
+	await c.agir();
+	assert.ok(c.postos.length > 0, c.diario.join("; "));
+	assert.deepEqual(c.idas, []);
+});
+
+test("creeper do outro lado da parede: para de cavar até ele se afastar", async () => {
+	const c = cenaViva([bicho("creeper", 3.5)], (p) => tunel(p) && Math.floor(p.x) !== 1, { stone_pickaxe: 1, cobblestone: 8 });
+	c.daqui(2_000, () => { c.bichos[0]!.x = 12; });
+	assert.equal(await c.agir(), true);
+	assert.match(c.diario.join("; "), /paro de cavar/);
+	assert.deepEqual([c.postos, c.cavados, c.idas], [[], [], []]);
+});
+
+const cova = (p: Pos) => Math.floor(p.x) === 0 && Math.floor(p.z) === 0 && Math.floor(p.y) >= 64 && Math.floor(p.y) <= 65;
+test("fechado, ferido e sem comida, com vários lá fora: não abre a porta; cava por dentro até irem embora", async () => {
+	const c = cenaViva([bicho("zombie", 2.5), bicho("zombie", 0.5, 3.5), bicho("skeleton", 5.5)].map((b) => ({ ...b, y: 67 })), (p) => cova(p) || p.y >= 67, { stone_pickaxe: 1, cobblestone: 20 });
+	Object.assign(c.e, { vida: 6, fome: 10 });
+	c.daqui(60_000, () => { c.bichos.length = 0; c.hora(1_000); });
+	const comeco = Date.now();
+	await c.agir();
+	assert.doesNotMatch(c.diario.join("; "), /enfrent/);
+	assert.ok(Date.now() - comeco >= 60_000, `saiu depois de ${Date.now() - comeco} ms`);
+	assert.ok(c.cavados.length >= 6);
+	assert.ok(c.cavados.every((p) => p.y <= 65), "não abriu para cima");
+});
+
+test("fechado e sem comida, contra um só e com arma: sai e enfrenta", async () => {
+	const c = cenaViva([{ ...bicho("zombie", 2.5), y: 67 }], (p) => cova(p) || p.y >= 67, { iron_sword: 1, cobblestone: 20 });
+	Object.assign(c.e, { vida: 8, fome: 10 });
+	await c.agir();
+	assert.match(c.diario.join("; "), /só há um zombie/);
+});
+
+test("três zumbis e sem armadura: sai com a vida cheia, e não com seis", async () => {
+	const c = cena([bicho("zombie", 3.5), bicho("zombie", 4.5, 2.5), bicho("zombie", 5.5, -2.5)]);
+	Object.assign(c.corpo, { inventario: async () => [{ espaco: 0, item: "stone_axe", quantidade: 1 }] });
+	c.daqui(3_000, () => { c.bichos.length = 0; });
+	await c.agir();
+	assert.deepEqual(c.golpes, []);
+	assert.match(c.diario.join("; "), /recuando com 20/);
+	// Um só, ele enfrenta.
+	const d = cena([bicho("zombie", 2.5)]);
+	await d.agir();
+	assert.ok(d.golpes.length > 0);
+});
+
+test("com o corpo no lugar da parede, não insiste no bloco que o jogo recusa", async () => {
+	// Na beira de dois blocos, com o chão duro demais para se enterrar.
+	const c = cenaViva([], (p) => p.y >= 64, { cobblestone: 30 });
+	Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => ps.map((p) => ({ ...p, carregado: true, id: c.id(p), estado: "", ar: c.id(p) === "air", altura: c.id(p) === "air" ? 0 : 1, dureza: 50 })) });
+	c.e.x = 0.95;
+	const recusados: Pos[] = [];
+	const { colocar } = c.corpo as unknown as { colocar: (p: Pos, i: string) => Promise<unknown> };
+	Object.assign(c.corpo, { colocar: async (p: Pos, item: string) => {
+		if (Math.floor(p.x) === 1 && Math.floor(p.z) === 0 && p.y < 66) { recusados.push(p); return { aceito: false, motivo: "CANNOT_PLACE" }; }
+		return colocar(p, item);
+	} });
+	await assert.rejects(abrigar(c.ctx));
+	assert.deepEqual(recusados, []);
+});
+
+test("morreu com eles ainda lá: por uns minutos procura o material em outro pedaço do mapa", async () => {
+	const c = cena([bicho("skeleton", 5.5)]);
+	c.e.vida = 0;
+	await assert.rejects(c.agir());
+	assert.ok((c.ctx.evitar.get("molhado:0,0") ?? 0) > Date.now());
+	assert.ok(voltaAoPerigo({ ...c.ctx, memoria: { guardado: () => Date.now() - 15 * 60_000 } } as unknown as Contexto, { x: 20, y: 64, z: 0 }, "overworld"));
+	assert.equal(voltaAoPerigo(c.ctx, { x: 200, y: 64, z: 0 }, "overworld"), false);
+});
+
+test("viajando sem arma, dá a volta em quem está na frente em vez de parar para brigar", async () => {
+	const c = cena([bicho("zombie", 6.5), bicho("zombie", 7.5, 2.5)]);
+	Object.assign(c.corpo, { inventario: async () => [], navegacao: async () => ({ ativa: true, estado: "", restante: 0, distancia: 60, movimento: "walk" }) });
+	await c.agir();
+	c.e.x += 1.2;
+	await c.agir();
+	assert.deepEqual(c.golpes, []);
+	assert.ok(c.idas.length > 0);
+	assert.ok(c.idas.every((p) => Math.abs(p.z - 0.5) > 4 || p.x < c.e.x), JSON.stringify(c.idas));
+});
+
+test("em cima da coluna e sem comida, não desce no meio deles", async () => {
+	// Pedra dura no chão: não dá para se enterrar, e com dois colados não dá para erguer parede.
+	const c = cenaViva([bicho("zombie", 2.5), bicho("zombie", 0.5, 2.5), bicho("zombie", -1.5)], (p) => p.y >= 64, { cobblestone: 30 });
+	Object.assign(c.e, { vida: 6, fome: 10 });
+	Object.assign(c.corpo, { ir: async (p: Pos, o: { empilhar?: boolean }) => {
+		if (o.empilhar) c.e.y = 67;
+		return o.empilhar ?? false;
+	} });
+	c.daqui(40_000, () => { c.bichos.length = 0; });
+	const comeco = Date.now();
+	await c.agir();
+	assert.equal(c.e.y, 67);
+	assert.ok(Date.now() - comeco >= 40_000, `desceu depois de ${Date.now() - comeco} ms`);
+});
+
+test("um deles caiu no buraco do abrigo: luta, porque ali dentro não há para onde ir", async () => {
+	const c = cenaViva([bicho("skeleton", 0.9)], cova, { iron_sword: 1, cobblestone: 20 });
+	Object.assign(c.e, { vida: 5, fome: 10 });
+	await c.agir();
+	assert.ok(c.golpes.length > 0, c.diario.join("; "));
+});
+
+test("arqueiro quase morto e ao alcance da mão: acaba com ele mesmo com pouca vida", async () => {
+	const c = cena([bicho("skeleton", 2.5, 0.5, 10)]);
+	c.e.vida = 7;
+	await c.agir();
+	assert.ok(c.golpes.length > 0);
+	assert.deepEqual(c.idas, [], "não deu as costas a ele");
+});
+
+test("fechado por minutos, nunca fica 100 s sem se mexer nem juntar nada: a vigia o mandaria sair", async () => {
+	for (const mole of [true, false]) {
+		const c = cenaViva([bicho("zombie", 2.5), bicho("zombie", 0.5, 3.5)].map((b) => ({ ...b, y: 67 })), (p) => cova(p) || p.y >= 67, { cobblestone: 20 });
+		const { blocos } = c.corpo;
+		// Sem picareta, a pedra dos lados não vale a pena.
+		if (!mole) Object.assign(c.corpo, { blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => ({ ...b, dureza: 1.5, soltaItem: false })) });
+		Object.assign(c.e, { vida: 6, fome: 10 });
+		c.daqui(5 * 60_000, () => { c.bichos.length = 0; });
+		let ultima = Date.now();
+		let maior = 0;
+		const { quebrar } = c.corpo as unknown as { quebrar: (p: Pos) => Promise<void> };
+		Object.assign(c.corpo, { quebrar: async (p: Pos) => { maior = Math.max(maior, Date.now() - ultima); ultima = Date.now(); return quebrar(p); } });
+		await c.agir();
+		assert.ok(Date.now() - 1_000_000 > 5 * 60_000 * (mole ? 1 : 2), "ficou até irem embora");
+		assert.ok(maior < 60_000, `${maior} ms parado, mole ${mole}`);
+	}
+});
+
+test("fugindo e preso num tronco, tenta logo outro lado em vez de esperar apanhando", async () => {
+	const c = cena([bicho("zombie", 3.5)]);
+	c.e.vida = 6;
+	const quando: number[] = [];
+	Object.assign(c.corpo, { navegacao: async () => ({ ativa: true, estado: "", restante: 0, distancia: 20, movimento: "walk" }), ir: async (p: Pos) => { c.idas.push(p); quando.push(Date.now()); return true; } });
+	c.daqui(4_000, () => { c.bichos.length = 0; });
+	await c.agir().catch(() => {});
+	assert.ok(quando[1]! - quando[0]! < 1_500, `${quando[1]! - quando[0]!} ms parado`);
+	assert.ok(Math.hypot(c.idas[1]!.x - c.idas[0]!.x, c.idas[1]!.z - c.idas[0]!.z) > 5, "outro rumo");
+});
+
+/** Meia-noite, em equipe e sem armadura, num campo de terra sobre pedra. */
+function noite(bichos: Bicho[], itens: Record<string, number>, aberto: (p: Pos) => boolean = (p) => p.y >= 64) {
+	const c = cenaViva(bichos, aberto, itens);
+	const { blocos, quebrar } = c.corpo as unknown as { blocos: (ps: readonly Pos[]) => Promise<Bloco[]>; quebrar: (p: Pos) => Promise<void> };
+	const pedra = (p: Pos) => p.y < 60;
+	Object.assign(c.corpo, {
+		blocos: async (ps: readonly Pos[]) => (await blocos(ps)).map((b) => (pedra(b) && b.id === "dirt" ? { ...b, id: "stone", dureza: 1.5, soltaItem: (itens.stone_pickaxe ?? 0) > 0 } : b)),
+		quebrar: async (p: Pos) => {
+			const vem = pedra(p) ? ((itens.stone_pickaxe ?? 0) > 0 ? "cobblestone" : undefined) : "dirt";
+			await quebrar(p);
+			if (vem) itens[vem] = (itens[vem] ?? 0) + 1;
+		},
+	});
+	c.equipe.tem = true;
+	return { ...c, itens, amanhece: (ms: number) => c.daqui(ms, () => { (c.ctx.memoria as unknown as { guardar: (n: string, v: number) => void }).guardar("amanheceu", Date.now()); }) };
+}
+
+test("em equipe, à noite e sem armadura, entra no chão, fecha a boca e trabalha por dentro até clarear", async () => {
+	for (const picareta of [true, false]) {
+		const c = noite([bicho("skeleton", 18), bicho("zombie", -15)], picareta ? { stone_pickaxe: 1 } : {});
+		c.amanhece(5 * 60_000);
+		assert.equal(await c.agir(), true);
+		assert.ok(Date.now() - 1_000_000 >= 5 * 60_000, `saiu cedo: ${c.diario.join("; ")}`);
+		assert.ok((c.itens[picareta ? "cobblestone" : "dirt"] ?? 0) > (picareta ? 60 : 8), JSON.stringify(c.itens));
+		// Nada do que ele abriu ficou à vista do céu, e ele continua fechado.
+		assert.ok(c.cavados.every((p) => c.id({ ...p, y: 63 }) !== "air" || p.y < 63), "boca aberta");
+		assert.ok(c.e.y < 63);
+		assert.equal(c.e.vida, 20);
+	}
+});
+
+test("o túnel da noite não abre para uma caverna, nem para a água, nem para a obra da vila", async () => {
+	const caverna = (p: Pos) => p.y >= 64 || (Math.floor(p.x) === 5 && p.y >= 50 && p.y < 62);
+	const c = noite([], { stone_pickaxe: 1 }, caverna);
+	Object.assign(c.ctx, { equipe: { terras: [{ dimensao: "overworld", min: { x: -9, y: 0, z: -9 }, max: { x: -4, y: 100, z: 9 } }] } });
+	c.amanhece(4 * 60_000);
+	await c.agir();
+	assert.ok(c.cavados.length > 40, String(c.cavados.length));
+	assert.ok(c.cavados.every((p) => ![[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]].some(([x, y, z]) => p.y < 62 && caverna({ x: p.x + x!, y: p.y + y!, z: p.z + z! })) && !(p.x >= -10 && p.x <= -3 && p.z >= -10 && p.z <= 10)), "encostou na caverna ou na vila");
+});
+
+test("de dia, com armadura, sem equipe ou com a cama ao lado, a noite não o tira do serviço", async () => {
+	const casos: Record<string, (c: ReturnType<typeof noite>) => void> = {
+		dia: (c) => c.hora(6_000),
+		armadura: (c) => { Object.assign(c.corpo, { vestido: async () => ["helmet", "chestplate", "leggings", "boots"].map((x) => `iron_${x}`) }); },
+		sozinho: (c) => { c.equipe.tem = false; },
+		cama: (c) => { c.hora(12_700); c.ctx.memoria.guardar("cama", { x: 9, y: 64, z: 0 }); },
+	};
+	for (const [nome, arrumar] of Object.entries(casos)) {
+		const c = noite([], { stone_pickaxe: 1 });
+		arrumar(c);
+		assert.equal(await c.agir(), false, nome);
+		assert.deepEqual(c.cavados, [], nome);
+	}
+});
+
+test("com um zumbi já em cima não começa a cavar; recém-renascido, não cava onde renasce", async () => {
+	const c = noite([bicho("zombie", 5)], { stone_pickaxe: 1 });
+	await c.agir().catch(() => {});
+	assert.ok(!c.diario.join().includes("entro no chão") || c.cavados.length === 0, c.diario.join("; "));
+	const r = noite([bicho("zombie", 18)], {});
+	r.e.vida = 0;
+	await assert.rejects(r.agir());
+	r.e.vida = 20;
+	r.amanhece(60_000);
+	assert.equal(await r.agir(), true);
+	assert.match(r.diario.join("; "), /fechado em/);
+	assert.ok(r.cavados.slice(0, 3).every((p) => Math.hypot(p.x, p.z) >= 3.5), "não onde renasce: o próximo a renascer cairia no buraco");
 });

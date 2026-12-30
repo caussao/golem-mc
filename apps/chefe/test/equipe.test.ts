@@ -118,12 +118,13 @@ test("três Golems fazem a vila no mesmo mundo; um é desligado no meio e ela te
 		return confere(b.estado, golems[1]!.m.estado({ x: l.origem!.x + b.x, y: l.origem!.y + b.y, z: l.origem!.z + b.z }));
 	};
 
-	// Desliga o primeiro com a casa dele pela metade.
+	// Desliga o primeiro com a casa dele pela metade. O chão que já estava lá não conta como trabalho dele.
+	const dele = (l: Lote, b: Projeto["blocos"][number]) => mexidas.get(`${l.origem!.x + b.x},${l.origem!.y + b.y},${l.origem!.z + b.z}`)?.some((x) => x.quem === "G1") === true;
 	const caido = golems[0]!;
 	const metade = () => {
 		const e = chefe.entregas.find((x) => x.golem === caido.arquivo && x.lote !== undefined);
 		const l = e && chefe.vila!.lotes.find((x) => x.id === e.lote);
-		return l?.tipo === "casa" && l.projeto!.blocos.filter((b) => certo(l, b)).length > l.projeto!.blocos.length * 0.3 ? l : undefined;
+		return l?.tipo === "casa" && l.projeto!.blocos.filter((b) => dele(l, b) && certo(l, b)).length > l.projeto!.blocos.length * 0.3 ? l : undefined;
 	};
 	await ate("metade de uma casa", () => metade() !== undefined, 60_000);
 	const largada = metade()!;

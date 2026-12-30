@@ -26,8 +26,8 @@ export type Tarefa =
 	/** Colher e replantar o que está maduro, alimentar os bichos do cercado ou cavar na mina. `aumentar`: só na mina, corredores mais compridos. */
 	| { tipo: "cuidar"; de: TipoDeCampo; aumentar?: true }
 	| { tipo: "dormir" }
-	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. */
-	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[] }
+	/** Só do chefe da equipe: junta e deixa no estoque comum, em um dos baús combinados. `longe`: por perto já não deu, então olha terreno novo antes. */
+	| { tipo: "abastecer"; item: string; quantidade: number; baus: { x: number; y: number; z: number }[]; longe?: true }
 	/** Só do chefe da equipe: esvazia a mochila nos baús de todos e deixa cada coisa no seu baú. */
 	| { tipo: "arrumar"; baus: { x: number; y: number; z: number }[] }
 	/** Pega do estoque estas ferramentas e arma a cama em um destes lugares. */
@@ -167,6 +167,8 @@ export type DecisaoDoChefe =
 	/** Uma obra útil a mais no plano. */
 	| { tipo: "acrescentar"; pedido: PedidoDeObra; motivo: string }
 	| { tipo: "clarear"; motivo: string }
+	/** Ninguém mais tenta este serviço por um bom tempo: aqui ele não tem como dar certo. */
+	| { tipo: "evitar"; servico: string; motivo: string }
 	/** Para os donos, no chat. */
 	| { tipo: "avisar"; texto: string }
 	/** Para ela mesma, na próxima ronda. */

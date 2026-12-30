@@ -4,6 +4,7 @@ import { centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mai
 import { executarPasso } from "./executar.ts";
 import { explorar } from "./explorar.ts";
 import { colocar } from "./fabricar.ts";
+import { usosDePicareta } from "./ferramenta.ts";
 import { abrirEspaco, arrumarBarra, BLOCOS_COMUNS, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco, vizinhos } from "./minerar.ts";
 import { aguardarTrajeto, alturaEm, DE_ALGUEM, irPara } from "./mover.ts";
@@ -43,9 +44,6 @@ interface Galeria { dimensao: string; nivel: number; rumo: number; passos: numbe
 const NOME = "galeria";
 
 const usos = (p: Pilha) => (p.resistencia === undefined ? 100 : p.resistencia - (p.desgaste ?? 0));
-/** Usos que ainda restam em todas as picaretas dele. */
-const usosDePicareta = async (ctx: Contexto) =>
-	(await ctx.corpo.inventario()).filter((p) => p.item.endsWith("_pickaxe")).reduce((s, p) => s + usos(p), 0);
 
 /** Está em uma galeria já começada? Dali não vale a pena subir para procurar na superfície. */
 export async function estaNaGaleria(ctx: Contexto): Promise<boolean> {

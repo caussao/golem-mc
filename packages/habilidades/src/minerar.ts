@@ -1,6 +1,6 @@
 import type { Bloco, Entidade, Estado, Pos } from "@golem/corpo";
 import { ALCANCA_DO_CHAO, colherDoAlto, peDaArvore } from "./arvore.ts";
-import { anotarToco, lugaresDaMuda, replantarTocos } from "./bosque.ts";
+import { anotarToco, lugaresDaMuda, mudaDe, replantar, replantarTocos, tocos } from "./bosque.ts";
 import {
 	centro, chave, type Contexto, contar, debaixoDagua, distancia, eRuim, esperarAte, evitarLugar, Falha, Interrompida, lugarRuim, mais, Morreu, noModoJusto, noPlano, olhos, PARADO, pes, SemSaida, serve, texto,
 } from "./contexto.ts";
@@ -8,10 +8,13 @@ import { noMeuCercado } from "./cercas.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { acabarBusca, explorar, longeQueVale, matasDe } from "./explorar.ts";
 import { fabricar } from "./fabricar.ts";
+import { DE_PICARETA, fazerComOQueTem, machadoQueFalta, pedrasParaAfiar, refazerPicareta, usosDePicareta } from "./ferramenta.ts";
+import { tomarFolego } from "./folego.ts";
 import { itensDoBau, meusBaus, tirarDoBau } from "./guardar.ts";
 import { daParaGarimpar, estaNaGaleria, garimpar } from "./galeria.ts";
-import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, cabeNaMochila, espacoParaQuebrar, espacoSemDesgaste, melhorArma, segurar, tenho } from "./inventario.ts";
+import { abrirEspaco, arrumarBarra, BARRA, BLOCOS_COMUNS, cabeNaMochila, comidaPronta, espacoParaQuebrar, espacoSemDesgaste, melhorArma, segurar, tenho } from "./inventario.ts";
 import { aguardarTrajeto, alturaEm, irPara } from "./mover.ts";
+import { AO_LADO, E_NOITE, indefesoNoEscuro, SoDeDia } from "./noite.ts";
 import { emCercado } from "./passeios.ts";
 import { alcanceDeCasa, pertoDeCasa } from "./casa.ts";
 import { acertouRastro, bichoLembrado, conferirBichos, seguirRastro, semRastro } from "./rastro.ts";
@@ -25,9 +28,10 @@ export const vizinhos = (p: Pos) => LADOS.map(([x, y, z]) => mais(p, x, y, z));
 /** Com a cabeça na água, e pior ainda boiando, cada bloco demora de 5 a 25 vezes mais. Parar antes do fim perde tudo. */
 const TEMPO_NA_AGUA = 7;
 
+const AR_PARA_DESCER = 220;
 /** Boiando ele cava 5 vezes mais devagar que de pé: solta o nado e pousa no fundo, se ele estiver logo ali. */
 async function pousarNoFundo(ctx: Contexto, e: Estado, alvo: Pos): Promise<Estado> {
-	if (!e.naAgua || e.noChao || e.ar < 220 || alvo.y > e.y + 0.5) return e;
+	if (!e.naAgua || e.noChao || e.ar < AR_PARA_DESCER || alvo.y > e.y + 0.5) return e;
 	const embaixo = await ctx.corpo.blocos([1, 2, 3].map((h) => mais(pes(e), 0, -h, 0)));
 	const fundo = embaixo.find((b) => temBloco(b));
 	// Quem abre uma saída lá em cima não pode voltar para o fundo.
@@ -75,6 +79,8 @@ async function firmarOPe(ctx: Contexto, alvo: Pos): Promise<boolean> {
 	// De pé no fundo, areia e argila saem em poucos segundos: não vale sair da água por elas.
 	const rapido = async () => { e = await ctx.corpo.estado(); return !boiando(e) && b !== undefined && demoraParaQuebrar(b, (await ctx.corpo.inventario()).find((p) => p.espaco === b.melhorEspaco)?.item, e) < 6; };
 	if (await rapido() || await irAoPostoSeco(ctx, alvo)) return true;
+	// Sem fôlego ele não desce até o fundo: enche o peito antes.
+	if (boiando(await ctx.corpo.estado()) && e.ar < AR_PARA_DESCER) await tomarFolego(ctx);
 	e = await pousarNoFundo(ctx, await ctx.corpo.estado(), alvo);
 	if (!boiando(e)) return true;
 	const p = pes(e);
@@ -123,15 +129,21 @@ const APANHAR_MS = 60_000;
 const NAO_VALE = /^(?:stone|(?:cobbled_)?deepslate|cobblestone|andesite|diorite|granite|tuff|(?:red_)?sand(?:stone)?|gravel|dirt|coarse_dirt|grass_block|netherrack|clay_ball|flint|rotten_flesh|poisonous_potato|spider_eye|pointed_dripstone|snowball|moss_block|ink_sac|egg|feather|kelp|seagrass|\w*grass|leaf_litter|pink_petals|wildflowers|dandelion|poppy|cornflower|azure_bluet|oxeye_daisy|\w+_leaves|stick|\w+_seeds)$/;
 export const valeApanhar = (item: string) => !NAO_VALE.test(item);
 
+/** Entre ele e o item há uma construção: não se abre parede nem cerca por uma muda. */
+async function porObra(ctx: Contexto, alvo: Pos): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	return cruza(protegidas(ctx, e.dimensao), e, alvo, 0);
+}
+
 /** Pisa nos itens caídos por perto até eles entrarem no inventário. */
-export async function apanhar(ctx: Contexto, item: string | ((id: string) => boolean) | undefined, raio = 7): Promise<void> {
-	const quero = (id = "") => (typeof item === "function" ? item(id) : !item || id === item);
+export async function apanhar(ctx: Contexto, item: string | ((id: string, onde: Pos) => boolean) | undefined, raio = 7): Promise<void> {
+	const quero = (e: Entidade) => (typeof item === "function" ? item(e.item?.id ?? "", e) : !item || e.item?.id === item);
 	const desistir = new Set<string>();
 	const interrompidos = new Set<string>();
 	let abriu = false;
 	let presos = 0;
 	for (const fim = Date.now() + APANHAR_MS; Date.now() < fim;) {
-		const alvo = (await ctx.corpo.entidades(raio, ["item"])).find((e) => !desistir.has(e.uuid) && quero(e.item?.id));
+		const alvo = (await ctx.corpo.entidades(raio, ["item"])).find((e) => !desistir.has(e.uuid) && quero(e));
 		if (!alvo) return;
 		desistir.add(alvo.uuid);
 		// Com a mochila cheia ele só pisaria no item. O que veio buscar vale abrir lugar; o resto fica.
@@ -141,7 +153,7 @@ export async function apanhar(ctx: Contexto, item: string | ((id: string) => boo
 			if (item === undefined || !cabeNaMochila(await ctx.corpo.inventario(), alvo.item.id)) continue;
 		}
 		// Dá tempo de abrir uma parede de pedra com a mão, uns 10 s por bloco; menos que isso recomeçaria sem fim.
-		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false })) {
+		if (alvo.distancia > 1.1 && await ctx.corpo.ir({ x: alvo.x, y: alvo.y + 0.2, z: alvo.z }, { alcance: 0.6, segundos: 40, empilhar: false, ...(await porObra(ctx, alvo) ? { cavar: false } : {}) })) {
 			const motivo = await aguardarTrajeto(ctx, 40);
 			// Um item preso não faz perder os outros; dois seguidos dizem que o preso é ele.
 			if (motivo === "preso" && ++presos >= 2) return;
@@ -228,7 +240,7 @@ async function chegarPerto(ctx: Contexto, bloco: Pos & { id: string }, e: Pos, p
 		await colherDoAlto(ctx, [bloco, ...outros], [bloco.id]);
 		return;
 	}
-	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo });
+	await irPara(ctx, centro(bloco), { alcance: 2.6, prazo, comPicareta: DE_PICARETA.test(bloco.id) });
 }
 
 /** Terra bastante para subir: sem blocos na mão, ele tentaria um galho alto por meio minuto e não chegaria. */
@@ -263,7 +275,15 @@ const passeiosAntes = (blocos: readonly string[]) => (blocos.some((b) => b.endsW
 
 /** Consegue `quantidade` a mais do item minerando os blocos indicados. Um veio de minério começado vai até o fim. */
 /** Só o que está em volta de um ponto: sem nada ali, ele desiste em vez de ir procurar longe. */
-export interface Arredores { onde: Pos; raio: number }
+export interface Arredores {
+	onde: Pos;
+	raio: number;
+	/** A hora em que ele já precisa estar de volta. */
+	ate?: number;
+}
+/** Andando, uns quatro blocos por segundo. */
+const MS_POR_BLOCO = 250;
+const horaDaVolta = (e: Pos, perto?: Arredores) => perto?.ate !== undefined && Date.now() + distancia(e, perto.onde) * MS_POR_BLOCO >= perto.ate;
 
 export async function coletar(ctx: Contexto, item: string, quantidade: number, blocos: readonly string[], perto?: Arredores): Promise<void> {
 	try {
@@ -275,21 +295,61 @@ export async function coletar(ctx: Contexto, item: string, quantidade: number, b
 	}
 }
 
-/** Árvore alta: colhe tudo de uma vez, com o tronco do pé servindo de base. `false` se do chão já se alcança, ou se não deu. */
-async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: string }, troncos: ReadonlyMap<string, Pos>, blocos: readonly string[]): Promise<boolean> {
+/** Mudas que ele junta de passagem: uma vai para o pé desta árvore, e as outras para os que ficaram sem. */
+const MUDAS_DE_FOLGA = 4;
+
+/**
+ * Colhe a árvore toda de uma vez, com o tronco do pé servindo de base se ela for alta, e replanta ali mesmo se já tem a
+ * muda. Devolve os galhos que ficaram de pé, ou `undefined` se não deu.
+ */
+async function colherInteira(ctx: Contexto, item: string, bloco: Pos & { id: string }, troncos: ReadonlyMap<string, Pos>, blocos: readonly string[], falta: number): Promise<Pos[] | undefined> {
 	const base = await peDaArvore(ctx, [...troncos.values()]);
-	if (!base || Math.max(...[...troncos.values()].map((t) => t.y)) - base.y <= ALCANCA_DO_CHAO) return false;
-	const antes = (await tenho(ctx)).get(item) ?? 0;
-	ctx.registrar(`árvore alta em ${texto(base)}, ${troncos.size} troncos: o pé fica por último, para eu subir nele`);
+	if (!base) return undefined;
+	const conta = await tenho(ctx);
+	const antes = conta.get(item) ?? 0;
+	const muda = mudaDe(bloco.id.replace(TRONCO, ""));
+	const comMudas = (conta.get(muda) ?? 0) < MUDAS_DE_FOLGA;
+	const alta = Math.max(...[...troncos.values()].map((t) => t.y)) - base.y > ALCANCA_DO_CHAO;
+	ctx.registrar(`árvore${alta ? " alta" : ""} em ${texto(base)}, ${troncos.size} troncos${falta > 0 ? ` (faltam ${falta} ${item})` : ""}${alta ? ": o pé fica por último, para eu subir nele" : ""}`);
+	let ficaram: Pos[] | undefined;
 	try {
-		await colherDoAlto(ctx, [...troncos.values()], blocos, base);
+		// O que parou no alto da copa desce quando as folhas caírem: subir de novo por uma peça sai caro.
+		ficaram = await colherDoAlto(ctx, [...troncos.values()], blocos, base, (id, p) => p.y < base.y + 3 && (blocos.includes(id) || id === "apple" || (comMudas && id === muda)));
 	} catch (x) {
 		if (!(x instanceof Falha)) throw x;
 		ctx.registrar(x.message);
 	}
 	const colheu = ((await tenho(ctx)).get(item) ?? 0) - antes;
-	if (colheu > 0) ctx.registrar(`colhi ${colheu} ${bloco.id}`);
-	return colheu > 0;
+	if (colheu <= 0) return undefined;
+	if (alta) ctx.registrar(`colhi ${colheu} ${bloco.id}`);
+	if (ficaram && ficaram.length === 0) {
+		const { dimensao } = await ctx.corpo.estado();
+		const toco = tocos(ctx, { ...base, dimensao }, 4).find((t) => t.pes.some((p) => chave(p) === chave(base)));
+		// Já está ao lado do pé: voltar depois só para plantar custaria a caminhada.
+		if (toco && ((await tenho(ctx)).get(muda) ?? 0) >= toco.pes.length) await replantar(ctx, toco, false);
+	}
+	return ficaram ?? [...troncos.values()];
+}
+
+/** Longe disto, ele não passa mais por aqui: replanta antes de ir. */
+const VOLTA_AQUI = 24;
+/** Pedra a esta distância ainda vale o machado. */
+const PEDRA_DO_MACHADO = 12;
+
+/** Um pedido grande de madeira começa pelo machado, com o que já tem e, se há pedra ali ao lado, com três dela. */
+async function garantirMachado(ctx: Contexto, falta: number): Promise<void> {
+	let qual = await machadoQueFalta(ctx, falta);
+	if (!qual) return;
+	const e = await ctx.corpo.estado();
+	const tem = await tenho(ctx);
+	if (qual === "wooden_axe" && [...tem.keys()].some((i) => i.endsWith("_pickaxe"))) {
+		const pedras = (await ctx.corpo.varrer(1, ["stone"], 200)).achados.filter((b) => b.exposto && distancia(b, e) <= PEDRA_DO_MACHADO);
+		if (pedras.length >= 3) {
+			await minerar(ctx, "cobblestone", 3 - (tem.get("cobblestone") ?? 0), ["stone"], { onde: e, raio: PEDRA_DO_MACHADO });
+			qual = await machadoQueFalta(ctx, falta) ?? qual;
+		}
+	}
+	if (await fazerComOQueTem(ctx, qual)) ctx.registrar(`fiz ${qual} para cortar ${falta} troncos`);
 }
 
 /** Quanto custa, em blocos por quebrar, ir a um item a `plano` de distância e `altura` de desnível. */
@@ -327,7 +387,7 @@ const CONTAR_MS = 20_000;
  * Tira de uma vez os blocos soltos que a mão alcança dali, e só depois apanha. Um por um, escolher o próximo e
  * esperar o item cair custava tanto quanto quebrar. Devolve quantos tirou.
  */
-async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: readonly Alvo[]): Promise<number> {
+async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: readonly Alvo[], perto?: Arredores): Promise<number> {
 	const e = await ctx.corpo.estado();
 	const p = pes(e);
 	// Nada sob os pés nem mais de um bloco abaixo: ele cairia no próprio buraco.
@@ -338,7 +398,7 @@ async function tirarLeva(ctx: Contexto, item: string, quantos: number, achados: 
 	if (fila.length < 2) return 0;
 	for (const b of fila) outros.delete(chave(b));
 	let tirou = 0;
-	while (fila.length > 0 && tirou < Math.min(quantos, LEVA)) {
+	while (fila.length > 0 && tirou < Math.min(quantos, LEVA) && !horaDaVolta(e, perto)) {
 		const b = fila.shift()!;
 		const [agora, ...lados] = await ctx.corpo.blocos([b, ...vizinhos(b)], true);
 		if (agora?.id !== b.id || lados.some((v) => v.id === "lava" || v.id === "water")) continue;
@@ -375,23 +435,41 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 	/** Destinos que falharam sem ele sair do lugar: a culpa pode ser de onde ele está, e não deles. */
 	const semSair: (Pos & { id: string })[] = [];
 	let galhos = 0;
+	/** Já tentou fazer o machado com o que tinha. */
+	let semMachado = false;
 	let molhadas = 0;
 	let naoQuebrou = 0;
+	/** No leito do lago a falha é curta, e o bloco vizinho costuma dar. */
+	const LARGA_O_CANTO = blocos.every((b) => LEITO.test(b)) ? 4 : 2;
+	/** Blocos seguidos com lava encostada: a beirada toda deve ser assim. */
+	let comLava = 0;
 	const solto = item !== "flint" && blocos.every((b) => DE_SOBRA.test(b));
 	const achados: Alvo[] = [];
 	let contou = Date.now();
+	let picaretas = 0;
 	for (;;) {
+		if (horaDaVolta(await ctx.corpo.estado(), perto)) return apanhar(ctx, item);
+		let paraAfiar = await pedrasParaAfiar(ctx, blocos[0] ?? "", alvoTotal - ((await tenho(ctx)).get(item) ?? 0));
+		if (paraAfiar === 0 && picaretas++ < 3 && await refazerPicareta(ctx)) paraAfiar = undefined;
+		if (arvore && !semMachado) {
+			const faltam = alvoTotal - ((await tenho(ctx)).get(item) ?? 0);
+			const antes = (await tenho(ctx)).get(item) ?? 0;
+			await garantirMachado(ctx, faltam);
+			// Sem madeira na mochila ainda não dava. Depois da primeira árvore dá, ou não vai dar.
+			semMachado = antes > 0;
+		}
 		await arrumarBarra(ctx);
 		const itens = await tenho(ctx);
 		const falta = alvoTotal - (itens.get(item) ?? 0);
 		const completo = falta <= 0;
 		await abrirEspaco(ctx, 4, [item]);
 		// Árvore começada vai até o último tronco: os do alto sempre pareceriam mais caros que o pé da vizinha.
-		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular, true, perto, achados)
+		const bloco = !completo ? (arvore ? await restoDoVeio(ctx, veio, blocos) : undefined) ?? await escolherBloco(ctx, blocos, pular, true, perto, achados, falta)
 			: alem++ < MAXIMO_ALEM ? await restoDoVeio(ctx, veio, blocos) : undefined;
-		// A muda cai das folhas aos poucos: a árvore seguinte, se é ali do lado, dá tempo a ela.
+		// A muda cai das folhas aos poucos: a árvore seguinte, se é ali do lado, dá tempo a ela. Voltar a cada pé, um por um,
+		// custava 5 s por muda: ficam para o fim, ou para quando ele for embora dali.
 		// Tronco que sobrou fora de alcance não segura a muda.
-		if (arvore && !(bloco && veio.has(chave(bloco)))) await replantarTocos(ctx, completo ? undefined : bloco);
+		if (arvore && !(bloco && veio.has(chave(bloco))) && (completo || !bloco || noPlano(bloco, await ctx.corpo.estado()) > VOLTA_AQUI)) await replantarTocos(ctx, completo ? undefined : bloco);
 		// Um item que chega atrasado se passa pelo do bloco seguinte, e o último fica no chão.
 		if (completo && !bloco) return solto ? undefined : apanhar(ctx, item);
 		if (!bloco) {
@@ -434,8 +512,10 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			}
 			const pe = arvore ? await peDaArvore(ctx, [...novos.values()]) : undefined;
 			if (pe) anotarToco(ctx, (await ctx.corpo.estado()).dimensao, bloco.id, lugaresDaMuda(pe, bloco.id, [...novos.values()]));
-			if (arvore && await colherInteira(ctx, item, bloco, novos, blocos)) {
-				for (const c of novos.keys()) veio.delete(c);
+			const ficaram = arvore ? await colherInteira(ctx, item, bloco, novos, blocos, falta) : undefined;
+			if (ficaram) {
+				const galhos = new Set(ficaram.map(chave));
+				for (const c of novos.keys()) if (!galhos.has(c)) veio.delete(c);
 				falhas = 0;
 				ctx.procura.vezes = 0;
 				continue;
@@ -450,12 +530,15 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 			ctx.registrar(`indo até ${bloco.id} em ${texto(bloco)} (${completo ? (arvore ? "resto da árvore" : "resto do veio") : `faltam ${falta} ${item}`})`);
 			try {
 				// O que passa do pedido só vale a pena se for rápido.
+				if (DE_PICARETA.test(bloco.id) && await usosDePicareta(ctx) < distancia(bloco, e) * 2) await refazerPicareta(ctx, bloco.id);
 				await chegarPerto(ctx, bloco, e, completo ? 30 : 150, [...veio.values()]);
 				for (const s of semSair.splice(0)) evitarLugar(ctx, s.id, s);
 			} catch (x) {
 				if (x instanceof Morreu || (x instanceof Interrompida && x.message === PARADO)) lugarRuim(ctx, bloco.id, bloco);
 				if (!(x instanceof Falha)) throw x;
 				pular.add(chave(bloco));
+				// O resto do veio está atrás da mesma pedra: insistir nele dava outra volta de um minuto.
+				if (bloco.id.endsWith("_ore") && Date.now() - partida > 15_000) for (const [c, b] of veio) if (distancia(b, bloco) < RAIO_DO_VEIO * 2) { veio.delete(c); pular.add(c); }
 				ctx.registrar(x.message);
 				const canto = `${bloco.id} ${Math.floor(bloco.x / 16)},${Math.floor(bloco.z / 16)}`;
 				// Uma tentativa longa custa o mesmo que várias curtas: o vizinho dele não merece outras três.
@@ -476,7 +559,7 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 				contou = Date.now();
 				ctx.registrar(`juntando ${item}: faltam ${falta}`);
 			}
-			if (await tirarLeva(ctx, item, falta, achados) > 0) {
+			if (await tirarLeva(ctx, item, paraAfiar || falta, achados, perto) > 0) {
 				anotarFonte(ctx, e.dimensao, bloco);
 				falhas = 0;
 				ctx.procura.vezes = 0;
@@ -485,22 +568,26 @@ async function minerar(ctx: Contexto, item: string, quantidade: number, blocos: 
 		}
 		if (arvore && !blocos.includes((await ctx.corpo.blocos([bloco]))[0]!.id)) continue;
 		if ((await ctx.corpo.blocos([bloco], true))[0]?.soltaItem === false) {
-			// A picareta quebrou no meio do serviço: com a mão, a pedra não rende nada. O planejador faz outra.
+			if (picaretas++ < 3 && await refazerPicareta(ctx, bloco.id)) {
+				ctx.registrar("a picareta acabou: fiz outra ali mesmo");
+				continue;
+			}
+			// Com a mão, a pedra não rende nada: o planejador busca o que falta para outra.
 			ctx.registrar(`sem ferramenta que sirva para ${bloco.id}`);
 			return;
 		}
 		const seguro = await seguroQuebrar(ctx, bloco);
 		if (!firme || !seguro || !(await quebrar(ctx, bloco))) {
-			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}`);
+			ctx.registrar(`não deu para quebrar ${bloco.id} em ${texto(bloco)}${seguro ? "" : ": há lava encostada"}`);
 			pular.add(chave(bloco));
 			// Boiando, cada bloco demora 25 vezes mais. O resto deste canto daria no mesmo.
 			// Um só pode ter sido azar: riscar este canto manda buscar a areia do outro lado do mapa.
 			if ((await ctx.corpo.estado()).naAgua && ++molhadas >= 3) evitarLugar(ctx, MOLHADO, bloco);
 			// Da primeira vez a culpa pode ser de onde ele está: tenta de outro lado. Da segunda, troca de lugar.
-			if (seguro && ++naoQuebrou === 1) {
-				if (firme && await irAoPostoSeco(ctx, bloco)) pular.delete(chave(bloco));
-			} else if (seguro) {
-				naoQuebrou = 0;
+			if (seguro && ++naoQuebrou < LARGA_O_CANTO) {
+				if (firme && naoQuebrou === 1 && await irAoPostoSeco(ctx, bloco)) pular.delete(chave(bloco));
+			} else if (seguro || ++comLava >= 3) {
+				naoQuebrou = comLava = 0;
 				ctx.registrar(`daqui não sai: procuro ${bloco.id} em outro lugar`);
 				evitarLugar(ctx, `preso ${bloco.id}`, bloco);
 				veio.clear();
@@ -565,14 +652,37 @@ async function afastarDaObra(ctx: Contexto, obra: Caixa, e: Pos): Promise<void> 
 }
 
 type Alvo = Pos & { id: string; exposto: boolean };
+const NIVEL_DO_MAR = 62;
+/** Minérios iguais a esta distância saem na mesma viagem. */
+const RAIO_DO_VEIO = 4;
+/** Medido em jogo com picareta de pedra: andar leva um quarto de segundo por bloco, e abrir caminho na pedra, três segundos. */
+const ANDAR_S = 0.25;
+const CAVAR_S = 3;
+/** Por uma caverna aberta vai-se mais rápido, quando ela tem saída. */
+const NA_CAVERNA_S = 1;
+/** O que qualquer ida custa, por mais perto que seja. */
+const CHEGAR_S = 3;
+
+/** Uns quantos segundos até este minério. */
+export function tempoAte(e: Pos, b: Pos & { exposto: boolean }, altura: (p: Pos) => number | undefined): number {
+	const [topoDele, topo] = [Math.max(altura(e) ?? e.y, e.y), Math.max(altura(b) ?? e.y, b.y)];
+	const [plano, porBloco] = [noPlano(b, e), b.exposto ? NA_CAVERNA_S : CAVAR_S];
+	const porCima = (topoDele - e.y) * NA_CAVERNA_S + plano * ANDAR_S + (topo - b.y) * porBloco;
+	return CHEGAR_S + Math.min(porCima, Math.max(plano, Math.abs(b.y - e.y)) * porBloco);
+}
+
+/** O que é natural e está no terreno da vila, ou onde um colega já trabalha, não se colhe. Quem planeja precisa saber: senão conta com a árvore que não pode cortar. */
+export function terraDaEquipe(ctx: Pick<Contexto, "equipe">, dimensao: string): (p: Pos) => boolean {
+	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === dimensao);
+	const deOutros = ctx.equipe?.alheias();
+	return (p) => terras.some((c) => dentroDe(c, p, 3)) || (deOutros?.has(reservaDaArea(dimensao, p)) ?? false);
+}
 
 /** Em `todos` deixa os outros que também servem. */
-async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true, arredores?: Arredores, todos: Alvo[] = []): Promise<Alvo | undefined> {
+async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: ReadonlySet<string>, afastar = true, arredores?: Arredores, todos: Alvo[] = [], falta = 1): Promise<Alvo | undefined> {
 	const e = await ctx.corpo.estado();
 	const obras = protegidas(ctx, e.dimensao);
-	const terras = (ctx.equipe?.terras ?? []).filter((c) => c.dimensao === e.dimensao);
-	const deOutros = ctx.equipe?.alheias();
-	const daEquipe = (b: Pos) => terras.some((c) => dentroDe(c, b, 3)) || (deOutros?.has(reservaDaArea(e.dimensao, b)) ?? false);
+	const daEquipe = terraDaEquipe(ctx, e.dimensao);
 	const natural = blocos.some((b) => b.endsWith("_log") || b === "stone" || b === "dirt" || b === "sandstone");
 	/** Perto de uma obra ele não cava para passar: o que está enterrado ali, ou do outro lado dela, sai caro. */
 	const foraDeMao = (b: Pos & { exposto: boolean }) => (b.exposto || obras.length === 0 ? 0
@@ -585,7 +695,8 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		const custo = (b: Pos & { id: string; exposto: boolean }) => (molhados.has(`${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`) ? 60 : 0) +
 			noPlano(b, e) + Math.abs(b.y - e.y) * 1.6 + (b.exposto ? 0 : LEITO.test(b.id) ? 45 : 5) + foraDeMao(b) + (b.y < e.y - 1 && noPlano(b, e) < 1 ? 6 : 0);
 		// Tronco enterrado é escora de mina ou de ruína, no fundo e no escuro.
-		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < (alturaEm(v.dimensao, b) ?? e.y) - 25;
+		// No mar a altura é a do fundo: debaixo dele também há mina.
+		const enterrado = (b: Pos & { id: string }) => TRONCO.test(b.id) && b.y < Math.max(alturaEm(v.dimensao, b) ?? e.y, v.dimensao === "overworld" ? NIVEL_DO_MAR : -64) - 25;
 		const servem = v.achados.filter((b) => (!arredores || distancia(b, arredores.onde) <= arredores.raio) && !enterrado(b) && !eRuim(ctx, b.id, b) && serve(ctx, { chave: MOLHADO, x: b.x, z: b.z }) && serve(ctx, { chave: `preso ${b.id}`, x: b.x, z: b.z }) && !pular.has(chave(b)) && !obras.some((c) => dentroDe(c, b, 3)) && !casas.some((c) => distancia(c, b) < 10) && !daEquipe(b));
 		todos.splice(0, Infinity, ...servem);
 		const melhores = (await semOsDoFundo(ctx, servem))
@@ -594,13 +705,19 @@ async function escolherBloco(ctx: Contexto, blocos: readonly string[], pular: Re
 		// Debaixo d'água e sem pé, um bloco demora até 25 vezes mais: vale andar bem mais por um seco.
 		const naAgua = await encostadosNaAgua(ctx, melhores.map((x) => x.b));
 		for (const x of melhores) if (naAgua.has(chave(x.b))) x.c += 60;
-		const melhor = melhores.sort((x, y) => x.c - y.c)[0];
+		let melhor = melhores.sort((x, y) => x.c - y.c)[0];
+		// Cavar até um minério sozinho custa o mesmo que cavar até um veio de oito: ganha o de menos segundos por peça.
+		if (falta > 1 && melhores[0]?.b.id.endsWith("_ore")) {
+			const segundos = ({ b }: { b: Alvo }) => (tempoAte(e, b, (p) => alturaEm(v.dimensao, p)) + foraDeMao(b) / 4 + (naAgua.has(chave(b)) ? 15 : 0))
+				/ Math.min(falta, servem.filter((o) => distancia(o, b) < RAIO_DO_VEIO).length);
+			melhor = melhores.map((x) => ({ x, s: segundos(x) })).sort((a, b) => a.s - b.s)[0]!.x;
+		}
 		// Se o melhor está longe, uma varredura maior pode achar algo mais barato.
 		if (melhor && (arredores || melhor.c < raio * 16 || raio === 7)) {
 			const perto = afastar && foraDeMao(melhor.b) > 0 ? [...obras].sort((x, y) => distancia(x.min, e) - distancia(y.min, e))[0] : undefined;
 			if (!perto) return melhor.b;
 			await afastarDaObra(ctx, perto, e);
-			return escolherBloco(ctx, blocos, pular, false, arredores, todos);
+			return escolherBloco(ctx, blocos, pular, false, arredores, todos, falta);
 		}
 		if (raio === 7) for (const a of v.achados) evitarLugar(ctx, a.id, a);
 	}
@@ -765,6 +882,8 @@ export async function cacar(ctx: Contexto, item: string, quantidade: number, mob
 			if (lembrado && noPlano(lembrado, presa) < 24) evitarLugar(ctx, lembrado.chave, lembrado);
 			continue;
 		}
+		// O primeiro estava ao lado; o próximo, no escuro e sem armadura, já é viagem. Quem está com fome e sem nada decide antes de vir.
+		if (ctx.equipe && !paraMim && presa && presa.distancia > AO_LADO && [...await tenho(ctx)].some(([i]) => i === item || comidaPronta(i)) && await indefesoNoEscuro(ctx)) throw new SoDeDia(E_NOITE);
 		if (presa) acabarBusca(ctx, mobs[0]!);
 		if (presa && presa.distancia > 48) {
 			ctx.registrar(`vi ${presa.tipo} em ${texto(presa)}, a ${Math.round(presa.distancia)} blocos`);

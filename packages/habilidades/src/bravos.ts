@@ -145,7 +145,7 @@ export class Perdas {
 		const causas = [...c.causas].sort((a, b) => b[1] - a[1]);
 		const total = causas.reduce((s, [, n]) => s + n, 0);
 		const como = causas.length === 1 ? causas[0]![0] : causas.map(([k, n]) => `${k} ${n.toFixed(0)}`).join(", ");
-		ctx.registrar(`perdi ${total.toFixed(0)} de vida (${c.de.toFixed(0)} → ${Math.max(0, c.ate).toFixed(0)}): ${como}`);
+		ctx.registrar(`perdi ${total.toFixed(0)} de vida${c.ultima - c.desde >= 2_000 ? ` em ${Math.round((c.ultima - c.desde) / 1000)} s` : ""} (${c.de.toFixed(0)} → ${Math.max(0, c.ate).toFixed(0)}): ${como}`);
 	}
 
 	async #causa(ctx: Pick<Contexto, "corpo">, e: Estado, antes: { e: Estado; quando: number }, perdeu: number, agora: number): Promise<string> {

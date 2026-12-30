@@ -4,8 +4,8 @@ import type { Bloco, Corpo, Pos } from "@golem/corpo";
 import { chave, Falha } from "../src/contexto.ts";
 import { Memoria } from "@golem/memoria";
 import { longeQueVale } from "../src/explorar.ts";
-import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, semOsDoFundo } from "../src/minerar.ts";
-import { protegerArea } from "../src/protegidas.ts";
+import { abater, apanhar, cacar, coletar, conhecerVeio, demoraParaQuebrar, semOsDoFundo, tempoAte } from "../src/minerar.ts";
+import { proteger, protegerArea } from "../src/protegidas.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const mundo = (minerios: readonly [number, number, number][], id: (i: number) => string = () => "iron_ore") => {
@@ -97,6 +97,8 @@ test("pedra: tira de uma vez o que alcança, sem o chão debaixo dele e sem abri
 		},
 	});
 	Object.assign(ctx.memoria, { buscar: () => [] });
+	await coletar(ctx, "cobblestone", 20, ["stone"], { onde: { x: 0, y: 64, z: 0 }, raio: 20, ate: Date.now() });
+	assert.equal(tirados.length, 0, "a fornada já está pronta: larga e volta");
 	await coletar(ctx, "cobblestone", 20, ["stone"]);
 	assert.equal(tirados.length, 20, "nem uma a mais");
 	assert.ok(olhadas <= 4, `${olhadas} varreduras`);
@@ -251,7 +253,7 @@ test("cortou a árvore por madeira e tem a muda: replanta no lugar; sem muda del
 		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 		const tronco = [64, 65, 66, 67].map((y) => ({ x: 4, y, z: 0 }));
 		for (const p of tronco) m.mundo.set(chave(p), "oak_log[axis=y]");
-		const ctx = m.contexto();
+		const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
 		Object.assign(ctx.corpo, {
 			varrer: async () => ({ dimensao: "overworld", raio: 16, pedacos: [], pontos: [], achados: tronco.filter((p) => m.estado(p).startsWith("oak_log")).map((p) => ({ ...p, id: "oak_log", exposto: true })) }),
 			quebrar: async (p: Pos) => { if (m.estado(p).startsWith("oak_log")) m.dar([["oak_log", 1]]); m.mundo.set(chave(p), "air"); },
@@ -259,6 +261,7 @@ test("cortou a árvore por madeira e tem a muda: replanta no lugar; sem muda del
 		preparar(m, ctx);
 		await coletar(ctx, "oak_log", 4, ["oak_log"]);
 		assert.equal(m.itens.get("oak_log"), 4);
+		ctx.memoria.fechar();
 		return m.estado(tronco[0]!);
 	};
 	assert.equal(await cortar((m) => m.dar([["oak_sapling", 2]])), "oak_sapling");
@@ -287,7 +290,7 @@ test("mochila cheia: não corre atrás do que não cabe, e para o que veio busca
 		let chao = [{ uuid: "a", tipo: "item", x: 5, y: 64, z: 0.5, distancia: 5, item: { id: "white_wool", quantidade: 1 } }];
 		let andou = 0;
 		const ctx = {
-			separado: new Set(["oak_log"]), respirar: async () => false, registrar: () => {},
+			separado: new Set(["oak_log"]), respirar: async () => false, registrar: () => {}, memoria: { guardado: () => undefined },
 			corpo: {
 				inventario: async () => [...pilhas], estado: async () => ({ x: 0.5, y: 64, z: 0.5 }), blocos: async () => [], olhar: async () => {},
 				largar: async (s: number) => { pilhas = pilhas.filter((p) => p.espaco !== s); },
@@ -394,4 +397,79 @@ test("com um lugar lembrado muito longe, olha em volta antes de ir até lá", ()
 	memoria.guardar("busca:sand", { de: { x: 0, y: 64, z: 0 }, dimensao: "overworld", desde: Date.now(), olhados: [[100, 0], [50, 87], [-50, 87]] });
 	assert.equal(longeQueVale({ memoria }, "sand", "overworld"), 500, "quanto mais já olhou, mais longe aceita ir");
 	memoria.fechar();
+});
+
+test("o item do outro lado de uma construção não vale abrir a cerca; em campo aberto, cava até ele", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	for (const comCerca of [true, false]) {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const ctx = m.contexto();
+		if (comCerca) proteger(ctx, { dimensao: "overworld", min: { x: 3, y: 63, z: -5 }, max: { x: 3, y: 66, z: 5 } });
+		const cavou: (boolean | undefined)[] = [];
+		Object.assign(ctx.corpo, {
+			entidades: async () => [{ uuid: "a", tipo: "item", x: 6.5, y: 64, z: 0.5, distancia: 6, item: { id: "oak_sapling", quantidade: 1 } }],
+			ir: async (_p: Pos, o: { cavar?: boolean }) => { cavou.push(o.cavar); return false; },
+		});
+		await apanhar(ctx, "oak_sapling", 12);
+		assert.deepEqual(cavou, [comCerca ? false : undefined]);
+	}
+});
+
+test("no fundo do lago e sem fôlego: sobe para respirar e volta ao cascalho, em vez de largar o lago", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const m = new MundoFalso({ x: 4.5, y: 63, z: 0.5 });
+	for (let x = 0; x <= 8; x++) for (let z = -4; z <= 4; z++) {
+		for (const y of [60, 61]) m.mundo.set(`${x},${y},${z}`, "gravel");
+		for (const y of [62, 63]) m.mundo.set(`${x},${y},${z}`, "water");
+	}
+	const ctx = { ...m.contexto(), memoria: new Memoria(":memory:") };
+	const { estado, blocos, quebrar } = ctx.corpo;
+	let ar = 90;
+	const noFundo = () => m.eu.y === 62;
+	const cascalho = [-1, 0, 1].map((z) => ({ x: 5, y: 61, z }));
+	Object.assign(ctx.corpo, {
+		estado: async () => ({ ...await estado(), ar, naAgua: true, noChao: noFundo() }),
+		blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, dureza: 0.6, soltaItem: true })),
+		varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: cascalho.filter((p) => m.estado(p) === "gravel").map((p) => ({ ...p, id: "gravel", exposto: true })) }),
+		ir: async () => false,
+		// Solto, ele afunda; pulando, sobe e respira.
+		teclas: async (t: { pular?: boolean }) => { m.eu = { ...m.eu, y: t.pular ? 63 : 62 }; if (t.pular) ar = 300; },
+		quebrar: async (p: Pos) => { if (noFundo()) { await quebrar(p); m.dar([["gravel", 1]]); } },
+	});
+	await coletar(ctx, "gravel", 2, ["gravel"], { onde: m.eu, raio: 20 });
+	ctx.memoria.fechar();
+	assert.ok((m.itens.get("gravel") ?? 0) >= 2, ctx.diario.join("\n"));
+	assert.equal(ctx.diario.some((l) => l.includes("em outro lugar")), false);
+});
+
+test("por muito minério vale andar um pouco mais até o veio grande; por um só, vai ao mais perto", async () => {
+	const { MundoFalso } = await import("./mundo-falso.ts");
+	const aonde = async (quantos: number) => {
+		const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+		const veio = [0, 1, 2].flatMap((y) => [0, 1].map((z) => ({ x: 14, y: 64 + y, z })));
+		const minerios = [{ x: -9, y: 64, z: 0 }, ...veio];
+		for (const p of minerios) m.mundo.set(chave(p), "coal_ore");
+		const ctx = m.contexto();
+		const { blocos } = ctx.corpo;
+		Object.assign(ctx.corpo, {
+			blocos: async (ps: readonly Pos[], f?: boolean) => (await blocos(ps, f)).map((b) => ({ ...b, soltaItem: true })),
+			varrer: async () => ({ dimensao: "overworld", raio: 1, pedacos: [], pontos: [], achados: minerios.map((p) => ({ ...p, id: "coal_ore", exposto: true })) }),
+			ir: async () => { throw new Falha("só importa aonde ele ia"); },
+		});
+		Object.assign(ctx.memoria, { buscar: () => [] });
+		await coletar(ctx, "coal", quantos, ["coal_ore"]).catch(() => undefined);
+		return /em \((-?\d+)/.exec(ctx.diario.find((l) => l.startsWith("indo até")) ?? "")?.[1];
+	};
+	assert.equal(await aonde(1), "-9");
+	assert.equal(await aonde(12), "14");
+});
+
+test("dois ferros a oito blocos de fundo saem antes de três a vinte e quatro, e por baixo da terra andar custa caro", () => {
+	const [e, chao] = [{ x: 0, y: 70, z: 0 }, () => 70];
+	const ate = (x: number, y: number, exposto = false) => tempoAte(e, { x, y, z: 0, exposto }, chao);
+	assert.ok(ate(8, 62) / 2 < ate(8, 46) / 3);
+	assert.ok(ate(50, 68) < ate(4, 55), "longe na superfície ainda é mais perto que fundo");
+	const la = { x: 0, y: 40, z: 0 };
+	assert.equal(tempoAte(la, { x: 10, y: 40, z: 0, exposto: false }, chao), 33);
+	assert.equal(tempoAte(la, { x: 10, y: 40, z: 0, exposto: true }, chao), 13);
 });

@@ -63,7 +63,8 @@ test("ninguém arma cama ao ar livre: sem o dormitório de pé, ela fica na moch
 	const comCama = () => m.golems.flatMap((g) => g.historico).filter((t) => t.tipo === "equipar" && t.camas.length > 0);
 	assert.equal(comCama().length, 0);
 	dorm()!.acabar();
-	for (let i = 0; i < 4; i++) { await m.passar(m.chefe); for (const g of m.golems) if (g.atual && g.atual.tipo !== "erguer") m.acabar(g); }
+	// Quem ergue acaba a obra primeiro.
+	for (let i = 0; i < 4; i++) { await m.passar(m.chefe); for (const g of m.golems) if (g.atual) m.acabar(g); }
 	assert.equal(comCama().length, 4, "com teto, cada um arma a sua");
 	const l = m.chefe.vila!.lotes.find((x) => x.dormitorio)!;
 	for (const t of comCama()) if (t.tipo === "equipar") for (const c of t.camas) assert.ok(c.x > l.area.x && c.x < l.area.x + l.area.largura - 1 && c.z > l.area.z && c.z < l.area.z + l.area.fundo - 1, "dentro dele");

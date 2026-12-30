@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { Relevo } from "@golem/construcao";
 import { Memoria } from "@golem/memoria";
+import { SemContato } from "../../golem/src/cliente.ts";
 import type { EntregaDoGolem, RetratoDaEquipe, TarefaDeEquipe } from "../../golem/src/equipe.ts";
 import { Chefe, type OpcoesDoChefe } from "../src/chefe.ts";
 import type { Contato } from "../src/contato.ts";
@@ -28,6 +29,7 @@ export class GolemDeMentira implements Contato {
 	cuida = false;
 	arruma = false;
 	dorme = false;
+	vistoria = false;
 	/** O que mais ele conta de si. */
 	mais: Partial<RetratoDaEquipe> = {};
 
@@ -35,18 +37,21 @@ export class GolemDeMentira implements Contato {
 	get #ativa() { return [...this.tarefas.values()].filter((t) => t.entrega.estado === "fazendo"); }
 	/** A tarefa em mãos. */
 	get atual(): TarefaDeEquipe | undefined { return this.#ativa[0]?.tarefa; }
-	#ver(): void { if (!this.ligado) throw new Error("fora do ar"); }
+	/** Lê a tarefa e não aceita. */
+	recusa: string | undefined;
+	#ver(): void { if (!this.ligado) throw new SemContato("fora do ar"); }
 
 	async retrato(): Promise<RetratoDaEquipe> {
 		this.#ver();
 		return structuredClone({
-			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
+			nome: this.id, sabe: ["erguer", "juntar", "olhar", "iluminar", ...(this.tem ? ["equipar"] : []), ...(this.cuida ? ["cuidar"] : []), ...(this.arruma ? ["arrumar"] : []), ...(this.dorme ? ["dormir"] : []), ...(this.vistoria ? ["vistoriar"] : [])], ...(this.tem ? { tem: this.tem } : {}), livre: this.#ativa.length === 0 && !this.pausado && !this.proprio, pausado: this.pausado, atividade: this.proprio ?? "à toa", onde: this.onde,
 			entregas: [...this.tarefas.values()].map((t) => t.entrega), estoque: this.estoque, ...this.mais,
 		});
 	}
 	async entregar(t: TarefaDeEquipe): Promise<void> {
 		this.#ver();
 		this.historico.push(t);
+		if (this.recusa) throw new Error(this.recusa);
 		if (!this.surdo) this.tarefas.set(t.chave, { tarefa: t, entrega: { chave: t.chave, estado: "fazendo", passos: 0, ...(t.tipo === "erguer" ? { obra: { certos: 0, total: 10, limpo: t.obra.limpo ?? false } } : {}) } });
 	}
 	async soltar(chave: string): Promise<void> {
@@ -65,6 +70,11 @@ export class GolemDeMentira implements Contato {
 		const e = this.#ativa[0]!.entrega;
 		e.passos++;
 		if (e.obra) e.obra = { ...e.obra, certos: e.obra.certos + certos, limpo: true, comecou: 123 };
+	}
+	/** Conferiu a obra e deixou tantos blocos errados. */
+	conferir(erros: number): void {
+		this.#ativa[0]!.entrega.vistoria = { erros, amostra: erros > 0 ? ["falta oak_planks em 1 64 2"] : [] };
+		this.acabar();
 	}
 	acabar(motivo?: string): void {
 		const { tarefa, entrega } = this.#ativa[0]!;
@@ -114,10 +124,7 @@ export const obrasEmCurso = (gs: readonly GolemDeMentira[]) => gs.flatMap((g) =>
 export async function comPreparo(nomes: string[], frase = "faz uma vila com 6 casas", extras: Partial<OpcoesDoChefe> = {}, comAbrigo = true) {
 	const m = montar(nomes, extras);
 	const bau: Record<string, number> = {};
-	for (const g of m.golems) {
-		g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe", "iron_axe", "iron_shovel"] };
-		g.estoque = bau;
-	}
+	for (const g of m.golems) g.estoque = bau;
 	const acabar = (g: GolemDeMentira) => {
 		const t = g.atual!;
 		if (t.tipo === "juntar") { const i = t.item === "comida" ? "bread" : t.item; bau[i] = (bau[i] ?? 0) + t.quantidade; }
@@ -132,6 +139,8 @@ export async function comPreparo(nomes: string[], frase = "faz uma vila com 6 ca
 	await m.chefe.pedir(ana, frase);
 	await m.passar(m.chefe);
 	m.golems.find((g) => g.atual?.tipo === "olhar")!.acabar();
+	// Só agora: o que se junta antes do plano tem o seu próprio teste.
+	for (const g of m.golems) g.tem = { camaNaMao: false, semFerro: ["iron_pickaxe", "iron_axe", "iron_shovel"] };
 	await m.passar(m.chefe);
 	// O dormitório, e quem trazia o material dele: daqui em diante a vila já tem onde dormir.
 	for (const g of comAbrigo ? m.golems : []) if ((g.atual?.tipo === "erguer" && g.atual.obra.nome === "dormitório") || (g.atual?.tipo === "juntar" && /_log$|^cobblestone$/.test(g.atual.item))) g.acabar();

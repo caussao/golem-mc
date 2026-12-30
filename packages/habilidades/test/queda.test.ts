@@ -49,7 +49,7 @@ function encosta(chao: (z: number) => number, { vida = 20, inimigo = undefined a
 		estado: async () => ({ x: e.x, y: e.y, z: e.z, vida, vidaMaxima: 20, fome: 20, ar: 300, dimensao: "overworld", noChao: e.noChao, naAgua: false }) as Estado,
 		inventario: async () => [], selecionar: async () => {},
 		navegacao: async () => ({ ativa: nav, estado: nav ? "" : "reached", restante: 9, distancia: 12 - e.z, movimento: passo(e.z) }),
-		parar: async () => { nav = false; }, fechar: async () => {}, atacar: async () => false,
+		parar: async () => { nav = false; }, fechar: async () => {}, vestido: async () => [], atacar: async () => false,
 		ir: async () => nav = caminho,
 		entidades: async () => (inimigo && tiques < 80 ? [{ ...inimigo, uuid: "m", especie: "hostile", x: 0.5, y: e.y, distancia: Math.abs(inimigo.z - e.z), vida: 20 }] : []),
 		olhar: async (p: Pos) => { rumo = (p.z - e.z) / Math.hypot(p.x - e.x, p.z - e.z); },

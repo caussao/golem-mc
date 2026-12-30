@@ -1,0 +1,178 @@
+/**
+ * Prova da primeira noite, no jogo de verdade e em sobrevivência normal, com monstros.
+ *
+ *   node ferramentas/prova-primeira-noite.ts --vaga 3 --semente 401                    do zero: um Golem, nada na mochila, ergue o dormitório
+ *   node ferramentas/prova-primeira-noite.ts --vaga 240 --parte dormir --semente 401   quatro Golems dormem nele, com monstros em volta
+ *   node ferramentas/prova-primeira-noite.ts --vaga 3 --parte buraco --semente 401     ergue a praça e tapa os buracos da natureza dentro da vila
+ *
+ * Os Golems recebem as mesmas tarefas que o chefe daria. Quem mede são o relógio, o placar de mortes e o mundo gravado pelo servidor.
+ */
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as esperar } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { chaoDoLote, colunaEm, lugaresDasCamas, type Lote, planejarVila, raioDaVila, type Relevo, type Vila, voltaDoLote } from "@golem/construcao";
+import { CorpoMcpFabric, Ponte, type Pos } from "@golem/corpo";
+import { Memoria } from "@golem/memoria";
+import { Jogo } from "@golem/planejador";
+import type { TarefaDeEquipe } from "../apps/golem/src/equipe.ts";
+import { Gerente } from "../apps/golem/src/gerente.ts";
+import { ate, MundoDeTeste, TESTE, uuidOffline } from "./jogo-de-teste.ts";
+import { abrirMundo } from "./mundo-gravado.ts";
+import { SERVIDOR_REAL } from "./servidor.ts";
+
+const { values } = parseArgs({ options: { vaga: { type: "string", default: "3" }, semente: { type: "string", default: "401" }, parte: { type: "string", default: "erguer" }, minutos: { type: "string", default: "15" }, em: { type: "string" } } });
+const dormir = values.parte === "dormir";
+const nomes = dormir ? ["Golem", "Golem2", "Golem3", "Golem4"] : ["Golem"];
+const pasta = join(TESTE, "primeira-noite");
+const nome = `${values.parte}-${values.semente}${values.em ? `-${values.em.replace(/[^\d-]+/g, "_")}` : ""}`;
+await mkdir(pasta, { recursive: true });
+const jogo = await Jogo.doJar(join(SERVIDOR_REAL.pasta, "versions/26.4.1/server-26.4.1.jar"));
+const m = await MundoDeTeste.abrir({ vaga: Number(values.vaga), golems: nomes, semente: values.semente, jogadores: [], donos: [], diario: `noite-${nome}` });
+const linha = (t: string) => { console.log(t); m.anotar(t); };
+let falhas = 0;
+const conferir = (oque: string, ok: boolean, detalhe: string) => { if (!ok) falhas++; linha(`${ok ? "✔" : "✖"} ${oque}: ${detalhe}`); };
+const segundos = (desde: number) => Math.round((Date.now() - desde) / 1000);
+/** A hora do servidor, de 0 a 23999. Anoitece perto de 13000. */
+const hora = async () => Number((await m.perguntar("time query day", /day is at (\d+)|time is (\d+)|(\d+) tick/i)).slice(1).find(Boolean)) % 24_000;
+const mortes = async (quem: string) => Number((await m.perguntar(`scoreboard players get ${quem} mortes`, new RegExp(`${quem} has (\\d+) \\[|Can't get value`)))[1] ?? 0);
+const gravado = async () => {
+	await m.perguntar("save-all flush", /Saved the game/);
+	return abrirMundo(join(TESTE, `servidor${values.vaga}`, "world"));
+};
+
+const gerentes = new Map<string, Gerente>();
+let vezes = 0;
+/** Entrega uma tarefa como o chefe faria e espera o fim. */
+async function mandar(quem: string, t: Record<string, unknown> & { tipo: string; texto: string }, prazo: number) {
+	const g = gerentes.get(quem)!, chave = `noite${++vezes}`, desde = Date.now();
+	g.equipe.receber({ ...t, chave } as unknown as TarefaDeEquipe);
+	const entrega = async () => (await g.equipe.retrato()).entregas.find((x) => x.chave === chave);
+	await ate(prazo, async () => (await entrega())?.estado !== "fazendo", 500);
+	const e = await entrega();
+	g.equipe.soltar(chave);
+	return { pronto: e?.estado === "pronto", e, como: `${e?.estado ?? "sumiu"} em ${segundos(desde)} s${e?.motivo ? ` (${e.motivo})` : ""}` };
+}
+
+try {
+	await esperar(4_000);
+	// O arnês deixa um só pular a noite; aqui todos têm de estar na cama, como numa partida.
+	m.comando("gamerule players_sleeping_percentage 100", "difficulty normal", "scoreboard objectives add mortes deathCount", ...nomes.flatMap((n) => [`scoreboard players set ${n} mortes 0`, `clear ${n}`]), "time set 0", "weather clear");
+	const [ex, ez] = (values.em ?? "0,0").split(",").map(Number) as [number, number];
+	if (values.em) m.comando(`execute positioned ${ex} ~ ${ez} positioned over motion_blocking_no_leaves run tp @a ~ ~1 ~`);
+	await esperar(10_000);
+	for (const n of nomes) {
+		const ponte = await Ponte.daConfiguracao(join(m.pastas.get(n)!, "config", "mcpfabric.config.json"));
+		const g = new Gerente({ corpo: new CorpoMcpFabric(ponte), memoria: new Memoria(":memory:"), jogo, donos: [{ nome: "Ana", uuid: uuidOffline("Ana") }], modo: "ajudante", registrar: (t) => m.anotar(`[${n}] ${t}`) });
+		gerentes.set(n, g);
+		g.rodar().catch((x: unknown) => linha(`✖ ${n} parou: ${(x as Error).message}`));
+	}
+	const casas = (["cabana", "campo", "pedra", "cabana", "campo", "pedra"] as const).map((estilo) => ({ estilo }));
+	const p = await m.posicao("Golem");
+	const centro = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+	const inicio = Date.now();
+	const olhou = await mandar("Golem", { tipo: "olhar", texto: "olhar o terreno", centro, raio: raioDaVila(casas.length + 2) }, 120);
+	const { relevo, madeira = "oak" } = olhou.e as { relevo: Relevo; madeira?: string };
+	let vila: Vila | undefined;
+	for (let n = casas.length; !vila; n--) try { vila = planejarVila({ centro, dimensao: "overworld", madeira, casas: casas.slice(0, n), dormitorio: true }, relevo); } catch (x) { if (n <= 1) throw x; }
+	const l = vila.lotes.find((x) => x.dormitorio) as Required<Lote>;
+	const volta = voltaDoLote(vila, relevo, l), o = l.origem;
+	await writeFile(join(pasta, `${nome}.json`), JSON.stringify({ vila, relevo }));
+	const conta = new Map<string, number>();
+	for (const b of l.projeto.blocos) { const id = b.estado.replace(/\[.*/, ""); conta.set(id, (conta.get(id) ?? 0) + 1); }
+	linha(`terreno olhado em ${segundos(inicio)} s, madeira ${madeira}, praça em ${vila.centro.x} ${vila.centro.y} ${vila.centro.z}; dormitório em ${o.x} ${o.y} ${o.z}, terra em volta: tirar ${volta.length}, pôr ${l.alicerce.length}; ${[...conta].map(([i, n]) => `${n} ${i}`).join(", ")}`);
+	const entregar = (x: Required<Lote>) => ({ chave: `noite/${x.id}`, nome: x.nome, dimensao: "overworld", projeto: x.projeto, origem: x.origem, alicerce: x.alicerce, chao: chaoDoLote(vila!, relevo, x), volta: voltaDoLote(vila!, relevo, x) });
+	if (values.parte === "buraco") {
+		const buracos = (v: Vila) => v.lotes.filter((x) => x.tipo === "buraco") as Required<Lote>[];
+		const antes = buracos(vila);
+		linha(`${antes.length} buracos no plano: ${antes.map((b) => `${b.projeto.blocos.length} colunas em ${b.origem.x} ${b.y} ${b.origem.z}, fundo de ${Math.max(...b.projeto.blocos.map((c) => b.origem.y + c.y - colunaEm(relevo, b.origem.x + c.x, b.origem.z + c.z)!.y))}`).join("; ")}`);
+		// A praça vem com o material dado, para dividir o buraco com ela como na vila; a terra do buraco ele cava.
+		m.comando(...["iron_shovel", "iron_pickaxe", "iron_axe", "cobblestone 64", "cobblestone 64", `${madeira}_planks 32`, `${madeira}_fence 16`, "torch 16", "cooked_beef 16"].map((i) => `give Golem ${i}`));
+		await esperar(2_000);
+		linha(`  praça: ${(await mandar("Golem", { tipo: "erguer", texto: "praça", obra: entregar(vila.lotes[0] as Required<Lote>) }, 900)).como}`);
+		for (const b of antes) {
+			const r = await mandar("Golem", { tipo: "erguer", texto: b.nome, obra: entregar(b) }, 600), w = await gravado();
+			const postos = b.projeto.blocos.filter((c) => /dirt|grass_block/.test(w.estado({ x: b.origem.x + c.x, y: b.origem.y + c.y, z: b.origem.z + c.z }) ?? "")).length;
+			conferir(b.nome, r.pronto && postos === b.projeto.blocos.length, `${r.como}; ${postos} de ${b.projeto.blocos.length} colunas tapadas no mundo gravado`);
+			m.comando("gamemode spectator Golem", `tp Golem ${b.origem.x - 6} ${b.y + 10} ${b.origem.z - 6} facing ${b.origem.x + 2} ${b.y} ${b.origem.z + 2}`);
+			await esperar(4_000);
+			await writeFile(join(pasta, `${nome}-${b.id}.png`), await m.foto());
+			m.comando("gamemode survival Golem", `execute positioned ${vila.centro.x + 2} ~ ${vila.centro.z + 2} positioned over motion_blocking_no_leaves run tp Golem ~ ~1 ~`);
+			await esperar(2_000);
+		}
+		// O terreno olhado de novo diz se ainda há onde cair.
+		const novo = (await mandar("Golem", { tipo: "olhar", texto: "olhar de novo", centro: vila.centro, raio: raioDaVila(casas.length + 2) }, 120)).e!.relevo!;
+		const sobram = antes.flatMap((b) => b.projeto.blocos.map((c) => ({ x: b.origem.x + c.x, y: b.origem.y + c.y, z: b.origem.z + c.z }))).filter((c) => (colunaEm(novo, c.x, c.z)?.y ?? 0) < c.y);
+		conferir("ninguém mais cai ali", antes.length > 0 && sobram.length === 0 && await mortes("Golem") === 0, `${sobram.length} colunas ainda fundas; ${await mortes("Golem")} mortes`);
+	}
+	if (dormir) {
+		// O que esta parte mede é a noite: o material vem pronto.
+		m.comando("effect give Golem haste 600 2", ...["iron_axe", "iron_pickaxe", "iron_shovel", "cooked_beef 16", "dirt 64", "chest 4", "torch 8", `${madeira}_door`, `${madeira}_planks 64`, `${madeira}_slab 64`, `${madeira}_log 16`, "cobblestone 32"].map((i) => `give Golem ${i}`));
+		await esperar(2_000);
+	}
+	if (values.parte !== "buraco") {
+		const comeco = Date.now(), horaDoComeco = await hora(), obra = entregar(l);
+		const r = await mandar("Golem", { tipo: "erguer", texto: "dormitório", obra }, Number(values.minutos) * 60);
+		const noFim = await hora();
+		const morreu = await mortes("Golem");
+		conferir("dormitório pronto antes da noite", r.pronto && noFim < 13_000, `${r.como}; da hora ${horaDoComeco} à ${noFim}; ${segundos(comeco)} s; ${r.e?.obra?.certos}/${r.e?.obra?.total} blocos; ${morreu} mortes`);
+		const w = await gravado();
+		const no = (x: number, y: number, z: number) => w.estado({ x: o.x + x, y: o.y + y, z: o.z + z }) ?? "?";
+		const casca = l.projeto.blocos.filter((b) => b.y > 0 && !/torch|chest/.test(b.estado)), abertos = casca.filter((b) => /^(air|cave_air|\?)/.test(no(b.x, b.y, b.z)));
+		conferir("casca fechada no mundo gravado", abertos.length === 0, `${casca.length - abertos.length} de ${casca.length} blocos de parede, teto e porta`);
+		linha(`  tochas ${l.projeto.blocos.filter((b) => /torch/.test(b.estado) && /torch/.test(no(b.x, b.y, b.z))).length} de 4, baús ${l.projeto.blocos.filter((b) => /chest/.test(b.estado) && /chest/.test(no(b.x, b.y, b.z))).length} de 2`);
+		const porta = { x: o.x + l.projeto.entrada.x, z: o.z + l.projeto.entrada.z };
+		const fotografar = async (qual: string) => {
+			m.comando("gamemode spectator Golem", `tp Golem ${o.x - 5} ${o.y + 9} ${o.z - 5} facing ${o.x + 4} ${o.y + 1} ${o.z + 4}`);
+			await esperar(4_000);
+			await writeFile(join(pasta, `${nome}-${qual}.png`), await m.foto());
+		};
+		if (!dormir) await fotografar("pronto");
+		else if (r.pronto) {
+			const camas = lugaresDasCamas(vila, relevo, nomes.length);
+			conferir("uma cama para cada", camas.length === nomes.length, `${camas.length} lugares`);
+			for (const n of nomes) {
+				m.comando(`give ${n} white_bed`, `give ${n} cooked_beef 16`);
+				if (n !== "Golem") m.comando(`execute positioned ${porta.x} ~ ${porta.z} positioned over motion_blocking_no_leaves run tp ${n} ~ ~1 ~`);
+			}
+			await esperar(3_000);
+			for (const n of nomes) linha(`  ${n} arma a cama: ${(await mandar(n, { tipo: "equipar", texto: "armar a cama", itens: [], camas }, 180)).como}`);
+			const armadas = await gravado();
+			conferir("camas armadas", camas.every((c) => /_bed/.test(armadas.estado(c) ?? "")), `${camas.filter((c) => /_bed/.test(armadas.estado(c) ?? "")).length} de ${camas.length}`);
+			const monstros = async () => {
+				m.comando("scoreboard objectives add conta dummy", "scoreboard players set monstros conta 0", ...["zombie", "skeleton", "creeper", "spider", "enderman", "witch"].map((t) => `execute positioned ${o.x} ${o.y} ${o.z} as @e[type=${t},distance=..48] run scoreboard players add monstros conta 1`));
+				return Number((await m.perguntar("scoreboard players get monstros conta", /monstros has (\d+) \[/))[1]);
+			};
+			for (const noite of ["natural", "cercada"] as const) {
+				m.comando("time set 13500");
+				await esperar(20_000);
+				// Perto o bastante para verem os Golems, longe o bastante para o jogo deixar deitar.
+				if (noite === "cercada") m.comando(...["zombie", "zombie", "zombie", "skeleton", "creeper", "spider"].map((t, i) => `execute positioned ${o.x + (i % 2 ? 22 : -14)} ~ ${o.z + (i - 2) * 6} positioned over motion_blocking_no_leaves run summon ${t} ~ ~1 ~`));
+				await esperar(1_000);
+				const antes = await Promise.all(nomes.map(mortes)).catch(() => []), perto = await monstros(), foi = Date.now();
+				const deitar = await Promise.all(nomes.map(async (n) => `${n} ${(await mandar(n, { tipo: "dormir", texto: "dormir até amanhecer" }, 240)).como}`));
+				const h = await hora();
+				const depois: number[] = [];
+				for (const n of nomes) depois.push(await mortes(n));
+				conferir(`noite ${noite}: a noite passa com todos na cama`, h < 12_000, `${perto} monstros a menos de 48 blocos; hora ${h} depois de ${segundos(foi)} s; ${deitar.join("; ")}`);
+				conferir(`noite ${noite}: ninguém morre`, depois.every((n, i) => n === (antes[i] ?? 0)), `mortes ${depois.join(" ")}`);
+				// Acordados, cada um sai pela porta e vai à praça.
+				await Promise.all(nomes.map((n, i) => mandar(n, { tipo: "olhar", texto: "olhar a praça", centro: { x: vila!.centro.x + i * 2 - 3, y: vila!.centro.y, z: vila!.centro.z }, raio: 1 }, 120)));
+				await esperar(1_000);
+				const fora: string[] = [];
+				for (const n of nomes) { const q: Pos = await m.posicao(n); const dentro = q.x > o.x && q.x < o.x + l.projeto.tamanho.x && q.z > o.z && q.z < o.z + l.projeto.tamanho.z; fora.push(`${n} ${dentro ? "dentro" : "fora"} (${Math.round(q.x)} ${Math.round(q.y)} ${Math.round(q.z)})`); }
+				conferir(`noite ${noite}: acordam e saem`, fora.every((f) => / fora /.test(f)), fora.join("; "));
+				if (noite === "natural") m.comando("kill @e[type=!player,type=!item]");
+			}
+			await fotografar("depois-das-noites");
+		}
+	}
+	linha(`fotos em ${pasta}`);
+} catch (x) {
+	falhas++;
+	linha(`✖ ${(x as Error).stack}`);
+} finally {
+	await m.fechar();
+}
+linha(falhas === 0 ? "tudo certo" : `${falhas} falhas`);
+process.exit(falhas === 0 ? 0 : 1);

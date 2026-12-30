@@ -207,5 +207,13 @@ export async function precisaComerJa(ctx: Contexto): Promise<boolean> {
 	const e = await ctx.corpo.estado();
 	return e.vida <= VIDA_DE_PARAR && precisaComer(e, await tenho(ctx));
 }
+/** Com fome e com a refeição ali: carne crua e com que assar, ou comida pronta num baú perto. Vale parar qualquer serviço, que sem comer ele não se cura. */
+export async function refeicaoAMao(ctx: Contexto): Promise<boolean> {
+	const e = await ctx.corpo.estado();
+	if (e.fome > FOME_NA_OBRA) return false;
+	const itens = await tenho(ctx);
+	if ([...itens.keys()].some(comidaPronta)) return false;
+	return (Object.keys(COZIDA).some((c) => (itens.get(c) ?? 0) >= 2) && podeAssar(itens)) || comidaGuardada(ctx, e, itens, eNoite(ctx) === true) !== undefined;
+}
 const comerJa = (ctx: Contexto) => buscarComida(ctx);
 const comerPerto = (ctx: Contexto) => buscarComida(ctx, { raio: COMIDA_PERTO });

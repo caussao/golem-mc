@@ -1,4 +1,4 @@
-import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, SoDeDia, tenho, vestir } from "@golem/habilidades";
+import { abastecer, camaNaMao, centro, colocarCama, comidaPronta, type Contexto, entregaEsperaODia, esperarAbrigado, Falha, irPara, itensDoBau, meusBaus, planoDeComida, recolher, renderDeNoite, SoDeDia, tenho, vestir } from "@golem/habilidades";
 import type { Pos } from "@golem/corpo";
 import { SemPlano } from "@golem/planejador";
 import { daCorQueHouver } from "./cores.ts";
@@ -28,6 +28,29 @@ export function semFerro(itens: ReadonlyMap<string, number>, vestido: readonly (
 const daFamilia = (item: string) => (item === COMIDA ? comidaPronta : (i: string) => i.endsWith("_bed"));
 const contar = (itens: ReadonlyMap<string, number>, serve: (i: string) => boolean) => [...itens].reduce((s, [i, n]) => s + (serve(i) ? n : 0), 0);
 
+const jaAvisou = new WeakMap<object, number>();
+
+/** Com o serviço feito e a noite lá fora, continua rendendo fechado, uma rodada por vez. A entrega fica para quando clarear. */
+export async function renderAteClarear(ctx: Contexto, item: string | undefined, meios: Meios): Promise<Avanco> {
+	if (Date.now() - (jaAvisou.get(ctx.memoria) ?? -Infinity) > 12 * 60_000) {
+		jaAvisou.set(ctx.memoria, Date.now());
+		ctx.registrar("já tenho o que vim buscar, mas é noite e estou sem armadura: sigo trabalhando fechado e entrego quando clarear");
+	}
+	if (await renderDeNoite(ctx)) return "andou";
+	// Ali não dá para se fechar, como no meio de uma mina: mais do mesmo, que é onde ele já está.
+	if (item) {
+		try {
+			const r = await meios.juntar!({ tipo: "ter", item, quantidade: ((await tenho(ctx)).get(item) ?? 0) + 8 });
+			return r === "pronto" ? "andou" : r;
+		} catch (x) {
+			if (!(x instanceof Falha || x instanceof SemPlano)) throw x;
+			ctx.registrar(`espero clarear para entregar: ${x.message}`);
+		}
+	}
+	await esperarAbrigado(ctx);
+	return "andou";
+}
+
 /** Junta para a equipe algo que pode vir de vários jeitos, cama de qualquer cor ou qualquer comida pronta, e leva tudo. */
 export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: string, quantidade: number, baus: readonly Pos[], meios: Meios): Promise<Avanco> {
 	const serve = daFamilia(item);
@@ -49,6 +72,8 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 				return "andou";
 			};
 			const r = await buscar().catch(async (x: unknown) => {
+				// Contava com uma fornalha que já não está lá, com a carne crua na mochila: faz a sua, com as oito pedras.
+				if (x instanceof Falha && x.message === "não tenho furnace") return meios.juntar!({ tipo: "ter", item: "furnace", quantidade: 1 });
 				// Nos baús, uma cama ou um almoço serve a alguém hoje; na mochila dele, a ninguém. De noite, só se for bastante: a volta é longa.
 				const juntou = contar(await tenho(ctx), serve) - (t.meta! - quantidade);
 				const basta = x instanceof SoDeDia ? quantidade / 2 : item === COMIDA ? Math.min(POUCA_COMIDA, quantidade) : 1;
@@ -65,6 +90,7 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		t.feito = 0;
 		meios.salvar();
 	}
+	if (await entregaEsperaODia(ctx, baus)) return renderAteClarear(ctx, undefined, meios);
 	for (const [i, n] of itens) {
 		const falta = quantidade - (t.feito ?? 0);
 		if (falta <= 0) break;

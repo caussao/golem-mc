@@ -1,14 +1,15 @@
 import type { Bloco, Janela, Pilha, Pos } from "@golem/corpo";
 import { COMIDAS, type Passo, type Receita } from "@golem/planejador";
 import {
-	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, olhos, pes, SemSaida, texto,
+	centro, chave, type Contexto, contar, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto,
 } from "./contexto.ts";
 import { reservaDaEstacao } from "./equipe.ts";
 import { type Fornada, fornadas, mesmaFornalha, MS_POR_ITEM, salvarFornadas } from "./fornadas.ts";
 import { abrirEspaco, arrumarBarra, BARRA, cabeNaMochila, maxPilha, segurar, tenho } from "./inventario.ts";
 import { ALCANCE, apanhar, quebrar, temBloco } from "./minerar.ts";
-import { DE_ALGUEM, irPara } from "./mover.ts";
-import { estacoes, intocavel } from "./protegidas.ts";
+import { fazerComOQueTem, refazerPicareta } from "./ferramenta.ts";
+import { centralizar, DE_ALGUEM, irPara } from "./mover.ts";
+import { type Caixa, dentroDe, estacoes, intocavel } from "./protegidas.ts";
 import { vestir } from "./vestir.ts";
 
 type Estacao = "crafting_table" | "furnace";
@@ -78,6 +79,12 @@ async function colocarPorAqui(ctx: Contexto, item: string): Promise<Pos | undefi
 	const p = pes(e);
 	const aqui = await colocarAoLado(ctx, item, false);
 	if (aqui) return aqui;
+	// Num buraco de dois, a única célula livre pode ser a que ele invade.
+	if (noPlano(e, centro(p)) > 0.2) {
+		await centralizar(ctx, p);
+		const agora = await colocarAoLado(ctx, item, false);
+		if (agora) return agora;
+	}
 	// Dentro da água, cavar demora cinco vezes mais.
 	const cavado = e.naAgua ? undefined : await colocarAoLado(ctx, item, true);
 	if (cavado) return cavado;
@@ -97,15 +104,20 @@ export function reservadoNaBase(ctx: Pick<Contexto, "memoria">, dimensao: string
 	return [[0, 0], [-1, 0], [-1, -1]].some(([x, z]) => p.x === b.x + x! && p.z === b.z + z!);
 }
 
+const MEIO_CORPO = 0.3;
+
 async function colocarAoLado(ctx: Contexto, item: string, cavar: boolean): Promise<Pos | undefined> {
 	const e = await ctx.corpo.estado();
 	const p = pes(e);
 	const lados = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] as const;
+	// O corpo tem 0,6 de largura: perto da beira da célula ele entra na do lado, e o jogo recusa o bloco ali. O mesmo com bicho e colega.
+	const corpos: Pos[] = [e, ...(await ctx.corpo.entidades(4)).filter((x) => x.especie !== "item")];
+	const alguem = (c: Pos) => corpos.some((x) => Math.abs(x.x - c.x - 0.5) < 0.5 + MEIO_CORPO && Math.abs(x.z - c.z - 0.5) < 0.5 + MEIO_CORPO && x.y < c.y + 1 && x.y + 1.8 > c.y);
 	const celulas = lados.flatMap(([x, z]) => [mais(p, x, 0, z), mais(p, x, -1, z)]);
 	const blocos = await ctx.corpo.blocos(celulas);
 	for (let i = 0; i < lados.length; i++) {
 		const onde = blocos[i * 2]!;
-		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde)) continue;
+		if (!temBloco(blocos[i * 2 + 1]) || reservadoNaBase(ctx, e.dimensao, onde) || alguem(onde)) continue;
 		const livre = onde.ar || onde.altura === 0 && !/water|lava/.test(onde.id);
 		if (!livre && (!cavar || i > 3 || onde.dureza < 0 || DE_ALGUEM.test(onde.id) || !(await quebrar(ctx, onde)))) continue;
 		if (await colocar(ctx, onde, item)) return onde;
@@ -157,12 +169,34 @@ async function abrirEstacao(ctx: Contexto, qual: Estacao): Promise<{ onde: Pos; 
 	throw new Falha(`não consegui abrir ${qual}`);
 }
 
+/** A bancada que ele pôs e ainda não recolheu: com a mão ela leva 4 s para sair, e o próximo passo costuma usá-la também. */
+const posta = new WeakMap<object, Pos & { dimensao: string }>();
+/** Trabalhando a esta distância dela, ela fica. */
+const PERTO_DA_BANCADA = 8;
+const ALCANCE_DA_VOLTA = 16;
+
+/** Vai sair de perto da bancada que pôs, ou erguer algo ali: leva junto. Com monstro por perto, ela que fique. */
+export async function levarBancada(ctx: Contexto, destino: Pos | Caixa): Promise<void> {
+	const b = posta.get(ctx.memoria);
+	if (!b || ("min" in destino ? !dentroDe(destino, b, 2) : noPlano(destino, b) <= PERTO_DA_BANCADA && Math.abs(destino.y - b.y) <= PERTO_DA_BANCADA)) return;
+	const e = await ctx.corpo.estado();
+	posta.delete(ctx.memoria);
+	if (e.dimensao !== b.dimensao || distancia(e, b) > ALCANCE_DA_VOLTA || (await ctx.corpo.entidades(12, ["hostile"])).length > 0) return void ctx.registrar(`deixei a bancada em ${texto(b)}`);
+	try {
+		if (distancia(olhos(e), centro(b)) > ALCANCE - 0.3) await irPara(ctx, centro(b), { alcance: 2.4, prazo: 15 });
+		await recolher(ctx, b, "crafting_table");
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+	}
+}
+
 /** Leva embora o que ele mesmo pôs no caminho, como a bancada, para usar no próximo lugar. */
 export async function recolher(ctx: Contexto, onde: Pos, item: string): Promise<void> {
 	const conta = async () => (await tenho(ctx)).get(item) ?? 0;
 	const antes = await conta();
 	await arrumarBarra(ctx);
-	const [posto] = await ctx.corpo.blocos([onde], true);
+	let [posto] = await ctx.corpo.blocos([onde], true);
+	if (posto?.id === item && posto.soltaItem === false && await refazerPicareta(ctx)) [posto] = await ctx.corpo.blocos([onde], true);
 	if (posto?.id === item && posto.soltaItem === false) {
 		// Com a mão, a fornalha leva 17 segundos para quebrar e não solta nada. De pé, ainda serve.
 		ctx.registrar(`sem picareta: deixo ${item} de pé em ${texto(onde)}`);
@@ -266,8 +300,12 @@ export async function fabricar(ctx: Contexto, p: Extract<Passo, { tipo: "fabrica
 	} finally {
 		await ctx.corpo.fechar();
 	}
-	// Bancada é barata e leve: vai junto, a menos que já estivesse ali.
-	if (estacao?.pus) await recolher(ctx, estacao.onde, "crafting_table");
+	// Bancada é barata e leve: vai junto quando ele sair dali, a menos que já estivesse posta.
+	if (estacao?.pus) {
+		const { dimensao } = await ctx.corpo.estado();
+		posta.set(ctx.memoria, { ...estacao.onde, dimensao });
+		ctx.memoria.lembrar({ tipo: "estacao", chave: "crafting_table", dimensao, x: estacao.onde.x, y: estacao.onde.y, z: estacao.onde.z });
+	}
 	if (await quantos() < alvo) throw motivo ?? new Falha((await ctx.corpo.inventario()).length >= 36 ? `a mochila está cheia: não coube ${receita.resultado}` : `a bancada não entregou ${receita.resultado}`);
 	ctx.registrar(`fiz ${p.vezes * receita.quantidade} ${receita.resultado}`);
 	await arrumarBarra(ctx);
@@ -390,10 +428,34 @@ async function abrirMesmoFogo(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" 
 	return f;
 }
 
-/** Carrega a fornalha, anota quando fica pronta e deixa o corpo livre. */
+/** Com pedra na mochila, a fornalha a mais leva um segundo, e doze ferros esperam um minuto em vez de dois. */
+const POR_FORNALHA = 6;
+const MAX_FORNALHAS = 3;
+const PEDRAS_DA_FORNALHA = 8;
+
+/** Em quantas partes acesas ao mesmo tempo, com as fornalhas, a pedra e a lenha que já estão na mochila. */
+export function repartir(p: Pick<Extract<Passo, { tipo: "fundir" }>, "vezes" | "combustivel" | "quantidadeCombustivel">, tem: ReadonlyMap<string, number>): number[] {
+	const n = (i: string) => tem.get(i) ?? 0;
+	const outras = Math.max(0, n("furnace") - 1) + Math.floor(n("cobblestone") / PEDRAS_DA_FORNALHA);
+	for (let fornos = Math.min(MAX_FORNALHAS, Math.ceil(p.vezes / POR_FORNALHA), 1 + outras); fornos > 1; fornos--) {
+		const partes = Array.from({ length: fornos }, (_, i) => Math.floor((p.vezes + fornos - 1 - i) / fornos));
+		if (partes.reduce((s, v) => s + Math.ceil(p.quantidadeCombustivel * v / p.vezes), 0) <= n(p.combustivel)) return partes;
+	}
+	return [p.vezes];
+}
+
+/** Carrega as fornalhas, anota quando ficam prontas e deixa o corpo livre. */
 export async function fundir(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }>): Promise<void> {
+	const partes = repartir(p, await tenho(ctx));
+	for (const [i, vezes] of partes.entries()) {
+		if (i > 0 && ((await tenho(ctx)).get("furnace") ?? 0) === 0 && !(await fazerComOQueTem(ctx, "furnace"))) return;
+		await carregar(ctx, { ...p, vezes, quantidadeCombustivel: Math.ceil(p.quantidadeCombustivel * vezes / p.vezes) }, i > 0);
+	}
+}
+
+async function carregar(ctx: Contexto, p: Extract<Passo, { tipo: "fundir" }>, outra: boolean): Promise<void> {
 	const c = ctx.corpo;
-	const junto = await abrirMesmoFogo(ctx, p);
+	const junto = outra ? undefined : await abrirMesmoFogo(ctx, p);
 	const { onde, pus } = junto ?? await abrirEstacao(ctx, "furnace");
 	const por = async (espaco: number, item: string, quantidade: number) => {
 		const j = await c.janela();

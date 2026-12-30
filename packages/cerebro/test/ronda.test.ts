@@ -18,9 +18,11 @@ test("a ronda manda o quadro inteiro e só devolve o que existe: Golem, serviço
 		{ tipo: "mandar", golem: "Golem", servico: "erguer 77", motivo: "não foi oferecido" },
 		{ tipo: "estocar", item: "pedra filosofal", quantidade: 5, motivo: "não existe" },
 		{ tipo: "anotar", texto: "o rio fica ao sul" },
+		{ tipo: "evitar", servico: "juntar minecraft:iron_ingot", motivo: "dois não acharam" },
+		{ tipo: "evitar", servico: "erguer 77", motivo: "não foi oferecido" },
 	));
 	const r = await criar(s.baseURL).conduzir(quadro);
-	assert.deepEqual(r.decisoes, [{ tipo: "mandar", golem: "Golem2", servico: "arrumar", motivo: "está cheio" }, { tipo: "anotar", texto: "o rio fica ao sul" }]);
+	assert.deepEqual(r.decisoes, [{ tipo: "mandar", golem: "Golem2", servico: "arrumar", motivo: "está cheio" }, { tipo: "anotar", texto: "o rio fica ao sul" }, { tipo: "evitar", servico: "juntar iron_ingot", motivo: "dois não acharam" }]);
 	const enviado = JSON.stringify(s.pedidos[0]);
 	assert.match(enviado, /falhou duas vezes na mesma coisa/);
 	assert.match(enviado, /casa 1, por começar/);

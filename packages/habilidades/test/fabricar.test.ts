@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { Janela, Pilha } from "@golem/corpo";
+import type { Janela, Pilha, Pos } from "@golem/corpo";
 import type { Receita } from "@golem/planejador";
-import { cabeOResultado, fabricar, recolher } from "../src/fabricar.ts";
+import { cabeOResultado, fabricar, recolher, repartir } from "../src/fabricar.ts";
+import { irPara } from "../src/mover.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 test("sem picareta ele não quebra a fornalha: com a mão ela demora e se perde", async () => {
@@ -99,11 +100,13 @@ class Grade {
 }
 
 /** Uma bancada (ou a grade da mochila) num servidor que só responde de `tique` em `tique` ms. */
-function oficina(t: TestContext, receita: Receita, itens: readonly (readonly [string, number])[], tique: number) {
+function oficina(t: TestContext, receita: Receita, itens: readonly (readonly [string, number])[], tique: number, porFazer?: Pos) {
 	let agora = 1_000_000;
 	t.mock.method(Date, "now", () => agora);
-	const w = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
-	if (!receita.cabeNoInventario) w.mundo.set("2,64,0", "crafting_table");
+	const w = new MundoFalso(porFazer ?? { x: 0.5, y: 64, z: 0.5 });
+	w.barra[8] = "crafting_table";
+	w.dar([["crafting_table", 9]]);
+	if (!receita.cabeNoInventario && !porFazer) w.mundo.set("2,64,0", "crafting_table");
 	const ctx = w.contexto();
 	const vazia = new Grade(receita, [], true);
 	const vaos: Vao[] = Array.from({ length: vazia.mochila + 36 }, () => undefined);
@@ -133,12 +136,12 @@ function oficina(t: TestContext, receita: Receita, itens: readonly (readonly [st
 		janela: async (): Promise<Janela> => ({ aberta, tipo: aberta ? "crafting" : "", tamanho: aberta ? 10 : 46, itens: cliente.vaos.flatMap((v, espaco) => (v ? [{ espaco, item: v.item, quantidade: v.n }] : [])) }),
 		clicar: async (l: number, modo: "pegar" | "mover", botao: 0 | 1 = 0) => { passar(1); cliente.clicar(l, modo, botao); fila.push([l, modo, botao]); },
 		abrir: async () => { aberta = true; }, fechar: async () => { aberta = false; },
-		varrer: async () => ({ dimensao: "overworld", raio: 2, pedacos: [], pontos: [], achados: [{ x: 2, y: 64, z: 0, id: "crafting_table", exposto: true }] }),
+		varrer: async () => ({ dimensao: "overworld", raio: 2, pedacos: [], pontos: [], achados: [...w.mundo].filter(([, e]) => e === "crafting_table").map(([c]) => { const [x, y, z] = c.split(",").map(Number); return { x: x!, y: y!, z: z!, id: "crafting_table", exposto: true }; }) }),
 		vestido: async () => vestidas, trocar: async (a: number, b: number) => { if (a >= 36) vestidas.push(tirar(b)!.item); },
 		largar: async (espaco: number) => { largou.push(tirar(espaco)!.item); },
 	});
 	const tem = (item: string) => servidor.vaos.reduce((s, v) => s + (v?.item === item ? v.n : 0), 0);
-	return { ctx, tem, vestidas, largou };
+	return { ctx, tem, vestidas, largou, w };
 }
 
 // Visto em jogo: das 112 escadas pedidas vieram 64, e "a bancada não entregou acacia_stairs".
@@ -180,4 +183,35 @@ test("a pilha que a receita gasta inteira já é o lugar do resultado", () => {
 	assert.equal(cabeOResultado(pilhas(3), TABUAS, ["cherry_log"], 2), false);
 	assert.equal(cabeOResultado([...pilhas(3).slice(0, 35), { item: "cherry_planks", quantidade: 56, espaco: 35 }], TABUAS, ["cherry_log"], 2), true);
 	assert.equal(cabeOResultado([...pilhas(3).slice(0, 35), { item: "cherry_planks", quantidade: 57, espaco: 35 }], TABUAS, ["cherry_log"], 2), false, "o que não coubesse cairia no chão");
+});
+
+// Visto em jogo: metade das bancadas era recusada, porque ele invadia a célula do lado.
+for (const [x, z] of [[0.75, 0.5], [0.25, 0.25], [0.7, 0.71]] as const) test(`em (${x} ${z}), a bancada vai de primeira para onde o corpo dele não está`, async (t) => {
+	const o = oficina(t, ESCADAS, [["acacia_planks", 12], ["crafting_table", 1]], 50, { x, y: 64, z });
+	await fabricar(o.ctx, passo(ESCADAS, 2));
+	assert.equal(o.tem("acacia_stairs"), 8);
+	assert.deepEqual(o.w.recusas, []);
+});
+
+test("a bancada que ele pôs fica para o próximo passo, e só vai junto quando ele sai dali", async (t) => {
+	const o = oficina(t, ESCADAS, [["acacia_planks", 24], ["crafting_table", 1]], 50, { x: 0.5, y: 64, z: 0.5 });
+	const mesas = () => [...o.w.mundo.values()].filter((e) => e === "crafting_table").length;
+	await fabricar(o.ctx, passo(ESCADAS, 2));
+	assert.equal(mesas(), 1, "de pé");
+	await fabricar(o.ctx, passo(ESCADAS, 2));
+	assert.equal(mesas(), 1, "a mesma");
+	await irPara(o.ctx, { x: 4.5, y: 64, z: 0.5 }, { alcance: 1 });
+	assert.equal(mesas(), 1, "logo ali, continua servindo");
+	await irPara(o.ctx, { x: 40.5, y: 64, z: 0.5 }, { alcance: 1 });
+	assert.equal(mesas(), 0);
+});
+
+test("muito ferro vai para duas ou três fornalhas ao mesmo tempo, se há pedra e lenha na mochila para isso", () => {
+	const partes = (vezes: number, tem: Record<string, number>) => repartir({ vezes, combustivel: "coal", quantidadeCombustivel: Math.ceil(vezes / 8) }, new Map(Object.entries(tem)));
+	assert.deepEqual(partes(12, { furnace: 1, cobblestone: 9, coal: 4 }), [6, 6]);
+	assert.deepEqual(partes(16, { furnace: 1, cobblestone: 20, coal: 4 }), [6, 5, 5]);
+	assert.deepEqual(partes(16, { furnace: 1, cobblestone: 20, coal: 2 }), [8, 8], "a lenha só dá para duas");
+	assert.deepEqual(partes(12, { furnace: 1, cobblestone: 7, coal: 4 }), [12], "sem pedra ele não sai para buscar");
+	assert.deepEqual(partes(12, { furnace: 2, coal: 4 }), [6, 6]);
+	assert.deepEqual(partes(5, { furnace: 3, cobblestone: 64, coal: 9 }), [5]);
 });

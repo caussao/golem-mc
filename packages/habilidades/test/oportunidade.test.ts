@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bloco, Corpo, Entidade, Pos } from "@golem/corpo";
 import { Memoria } from "@golem/memoria";
+import { anotarToco } from "../src/bosque.ts";
 import { CABE_EM_UMA, vagasNoFogo } from "../src/fabricar.ts";
 import { Oportunidades } from "../src/oportunidade.ts";
 import { MundoFalso } from "./mundo-falso.ts";
 
 const eu = { x: 0.5, y: 64, z: 0.5, dimensao: "overworld", noChao: true, naAgua: false, vida: 20, vidaMaxima: 20, fome: 20 };
-interface Cena { minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; caidos?: Partial<Entidade>[]; gente?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean; estado?: string }
+interface Cena { minerios?: (Pos & { id: string; exposto: boolean })[]; vivos?: Partial<Entidade>[]; caidos?: Partial<Entidade>[]; gente?: Partial<Entidade>[]; tem?: [string, number][]; vida?: number; solta?: boolean; lava?: boolean; estado?: string; toco?: string }
 
 async function vale(c: Cena, pode = true): Promise<boolean> {
 	const corpo = {
@@ -19,6 +20,7 @@ async function vale(c: Cena, pode = true): Promise<boolean> {
 	} as unknown as Corpo;
 	const memoria = new Memoria(":memory:");
 	const ctx = { ...new MundoFalso({ x: 0, y: 64, z: 0 }).contexto(), corpo, memoria };
+	if (c.toco) anotarToco(ctx, eu.dimensao, c.toco, [{ x: 10, y: 64, z: 0 }]);
 	try {
 		return await new Oportunidades(ctx, { pode: () => pode }).ver();
 	} finally {
@@ -70,4 +72,11 @@ test("o que ficou no chão: apanha o que é útil, e deixa lixo, o que está com
 	assert.equal(await vale({ caidos: [caido("cobblestone")] }), false);
 	assert.equal(await vale({ caidos: [caido("oak_log")], gente: [{ tipo: "player", especie: "player", x: 5 }] }), false);
 	assert.equal(await vale({ caidos: [caido("oak_log"), caido("iron_pickaxe")] }), false);
+});
+
+test("passando por um pé cortado com a muda daquela árvore, replanta", async () => {
+	assert.equal(await vale({ toco: "oak_log", tem: [["oak_sapling", 1]] }), true);
+	assert.equal(await vale({ toco: "oak_log", tem: [["birch_sapling", 1]] }), false);
+	assert.equal(await vale({ toco: "dark_oak_log", tem: [["dark_oak_sapling", 1]] }), true);
+	assert.equal(await vale({ tem: [["oak_sapling", 1]] }), false);
 });

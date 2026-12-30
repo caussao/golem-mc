@@ -111,6 +111,9 @@ try {
 	/** Um pedaço intacto do mundo plano, só dele. */
 	const novoLugar = async (...itens: string[]): Promise<Pos> => {
 		const o = { x: ++lugar * 160, y: Y, z: 0 };
+		// A vila muda de lugar com a cena: a busca é em volta dela.
+		memoria.guardar("estoque da equipe", null);
+		memoria.guardar("base", { ...o, dimensao: "overworld" });
 		m.comando("clear Golem", "kill @e[type=!player]", `tp Golem ${o.x}.5 ${Y} ${o.z}.5`);
 		await esperar(3_500);
 		for (const i of itens) m.comando(`give Golem ${i}`);
@@ -190,6 +193,33 @@ try {
 			// As folhas ainda caem depois que ele foi embora: conta o que é tronco, e o resto só se for muito.
 			conferir("não deixa madeira no chão", caidos.every((x) => !x.id.endsWith("_log")), contarChao(caidos));
 		},
+		pressa: async () => {
+			// Primeiro dia em equipe: corta sem parar por muda. Depois do dormitório, quem cuida do campo planta o que faltou.
+			const elos = { nome: "Golem", pegar: () => true, soltar: () => {}, soltarTodas: () => {}, alheias: () => new Map<string, string>(), terras: [] as never[] };
+			Object.assign(gerente.ctx, { equipe: elos });
+			memoria.guardar("cama", null);
+			const o = await novoLugar(...FERRO, "iron_hoe");
+			const { l, obra, baus, vila } = await campoPronto("plantacao", o);
+			for (const p of pocos(l)) m.comando(`setblock ${p3(p)} oak_slab[type=top,waterlogged=true]`);
+			for (const p of celulasDe(l)) m.comando(`setblock ${p3(p)} farmland[moisture=7]`, `setblock ${p.x} ${p.y + 1} ${p.z} ${temFileira(l, p) ? "wheat[age=7]" : "carrots[age=7]"}`);
+			const pesDelas = [0, 1, 2, 3].map((i) => ({ x: o.x + 4 + i * 12, y: Y, z: o.z - 20 }));
+			for (const p of pesDelas) m.comando(`place feature acacia ${p3(p)}`);
+			m.comando(`place feature oak ${o.x + 50} ${Y} ${o.z - 34}`, `place feature oak ${o.x - 14} ${Y} ${o.z - 30}`);
+			await esperar(3_000);
+			const havia = await quantosSao(pesDelas, "#logs");
+			const r1 = await mandar({ tipo: "juntar", texto: "juntar 16 acacia_log", item: "acacia_log", quantidade: 16, baus }, 420);
+			const [pe, logo] = [await quantosSao(pesDelas, "#logs"), await quantosSao(pesDelas, saplings)];
+			conferir("com pressa, corta e segue", r1.pronto, `${r1.como}; ${havia - pe} cortadas de ${havia}, ${logo} já com muda`);
+			memoria.guardar("cama", baus[0]);
+			memoria.guardar("primeiro toco", Date.now() - 61 * 60_000);
+			let voltas = 0;
+			for (; voltas < 3 && await quantosSao(pesDelas, saplings) < havia - pe; voltas++) {
+				const r2 = await mandar({ tipo: "cuidar", texto: "cuidar da plantação", obra, vila }, 420);
+				m.anotar(`   cuidar: ${r2.como}`);
+			}
+			conferir("todo pé cortado acaba com muda", havia - pe > 0 && await quantosSao(pesDelas, saplings) === havia - pe, `${await quantosSao(pesDelas, saplings)} mudas em ${havia - pe} pés, em ${voltas} serviço(s) de cuidar`);
+			Object.assign(gerente.ctx, { equipe: undefined });
+		},
 		grossas: async () => {
 			const o = await novoLugar(...FERRO, "dirt 32");
 			m.comando(`setblock ${o.x - 5} ${Y} ${o.z} chest`);
@@ -223,10 +253,23 @@ try {
 			for (let volta = 1; volta <= Number(values.voltas); volta++) {
 				await crescer(async () => await quantosSao(pesDele, "#logs") >= pesDele.length - (volta === 1 ? 2 : 0), 1500, 45);
 				const cresceram = await quantosSao(pesDele, "#logs");
+				// Uma muda plantada no começo do serviço pode crescer antes do fim dele: conta o que o servidor viu plantado.
+				const plantados = new Set<number>();
+				let olhando = true;
+				// Um por vez: a contagem usa um placar só.
+				const olho = (async () => { while (olhando) for (const [i, p] of pesDele.entries()) if (olhando && !plantados.has(i) && await quantosSao([p], saplings) === 1) plantados.add(i); })();
 				const r = await mandar({ tipo: "cuidar", texto: "cuidar do bosque", obra, vila }, 900);
-				conferir(`bosque, volta ${volta}`, r.pronto && cresceram > 0 && await quantosSao(pesDele, "#logs") === 0 && await quantosSao(pesDele, saplings) === pesDele.length, `${r.como}; ${cresceram} árvores, em pé ${await quantosSao(pesDele, "#logs")}, mudas ${await quantosSao(pesDele, saplings)} de ${pesDele.length}`);
+				olhando = false;
+				await olho;
+				let velhas = 0;
+				for (const [i, p] of pesDele.entries()) if (await quantosSao([p], "#logs") === 1 && !plantados.has(i)) velhas++;
+				const cresceuDeNovo = await quantosSao(pesDele, "#logs") - velhas;
+				conferir(`bosque, volta ${volta}`, r.pronto && cresceram > 0 && velhas === 0 && await quantosSao(pesDele, saplings) + cresceuDeNovo === pesDele.length, `${r.como}; ${cresceram} árvores, em pé ${velhas}, ${cresceuDeNovo} já cresceram de novo, mudas ${await quantosSao(pesDele, saplings)} de ${pesDele.length}`);
 				const caidos = (await noChao({ x: l.min.x + 6, y: Y, z: l.min.z + 6 }, 18)).filter((x) => x.idade > 200);
-				conferir(`chão do bosque ${volta}`, caidos.every((x) => !/_log$|_sapling$/.test(x.id)), contarChao(caidos));
+				// As folhas ainda caem por um minuto depois que ele sai: uma muda no chão não é esquecimento.
+				conferir(`chão do bosque ${volta}`, caidos.every((x) => !x.id.endsWith("_log")) && caidos.filter((x) => x.id.endsWith("_sapling")).length <= 1, contarChao(caidos));
+				const cerca = obra.projeto.blocos.filter((b) => /_fence\b(?!_gate)/.test(b.estado)).map((b) => ({ x: obra.origem.x + b.x, y: obra.origem.y + b.y, z: obra.origem.z + b.z }));
+				conferir(`cerca inteira ${volta}`, await quantosSao(cerca, "oak_fence") === cerca.length, `${await quantosSao(cerca, "oak_fence")} de ${cerca.length}`);
 				const conteudo = new Map<string, number>();
 				for (const b of baus) for (const [i, n] of await noBau(b)) conteudo.set(i, (conteudo.get(i) ?? 0) + n);
 				conferir(`madeira no estoque ${volta}`, (conteudo.get("oak_log") ?? 0) > 0, `${listar(conteudo)}; com ele ${await m.quantos("Golem", "oak_log")} toras e ${await m.quantos("Golem", "oak_sapling")} mudas`);

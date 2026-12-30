@@ -16,6 +16,8 @@ export interface Andamento {
 	entregando?: boolean;
 	/** Já passou no estoque para esvaziar a mochila antes de sair. */
 	aliviou?: boolean;
+	/** Quantas voltas já deu em terreno novo antes de juntar. */
+	passeios?: number;
 	/** Quantos tinha ao começar a entregar. Se ainda está aqui ao voltar, o programa caiu no meio, e a diferença já saiu. */
 	levava?: number;
 	/** A construção que este pedido ergue ou conserta. */

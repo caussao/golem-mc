@@ -27,6 +27,7 @@ export * from "./protegidas.ts";
 export * from "./queda.ts";
 export * from "./vestir.ts";
 export * from "./sobreviver.ts";
+export * from "./subsolo.ts";
 export * from "./terreno.ts";
 export * from "./area.ts";
 export * from "./toca.ts";

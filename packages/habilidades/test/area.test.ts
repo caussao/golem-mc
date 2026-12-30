@@ -62,6 +62,15 @@ test("tocha que não deu para pôr muda de lugar na medição seguinte, e o que 
 	assert.deepEqual([nada.obra, nada.semJeito], [undefined, nada.escuros], "nenhuma tocha é pedida à toa");
 });
 
+test("sem chegar ao meio da área, mas enxergando-a toda, mede de onde está", async (t) => {
+	relogioRapido(t);
+	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
+	// Fechado em rocha que não se quebra: daqui ele não sai.
+	for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = 63; y <= 67; y++) if (Math.max(Math.abs(x), Math.abs(z)) === 2 || y === 63 || y === 67) m.mundo.set(`${x},${y},${z}`, "bedrock");
+	const luz = await prepararLuz(m.contexto(), { x: 30, z: -10, largura: 21, fundo: 21 }, 64);
+	assert.ok(luz.obra && luz.escuros > 300, `${luz.escuros} escuros`);
+});
+
 test("a área que um dono protegeu não ganha tocha", async () => {
 	const m = new MundoFalso({ x: 0.5, y: 64, z: 0.5 });
 	const ctx = m.contexto();

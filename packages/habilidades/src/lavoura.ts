@@ -1,5 +1,6 @@
 import { lerEstado, type Obra } from "@golem/construcao";
 import type { Bloco, Pos } from "@golem/corpo";
+import { replantarPendentes } from "./bosque.ts";
 import { type Cerca, cercado, cercaDe, fecharPorteira, lembrarCerca, passarPorteira, pisar } from "./cercas.ts";
 import { centro, chave, type Contexto, distancia, esperarAte, Falha, mais, noPlano, olhos, pes, SemSaida, texto } from "./contexto.ts";
 import { colocar } from "./fabricar.ts";
@@ -392,6 +393,7 @@ export async function cuidarDaLavoura(ctx: Contexto, o: Campo, meiosDaObra: Meio
 	meiosDaObra.salvar();
 	if (comecar && (s.molhar.length > 0 || s.crescendo < Math.min(SEMENTES_PARA_COMECAR, vagas) * 0.8)) return "andou";
 	await sairDoCampo(ctx, cerca);
+	await replantarPendentes(ctx);
 	return entregarColheita(ctx, meiosDaObra);
 }
 

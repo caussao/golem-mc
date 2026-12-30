@@ -1,13 +1,16 @@
 import type { Tarefa } from "@golem/cerebro";
 import type { Relevo, TipoDeCampo } from "@golem/construcao";
-import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, chegarPerto, type Contexto, dormirAgora, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
+import { abastecer, aliviar, arrumarBaus, cacarBichos, carrego, chegarPerto, type Contexto, dormirAgora, entregaEsperaODia, entregar, explorar, Falha, ficaComigo, fornadas, guardarTudo, Interrompida, irAoLugar, olharTerreno, procurar, tenho } from "@golem/habilidades";
 import type { Tipo } from "@golem/memoria";
 import { type Pedido, SemPlano } from "@golem/planejador";
-import { abastecerDaFamilia, COMIDA, equipar } from "./comum.ts";
+import { abastecerDaFamilia, COMIDA, equipar, renderAteClarear } from "./comum.ts";
 import { daCorQueHouver, qualquerCor } from "./cores.ts";
 import type { Andamento, Dono } from "./fila.ts";
 import { acharDestino } from "./lugares.ts";
 import { acharLugarComum, comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
+
+/** Voltas em terreno novo, de uns 60 blocos, antes de juntar o que não há por perto. */
+const PASSEIOS = 2;
 
 /** `esperando`: só falta o que ainda está na fornalha. */
 export type Avanco = "pronto" | "andou" | "esperando";
@@ -120,12 +123,19 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 			return "pronto";
 		case "abastecer": {
 			if (!meios.juntar) throw new Falha("só o chefe pede para abastecer o estoque");
-			if (!t.aliviou && !t.entregando) {
+			if (!t.aliviou && !t.entregando && !(await entregaEsperaODia(ctx, tarefa.baus))) {
 				t.aliviou = true;
 				meios.salvar();
 				// Lã e tábua viram cama; comida, crua ou pronta, já fica com ele.
 				const serve = (i: string) => i === tarefa.item || (tarefa.item === "white_bed" && /_(?:wool|bed|planks)$/.test(i));
 				await aliviar(ctx, tarefa.baus, serve).catch((x) => { if (!(x instanceof Falha)) throw x; ctx.registrar(`não esvaziei a mochila: ${x.message}`); });
+			}
+			if (tarefa.longe && !t.entregando && (t.passeios ?? 0) < PASSEIOS) {
+				t.passeios = (t.passeios ?? 0) + 1;
+				meios.salvar();
+				ctx.registrar(`por perto já procuraram ${tarefa.item} e não acharam: olho terreno novo antes`);
+				await explorar(ctx).catch((x) => { if (!(x instanceof Falha)) throw x; });
+				return "andou";
 			}
 			if (tarefa.item === COMIDA || tarefa.item === "white_bed") return abastecerDaFamilia(ctx, t, tarefa.item, tarefa.quantidade, tarefa.baus, meios);
 			if (!t.entregando) {
@@ -143,6 +153,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				t.entregando = true;
 				meios.salvar();
 			}
+			if (await entregaEsperaODia(ctx, tarefa.baus)) return renderAteClarear(ctx, tarefa.item, meios);
 			// Se morreu no caminho, entrega o que ainda tiver.
 			if (await abastecer(ctx, tarefa.item, tarefa.quantidade, tarefa.baus) === "pronto") return "pronto";
 			const r = await meios.juntar({ tipo: "ter", item: "chest", quantidade: 1 });

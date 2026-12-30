@@ -1,5 +1,6 @@
 import type { Bloco, Entidade, Pos } from "@golem/corpo";
 import { centro, chave, type Contexto, distancia, Falha, olhos, texto } from "./contexto.ts";
+import { mudaDe, replantar, type Toco, tocos } from "./bosque.ts";
 import { reservaDaArea } from "./equipe.ts";
 import { itensDoBau, meusBaus } from "./guardar.ts";
 import { COMIDAS } from "@golem/planejador";
@@ -44,10 +45,12 @@ const DESCANSO_MS = 6_000;
 /** O que não deu certo, ou já foi visto, não chama a atenção de novo tão cedo. */
 const ESQUECE_MS = 10 * 60_000;
 
-type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade };
+type Achado = { bloco: Pos & { id: string } } | { bicho: Entidade } | { caido: Entidade } | { toco: Toco };
 /** Uma ferramenta ou armadura no chão é de quem morreu ali, e ele volta para buscar. */
 const DE_QUEM_MORREU = /_(?:pickaxe|axe|shovel|sword|hoe|helmet|chestplate|leggings|boots|bed)$|^(?:shield|bow)$/;
 const PERTO_DO_CAIDO = 9;
+/** Com a muda na mochila, o pé cortado a esta distância vale o desvio. */
+const PERTO_DO_TOCO = 14;
 
 /**
  * Pega o que está de graça no caminho: a esmeralda na parede da caverna, o ferro a três passos, a vaca ali na frente.
@@ -99,6 +102,11 @@ export class Oportunidades {
 			this.#achado = { caido };
 			return true;
 		}
+		const toco = tocos(this.#ctx, e, PERTO_DO_TOCO).find((t) => this.#novo(chave(t.pes[0]!)) && pilhas.some((p) => p.item === mudaDe(t.madeira) && p.quantidade >= t.pes.length));
+		if (toco) {
+			this.#achado = { toco };
+			return true;
+		}
 		const bichos = vivos.filter((x) => x.tipo in BICHOS && x.distancia <= PERTO_DO_BICHO && Math.abs(x.y - e.y) <= 3 && this.#novo(x.uuid));
 		if (bichos.length === 0) return false;
 		const comida = [...tem].reduce((s, [i, n]) => s + (i in COMIDAS ? n : 0), 0);
@@ -120,9 +128,10 @@ export class Oportunidades {
 		if (!a || this.#ocupado) return;
 		this.#ocupado = true;
 		let descanso = 0;
-		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
+		this.#ignorar.set("bloco" in a ? chave(a.bloco) : "toco" in a ? chave(a.toco.pes[0]!) : "caido" in a ? a.caido.uuid : a.bicho.uuid, Date.now() + ESQUECE_MS);
 		try {
 			if ("caido" in a) await this.#apanhar(a.caido);
+			else if ("toco" in a) await replantar(this.#ctx, a.toco, false);
 			else if ("bloco" in a) await this.#veio(a.bloco);
 			else await this.#bicho(a.bicho);
 		} catch (x) {

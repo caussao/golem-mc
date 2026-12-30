@@ -40,9 +40,9 @@ const FUNDO_DA_MINA = 96;
 /** Tamanho aproximado de um lote no sentido da rua, com o espaço até o próximo. Só para saber quanto terreno olhar. */
 const PASSO_DO_LOTE: Readonly<Record<Tamanho, number>> = { pequena: 18, media: 21, grande: 24 };
 
-export type TipoDeLote = "casa" | "rua" | "praca" | CampoDaVila;
+export type TipoDeLote = "casa" | "rua" | "praca" | "buraco" | CampoDaVila;
 /** Os que ficam ao longo da rua, com porta ou porteira para ela. */
-export const deFrente = (l: Pick<Lote, "tipo">) => l.tipo !== "rua" && l.tipo !== "praca";
+export const deFrente = (l: Pick<Lote, "tipo">) => l.tipo !== "rua" && l.tipo !== "praca" && l.tipo !== "buraco";
 const ehCampo = (l: Pick<Lote, "tipo">) => l.tipo === "plantacao" || l.tipo === "bosque" || l.tipo === "cercado";
 export type EstadoDoLote = "livre" | "fazendo" | "pronto";
 
@@ -65,7 +65,7 @@ export interface Lote {
 	origem?: Pos;
 	/** O que se põe por baixo do piso e, em volta da obra, a terra que tapa vão e beirada. */
 	alicerce?: Pos[];
-	/** Só na praça e nas ruas: a altura de cada coluna calçada, `"x,z"` → y. */
+	/** Só na praça, nas ruas e nos buracos tapados: a altura de cada coluna calçada, `"x,z"` → y. */
 	pisos?: Record<string, number>;
 	/** Só na mina: onde ela pode cavar. Nenhum outro lote fica em cima. */
 	subsolo?: Caixa2[];
@@ -106,6 +106,8 @@ export interface PedidoDeVila {
 	madeira?: string;
 	calcamento?: string;
 	plantacao?: boolean;
+	/** Exige o dormitório: se não couber com tantas casas, quem pede tira casas, não ele. Sem dizer, vale para vila de quatro casas ou mais. */
+	dormitorio?: boolean;
 	/** Os lugares de trabalho, depois das casas: `{ campo: "bosque" }`, `{ modelo: "armazem" }`, `{ campo: "mina" }`, `{ campo: "cercado", bicho: "cow" }`. */
 	uteis?: readonly PedidoDeObra[];
 }
@@ -323,8 +325,8 @@ function virado(p: Projeto, vezes: number): Projeto {
 	return q;
 }
 
-/** Acha o melhor lugar de um lote ao longo da rua, dos dois lados, sem encostar no que já existe. */
-function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0): Encaixe | undefined {
+/** Acha o melhor lugar de um lote ao longo da rua, dos dois lados, sem encostar no que já existe. `terra`: quanto pesa ter de cavar e aterrar. */
+function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0, terra = 1): Encaixe | undefined {
 	let melhor: Encaixe | undefined;
 	const praca = v.lotes.find((l) => l.tipo === "praca");
 	const calcadas = v.lotes.filter((l) => l.tipo === "rua" && l.estado !== "livre").flatMap((l) => Object.keys(l.pisos ?? {}).map((k) => k.split(",").map(Number) as [number, number]));
@@ -361,10 +363,10 @@ function encaixar(v: Vila, relevo: Relevo, planta: Planta2, perto = 0): Encaixe 
 			let beira: number[] | undefined;
 			for (const y of [rua, rua + 1, rua - 1]) {
 				if (alturas.some((a) => a - y > MAIOR_CORTE || y - a > MAIOR_ATERRO) || aoLado.some((a) => Math.abs(a - y) > 1)) continue;
-				const doLote = custo + alturas.reduce((s, a) => s + (a > y ? (a - y) * 1.2 : (y - a) * 1.5), 0) + Math.abs(y - rua) * 4 + Math.abs(meio - perto) * 0.9;
+				const doLote = custo + terra * alturas.reduce((s, a) => s + (a > y ? (a - y) * 1.2 : (y - a) * 1.5), 0) + Math.abs(y - rua) * 4 + Math.abs(meio - perto) * 0.9;
 				if (melhor && doLote >= melhor.custo) continue;
 				beira ??= alturasEmVolta(relevo, area);
-				const total = doLote + barranco(beira, y);
+				const total = doLote + terra * barranco(beira, y);
 				if (melhor && total >= melhor.custo) continue;
 				melhor = { custo: total, u, projeto, origem: { x: area.x + rx, y, z: area.z + rz }, area, alicerce: [], ...(subsolo ? { subsolo } : {}) };
 			}
@@ -398,9 +400,11 @@ function assentarCasa(v: Vila, relevo: Relevo, id: number, pedido: PedidoDeObra,
 	return { custo: e.custo, lote: { id, tipo: "casa", nome: pedido.modelo === "armazem" ? "armazém" : `casa ${id}: ${casa.nome}`, estado: "livre", pedido, area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
-/** O abrigo da equipe, o mais perto da praça que der. */
+/** Com a noite chegando, andar mais um pouco sai mais barato que mexer em terra. */
+const PESO_DA_TERRA = 4;
+/** O abrigo da equipe, perto da praça e onde o chão já está quase pronto. */
 function assentarDormitorio(v: Vila, relevo: Relevo, id: number): { lote: Lote; custo: number } | undefined {
-	const e = encaixar(v, relevo, plantaDaCasa(comCaminho(projetoDoDormitorio(v.madeira), v.calcamento)));
+	const e = encaixar(v, relevo, plantaDaCasa(comCaminho(projetoDoDormitorio(v.madeira), v.calcamento)), 0, PESO_DA_TERRA);
 	return e && { custo: e.custo, lote: { id, tipo: "casa", nome: "dormitório", dormitorio: true, estado: "livre", area: e.area, y: e.origem.y, projeto: e.projeto, origem: e.origem, alicerce: e.alicerce } };
 }
 
@@ -420,7 +424,7 @@ const POSTE = (madeira: string, x: number, y: number, z: number): BlocoDoProjeto
 	{ x, y: y + 1, z, estado: `${madeira}_fence` }, { x, y: y + 2, z, estado: `${madeira}_fence` }, { x, y: y + 3, z, estado: "torch" },
 ];
 
-function lotePavimentado(v: Vila, relevo: Relevo, id: number, tipo: "rua" | "praca", nome: string, pisos: Piso[], enfeites: BlocoDoProjeto[]): Lote {
+function lotePavimentado(v: Vila, relevo: Relevo, id: number, tipo: "rua" | "praca" | "buraco", nome: string, pisos: Piso[], enfeites: BlocoDoProjeto[]): Lote {
 	const { projeto, origem, alicerce } = calcar(nome, pisos, enfeites, relevo);
 	return {
 		id, tipo, nome, estado: "livre", projeto, origem, alicerce, y: Math.min(...pisos.map((p) => p.y)),
@@ -445,14 +449,14 @@ function fazerPraca(v: Vila, relevo: Relevo, id: number): Lote {
 
 /** Refaz os trechos de rua que ninguém começou, até a última casa de cada lado. Os prontos e os em andamento ficam. */
 function refazerRuas(v: Vila, relevo: Relevo): void {
-	v.lotes = v.lotes.filter((l) => l.tipo !== "rua" || l.estado !== "livre");
+	v.lotes = v.lotes.filter((l) => (l.tipo !== "rua" && l.tipo !== "buraco") || l.estado !== "livre");
 	const noEixo = (a: Caixa2): [number, number] => v.eixo === "x" ? [a.x - v.centro.x, a.x + a.largura - 1 - v.centro.x] : [a.z - v.centro.z, a.z + a.fundo - 1 - v.centro.z];
 	const vizinhos = v.lotes.filter(deFrente).map((l) => noEixo(l.area));
 	const ruas = v.lotes.filter((l) => l.tipo === "rua").map((l) => l.trecho!);
 	const noTrecho = (l: Lote) => (v.eixo === "x" ? l.origem!.x + l.projeto!.entrada.x - v.centro.x : l.origem!.z + l.projeto!.entrada.z - v.centro.z);
 	const ladoDe = (l: Lote) => Math.sign(v.eixo === "x" ? l.area.z - v.centro.z : l.area.x - v.centro.x);
-	/** Onde o caminho de alguém desemboca na rua: ali não vai poste. */
-	const portas = new Set(v.lotes.filter(deFrente).flatMap((l) => [-1, 0, 1].map((d) => `${ladoDe(l)},${noTrecho(l) + d}`)));
+	/** Onde o caminho de alguém desemboca na rua: ali, e encostado nele, não vai poste. Em ladeira o pé do poste faria um degrau. */
+	const portas = new Set(v.lotes.filter(deFrente).flatMap((l) => [-2, -1, 0, 1, 2].map((d) => `${ladoDe(l)},${noTrecho(l) + d}`)));
 	for (const sentido of [1, -1] as const) {
 		const fim = Math.max(0, ...vizinhos.map(([a, b]) => (sentido > 0 ? b : -a)));
 		let de = Math.max(MEIA_PRACA, ...ruas.map(([a, b]) => (sentido > 0 ? b : -a))) + 1;
@@ -484,6 +488,51 @@ function refazerRuas(v: Vila, relevo: Relevo): void {
 		}
 	}
 	aterrar(v, relevo);
+	taparBuracos(v, relevo);
+}
+
+/** Mais largo que isto não é buraco, é vale. */
+const MAIOR_BURACO = 150;
+/** Até esta fundura se enche de terra; mais fundo, uma tampa resolve com muito menos. */
+const ENCHE_ATE = 3;
+
+/**
+ * Os buracos da natureza dentro da vila: onde se cai e não se sai andando. Cada um vira um lote, que se tapa na altura da
+ * beirada mais baixa. Poça e lago ficam. Refaz-se com as ruas: os que ninguém começou podem mudar com os vizinhos.
+ */
+function taparBuracos(v: Vila, relevo: Relevo): void {
+	const { largura, fundo, colunas } = relevo;
+	const vizinhas = (i: number) => [i % largura > 0 ? i - 1 : -1, i % largura < largura - 1 ? i + 1 : -1, i - largura, i + largura].filter((j) => j >= 0 && j < colunas.length);
+	const lugar = (i: number) => ({ x: relevo.x + i % largura, z: relevo.z + Math.floor(i / largura) });
+	// De fora para dentro: de onde se sobe um bloco por vez até a beira do mapa, se sai.
+	const visto = new Set(colunas.keys().filter((i) => i % largura === 0 || i % largura === largura - 1 || i < largura || i >= largura * (fundo - 1)));
+	for (const daqui of visto) for (const i of vizinhas(daqui)) if (colunas[daqui]!.y - colunas[i]!.y <= 1) visto.add(i);
+	const area = areaDaVila(v);
+	const ocupada = new Set(v.lotes.flatMap((l) => [...Object.keys(l.pisos ?? {}), ...(l.alicerce ?? []).map((a) => `${l.origem!.x + a.x},${l.origem!.z + a.z}`)]));
+	const deAlguem = (p: { x: number; z: number }) => ocupada.has(`${p.x},${p.z}`) || v.lotes.some((l) => deFrente(l) && cruzam({ ...p, largura: 1, fundo: 1 }, l.area));
+	for (const i of colunas.keys()) {
+		if (visto.has(i)) continue;
+		const buraco = new Set([i]);
+		for (const daqui of buraco) for (const j of vizinhas(daqui)) if (!visto.has(j)) buraco.add(j);
+		for (const j of buraco) visto.add(j);
+		const y = Math.min(...[...buraco].flatMap(vizinhas).filter((j) => !buraco.has(j)).map((j) => colunas[j]!.y));
+		if (buraco.size > MAIOR_BURACO || [...buraco].some((j) => colunas[j]!.agua)) continue;
+		// Onde a beirada é mais alta, a tampa sobe até ela em degraus de um bloco. Paredão mais alto que isso fica como está.
+		const alturas = new Map([...buraco].map((j) => [j, y]));
+		for (const daqui of buraco) for (const j of vizinhas(daqui)) if (!buraco.has(j) && !colunas[j]!.ruim && colunas[j]!.y <= y + MAIOR_ATERRO) alturas.set(daqui, Math.max(alturas.get(daqui)!, colunas[j]!.y - 1));
+		for (const _ of Array(MAIOR_ATERRO)) for (const daqui of buraco) for (const j of vizinhas(daqui)) if (buraco.has(j)) alturas.set(daqui, Math.max(alturas.get(daqui)!, alturas.get(j)! - 1));
+		const pisos = [...buraco].filter((j) => colunas[j]!.y < alturas.get(j)!).map((j) => ({ ...lugar(j), y: alturas.get(j)!, estado: "dirt" })).filter((p) => cruzam({ x: p.x, z: p.z, largura: 1, fundo: 1 }, area) && !deAlguem(p));
+		if (pisos.length === 0) continue;
+		const id = v.proximo++;
+		const lote = lotePavimentado(v, relevo, id, "buraco", `buraco ${id}`, pisos, []);
+		// Embaixo da tampa, só o degrau: é nele que o bloco do lado, um abaixo, encosta.
+		const { origem } = lote;
+		lote.alicerce = lote.alicerce!.filter((a) => {
+			const [x, z] = [origem!.x + a.x, origem!.z + a.z], em = (cx: number, cz: number) => lote.pisos![`${cx},${cz}`] ?? Infinity, meu = em(x, z);
+			return meu - colunaEm(relevo, x, z)!.y <= ENCHE_ATE || (origem!.y + a.y === meu - 1 && [em(x - 1, z), em(x + 1, z), em(x, z - 1), em(x, z + 1)].some((o) => o < meu));
+		});
+		v.lotes.push(lote);
+	}
 }
 
 // --- o terreno em volta -----------------------------------------------------------
@@ -492,7 +541,7 @@ const vizinhoDe = (a: Lote, b: Lote) => cruzam(a.area, b.area, 2 * ATE_ONDE);
 
 /** Como fica o terreno em volta deste lote, com os vizinhos já contados: cada coluna é de quem está mais perto dela. */
 function encostasDe(v: Vila, relevo: Relevo, l: Lote): Encosta[] {
-	const firmes = v.lotes.filter((o) => o.projeto && o.origem && (o === l || vizinhoDe(l, o))).flatMap((o): Firme[] => (o.pisos
+	const firmes = v.lotes.filter((o) => o.projeto && o.origem && o.tipo !== "buraco" && (o === l || vizinhoDe(l, o))).flatMap((o): Firme[] => (o.pisos
 		? Object.entries(o.pisos).map(([k, y]) => {
 			const [x, z] = k.split(",").map(Number);
 			return { x: x!, z: z!, y, folga: BEIRA_DA_RUA, dono: o.id };
@@ -536,7 +585,7 @@ function tentar(p: PedidoDeVila, relevo: Relevo, centro: { x: number; z: number 
 	const lado = 2 * MEIA_PRACA + 1;
 	vila.lotes.push({ id: 0, tipo: "praca", nome: "praça", estado: "livre", area: { x: canto.x, z: canto.z, largura: lado, fundo: lado }, y: vila.centro.y });
 	const dormitorio = comDormitorio ? assentarDormitorio(vila, relevo, SEM_NUMERO) : undefined;
-	// Sem lugar para ele, a vila sai do mesmo jeito.
+	if (comDormitorio && !dormitorio) return undefined;
 	if (dormitorio) {
 		vila.lotes.push(dormitorio.lote);
 		custo += dormitorio.custo;
@@ -569,15 +618,12 @@ export function planejarVila(p: PedidoDeVila, relevo: Relevo): Vila {
 	// O desenho não depende do lugar: faz-se uma vez só.
 	const desenhos: Projeto[] = [];
 	const c = { x: Math.floor(p.centro.x), z: Math.floor(p.centro.z) };
-	// Onde o dormitório não deixa caber o resto, vai a vila sem ele.
-	for (const comDormitorio of p.casas.length >= CASAS_PARA_DORMITORIO ? [true, false] : [false]) {
-		for (let dz = -FOLGA_DO_CENTRO; dz <= FOLGA_DO_CENTRO; dz += 6) for (let dx = -FOLGA_DO_CENTRO; dx <= FOLGA_DO_CENTRO; dx += 6) for (const eixo of ["x", "z"] as const) {
-			const t = tentar(p, relevo, { x: c.x + dx, z: c.z + dz }, eixo, desenhos, comDormitorio);
-			if (!t) continue;
-			t.custo += Math.hypot(dx, dz) * 1.5;
-			if (!melhor || t.custo < melhor.custo) melhor = t;
-		}
-		if (melhor) break;
+	const comDormitorio = p.dormitorio ?? p.casas.length >= CASAS_PARA_DORMITORIO;
+	for (let dz = -FOLGA_DO_CENTRO; dz <= FOLGA_DO_CENTRO; dz += 6) for (let dx = -FOLGA_DO_CENTRO; dx <= FOLGA_DO_CENTRO; dx += 6) for (const eixo of ["x", "z"] as const) {
+		const t = tentar(p, relevo, { x: c.x + dx, z: c.z + dz }, eixo, desenhos, comDormitorio);
+		if (!t) continue;
+		t.custo += Math.hypot(dx, dz) * 1.5;
+		if (!melhor || t.custo < melhor.custo) melhor = t;
 	}
 	if (!melhor) throw new VilaInviavel(`não achei terreno seco e plano para ${p.casas.length} casas, uma praça e uma rua perto de (${c.x} ${c.z})`);
 	const { vila } = melhor;
@@ -732,9 +778,11 @@ function camasAoRelento(v: Vila, relevo: Relevo, quantos: number): Pos[] {
 
 /** A vila toda, com um pouco em volta: é o que precisa ficar claro à noite. */
 export function areaDaVila(v: Vila, folga = 8): Caixa2 {
-	const x = Math.min(...v.lotes.map((l) => l.area.x)) - folga;
-	const z = Math.min(...v.lotes.map((l) => l.area.z)) - folga;
-	return { x, z, largura: Math.max(...v.lotes.map((l) => l.area.x + l.area.largura)) + folga - x, fundo: Math.max(...v.lotes.map((l) => l.area.z + l.area.fundo)) + folga - z };
+	// Buraco tapado na beirada não estica a vila.
+	const areas = v.lotes.filter((l) => l.tipo !== "buraco").map((l) => l.area);
+	const x = Math.min(...areas.map((a) => a.x)) - folga;
+	const z = Math.min(...areas.map((a) => a.z)) - folga;
+	return { x, z, largura: Math.max(...areas.map((a) => a.x + a.largura)) + folga - x, fundo: Math.max(...areas.map((a) => a.z + a.fundo)) + folga - z };
 }
 
 /** Dois lotes que não podem ser feitos ao mesmo tempo: o andaime de um cairia no canteiro do outro. */

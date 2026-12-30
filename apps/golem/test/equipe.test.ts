@@ -86,7 +86,7 @@ test("o chefe entrega uma obra pela porta, acompanha e sabe quando ficou pronta"
 	}, async ({ g, ver, mandar, memoria }) => {
 		const antes = await ver();
 		assert.equal(antes.livre, true);
-		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir"]);
+		assert.deepEqual(antes.sabe, ["erguer", "juntar", "olhar", "iluminar", "equipar", "cuidar", "arrumar", "dormir", "vistoriar"]);
 		await mandar({ tarefa: erguer() });
 		await mandar({ tarefa: erguer() });
 		assert.equal((await ver()).livre, false);
@@ -264,4 +264,13 @@ test("mochila quase cheia: antes de seguir o serviço ele vai aos baús da equip
 		return guardando;
 	};
 	assert.deepEqual(await Promise.all([foi(31, 60), foi(12, 60), foi(31, 100), foi(35, 100), foi(35, 300)]), [true, false, false, true, false]);
+});
+
+test("serviço que gira sem mudar nada volta para o chefe com o motivo", async (t) => {
+	await comPorta(t, { semProgresso: 300, obras: { cuidarDaLavoura: async (ctx) => { await ctx.respirar(20); ctx.registrar("arando de novo"); return "andou"; } } }, async ({ ver, mandar }) => {
+		const base = erguer("p1", "v1/13") as Extract<TarefaDeEquipe, { tipo: "erguer" }>;
+		await mandar({ tarefa: { chave: "p1", texto: "cuidar: plantação", tipo: "cuidar", vila: { ...base.vila!, baus: [] }, obra: { ...base.obra, nome: "plantação", campo: "plantacao", projeto: projetoDoCampo({ campo: "plantacao", tamanho: "pequena" }) } } });
+		await ate("a devolução", async () => (await ver()).entregas[0]?.estado === "falhou");
+		assert.match((await ver()).entregas[0]!.motivo!, /sem mudar nada; o último: arando de novo/);
+	});
 });

@@ -10,6 +10,7 @@ import type { Dono, Trabalho } from "./fila.ts";
 import { combinaComObra } from "./lugares.ts";
 import { comArtigo, nomeDaObra, nomeEmPortugues } from "./nomes.ts";
 import type { Plantas } from "./plantas.ts";
+import { vistoriarObra } from "./vistoria.ts";
 
 /** Tudo o que faz uma obra andar. Os testes trocam o que precisam. */
 export interface Ferramentas extends Oficina {
@@ -24,18 +25,21 @@ export interface Ferramentas extends Oficina {
 	voltarDaMina: typeof voltarDaMina;
 	prepararLuz: typeof prepararLuz;
 	prepararPlano: typeof prepararPlano;
+	vistoriarObra: typeof vistoriarObra;
 }
-const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, escolherTerreno, avancarObra, cuidarDoBosque, cuidarDaLavoura, cuidarDoRebanho, trabalharNaMina, voltarDaMina, prepararLuz, prepararPlano };
+const REAIS: Ferramentas = { completar, plantaDoEstilo, gerar, validar, desenhar, paraPng, vistoriarObra, escolherTerreno, avancarObra, cuidarDoBosque, cuidarDaLavoura, cuidarDoRebanho, trabalharNaMina, voltarDaMina, prepararLuz, prepararPlano };
 
 /**
  * `frase`: como foi pedida, para o Arquiteto. `avisada`: quem pediu já sabe que ela espera a aprovação.
  * `erguida`: num campo, a cerca já está de pé e falta plantar ou trazer os bichos.
  * `equipe`: é de uma vila, e só um Golem mexe nela por vez. `recado`: o que falta contar a quem pediu.
  * `area`: num serviço de terreno, onde ele é feito. `luz`: o que já se fez para clarear, e de que é o poste.
+ * `vistoria`: numa obra da vila, o que a última conferência deixou por consertar. `so`: já estava de pé, e ele só veio conferir.
  */
 export type ObraGuardada = Campo & Mina & {
 	frase: string; avisada?: boolean; erguida?: boolean; equipe?: string; recado?: string; area?: Caixa2; poste?: string;
 	luz?: { voltas: number; tochas: number; antes: number; sobrou: number };
+	vistoria?: { so?: true; acabou?: true; erros?: number; amostra?: string[] };
 };
 type Desenho = Pick<Obra, "projeto" | "alicerce" | "chao" | "volta">;
 type Onde = Pos & { dimensao: string };
@@ -52,6 +56,8 @@ const LADO_GRANDE = 20;
 const PACIENCIA = 60 * 60_000;
 /** Lado da área, quando ninguém diz. A luz passa um pouco das obras que houver ali. */
 const LADO_DA_LUZ = 33;
+/** Um conserto pequeno que não acaba nisto espera material: fica para a próxima vistoria. */
+const PRAZO_DO_CONSERTO = 15 * 60_000;
 const LADO_DO_PLANO = 16;
 const EM_VOLTA = 8;
 const MAIOR_LUZ = 128;
@@ -89,6 +95,8 @@ export class Obras {
 	/** Tempo de trabalho desde o último bloco certo. */
 	readonly #semAvanco = new Map<number, { certos: number; ms: number }>();
 	readonly #desenhando = new Map<number, AbortController>();
+	/** O conserto em curso de cada obra. `obra` ausente: já foi feito, e falta conferir. */
+	readonly #consertos = new Map<number, { desde: number; obra?: Obra }>();
 	readonly #semProjeto = new Map<number, string>();
 	/** O último desenho gravado de cada obra. É grande, e só vai para o disco de novo se for trocado. */
 	readonly #gravado = new Map<number, Desenho>();
@@ -176,6 +184,16 @@ export class Obras {
 		this.#itens.set(o.id, o);
 		this.#gravarLista();
 		this.#comecar(o);
+		this.salvar(o);
+		return o;
+	}
+
+	/** Uma obra da vila já de pé, para conferir e consertar. O que ele anotou dela continua valendo. */
+	receberVistoria(autor: Dono, obra: ObraDaEquipe): ObraGuardada {
+		const antes = this.lista.find((o) => o.equipe === obra.chave);
+		const o = this.receber(autor, { ...obra, limpo: true });
+		Object.assign(o, { ...antes, ...o, terminou: antes?.terminou ?? Date.now(), vistoria: { so: true } });
+		this.#consertos.delete(o.id);
 		this.salvar(o);
 		return o;
 	}
@@ -304,7 +322,10 @@ export class Obras {
 		const comeco = Date.now();
 		const tudo = { ...meios, salvar: () => this.salvar(o) };
 		if (o.pedido.campo && o.pedido.campo !== "mina" && o.projeto) lembrarCerca(this.#ctx, cercaDe(o));
-		let r = o.erguida ? "pronto" : await this.#ferramentas.avancarObra(this.#ctx, o, tudo);
+		let r = o.erguida || o.vistoria ? "pronto" : await this.#ferramentas.avancarObra(this.#ctx, o, tudo);
+		// Na vila, só está pronta depois de conferida por quem está lá.
+		if (r === "pronto" && o.equipe !== undefined && !o.pedido.terreno && (o.vistoria?.so || !o.erguida) && !o.vistoria?.acabou) r = await this.#vistoriar(o, tudo);
+		if (o.vistoria?.so) return r;
 		if (r === "pronto" && o.pedido.campo) {
 			o.erguida = true;
 			r = await this.#servir(o, tudo, true);
@@ -317,6 +338,43 @@ export class Obras {
 		// Cavar um morro não põe bloco nenhum, e quem cuida de não rodar à toa ali é o canteiro.
 		if (r !== "pronto" && ms > PACIENCIA && !(o.pedido.terreno === "plano" && !o.limpo)) throw new ObraInviavel("faz uma hora que trabalho nela sem conseguir pôr mais nenhum bloco");
 		return r;
+	}
+
+	/** Compara com o projeto o que está de pé e conserta uma vez só. O que não sair fica contado, em vez de virar um laço. */
+	async #vistoriar(o: ObraGuardada, meios: MeiosDaObra): Promise<"pronto" | "andou" | "esperando"> {
+		const v = o.vistoria ??= {};
+		const conserto = this.#consertos.get(o.id);
+		if (conserto?.obra) {
+			let r: "pronto" | "andou" | "esperando" = "pronto";
+			try {
+				if (Date.now() - conserto.desde < PRAZO_DO_CONSERTO) r = await this.#ferramentas.avancarObra(this.#ctx, conserto.obra, { ...meios, salvar: () => {} });
+			} catch (x) {
+				if (!(x instanceof Falha || x instanceof SemPlano)) throw x;
+				this.#ctx.registrar(`não consertei tudo: ${x.message}`);
+			}
+			if (r !== "pronto") return r;
+			delete conserto.obra;
+		}
+		try {
+			const { erros, amostra, certos, total, conserto: fazer } = await this.#ferramentas.vistoriarObra(this.#ctx, o);
+			if (this.achar(o.id) !== o) return "andou";
+			Object.assign(o, { certos, total });
+			if (fazer && !conserto) {
+				this.#ctx.registrar(`vistoria: ${o.nome} tem ${erros} blocos a consertar (${amostra.join("; ")})`);
+				this.#consertos.set(o.id, { desde: Date.now(), obra: fazer });
+				this.salvar(o);
+				return "andou";
+			}
+			Object.assign(v, { acabou: true, erros, amostra });
+		} catch (x) {
+			// Acabou de erguer e não conseguiu conferir: a obra está feita, e o chefe manda alguém olhar depois.
+			if (!(x instanceof Falha) || v.so) throw x;
+			this.#ctx.registrar(`não conferi ${o.nome}: ${x.message}`);
+			v.acabou = true;
+		}
+		this.#consertos.delete(o.id);
+		this.salvar(o);
+		return "pronto";
 	}
 
 	/** Vai ao lugar, olha e desenha o serviço. Na luz, repete até não sobrar ponto escuro. */
@@ -474,7 +532,7 @@ export class Obras {
 		this.salvar(o);
 		this.#lembrar(o);
 		// Os baús da sala de baús são dele: é onde passa a guardar.
-		if (o.projeto?.nome === "armazém") for (const b of bausDoProjeto(o.projeto)) {
+		if (o.projeto?.nome === "armazém" && !o.vistoria?.so) for (const b of bausDoProjeto(o.projeto)) {
 			const onde = { x: o.origem!.x + b.x, y: o.origem!.y + b.y, z: o.origem!.z + b.z };
 			marcarMeu(this.#ctx, onde, true);
 			this.#ctx.memoria.lembrar({ tipo: "bau", chave: "chest", dimensao: o.dimensao, ...onde, dados: { itens: {} } });
@@ -497,6 +555,7 @@ export class Obras {
 		this.#desenhando.delete(o.id);
 		this.#semProjeto.delete(o.id);
 		this.#semAvanco.delete(o.id);
+		this.#consertos.delete(o.id);
 		this.#avisando.delete(o.id);
 		this.#ctx.separado = undefined;
 		this.#soltar(o);

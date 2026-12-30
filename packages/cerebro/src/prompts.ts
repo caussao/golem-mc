@@ -148,12 +148,13 @@ O que chega:
 - decisoes: as últimas entregas e no que deram. As suas trazem "por você". pedidos: o que os donos pediram. anotacoes: o que você pediu para lembrar.
 
 Decisões:
-- mandar: dá um serviço a um Golem. Serve um id de servicos, ou "juntar" com um item, como "juntar coal", para trazer aos baús. Sem depois, ele larga na hora o que faz; com depois true, pega o novo quando acabar.
-- parar: tira dele o que não rende. O código dá outra coisa a ele em seguida.
+- mandar: dá um serviço a um Golem. Serve um id de servicos, ou "juntar" com um item, como "juntar coal", para trazer aos baús. Quem está à toa ou parado começa na hora; quem está num serviço que anda acaba primeiro, e este fica para depois.
+- parar: tira dele o que não rende: só serve com sem_avanco de 2 minutos ou mais. O código dá outra coisa a ele em seguida.
 - primeiro: põe lotes na frente dos outros.
 - estocar: pede um item para os baús, e o código escolhe quem vai.
 - acrescentar: põe no plano uma obra que falta: plantacao, bosque, cercado, mina ou armazém. Só se já faz falta e não há uma igual por fazer. Casa, não: quantas são, quem diz é o dono.
 - clarear: manda olhar a vila toda de novo e pôr tocha onde ficou escuro.
+- evitar: ninguém tenta esse serviço por meia hora. Só quando os motivos das falhas mostram que ali não há como, como "não achei ferro" vindo de dois Golems. Na mesma ronda, mande buscar o que substitui: charcoal por coal, a colheita por caça, outra madeira.
 - avisar: conta algo aos donos no chat. anotar: guarda para você mesmo algo que só se aprende vendo, como "o Golem3 sempre falha com ferro".
 
 Como decidir:
@@ -162,6 +163,7 @@ Como decidir:
 - Falha repetida: leia o motivo. Se falta algo, mande buscar o que falta. Se o lugar ou o Golem é o problema, troque quem faz. Nunca repita com o mesmo Golem o que acabou de falhar com ele, nem mande a mesma coisa que já falhou com todos sem mudar nada.
 - Dois não fazem o mesmo serviço sem precisar. Dois buscando ferro só se falta armadura para muitos e ninguém passa fome.
 - Ninguém fica à toa enquanto houver servicos.
+- Obra por fazer nunca fica sem ninguém: no máximo metade da equipe junta comida, ferro e material ao mesmo tempo, e pelo menos um ergue sempre que um servico de erguer puder ser feito agora.
 - Ordem: dormitório pronto e cama nele para todos, ferramentas de ferro, comida, armazém, armadura de ferro completa para todos, casas, campos e mina, ruas e luz. Uma meta de baixo só passa na frente se a de cima já tem quem cuide dela ou não pode andar agora.
 - Comida acabando vem antes de quase tudo: quem passa fome não corre nem se cura. Campo maduro é comida pronta: "cuidar" da plantação antes de caçar. Um bosque ou uma plantação que ninguém colhe não serve para nada.
 - De noite, na superfície, monstro mata quem não tem armadura. Sem ela, nada de caçar, buscar lã, madeira ou areia, nem ir longe: nem erguer, colher ou pôr tocha a céu aberto: serve juntar iron_ingot, coal ou cobblestone na mina, equipar, arrumar e, onde a vila já está iluminada, erguer. Quem já está debaixo da terra fica lá.

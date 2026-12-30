@@ -1,7 +1,7 @@
 import type { Estado, Pos } from "@golem/corpo";
 import type { Passo } from "@golem/planejador";
 import { type Contexto, esperarAte, Falha, noPlano } from "./contexto.ts";
-import { pontosDeComida, tenho } from "./inventario.ts";
+import { comidaPronta, pontosDeComida, tenho } from "./inventario.ts";
 import { alturaEm } from "./mover.ts";
 import { abrigar, eNoite, faltaParaNoite } from "./sobreviver.ts";
 import { armadurado } from "./vestir.ts";
@@ -62,12 +62,13 @@ export const E_NOITE = "é noite, e sem armadura eu não vou caçar longe";
 /** Serviço que só vale tentar de novo com sol. */
 export class SoDeDia extends Falha {}
 /** Um bicho a esta distância não é viagem. */
-const AO_LADO = 16;
+export const AO_LADO = 16;
 
 /** Sair atrás de bicho no escuro e sem armadura custa a vida. Com ele ao lado, ou com a fome no fim, não há o que esperar. */
 export async function cacaDeDia(ctx: Contexto, p: Passo, fomeNoFim: number): Promise<boolean> {
 	if (p.tipo !== "cacar" || !(await indefesoNoEscuro(ctx))) return false;
-	if ((await ctx.corpo.estado()).fome <= fomeNoFim) return false;
+	// Com o almoço pronto na mochila a fome se resolve ali mesmo.
+	if ((await ctx.corpo.estado()).fome <= fomeNoFim && ![...(await tenho(ctx)).keys()].some(comidaPronta)) return false;
 	return !(await ctx.corpo.entidades(AO_LADO, ["passive"])).some((b) => p.mobs.includes(b.tipo));
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Cerebro, type DecisaoDoChefe, type QuadroDaEquipe, type Ronda, SemIA } from "@golem/cerebro";
-import { comTudo, oque } from "./mentira.ts";
+import { comTudo, obrasEmCurso, oque } from "./mentira.ts";
 
 const casa = (l: any) => l.tipo === "casa";
 /** Uma IA que responde o que o teste mandar, na hora em que ele mandar. */
@@ -29,6 +29,9 @@ test("a ronda recebe a situação toda, e o que ela manda chega ao Golem com o m
 	assert.match(q.hora, /dia, faltam \d+ min/);
 	assert.ok(q.metas.length >= 6 && q.servicos.length > 0 && q.lotes.length > 0);
 	const g2 = m.golems[1]!;
+	assert.equal(g2.atual?.tipo, "erguer", "a obra anda: ele acaba primeiro");
+	g2.acabar();
+	await voltas(m, 3);
 	assert.ok(g2.historico.some((t) => t.tipo === "juntar" && t.item === "coal" && t.quantidade === 20), g2.historico.map((t) => t.texto).join());
 	assert.equal(m.ditos.filter((d) => d === "falta carvão, G2 vai buscar").length, 1);
 });
@@ -95,4 +98,38 @@ test("quem falhou não recebe de novo a mesma coisa enquanto outro pode, nem dep
 	for (let i = 0; i < 60; i++) await m.passar(outro);
 	assert.equal(g.historico.filter((t) => t.tipo === "erguer" && t.obra.chave === lote).length, 1, g.historico.map((t) => t.texto).join());
 	assert.ok(m.golems.every((x) => x.atual), "ninguém parado");
+});
+
+test("a IA não tira ninguém de um serviço que anda: nem mandando, nem parando; do que parou, sim", async () => {
+	let decide: DecisaoDoChefe[] = [];
+	const { quadros, cerebro } = ia(() => decide.splice(0));
+	const m = await comTudo(["G1", "G2"], casa, { cerebro });
+	await voltas(m, 3);
+	const g1 = m.golems.find((g) => g.atual?.tipo === "erguer")!;
+	const golem = g1 === m.golems[0] ? "G1" : "G2", obra = g1.atual!;
+	decide = [{ tipo: "parar", golem, motivo: "x" }];
+	for (let i = 0; i < 400 && decide.length > 0; i++) { g1.andar(0); await voltas(m, 1); }
+	assert.ok(quadros.length > 0 && decide.length === 0, "a IA decidiu");
+	for (let i = 0; i < 3; i++) { g1.andar(0); await voltas(m, 1); }
+	assert.equal(g1.atual, obra, "anda: fica");
+	decide = [{ tipo: "parar", golem, motivo: "não sai do lugar" }];
+	for (let i = 0; i < 400 && g1.atual === obra; i++) await voltas(m, 1);
+	assert.equal(decide.length, 0, "foi ela");
+	assert.notEqual(g1.atual, obra, "parado: troca");
+});
+
+test("com metade da equipe juntando e ninguém numa obra, a IA não manda mais um juntar", async () => {
+	let mandou = false;
+	const { cerebro } = ia((q) => {
+		if (mandou) return [];
+		mandou = true;
+		return q.golems.map((g, i) => ({ tipo: "mandar" as const, golem: g.nome, servico: `juntar ${["coal", "comida", "iron_ingot", "oak_log"][i]}`, motivo: "falta" }));
+	});
+	const m = await comTudo(["G1", "G2", "G3", "G4"], casa, { cerebro });
+	for (const k of ["bread", "iron_ingot", "birch_log", "oak_log", "coal"]) delete m.bau[k];
+	await voltas(m, 80);
+	assert.ok(mandou);
+	for (const g of m.golems) if (g.atual) m.acabar(g);
+	await voltas(m, 3);
+	assert.ok(obrasEmCurso(m.golems).length >= 1, m.golems.map(oque).join());
 });

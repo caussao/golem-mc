@@ -22,7 +22,17 @@ const meioDe = (a: Caixa2, y: number): Pos => ({ x: a.x + Math.floor(a.largura /
 async function irAoMeio(ctx: Contexto, area: Caixa2, y: number): Promise<void> {
 	const e = await ctx.corpo.estado();
 	const meio = centro(meioDe(area, y));
-	if (noPlano(e, meio) > 24) await irPara(ctx, meio, { alcance: 12, prazo: 120 + noPlano(e, meio) });
+	if (noPlano(e, meio) <= 24) return;
+	try {
+		await irPara(ctx, meio, { alcance: 12, prazo: 120 + noPlano(e, meio) });
+	} catch (x) {
+		if (!(x instanceof Falha)) throw x;
+		// O meio pode cair num barranco ou num telhado: se daqui já se vê a área toda, basta.
+		const [x1, z1] = [area.x + area.largura - 1, area.z + area.fundo - 1];
+		const cantos = await ctx.corpo.blocos([[area.x, area.z], [x1, area.z], [area.x, z1], [x1, z1]].map(([cx, cz]) => ({ x: cx!, y, z: cz! })));
+		if (cantos.some((b) => !b.carregado)) throw x;
+		ctx.registrar(`meço daqui mesmo: ${x.message}`);
+	}
 }
 
 async function ler(ctx: Contexto, celulas: Iterable<Pos>, anotar: (b: Awaited<ReturnType<Contexto["corpo"]["blocos"]>>[number]) => void): Promise<void> {

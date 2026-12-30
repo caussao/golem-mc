@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Estado } from "@golem/corpo";
 import { type Contexto, esperarAbrigado } from "@golem/habilidades";
 import { Memoria } from "@golem/memoria";
-import { comidaGuardada, comidaParaObra, necessidades, precisaComerJa } from "../src/necessidades.ts";
+import { comidaGuardada, comidaParaObra, necessidades, precisaComerJa, refeicaoAMao } from "../src/necessidades.ts";
 
 const corpo = (vida: number, fome: number) => ({ vida, vidaMaxima: 20, fome }) as Estado;
 
@@ -105,6 +105,12 @@ test("quase sem vida e sem nada pronto para comer, a comida de perto vem antes d
 	itens = { bread: 1 };
 	assert.equal(await precisaComerJa(ctx), false);
 	assert.ok(!(await necessidades(ctx, estado)).some((v) => v.nome === "comida para me curar"));
+	assert.equal(await refeicaoAMao(ctx), false, "tem o que comer");
+	for (const [leva, fome, vale] of [[{ chicken: 10, furnace: 1, wooden_pickaxe: 1 }, 6, true], [{ chicken: 10, furnace: 1, wooden_pickaxe: 1 }, 18, false], [{ cobblestone: 20 }, 6, false]] as const) {
+		itens = leva;
+		Object.assign(estado, corpo(18, fome));
+		assert.equal(await refeicaoAMao(ctx), vale, JSON.stringify(leva) + fome);
+	}
 	itens = {};
 	Object.assign(estado, corpo(5, 19));
 	assert.equal(await precisaComerJa(ctx), false, "com a fome cheia a vida volta sozinha");

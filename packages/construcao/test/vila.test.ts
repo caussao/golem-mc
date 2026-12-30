@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, acrescentarDormitorio, alongarRua, chaoDoLote, colunaEm, comEstacao, completar, dormitorioPronto, ESTILOS, gerar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
-	tirar, trocar, validar, type Vila, VilaInviavel, voltaDoLote,
+	acrescentar, acrescentarDormitorio, alongarRua, bausDoProjeto, chaoDoLote, colunaEm, comEstacao, completar, dormitorioPronto, ESTILOS, gerar, girar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, projetoDoDormitorio, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	tirar, trocar, vagasDeCama, validar, type Vila, VilaInviavel, voltaDoLote,
 } from "../src/index.ts";
 
 function relevo(raio: number, y: (x: number, z: number) => number, ruim: (x: number, z: number) => boolean = () => false): Relevo {
@@ -79,8 +79,8 @@ test("as camas ficam dentro do dormitório: coberto, claro, com porta, cabeceira
 		assert.deepEqual([abrigo.tipo, abrigo.nome, validar(projetoDoDormitorio("spruce"))], ["casa", "dormitório", []], "fechado, com porta e sem ponto escuro");
 		assert.ok(casas(v).every((c) => Math.hypot(c.area.x - v.centro.x, c.area.z - v.centro.z) > 0) && Math.hypot(o!.x + p!.entrada.x - v.centro.x, o!.z + p!.entrada.z - v.centro.z) < 30, "junto da praça");
 		const camas = lugaresDasCamas(v, r, 8);
-		assert.ok(camas.length >= 6, `${camas.length} camas`);
-		const livre = new Set(p!.vazios.map((c) => `${o!.x + c.x},${o!.y + c.y},${o!.z + c.z}`)), teto = new Set(p!.blocos.filter((b) => b.y === 4).map((b) => `${o!.x + b.x},${o!.z + b.z}`));
+		assert.ok(camas.length >= 5, `${camas.length} camas: uma de folga para quatro Golems`);
+		const livre = new Set(p!.vazios.map((c) => `${o!.x + c.x},${o!.y + c.y},${o!.z + c.z}`)), teto = new Set(p!.blocos.filter((b) => b.y === 3).map((b) => `${o!.x + b.x},${o!.z + b.z}`));
 		const usadas = new Set(camas.flatMap((c) => [`${c.x},${c.z}`, `${c.x},${c.z - 1}`]));
 		assert.equal(usadas.size, camas.length * 2);
 		for (const c of camas) {
@@ -93,6 +93,47 @@ test("as camas ficam dentro do dormitório: coberto, claro, com porta, cabeceira
 		assert.deepEqual(lugaresDasCamas(v, r, 8), camas, "o lugar de cada um não muda");
 		assert.throws(() => trocar(v, r, abrigo.id, { estilo: "torre" }), VilaInviavel);
 	}
+});
+
+test("dormitório virado para qualquer lado: dois baús que abrem, alcançáveis com todas as camas armadas, e a porta livre", () => {
+	for (const giro of [0, 1, 2, 3] as const) {
+		const p = girar(projetoDoDormitorio("oak"), giro), camas = vagasDeCama(p), baus = bausDoProjeto(p);
+		assert.equal(baus.length, 2, "dois baús simples, nenhum duplo");
+		assert.ok(camas.length >= 5, `${camas.length} camas no giro ${giro}`);
+		const livre = new Set(p.vazios.map((c) => `${c.x},${c.y},${c.z}`)), camada = new Set(camas.flatMap((c) => [`${c.x},${c.z}`, `${c.x},${c.z - 1}`]));
+		const porta = p.blocos.find((b) => b.y === 1 && /_door/.test(b.estado))!;
+		const fila = [{ x: porta.x, z: porta.z }], visto = new Set([`${porta.x},${porta.z}`]);
+		for (const c of fila) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+			const k = `${c.x + dx},${c.z + dz}`;
+			assert.ok(c !== fila[0] || !camada.has(k), "cama diante da porta");
+			if (visto.has(k) || camada.has(k) || !livre.has(`${c.x + dx},1,${c.z + dz}`) || !livre.has(`${c.x + dx},2,${c.z + dz}`)) continue;
+			visto.add(k);
+			fila.push({ x: c.x + dx, z: c.z + dz });
+		}
+		for (const b of baus) {
+			const emCima = p.blocos.find((o) => o.x === b.x && o.y === 2 && o.z === b.z)?.estado;
+			assert.ok(/^wall_torch/.test(emCima ?? "") && !camada.has(`${b.x},${b.z}`), "em cima só a tocha, que não impede de abrir");
+			assert.ok([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => visto.has(`${b.x + dx!},${b.z + dz!}`)), `baú em ${b.x},${b.z} sem acesso no giro ${giro}`);
+		}
+	}
+});
+
+test("o dormitório cabe na primeira tarde: só madeira até fechar, e pouca", () => {
+	const p = projetoDoDormitorio("oak"), itens = new Map<string, number>();
+	for (const b of p.blocos) { const { item, quantidade } = itemDe(b.estado); itens.set(item, (itens.get(item) ?? 0) + quantidade); }
+	assert.deepEqual([...itens.keys()].filter((i) => !/^oak_|^(dirt|chest|torch)$/.test(i)), [], "nem pedra, nem picareta");
+	const n = (i: string) => itens.get(i) ?? 0;
+	const toras = n("oak_log") + (n("oak_planks") + Math.ceil(n("oak_slab") / 6) * 3 + 6 + n("chest") * 8) / 4;
+	assert.ok(toras <= 30, `${toras} toras`);
+	assert.ok(n("torch") <= 4, "um carvão só");
+});
+
+test("entre um lote perto e torto e um plano logo adiante, o dormitório fica no plano", () => {
+	// Perto da praça o chão sobe e desce de coluna em coluna; dali em diante é liso.
+	const r = relevo(raioDaVila(8), (x, z) => 64 + (Math.hypot(x, z) < 24 && Math.abs(z) > 3 && Math.abs(x) > 3 ? (x + z) & 1 : 0));
+	const v = planejarVila(pedido(), r), l = v.lotes.find((o) => o.dormitorio)!;
+	const terra = l.alicerce!.length + voltaDoLote(v, r, l).length;
+	assert.ok(terra < 25, `${terra} blocos de terra`);
 });
 
 test("vila de antes, sem dormitório: ele entra depois; sem ele, as camas vão para uma casa pronta", () => {

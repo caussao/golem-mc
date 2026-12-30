@@ -6,6 +6,7 @@ import { deixarNoBau, porBau, tirarParaArrumar } from "./guardar.ts";
 import { aoEncher, cabeNaMochila, eCrua, forca, maxPilha, tenho } from "./inventario.ts";
 import { aguardarTrajeto, irPara } from "./mover.ts";
 import { indefesoNoEscuro, naSuperficie, PERTO_NO_ESCURO } from "./noite.ts";
+import { entregaEsperaODia } from "./subsolo.ts";
 import { ficaComigo, guardarTudo } from "./passeios.ts";
 import { dentroDe, protegidas } from "./protegidas.ts";
 import { lerRelevo } from "./terreno.ts";
@@ -129,6 +130,8 @@ const NO_CHAO = 9;
  * `falta-bau`: ele não tem um para pôr.
  */
 export async function abastecer(ctx: Contexto, item: string, quantidade: number, lugares: readonly Pos[]): Promise<"pronto" | "falta-bau"> {
+	// O chefe ainda procura onde vai ser a vila: isto segue na mochila.
+	if (lugares.length === 0) return "pronto";
 	const tem = (await tenho(ctx)).get(item) ?? 0;
 	/** Quanto fica com ele depois de entregar. */
 	const fica = Math.max(0, tem - quantidade);
@@ -208,7 +211,8 @@ export async function pausarParaGuardar(ctx: Contexto, s: EmServico): Promise<"n
 	const fica = comLeva((i) => ctx.separado?.has(i) || s.leva(i), deUso(itens));
 	if (pilhasASoltar(itens, fica) < (pilhas >= LOTADA ? 3 : 6)) return "nada";
 	const [perto] = e.dimensao === "overworld" ? [...s.lugares].sort((a, b) => noPlano(a, e) - noPlano(b, e)) : [];
-	const ate = await indefesoNoEscuro(ctx) ? PERTO_NO_ESCURO : pilhas >= LOTADA ? VOLTA_LONGA : VOLTA_CURTA;
+	// De noite, em equipe, o que pesa fica no buraco: quem abre espaço ali joga fora a pedra, e o resto sobe com o sol.
+	const ate = await entregaEsperaODia(ctx, s.lugares) ? 0 : await indefesoNoEscuro(ctx) ? PERTO_NO_ESCURO : pilhas >= LOTADA ? VOLTA_LONGA : VOLTA_CURTA;
 	const nosDaEquipe = perto !== undefined && noPlano(perto, e) <= ate && perto.y - e.y <= NO_FUNDO;
 	const aqui = pilhas >= LOTADA && ((itens.get("chest") ?? 0) > 0 || daParaUmBau(itens)) && !protegidas(ctx, e.dimensao).some((c) => dentroDe(c, e, 3));
 	if (!nosDaEquipe && !aqui) return "nada";

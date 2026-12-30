@@ -231,17 +231,19 @@ export function conferirRonda(bruta: Ronda, q: QuadroDaEquipe, jogo: Conhecido):
 	const nomes = q.golems.map((g) => g.nome), oferecidos = new Set(q.servicos.map((s) => s.id));
 	const item = (nome: string) => (idDe(nome) === "comida" ? "comida" : filtro.item(nome));
 	const mandados = new Set<string>();
+	const acharServico = (s: string) => {
+		const [verbo, ...resto] = s.trim().split(/\s+/);
+		const pedido = verbo === "juntar" ? item(resto.join("_")) : undefined;
+		return verbo === "juntar" ? pedido && `juntar ${pedido}` : oferecidos.has(s.trim()) ? s.trim() : undefined;
+	};
 	const decisoes = bruta.decisoes.slice(0, MAIS_DECISOES).flatMap((d): DecisaoDoChefe[] => {
 		const motivo = "motivo" in d ? limpo(d.motivo, 160) : "";
 		switch (d.tipo) {
 			case "mandar": {
-				const golem = acharGolem(nomes, d.golem);
-				const [verbo, ...resto] = d.servico.trim().split(/\s+/);
-				const pedido = verbo === "juntar" ? item(resto.join("_")) : undefined;
-				const servico = verbo === "juntar" ? pedido && `juntar ${pedido}` : d.servico.trim();
-				if (!golem || mandados.has(golem) || !servico || (verbo !== "juntar" && !oferecidos.has(servico))) return [];
+				const golem = acharGolem(nomes, d.golem), servico = acharServico(d.servico);
+				if (!golem || mandados.has(golem) || !servico) return [];
 				mandados.add(golem);
-				return [{ tipo: "mandar", golem, servico, ...(verbo === "juntar" && d.quantidade !== undefined ? { quantidade: limitar(d.quantidade, 1, MAIOR_VIAGEM) } : {}), ...(d.depois === true ? { depois: true } : {}), motivo }];
+				return [{ tipo: "mandar", golem, servico, ...(servico.startsWith("juntar ") && d.quantidade !== undefined ? { quantidade: limitar(d.quantidade, 1, MAIOR_VIAGEM) } : {}), ...(d.depois === true ? { depois: true } : {}), motivo }];
 			}
 			case "parar": {
 				const golem = acharGolem(nomes, d.golem);
@@ -258,6 +260,10 @@ export function conferirRonda(bruta: Ronda, q: QuadroDaEquipe, jogo: Conhecido):
 			}
 			case "acrescentar": return [{ tipo: "acrescentar", pedido: pedidoDeObra(d.pedido), motivo }];
 			case "clarear": return [{ tipo: "clarear", motivo }];
+			case "evitar": {
+				const servico = acharServico(d.servico);
+				return servico ? [{ tipo: "evitar", servico, motivo }] : [];
+			}
 			case "avisar":
 			case "anotar": {
 				const texto = limpo(d.texto, d.tipo === "avisar" ? 200 : 160);
