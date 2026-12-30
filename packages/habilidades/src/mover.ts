@@ -10,7 +10,7 @@ import { descerCavando, subirCavando } from "./galeria.ts";
 import { atalhoPeloColega, LONGE_A_PE, saidaPeloColega } from "./jogadores.ts";
 import { indefesoNoEscuro } from "./noite.ts";
 import { cruza, dentroDe, protegidas } from "./protegidas.ts";
-import { Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
+import { beirada, Freio, QUEDA_QUE_DOI, rumoSeguro } from "./queda.ts";
 import { semChegada } from "./chegada.ts";
 import { levarBancada } from "./fabricar.ts";
 import { refazerPicareta } from "./ferramenta.ts";
@@ -312,6 +312,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 	const alcance = o.alcance ?? 2;
 	let fim = Date.now() + (o.prazo ?? 300) * 1000;
 	let falhas = 0;
+	let espremido = 0;
 	let melhor = Infinity;
 	let avancou = Date.now();
 	let obras: ReturnType<typeof protegidas> | undefined;
@@ -431,6 +432,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 		}
 		if (!partiu) {
 			await freio.soltar(ctx);
+			if (espremido < VEZES_ESPREMIDO && await darPassagem(ctx, destino, espremido++)) continue;
 			falhas++;
 			await desencalhar(ctx, destino, falhas);
 			continue;
@@ -465,6 +467,7 @@ async function andarFreando(ctx: Contexto, destino: Pos, o: Ida, freio: Freio): 
 			if (deNovo && !(await subirDegrau(ctx, destino)) && ++falhas >= 2) await desencalhar(ctx, destino, falhas);
 		} else if (motivo === "escada" || motivo === "freio") continue;
 		else if (motivo !== "reached") {
+			if (espremido < VEZES_ESPREMIDO && await darPassagem(ctx, destino, espremido++)) continue;
 			falhas++;
 			if (falhas >= 2) await desencalhar(ctx, destino, falhas);
 		} else if (distancia(await ctx.corpo.estado(), e) < 0.5) {
@@ -594,6 +597,30 @@ async function descerDaColuna(ctx: Contexto): Promise<void> {
 		if (!(await quebrar(ctx, sob))) break;
 		if (!(await esperarAte(ctx, 2_000, async () => { const n = await corpo.estado(); return n.noChao && pes(n).y < p.y; }))) break;
 	}
+}
+
+const VEZES_ESPREMIDO = 6;
+/**
+ * Quatro chegando juntos à porta do dormitório travam uns nos outros, e cada um achava que não havia caminho. Espera um pouco,
+ * cada um um tanto, para não recomeçarem juntos; se o colega está parado ali, passa por ele.
+ */
+async function darPassagem(ctx: Contexto, destino: Pos, vez: number): Promise<boolean> {
+	const { corpo } = ctx, e = await corpo.estado();
+	const colega = (await corpo.entidades(3, ["player"])).find((x) => noPlano(x, e) < 1.6 && Math.abs(x.y - e.y) < 1.5);
+	if (!colega) return false;
+	if (vez === 0) ctx.registrar(`há um colega no caminho, em ${texto(colega)}: espero a vez`);
+	await ctx.respirar(300 + Math.random() * 1_200);
+	if (vez % 2 === 0) return true;
+	const agora = await corpo.estado(), ainda = (await corpo.entidades(3, ["player"])).some((x) => x.uuid === colega.uuid && noPlano(x, colega) < 0.4);
+	if (!ainda || noPlano(destino, agora) < 0.5 || await beirada(ctx, agora, destino)) return true;
+	await corpo.olhar({ x: destino.x, y: agora.y + 1.6, z: destino.z });
+	await corpo.teclas({ frente: true, correr: true });
+	try {
+		await ctx.respirar(500);
+	} finally {
+		await corpo.teclas({});
+	}
+	return true;
 }
 
 /** O que alguém larga de passagem. Móvel da casa e bloco da obra, não. */
