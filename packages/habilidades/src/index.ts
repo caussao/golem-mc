@@ -26,6 +26,7 @@ export * from "./noite.ts";
 export * from "./folego.ts";
 export * from "./observar.ts";
 export * from "./passeios.ts";
+export * from "./posto.ts";
 export * from "./expedicao.ts";
 export * from "./protegidas.ts";
 export * from "./queda.ts";

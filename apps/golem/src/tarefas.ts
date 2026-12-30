@@ -54,6 +54,8 @@ export interface Meios {
 	obra?(): Promise<Avanco>;
 	/** Como `avancar`, sem contar com o que já está nos baús. Só para tarefa da equipe. */
 	juntar?(pedido: Pedido): Promise<Avanco>;
+	/** Longe e sem mais nada a fazer ali: volta pelo atalho até perto destes baús. */
+	paraCasa?(destino: Pos | undefined): Promise<void>;
 	/** Recebe o terreno que o chefe pediu para olhar. */
 	guardarRelevo?(r: Relevo): Promise<void>;
 	/** Um pouco do serviço numa plantação, num cercado ou numa mina que já existe. */
@@ -188,6 +190,7 @@ export async function fazerTarefa(ctx: Contexto, t: Andamento, autor: Dono | und
 				return "andou";
 			}
 			if (await entregaEsperaODia(ctx, tarefa.baus)) return renderAteClarear(ctx, tarefa.item, meios);
+			await meios.paraCasa?.(tarefa.baus[0]);
 			// Se morreu no caminho, entrega o que ainda tiver.
 			if (await abastecer(ctx, tarefa.item, tarefa.quantidade, tarefa.baus) === "pronto") {
 				if (tarefa.tambem?.length) await aliviar(ctx, tarefa.baus, () => false, 1);

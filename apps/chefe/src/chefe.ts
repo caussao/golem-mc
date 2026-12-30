@@ -540,6 +540,8 @@ export class Chefe implements Central {
 			const r = this.#respondeu(c.id);
 			if (!r) continue;
 			const dele = this.#estado.entregas.find((e) => e.golem === c.id);
+			// Ele e um colega combinaram um posto: em um ou dois minutos os dois voltam ao que faziam.
+			if (r.posto) continue;
 			if (!dele && r.livre) await this.#entregarA(c, r);
 			// De noite e sem armadura ele se fecha no chão com o serviço que tem, e volta a ele quando clareia: outro só o faria sair no escuro.
 			else if (!dele || this.#exposto(r) || this.#anda(dele) || (dele.porque !== undefined && dele.tipo === "juntar")) continue;
@@ -627,7 +629,7 @@ export class Chefe implements Central {
 			const r = this.#respondeu(c.id), antes = this.#lugares.get(c.id);
 			if (this.#caidos.has(c.id)) this.#lugares.delete(c.id);
 			if (!r) continue;
-			if (r.onde && (!antes || r.fechado || Math.hypot(r.onde.x - antes.x, r.onde.y - antes.y, r.onde.z - antes.z) > NO_LUGAR)) this.#lugares.set(c.id, { x: r.onde.x, y: r.onde.y, z: r.onde.z, desde: agora });
+			if (r.onde && (!antes || r.fechado || r.posto || Math.hypot(r.onde.x - antes.x, r.onde.y - antes.y, r.onde.z - antes.z) > NO_LUGAR)) this.#lugares.set(c.id, { x: r.onde.x, y: r.onde.y, z: r.onde.z, desde: agora });
 			if (!r.fechado) this.#fechados.delete(c.id);
 			else if (!this.#fechados.has(c.id)) this.#fechados.set(c.id, r.leva ?? {});
 			if (!r.livre || entregas.some((e) => e.golem === c.id)) this.#aToa.delete(c.id);
@@ -897,6 +899,7 @@ export class Chefe implements Central {
 				const oque = d.tipo === "mandar" ? `${d.golem} em ${d.servico}` : `parar ${d.golem}`;
 				if (!c || !r) return this.#recusar(oque, "ele está desligado");
 				const dele = estado.entregas.find((e) => e.golem === c.id);
+				if (r.posto) return this.#recusar(oque, `ele ${r.posto.papel === "guarda" ? `segura o lugar de ${r.posto.com}` : `foi em casa, e ${r.posto.com} segura o lugar dele`} por um ou dois minutos`);
 				if (r.pausado || (!dele && !r.livre)) return this.#recusar(oque, "ele está com um pedido de um dono");
 				if (s.maos.get(c.id) !== dele?.chave) return this.#registrar(`${oque}: ele já mudou de serviço, fica como está`);
 				if (dele && d.tipo === "mandar" && this.#oque(dele).trim() === d.servico) return;
@@ -985,7 +988,7 @@ export class Chefe implements Central {
 		if (baus.length === 0) return;
 		const pode = this.#contatos.flatMap((c) => {
 			const r = this.#respondeu(c.id), e = entregas.find((x) => x.golem === c.id);
-			if (!r || r.pausado || r.fechado || !(r.livre || e) || !this.#prepara(r) || !r.sabe.includes("juntar") || this.#exposto(r) || this.#noEscuro(c, COMIDA) || this.#castigado(c.id, `juntar ${COMIDA}`)) return [];
+			if (!r || r.pausado || r.posto || r.fechado || !(r.livre || e) || !this.#prepara(r) || !r.sabe.includes("juntar") || this.#exposto(r) || this.#noEscuro(c, COMIDA) || this.#castigado(c.id, `juntar ${COMIDA}`)) return [];
 			if (e && (e.tipo === "equipar" || e.tipo === "dormir" || e.item === CAMA || e.lote === this.#semAbrigo()?.id && e.lote !== undefined || this.#estado.pedidos?.some((p) => p.item === e.item && !p.dela))) return [];
 			return [{ c, r, e }];
 		});
@@ -1036,7 +1039,9 @@ export class Chefe implements Central {
 		// Quem não respondeu nesta volta responde na outra.
 		if (equipe.length === 0 || equipe.some(({ r }) => !r)) return "";
 		for (const { c, r } of equipe) {
-			if (r.pausado || !(r.livre || this.#estado.entregas.some((e) => e.golem === c.id))) return `${r.nome} está com um dono`;
+			// O de um minuto acaba logo; o da noite inteira não vale a cama de todos.
+			if (r.posto && !r.posto.noite) return "";
+			if (r.pausado || !(r.livre || r.posto || this.#estado.entregas.some((e) => e.golem === c.id))) return `${r.nome} está com um dono`;
 			if (!r.sabe.includes("mutirao") || !r.onde || r.onde.dimensao !== vila.dimensao) return `${r.nome} não pode vir`;
 		}
 		// Quem está indo pegar a sua ainda a deixa contada no baú: o guia foi atrás de duas que já tinham saído.
@@ -1139,7 +1144,7 @@ export class Chefe implements Central {
 		const equipe = this.#contatos.filter((c) => this.#vistos.has(c.id) && !this.#caidos.has(c.id)).map((c) => ({ c, r: this.#respondeu(c.id), e: entregas.find((x) => x.golem === c.id) }));
 		const pode = ({ c, r, e }: (typeof equipe)[number]) => {
 			const cama = r?.tem?.cama;
-			return r !== undefined && !r.pausado && !r.fechado && agora - (this.#ferido.get(c.id) ?? -Infinity) > EM_BRIGA && (noite || (cama !== undefined && dentro(cama))) && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
+			return r !== undefined && !r.pausado && !r.posto && !r.fechado && agora - (this.#ferido.get(c.id) ?? -Infinity) > EM_BRIGA && (noite || (cama !== undefined && dentro(cama))) && this.#prepara(r) && r.sabe.includes("dormir") && (r.livre || e !== undefined) && cama !== undefined && r.onde !== undefined && this.#longeDaVila(r) !== Infinity
 				&& this.#onde.junto(cama) && Math.hypot(cama.x - r.onde.x, cama.z - r.onde.z) <= (noite ? PERTO_DA_CAMA : LONGE_DA_CAMA) && cama.y - r.onde.y < (noite ? FUNDO : FUNDO * 2);
 		};
 		if (equipe.length === 0 || !equipe.every(pode)) return;
@@ -1291,7 +1296,7 @@ export class Chefe implements Central {
 	async #abrirMaos(): Promise<void> {
 		const equipe = this.#equipados();
 		if (this.#estado.fase !== "erguendo" || equipe.length < 2 || this.#contatos.some((c) => this.#respondeu(c.id)?.livre)) return;
-		const obras = this.#erguendo().filter((e) => this.#respondeu(e.golem) && !this.#anda(e));
+		const obras = this.#erguendo().filter((e) => this.#respondeu(e.golem) && !this.#respondeu(e.golem)!.posto && !this.#anda(e));
 		const certos = (e: Entrega) => this.#estado.obras[e.lote!]?.certos ?? 0;
 		const maximo = maximoErguendo(equipe.length, true);
 		const urgente = this.#semAbrigo() ?? this.#semArmazem();
@@ -1517,7 +1522,7 @@ export class Chefe implements Central {
 				this.#salvar();
 			}
 			// Fechado no chão ele cava sem que a tarefa ande: isso não é estar parado, e de noite, sem armadura, ninguém o troca. Na cama, espera escurecer.
-			if (e.tipo === "dormir" ? r.hora?.noite === false : r.fechado || this.#exposto(r)) e.mudou = this.#agora();
+			if (e.tipo === "dormir" ? r.hora?.noite === false : r.fechado || r.posto || this.#exposto(r)) e.mudou = this.#agora();
 			const parado = r.hora?.noite === false && this.#parado(c.id) > this.#prazos.travou / 2;
 			const semCamaDaCasa = d.estado === "falhou" ? this.#soFaltaACama(e, d) : 0;
 			if (d.estado === "pronto" || semCamaDaCasa > 0) {
@@ -1994,7 +1999,7 @@ export class Chefe implements Central {
 		for (const c of this.#contatos) {
 			const r = this.#respondeu(c.id);
 			if (r && this.#exposto(r)) this.#daNoite.add(c.id);
-			if (r?.hora?.noite !== false || !this.#daNoite.delete(c.id) || !this.#vila || !this.#relevo || r.pausado) continue;
+			if (r?.hora?.noite !== false || r.posto || !this.#daNoite.delete(c.id) || !this.#vila || !this.#relevo || r.pausado) continue;
 			const dele = this.#estado.entregas.find((e) => e.golem === c.id), leva = r.leva ?? {};
 			// Já tem quase tudo o que foi buscar: ele mesmo leva, com o resto junto.
 			if (dele ? dele.tipo !== "juntar" || ((leva[dele.item!] ?? 0) + (dele.item === LINGOTE ? leva.raw_iron ?? 0 : 0)) * 2 >= dele.quantidade! : !r.livre) continue;

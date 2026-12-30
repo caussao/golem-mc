@@ -75,7 +75,7 @@ const ATALHO_FALHOU_MS = 60_000;
 const atalhoFalhou = new WeakMap<Corpo, number>();
 
 /** Está fugindo, há saqueadores ali, ou foi onde este acabou de morrer: chegar de repente ao lado dele é morrer também. */
-function emApuro(ctx: Contexto, c: Colega, dimensao: string): boolean {
+export function emApuro(ctx: Contexto, c: Colega, dimensao: string): boolean {
 	const motivo = comBando(ctx, c) ? "há saqueadores por lá" : [...ctx.equipe!.alheias()].some(([k, de]) => k.startsWith(APURO) && de === c.nome) ? "está em apuros" : voltaAoPerigo(ctx, c, dimensao) ? "morri ali perto há pouco" : undefined;
 	if (motivo) ctx.registrar(`não vou de /tp até ${c.nome}: ${motivo}`);
 	return motivo !== undefined;

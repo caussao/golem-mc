@@ -147,6 +147,7 @@ export async function abastecerDaFamilia(ctx: Contexto, t: Andamento, item: stri
 		meios.salvar();
 	}
 	if (await entregaEsperaODia(ctx, baus)) return renderAteClarear(ctx, undefined, meios);
+	await meios.paraCasa?.(baus[0]);
 	for (const [i, n] of itens) {
 		const falta = quantidade - (t.feito ?? 0);
 		if (falta <= 0) break;
