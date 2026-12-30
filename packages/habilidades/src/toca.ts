@@ -223,8 +223,53 @@ export async function levantar(ctx: Contexto, cama: Pos, dePe: Pos): Promise<voi
 	const [antes] = await corpo.blocos([cama]), id = antes!.id;
 	await corpo.quebrar(cama);
 	if (!(await esperarAte(ctx, 4000, async () => !(await deitadoEm(ctx, cama)) && (await corpo.inventario()).some((x) => x.item === id)))) return ctx.registrar("não consegui levantar da cama");
-	const [rumo, x, z] = RUMOS.find(([r]) => antes!.estado.includes(`facing=${r}`)) ?? RUMOS[3];
-	const pe = antes!.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, partes = [pe, mais(pe, x, 0, z)];
+	await armarDeNovo(ctx, { ...cama, estado: antes!.estado }, dePe);
+}
+
+const LARGADA = "cama-largada";
+type CamaLargada = Pos & { estado: string };
+/** Uma ordem nova o tirou da cama desarmando-a: ela volta ao lugar antes do serviço seguinte. */
+export function largueiACama(ctx: Contexto, cama: Pos, estado: string): void {
+	ctx.memoria.guardar(LARGADA, { x: cama.x, y: cama.y, z: cama.z, estado } satisfies CamaLargada);
+}
+/** Sem isto o chefe o via sem cama e o mandava armar uma no dormitório, com a casa dele sem nenhuma. */
+export async function rearmarCama(ctx: Contexto): Promise<void> {
+	const cama = ctx.memoria.guardado<CamaLargada | null>(LARGADA);
+	if (!cama) return;
+	ctx.memoria.guardar(LARGADA, null);
+	const e = await ctx.corpo.estado();
+	if (noPlano(cama, e) < 6 && Math.abs(cama.y - e.y) < 3 && ((await tenho(ctx)).get(cama.estado.replace(/\[.*/, "")) ?? 0) > 0) return armarDeNovo(ctx, cama, e);
+	const minha = ctx.memoria.guardado<Pos | null>("cama");
+	if (minha && chave(minha) === chave(cama) && !(await ctx.corpo.blocos([cama]))[0]?.id.endsWith("_bed")) ctx.memoria.guardar("cama", null);
+}
+
+/**
+ * Uma cama e um baú de cada lado, e o teto baixo não deixa subir em cima: dali não se sai, e o `/kill` o devolve ao mesmo lugar.
+ * Desarma uma das camas em volta, a dele primeiro, e a leva consigo.
+ */
+export async function abrirCanto(ctx: Contexto): Promise<boolean> {
+	const { corpo } = ctx, p = pes(await corpo.estado()), lados = RUMOS.map(([, x, z]) => mais(p, x, 0, z));
+	const b = await corpo.blocos([mais(p, 0, 2, 0), ...lados.flatMap((l) => [l, mais(l, 0, 1, 0), mais(l, 0, 2, 0)])]);
+	if (b.length < 13 || b.some((x) => !x.carregado)) return false;
+	const vao = (x: { altura: number }) => x.altura < 0.1, lado = (i: number) => b.slice(1 + 3 * i, 4 + 3 * i) as [typeof b[0], typeof b[0], typeof b[0]];
+	// Dá para subir num bloco de até um de altura quando há dois de vão em cima dele e em cima da cabeça.
+	if (lados.some((_, i) => { const [pe, meio, alto] = lado(i); return !!pe && !!meio && !!alto && vao(meio) && (vao(pe) || /_door$|_gate$/.test(pe.id) || (pe.altura <= 1 && vao(alto) && vao(b[0]!))); })) return false;
+	const minha = ctx.memoria.guardado<Pos | null>("cama");
+	const camas = lados.map((l, i) => ({ l, id: lado(i)[0]!.id })).filter((x) => x.id.endsWith("_bed")).sort((a, c) => (minha ? noPlano(a.l, minha) - noPlano(c.l, minha) : 0));
+	const [cama] = camas;
+	if (!cama) return false;
+	ctx.registrar(`fechado entre camas e paredes em ${texto(p)}: desarmo a cama em ${texto(cama.l)} para sair`);
+	await corpo.quebrar(cama.l);
+	await esperarAte(ctx, 2_000, async () => (await corpo.blocos([cama.l]))[0]!.altura < 0.1);
+	if (minha && noPlano(minha, cama.l) < 1.5 && !(await corpo.blocos([minha]))[0]!.id.endsWith("_bed")) ctx.memoria.guardar("cama", null);
+	return true;
+}
+
+/** `cama`: qualquer uma das metades, com o estado que tinha. Ele está em cima do lugar dela, ou ao lado. */
+async function armarDeNovo(ctx: Contexto, cama: CamaLargada, dePe: Pos): Promise<void> {
+	const { corpo } = ctx, id = cama.estado.replace(/\[.*/, "");
+	const [rumo, x, z] = RUMOS.find(([r]) => cama.estado.includes(`facing=${r}`)) ?? RUMOS[3];
+	const pe = cama.estado.includes("part=head") ? mais(cama, -x, 0, -z) : cama, partes = [pe, mais(pe, x, 0, z)];
 	const emCima = (p: Pos) => partes.some((c) => c.x === Math.floor(p.x) && c.z === Math.floor(p.z));
 	if (!emCima(dePe)) await sairDaCama(ctx, pes(dePe));
 	// Já deitado quando mandaram dormir, ele "voltava" para cima dela, e a armava em volta de si: ficou preso ali dentro.

@@ -95,7 +95,7 @@ const comIA = config.ia !== undefined && ia.ligada && !values["sem-ia"];
 const quadro = config.equipe === undefined ? undefined : new Quadro(join(resolve(RAIZ, config.equipe), "quadro.db"), config.golem);
 const portaDoChefe = config.chefe === undefined ? undefined : resolve(RAIZ, config.chefe);
 const gerente = new Gerente({
-	corpo, memoria, jogo, donos, comandos: comandosDe(guard, perfil), nome: config.golem, registrar, plantas: join(RAIZ, "data", "plantas"), construcoes: join(RAIZ, "construcoes", "minhas"),
+	corpo, memoria, jogo, donos, comandos: comandosDe(guard, perfil), nome: config.golem, registrar, socorros: join(PASTA, "socorros.jsonl"), plantas: join(RAIZ, "data", "plantas"), construcoes: join(RAIZ, "construcoes", "minhas"),
 	...(values.modo ? { modo: values.modo as Modo } : {}),
 	...(values.percepcao ? { percepcao: values.percepcao as Percepcao } : {}), ...(percepcaoPadrao ? { percepcaoPadrao } : {}),
 	...(comIA ? { cerebro: new CerebroClaude({ config: ia, jogo, arquivoDeGasto: join(PASTA, "gasto.json"), registrar }) } : {}),

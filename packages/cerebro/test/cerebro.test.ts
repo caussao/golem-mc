@@ -108,6 +108,18 @@ test("revisão: usa o estrategista e devolve só o que vale", async (t) => {
 	assert.equal((await c.rever({ ...revisao, situacao: { ...situacao, modo: "ajudante" } })).projeto, undefined);
 });
 
+test("socorro: só passam gestos perto dele e com o que ele tem; cortou um, ela tem de olhar de novo", async (t) => {
+	const s = await servidor(t, certo({
+		ideia: "Tapar o buraco e sair.", depois: "resolvido", codigo: "Tapar antes de sair.",
+		gestos: [{ tipo: "por", item: "minecraft:cobblestone", x: 2, y: 64, z: 2 }, { tipo: "esperar", segundos: 900 }, { tipo: "por", item: "tnt", x: 2, y: 64, z: 3 }, { tipo: "cama" }],
+	}));
+	const r = await criar(s.baseURL).socorrer({ problema: "sem caminho", vezes: 3, situacao, volta: { oeste: 0, norte: 0, legenda: {}, camadas: [] }, recentes: [], tentativas: [], antes: [] });
+	assert.deepEqual(r.gestos, [{ tipo: "por", item: "cobblestone", x: 2, y: 64, z: 2 }, { tipo: "esperar", segundos: 20 }]);
+	assert.equal(r.depois, "continua");
+	const longe = await servidor(t, certo({ ideia: "a", depois: "continua", codigo: "b", gestos: [{ tipo: "andar", x: 900, y: 64, z: 2 }] }));
+	assert.deepEqual((await criar(longe.baseURL).socorrer({ problema: "x", vezes: 1, situacao, volta: { oeste: 0, norte: 0, legenda: {}, camadas: [] }, recentes: [], tentativas: [], antes: [] })).gestos, []);
+});
+
 test("revisão pode não mudar nada", async (t) => {
 	const s = await servidor(t, certo(nada));
 	assert.deepEqual(await criar(s.baseURL).rever(revisao), nada);

@@ -14,7 +14,7 @@ import { emCasa, entrouAlguem, FOLGA_PARA_CAVAR, noiteAdentro, trabalharFechado 
 import { colegaAdiantado, colegaNaCama, quemEstaNaCama, refugioNoColega } from "./jogadores.ts";
 import type { LugarDeDormir } from "./mutirao.ts";
 import { SoDeDia } from "./noite.ts";
-import { deitadoEm, levantar } from "./toca.ts";
+import { deitadoEm, largueiACama, levantar } from "./toca.ts";
 import { levarParaLonge } from "./isca.ts";
 import { comBando, marcarBando, SAQUEADORES } from "./saqueadores.ts";
 import { armadurado } from "./vestir.ts";
@@ -1560,6 +1560,7 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 		if (vez % 4 === (await armadurado(ctx) ? 0 : 2) && !(await apanhou()) && (await monstros()).some((x) => x.uuid === perto.uuid)) await levarParaLonge(ctx, cama, perto, PERTO_DA_CAMA);
 	}
 	ctx.registrar("dormindo");
+	const [armada] = await corpo.blocos([cama]);
 	// Em equipe a noite só passa com o último na cama, e ele pode estar vindo de longe.
 	const saiu = await esperarAte(ctx, ctx.equipe ? 180_000 : 30_000, async () => await apanhou() || !(await deitado())).catch(async (x: unknown) => {
 		// Mandaram fazer outra coisa, e deitado ele não obedeceria. Sem a cama no lugar, quem pedir cama a ele arma de novo.
@@ -1568,7 +1569,7 @@ export async function dormirNaCama(ctx: Contexto): Promise<boolean> {
 			if (i % 8 === 0) await corpo.quebrar(cama);
 			await new Promise((ok) => setTimeout(ok, 200));
 		}
-		if (cama === minhaCama && !(await corpo.blocos([cama]))[0]!.id.endsWith("_bed")) ctx.memoria.guardar("cama", null);
+		if (armada?.id.endsWith("_bed") && !(await corpo.blocos([cama]))[0]!.id.endsWith("_bed")) largueiACama(ctx, cama, armada.estado);
 		throw x;
 	});
 	if (await deitado()) await levantar(ctx, cama, dePe);

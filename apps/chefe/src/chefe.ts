@@ -1379,13 +1379,15 @@ export class Chefe implements Central {
 	#dormitorio(): Pos[] {
 		const { dormitorio, vila } = this.#estado;
 		const antes = dormitorio?.vila === vila ? dormitorio.camas : [];
-		if (!this.#vila || (antes.length > 0 && dormitorio?.coberto)) return antes;
+		// Os baús do dormitório contam só com estas: a quinta cama ficou entre um deles e a parede, e quem renascia ali não saía mais.
+		const servem = Math.max(4, this.#contatos.length);
+		if (!this.#vila || (antes.length > 0 && dormitorio?.coberto)) return antes.slice(0, servem);
 		const camas = lugaresDeDormir(this.#vila);
 		// Com pouco lugar, espera a próxima casa; com todas prontas, vale o que houver.
 		if (camas.length === 0 || (camas.length < this.#contatos.length && this.#lotes().some((l) => l.tipo === "casa" && l.estado !== "pronto"))) return antes;
 		this.#estado.dormitorio = { vila, camas, coberto: true };
 		this.#salvar();
-		return camas;
+		return camas.slice(0, servem);
 	}
 
 	/** O que toda vila deste tamanho tem e a planta deixou de fora, por falta de lugar ou por ser de antes. Uma vez por vila. */

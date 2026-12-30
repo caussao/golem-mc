@@ -3,13 +3,13 @@ import { desenhar, ESQUEMA_PLANTA, gerar, paraPng, type Planta, problemasNovos, 
 import { type Acertar, Caixa } from "./caixa.ts";
 import { fetchCompativel, lerChave } from "./compativel.ts";
 import { fetchDoPlano } from "./plano.ts";
-import { blocosProibidos, type Conhecido, conferirAjustes, conferirChefe, conferirOrdens, conferirRonda } from "./conferir.ts";
+import { blocosProibidos, type Conhecido, conferirAjustes, conferirChefe, conferirOrdens, conferirRonda, conferirSocorro } from "./conferir.ts";
 import type { ConfigIA, Esforco, Papel } from "./config.ts";
-import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, type PedidoAoChefe, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, type QuadroDaEquipe, type Ronda, SemIA } from "./contrato.ts";
-import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_RONDA, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
+import { type Ajustes, type Cerebro, type Gasto, type Ordem, type OrdemAoChefe, type PedidoAoChefe, type PedidoDeFala, type PedidoDeProjeto, type PedidoDeRevisao, type PedidoDeSocorro, type QuadroDaEquipe, type Ronda, SemIA, type Socorro } from "./contrato.ts";
+import { ESQUEMA_AJUSTES, ESQUEMA_CHEFE, ESQUEMA_ORDENS, ESQUEMA_RONDA, ESQUEMA_SOCORRO, ESQUEMA_TRIAGEM, esquemaDaVisita, segue } from "./esquemas.ts";
 import { custo, piorCaso } from "./precos.ts";
 import { anotarUso, arquivoDeUso } from "./uso.ts";
-import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaRonda, dadosDaVisita, dadosDoChefe, dadosDoProjeto, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_RONDA, SISTEMA_TRIAGEM } from "./prompts.ts";
+import { dadosDaCorrecao, dadosDaFala, dadosDaRevisao, dadosDaRonda, dadosDaVisita, dadosDoChefe, dadosDoProjeto, dadosDoSocorro, SISTEMA_ARQUITETO, SISTEMA_CHEFE, SISTEMA_ORDENS, SISTEMA_REVISAO, SISTEMA_RONDA, SISTEMA_SOCORRO, SISTEMA_TRIAGEM } from "./prompts.ts";
 
 /** Inclui o que o modelo pensa antes de responder, por isso a folga. */
 const maximoDeSaida = (papel: Papel, esforco: Esforco) =>
@@ -107,6 +107,11 @@ export class CerebroClaude implements Cerebro {
 	async rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes> {
 		const r = await this.#perguntar<Ajustes>({ papel: "estrategista", sistema: SISTEMA_REVISAO, esquema: ESQUEMA_AJUSTES, dados: dadosDaRevisao(p), vidaPropria: true, assunto: `revisão (${p.motivo})` }, sinal);
 		return conferirAjustes(r, p, this.#jogo);
+	}
+
+	async socorrer(p: PedidoDeSocorro, sinal?: AbortSignal): Promise<Socorro> {
+		const r = await this.#perguntar<Socorro>({ papel: "estrategista", sistema: SISTEMA_SOCORRO, esquema: ESQUEMA_SOCORRO, dados: dadosDoSocorro(p), vidaPropria: true, assunto: `socorro: ${p.problema}` }, sinal);
+		return conferirSocorro(r, p, this.#jogo);
 	}
 
 	/**

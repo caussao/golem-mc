@@ -220,6 +220,48 @@ export interface Ajustes {
 	motivo: string;
 }
 
+/** O que a IA faz com o corpo enquanto ele está com ela. Um de cada vez, na ordem. */
+export type Gesto =
+	/** Pelo navegador, que abre caminho sozinho. */
+	| { tipo: "andar"; x: number; y: number; z: number }
+	/** Reto para lá por um segundo, na tecla: para o vão em que o navegador não entra. */
+	| { tipo: "passo"; x: number; z: number; pular: boolean }
+	| { tipo: "quebrar"; x: number; y: number; z: number }
+	| { tipo: "por"; item: string; x: number; y: number; z: number }
+	| { tipo: "esperar"; segundos: number }
+	/** Renasce na cama dele. */
+	| { tipo: "cama" };
+
+/** Uma vez que ela já tentou: o que fez e no que deu. */
+export interface Tentativa { ideia: string; gestos: readonly { gesto: Gesto; deu: string }[] }
+
+/** Ele travou, ou falha sempre igual: a IA assume o corpo até resolver. */
+export interface PedidoDeSocorro {
+	problema: string;
+	/** Quantas vezes seguidas deu nisso. */
+	vezes: number;
+	situacao: Situacao;
+	destino?: { x: number; y: number; z: number };
+	cama?: { x: number; y: number; z: number };
+	/** Os blocos em volta dele, em camadas de letras. */
+	volta: { oeste: number; norte: number; legenda: Readonly<Record<string, string>>; camadas: readonly { y: number; linhas: readonly string[] }[] };
+	recentes: readonly string[];
+	/** Neste socorro, da primeira à última. */
+	tentativas: readonly Tentativa[];
+	/** O que já resolveu, ou não, este mesmo problema em outras vezes. */
+	antes: readonly string[];
+}
+
+export interface Socorro {
+	/** O que ela entendeu e vai fazer. */
+	ideia: string;
+	gestos: Gesto[];
+	/** `continua`: quer ver o resultado e seguir. `resolvido`: ele pode voltar ao serviço. `desisto`: daqui não sai, ou o serviço não dá. */
+	depois: "continua" | "resolvido" | "desisto";
+	/** Para quem conserta o código: por que o Golem não se virou sozinho, e a regra que faltou. */
+	codigo: string;
+}
+
 export type SemIAMotivo = "desligada" | "sem-acesso" | "teto" | "prazo" | "fora-do-ar" | "recusada" | "resposta-invalida";
 
 /** A IA não respondeu. Nunca é um erro grave: o código segue com o que já tinha. */
@@ -251,6 +293,8 @@ export interface Cerebro {
 	conduzir(q: QuadroDaEquipe, sinal?: AbortSignal): Promise<Ronda>;
 	/** Revisão em segundo plano. Gasta do teto da vida própria. Rejeita com `SemIA`. */
 	rever(p: PedidoDeRevisao, sinal?: AbortSignal): Promise<Ajustes>;
+	/** Assume um Golem travado: diz os próximos gestos dele. Gasta do teto da vida própria. Rejeita com `SemIA`. */
+	socorrer(p: PedidoDeSocorro, sinal?: AbortSignal): Promise<Socorro>;
 	/** Desenha uma obra. A planta volta já conferida: gera blocos e passa em `validar`. Demora minutos. Rejeita com `SemIA`. */
 	projetar(p: PedidoDeProjeto, sinal?: AbortSignal): Promise<Planta>;
 	gasto(): Gasto;

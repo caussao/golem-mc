@@ -1,5 +1,5 @@
 import { ESTILOS, itemDe, LUGARES, MODELOS, type PedidoDeObra, type Projeto, TAMANHOS } from "@golem/construcao";
-import type { Ajustes, DecisaoDoChefe, Ordem, OrdemAoChefe, PedidoDeRevisao, QuadroDaEquipe, Ronda, Tarefa } from "./contrato.ts";
+import type { Ajustes, DecisaoDoChefe, Gesto, Ordem, OrdemAoChefe, PedidoDeRevisao, PedidoDeSocorro, QuadroDaEquipe, Ronda, Socorro, Tarefa } from "./contrato.ts";
 import { CAMPOS, CRIAVEIS, MADEIRAS, PAREDES, TERRENOS } from "./esquemas.ts";
 
 export interface Conhecido { conhece(item: string): boolean }
@@ -272,6 +272,27 @@ export function conferirRonda(bruta: Ronda, q: QuadroDaEquipe, jogo: Conhecido):
 		}
 	});
 	return { leitura: limpo(bruta.leitura, 400), decisoes };
+}
+
+const PODE_POR = /^(?:cobblestone|dirt|cobbled_deepslate|andesite|diorite|granite|tuff|netherrack|\w+_planks|(?:soul_)?torch|ladder|scaffolding|\w+_bed)$/;
+
+/** Só gestos perto dele e com o que ele tem. Um que não vale corta os seguintes: eles contavam com ele. */
+export function conferirSocorro(bruto: Socorro, p: PedidoDeSocorro, jogo: Conhecido): Socorro {
+	const eu = p.situacao.posicao, tem = new Map(Object.entries(p.situacao.inventario));
+	const longe = (g: { x: number; y?: number; z: number }) => Math.hypot(g.x - eu.x, (g.y ?? eu.y) - eu.y, g.z - eu.z) > 48;
+	const gestos: Gesto[] = [];
+	for (const g of bruto.gestos.slice(0, 8)) {
+		if ("x" in g && longe(g)) break;
+		if (g.tipo === "esperar") gestos.push({ ...g, segundos: limitar(g.segundos, 1, 20) });
+		else if (g.tipo === "por") {
+			const item = idDe(g.item);
+			if (!PODE_POR.test(item) || !jogo.conhece(item) || !tem.get(item)) break;
+			gestos.push({ ...g, item });
+		} else gestos.push(g);
+	}
+	// "Resolvido" com a lista cortada não resolve nada: ela precisa ver no que deu.
+	const inteira = gestos.length === bruto.gestos.length;
+	return { ideia: limpo(bruto.ideia, 300), gestos, depois: bruto.depois === "resolvido" && !inteira ? "continua" : bruto.depois, codigo: limpo(bruto.codigo, 600) };
 }
 
 export function conferirAjustes(bruto: Ajustes, p: PedidoDeRevisao, jogo: Conhecido): Ajustes {

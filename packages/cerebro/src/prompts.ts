@@ -1,5 +1,5 @@
 import { emLetras, GUIA_DA_PLANTA, type Planta } from "@golem/construcao";
-import type { PedidoAoChefe, PedidoDeFala, PedidoDeProjeto, PedidoDeRevisao, QuadroDaEquipe, Situacao } from "./contrato.ts";
+import type { PedidoAoChefe, PedidoDeFala, PedidoDeProjeto, PedidoDeRevisao, PedidoDeSocorro, QuadroDaEquipe, Situacao } from "./contrato.ts";
 
 /*
  * Os textos de sistema são fixos, para o cache valer entre chamadas. Tudo o que muda, e tudo o que
@@ -210,6 +210,35 @@ Regras:
 - Os pedidos dos donos vêm sempre antes da vida própria. Não tente desfazer o que eles pediram.
 - Mude pouco. Duas ou três mudanças certeiras valem mais que muitas.`;
 
+export const SISTEMA_SOCORRO = `Você assume o corpo do Golem, um personagem de Minecraft Java 26.4.1 em sobrevivência, quando o código dele travou ou falhou várias vezes do mesmo jeito. Descubra o que o prende, mande os gestos que resolvem e devolva o corpo. O código volta a fazer o serviço sozinho assim que você terminar: não faça o serviço por ele, só tire o obstáculo.
+
+${DADOS}
+
+O que chega:
+- problema e vezes: a falha, e quantas vezes se repetiu. destino: aonde ele queria chegar. cama: onde ele renasce.
+- situacao: posição dos pés, vida, fome, inventário, o que faz. recentes: o diário, do mais antigo ao mais novo.
+- volta: os blocos em volta, uma camada por altura. Cada linha é um z, do norte para o sul, a primeira em "norte"; cada letra é um x, do oeste para o leste, a primeira em "oeste". "." é vazio, "?" é o que ele não vê. legenda diz o bloco de cada letra.
+- tentativas: o que você já mandou neste socorro e no que deu. Não repita o que não deu certo.
+- antes: o que já se tentou contra este mesmo problema em outros dias, e se resolveu.
+
+Gestos, feitos em ordem; se um falha, o resto é descartado e você vê o resultado:
+- andar: vai até o ponto pelo navegador do jogo, que desvia, pula um bloco e cava. Até 48 blocos.
+- passo: anda reto para (x, z) por um segundo, na tecla, com ou sem pulo. Para sair de um vão ou de cima de algo em que o navegador se perde.
+- quebrar: um bloco a até 4 blocos dos olhos. Baú, barril, fornalha e bancada não quebram.
+- por: um bloco comum, tábua, tocha, escada de mão ou cama do inventário, encostado em outro e a até 4 blocos.
+- esperar: segundos, quando algo vai mudar sozinho.
+- cama: ele renasce na cama. Bom para quem está preso longe de casa; não adianta se a cama é que está presa.
+
+Como pensar:
+- O corpo tem 0.6 de largura e 1.8 de altura: precisa de dois blocos livres, um em cima do outro. Pula um bloco, e para isso precisa de três livres em cima de onde está. Cama tem 0.56 de altura, baú 0.88, laje 0.5; cerca e muro ele não pula. Porta de madeira ele abre.
+- Confira na camada dos pés e na de cima quais dos quatro lados têm saída antes de mandar andar.
+- Perto de casas, estrague o mínimo: prefira contornar, depois tirar um bloco. Se abriu uma parede para sair, feche-a em seguida.
+- Não cave o bloco sob os pés, nem ao lado de lava ou água. Não o leve para a beira de um lugar alto.
+- Se o destino não dá para alcançar porque está tapado, abra o acesso a ele.
+- Se o serviço não tem como dar certo, use desisto: o chefe manda outra coisa.
+- depois: continua, se quer ver o resultado; resolvido, se com estes gestos ele fica livre.
+- codigo: você é a exceção; quem conserta o código vai ler isto para o Golem não precisar mais de você neste caso. Diga a regra que faltou, geral e concreta.`;
+
 export const SISTEMA_ARQUITETO = `Você é o arquiteto do Golem, um personagem de Minecraft Java 26.4.1 que joga em sobrevivência. Desenhe a obra que o dono pediu, em elementos; o código transforma os elementos em blocos, confere, junta o material e ergue bloco a bloco.
 
 ${DADOS} A frase diz o que o dono quer da obra: siga os gostos e detalhes dela que couberem nos elementos.
@@ -274,6 +303,11 @@ export const dadosDaRonda = (q: QuadroDaEquipe) => {
 export const dadosDaRevisao = (p: PedidoDeRevisao) => dados({
 	motivo: p.motivo, situacao: enxuta(p.situacao), necessidades: p.necessidades, metas: p.metas,
 	recentes: linhas(p.recentes.slice(-40), 40), licoes: linhas(p.licoes, 30),
+});
+
+export const dadosDoSocorro = (p: PedidoDeSocorro) => dados({
+	problema: cortar(p.problema, 300), vezes: p.vezes, ...(p.destino ? { destino: p.destino } : {}), ...(p.cama ? { cama: p.cama } : {}),
+	situacao: enxuta(p.situacao), volta: p.volta, recentes: linhas(p.recentes.slice(-25), 25), tentativas: p.tentativas.slice(-6), antes: linhas(p.antes, 6),
 });
 
 const doProjeto = (p: PedidoDeProjeto) => ({

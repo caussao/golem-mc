@@ -833,6 +833,7 @@ test("armadura para os dois: o ferro que o colega já tirou do baú não se desc
 		m.bau.iron_ingot = 24;
 		for (let i = 0; i < 3 && oque(outro) !== "equipar"; i++) await m.passar(m.chefe);
 		assert.deepEqual(outro.atual?.tipo === "equipar" && outro.atual.itens, armadura);
+		assert.equal(outro.atual?.tipo === "equipar" && outro.atual.camas.length, 4, "a quinta vaga fica entre um baú e a parede");
 		ergue.tem = { ...ergue.tem, semFerro: armadura.slice(0, dela) };
 		m.bau.iron_ingot = lingotes;
 		outro.mais = { leva: { iron_ingot: leva } };

@@ -142,6 +142,17 @@ export const ESQUEMA_AJUSTES = objeto({
 	motivo: texto("Uma frase curta em português"),
 }, ["projeto"]);
 
+const ponto = { x: inteiro("Leste cresce"), y: inteiro("Altura"), z: inteiro("Sul cresce") };
+export const ESQUEMA_SOCORRO = objeto({
+	ideia: texto("O que está prendendo o Golem e o que você vai fazer, em uma ou duas frases"),
+	gestos: lista({ anyOf: [
+		caso("andar", ponto), caso("passo", { x: ponto.x, z: ponto.z, pular: { type: "boolean" } }), caso("quebrar", ponto), caso("por", { item, ...ponto }),
+		caso("esperar", { segundos: inteiro("De 1 a 20") }), caso("cama"),
+	] }, "Até 8, em ordem. Vazia só com desisto ou resolvido"),
+	depois: { type: "string", enum: ["continua", "resolvido", "desisto"] },
+	codigo: texto("Para o programador: a regra geral que faltou no código, com a condição e a ação, sem coordenadas"),
+});
+
 /** O que o Arquiteto diz depois de ver as imagens. O `$defs` da planta sobe para a raiz, onde os `$ref` o procuram. */
 export function esquemaDaVisita({ $defs, ...planta }: Esquema): Esquema {
 	return {

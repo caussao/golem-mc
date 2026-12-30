@@ -1,7 +1,7 @@
 import { type Cerebro, type Ordem, type PedidoDeRevisao, SemIA, type Situacao as SituacaoIA, type Tarefa } from "@golem/cerebro";
 import { type Corpo, CorpoJusto, ErroDaPonte, type Estado, type Fala, type Percepcao, type Pos, type Vista as BlocoVisto } from "@golem/corpo";
 import {
-	acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
+	abrirCanto, rearmarCama, acertarRelogio, alturaEm, aproveitarEspera, atalhoPeloColega, avisarServico, cacaDeDia, camaNaMao, E_NOITE, SoDeDia, armadurado, buscarFornada, CABE_EM_UMA, chegarPerto, type Comandos, type Contexto, ContextoVivo, contar, descrever, distancia, type Elos, eNoite, escurecendo, esperaODia, esperarAbrigado, esperarAte, esquecerBecos, esquecerRuins, estacoes, executarPasso, Falha, fornadas, horaDeVoltar, indefesoNoEscuro, ingredientesDe, Oportunidades, Interrompida, irPara, itensDoBau, lugaresPlanos, meusBaus, Morreu,
 	dentroDe, desprotegerArea, esperandoFechado, protegidas, mesmaFornalha, noPlano, observar, PARADO, passarTempo, passoArriscado, passoDaNoite, pausarParaGuardar, PERTO_NO_ESCURO, pontosDeComida, primeiroPossivel, protegerArea, QUASE_CHEIA, recuperarItensPresos, reservarParaServico, Reflexos, seguir, SemSaida, serve, distanciaDaFonte, subirCavando, tenho, texto, vagasNoFogo, verJogador, vestir,
 } from "@golem/habilidades";
 import { itemDe, type PedidoDeObra, type Relevo, type Vista } from "@golem/construcao";
@@ -23,6 +23,7 @@ import { Plantas } from "./plantas.ts";
 import { Posto } from "./posto.ts";
 import { Progresso, SemProgresso } from "./progresso.ts";
 import { metas, porMeta, projeto, Revisor } from "./revisor.ts";
+import { Pronto } from "./socorro.ts";
 import { semFerro } from "./comum.ts";
 import { comACorDaFrase } from "./cores.ts";
 import { type Avanco, descreverTarefa, fazerTarefa } from "./tarefas.ts";
@@ -101,6 +102,8 @@ export interface OpcoesGerente {
 	intervaloRevisao?: number;
 	/** Pasta com os arquivos `.schem` que os donos podem pedir pelo nome. */
 	plantas?: string;
+	/** Onde ficam os relatórios de cada vez que a IA o tirou de um aperto. */
+	socorros?: string;
 	/** Pasta das construções pedidas no programa. */
 	construcoes?: string;
 	/** Com raio-X ou só o que ele vê. Dito aqui, vale mais do que a última ordem do dono. */
@@ -144,6 +147,8 @@ export class Gerente implements Central {
 	readonly #nome: string;
 	readonly #cerebro: Cerebro | undefined;
 	readonly #revisor: Revisor | undefined;
+	/** A IA que assume o corpo quando o código não se vira. */
+	readonly #pronto: Pronto | undefined;
 	readonly #ouvintes = new Set<(a: Aviso) => void>();
 	readonly #recentes: string[] = [];
 	/** Frases que a IA ainda está lendo. */
@@ -296,6 +301,10 @@ export class Gerente implements Central {
 		});
 		this.#nome = o.nome ?? "Golem";
 		this.#cerebro = o.cerebro;
+		this.#pronto = o.cerebro && new Pronto({
+			ctx: this.ctx, cerebro: o.cerebro, nome: o.nome ?? "Golem", arquivo: o.socorros, situacao: () => this.#paraIA(), recentes: () => this.#recentes,
+			paraCama: async () => this.#recomecarNaCama(await o.corpo.estado(), "a IA me mandou recomeçar", 3),
+		});
 		this.#revisor = o.cerebro && new Revisor({ cerebro: o.cerebro, memoria: o.memoria, registrar, ...(o.intervaloRevisao ? { intervalo: o.intervaloRevisao } : {}) });
 		this.#planejador = new Planejador(o.jogo);
 		this.#modo = o.modo ?? o.memoria.guardado<Modo>("modo") ?? "autonomo";
@@ -361,6 +370,7 @@ export class Gerente implements Central {
 		this.#encerrar = true;
 		this.#esquecerFrases();
 		this.#revisor?.desistir();
+		this.#pronto?.encerrar();
 		this.#obras.desistir();
 		this.ctx.interromper("encerrando");
 	}
@@ -434,7 +444,7 @@ export class Gerente implements Central {
 		// Deitado à espera dos outros não está parado. Longe da cama está: aí encalhou no caminho.
 		const cama = memoria.guardado<Pos | null>("cama");
 		const deitado = cama != null && distancia(e, cama) < 4 && this.fila.itens.find((t) => t.id === this.#fazendo)?.tarefa.tipo === "dormir";
-		const quieto = deitado || this.#posto.ocupa || this.#morto || esperandoFechado(this.ctx) || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
+		const quieto = deitado || this.#emSocorro || this.#posto.ocupa || this.#morto || esperandoFechado(this.ctx) || this.#assumido || this.#pausado || this.#plantado || this.#seguindo !== undefined || this.#atividade === "dormir" || this.#atividade === ESPERAR_O_DIA || this.#atividade === ABRIGAR_SE || esperaODia(this.ctx)
 			|| (this.#modo === "ajudante" && this.#fazendo === undefined && this.#chamados.length === 0);
 		if (quieto || distancia(e, this.#marco) > 2.5 || itens !== this.#marco.itens) {
 			const andou = distancia(e, this.#marco) > 6;
@@ -457,13 +467,31 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		this.#destravar = false;
 		const e = await ctx.corpo.estado();
+		const fazia = this.#atividade;
 		this.#atividade = "saindo de onde fiquei preso";
+		if (await abrirCanto(ctx)) return;
+		if (this.#pronto?.falhou(`parado sem sair do lugar, fazendo: ${fazia}`, { ja: true })) return await this.#pedirSocorro();
 		for (const [dx, dz] of [[14, 6], [-14, -6], [6, -14], [-6, 14]] as const) {
 			await irPara(ctx, { x: e.x + dx, y: e.y + 3, z: e.z + dz }, { alcance: 5, prazo: 12 }).catch((x) => { if (!(x instanceof Falha)) throw x; });
 			if (noPlano(await ctx.corpo.estado(), e) > 5) return;
 		}
 		if (this.#marco.alarmes >= 2) await this.#recomecar();
 	}
+
+	/** A IA assume. Se ela diz que o serviço não dá, ele volta para quem pediu. */
+	async #pedirSocorro(): Promise<void> {
+		const t = this.fila.itens.find((x) => x.id === this.#ultimoServico);
+		this.#atividade = "a IA está me tirando de um aperto";
+		this.#emSocorro = true;
+		const desfecho = await this.#pronto!.atender(t ? this.#textoDaFila(t) : this.#ultimoTexto).finally(() => { this.#emSocorro = false; });
+		if (desfecho !== "desistiu" || t?.equipe === undefined || !this.fila.itens.includes(t)) return;
+		this.fila.sair(t.id);
+		const motivo = "nem com a ajuda da IA eu passei dali";
+		this.#tarefas.terminou(t, motivo);
+		await this.#dizer(t.autor, `não consegui: ${t.texto}. Motivo: ${motivo}. ${this.#obras.parar(t.obra)}`.trim(), t.via);
+	}
+	#ultimoServico = 0;
+	#emSocorro = false;
 
 	/** O último recurso, com um intervalo mínimo entre um uso e outro. */
 	async #recomecar(): Promise<boolean> {
@@ -995,6 +1023,8 @@ export class Gerente implements Central {
 				await ctx.respirar(400);
 				return;
 			}
+			this.#pronto?.conferir();
+			if (this.#pronto?.espera) return await this.#pedirSocorro();
 			if (this.#destravar) return await this.#sairDaqui();
 			if (await this.#posto.vez()) return;
 			// Uma que ficou longe e espera o dia não segura a de casa.
@@ -1281,13 +1311,15 @@ export class Gerente implements Central {
 		const { ctx } = this;
 		const nome = `${t.texto} (${t.autor.nome})`;
 		this.#atividade = nome;
-		this.#fazendo = t.id;
+		this.#fazendo = this.#ultimoServico = t.id;
 		const obra = this.#obras.achar(t.obra);
 		const certos = obra?.certos ?? 0;
 		let contou = "";
 		try {
 			if (this.#conferido !== t.id) {
 				this.#conferido = t.id;
+				await rearmarCama(ctx);
+				await abrirCanto(ctx);
 				// Começar a juntar material do outro lado do mundo só aumentaria o caminho de volta.
 				const la = obra?.dimensao === (await ctx.corpo.estado()).dimensao ? obra.origem : t.tarefa.tipo === "abastecer" ? t.tarefa.baus[0] : t.tarefa.tipo === "equipar" ? t.tarefa.camas[0] : undefined;
 				if (la && !this.#posto.esperando) await atalhoPeloColega(ctx, la);
@@ -1361,7 +1393,11 @@ export class Gerente implements Central {
 			}
 			t.falhas++;
 			this.fila.salvar();
-			await this.#registrarFalha(e);
+			// Girar sem sair do lugar, ou a mesma falha pela terceira vez: antes de desistir, a IA tenta.
+			const chamar = !(e instanceof SemPlano || e instanceof SoDeDia || e instanceof ObraInviavel)
+				&& this.#pronto?.falhou(e.message, { ja: e instanceof SemProgresso }) === true;
+			await this.#registrarFalha(e, chamar);
+			if (chamar) return "andou";
 			// Só o que se consegue tentando de novo merece insistência.
 			const limite = naObra ? MAX_NA_OBRA : t.tarefa.tipo === "obter" ? MAX_FALHAS : 2;
 			if (e instanceof ObraInviavel || e instanceof SoDeDia || e instanceof SemProgresso || (e instanceof SemPlano && !naObra) || t.falhas >= limite) await desistir(`não consegui: ${t.texto}. Motivo: ${e.message}.`);
@@ -1671,7 +1707,7 @@ export class Gerente implements Central {
 	}
 
 	/** Conta as falhas no mesmo lugar e, se for o caso, aplica as saídas em ordem: subir e, por último, `/kill`. */
-	async #registrarFalha(erro: Error): Promise<void> {
+	async #registrarFalha(erro: Error, comSocorro = false): Promise<void> {
 		const { ctx } = this;
 		ctx.registrar(`falhou: ${erro.message}`);
 		// O mesmo problema em outro lugar é a mesma lição.
@@ -1679,7 +1715,7 @@ export class Gerente implements Central {
 		aprender(ctx.memoria, licao, licao);
 		await ctx.corpo.fechar();
 		// "Ainda é de dia" ou "não sei onde fica" não dizem nada sobre o lugar.
-		if (!(erro instanceof SemSaida)) return;
+		if (!(erro instanceof SemSaida) || comSocorro) return;
 		await observar(ctx, 4);
 		const e = await ctx.corpo.estado();
 		if (distancia(e, this.#preso) > 6) this.#preso = { x: e.x, y: e.y, z: e.z, falhas: 0 };

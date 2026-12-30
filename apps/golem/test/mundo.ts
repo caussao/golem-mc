@@ -53,13 +53,14 @@ export async function comGerente(modo: Modo, ms: number, roteiro: (m: ReturnType
 }
 
 /** Um cérebro com respostas prontas. Conta as chamadas. */
-export function cerebroFalso(entender: (frase: string, sinal?: AbortSignal) => Promise<Ordem[]>, rever?: () => Promise<Ajustes>, projetar?: Cerebro["projetar"]) {
+export function cerebroFalso(entender: (frase: string, sinal?: AbortSignal) => Promise<Ordem[]>, rever?: () => Promise<Ajustes>, projetar?: Cerebro["projetar"], socorrer?: Cerebro["socorrer"]) {
 	const chamadas = { entender: 0, rever: 0, conversa: [] as readonly string[] };
 	const cerebro: Cerebro = {
 		entender: (p, sinal) => { chamadas.entender++; chamadas.conversa = p.conversa ?? []; return entender(p.frase, sinal); },
 		mandar: () => Promise.reject(new SemIA("desligada")),
 		conduzir: () => Promise.reject(new SemIA("desligada")),
 		rever: () => { chamadas.rever++; return rever ? rever() : Promise.reject(new SemIA("fora-do-ar")); },
+		socorrer: socorrer ?? (() => Promise.reject(new SemIA("teto"))),
 		projetar: projetar ?? (() => Promise.reject(new SemIA("teto"))),
 		gasto: () => ({ hora: 0, dia: 0, vidaPropriaDia: 0, total: 0, chamadas: 0, tetos: { hora: 1, dia: 5, vidaPropriaDia: 2 } }),
 	};
