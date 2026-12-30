@@ -70,6 +70,7 @@ const PERTO_DO_TOCO = 14;
 /** Uma espécie que o bosque da vila não tem vale um desvio destes, uma vez só. */
 const PERTO_DA_ARVORE_NOVA = 24;
 const MADEIRA_DO_LADO = 40;
+const COPA_AO_ALCANCE = 9;
 /** Uma folha em vinte solta muda; na selva, uma em quarenta. */
 const FOLHAS_DA_NOVA = 90;
 
@@ -203,8 +204,8 @@ export class Oportunidades {
 		for (const b of meusBaus(ctx, e.dimensao)) for (const [i, n] of itensDoBau(b)) tem.set(i, (tem.get(i) ?? 0) + n);
 		const folhas = especiesQueFaltam(ctx, e).filter((m) => (tem.get(mudaDe(m)) ?? 0) < MUDAS_DA_NOVA).map((m) => `${m}_leaves`).filter((f) => this.#novo(f));
 		if (folhas.length === 0) return undefined;
-		// Só copa que se alcança do chão.
-		return (await ctx.corpo.varrer(2, folhas, 60)).achados.filter((f) => Math.abs(f.y - e.y) < 5 && distancia(f, e) < PERTO_DA_ARVORE_NOVA && !intocavel(ctx, e.dimensao, f)).sort((a, b) => distancia(a, e) - distancia(b, e))[0];
+		// Só copa que se alcança do chão, mesmo com a árvore num degrau acima dele.
+		return (await ctx.corpo.varrer(2, folhas, 60)).achados.filter((f) => Math.abs(f.y - e.y) < COPA_AO_ALCANCE && distancia(f, e) < PERTO_DA_ARVORE_NOVA && !intocavel(ctx, e.dimensao, f)).sort((a, b) => distancia(a, e) - distancia(b, e))[0];
 	}
 
 	async #mudaNova(folha: Pos & { id: string }): Promise<void> {

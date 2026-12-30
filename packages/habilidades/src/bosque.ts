@@ -101,7 +101,7 @@ export async function juntarMudas(ctx: Contexto, muda: string, quantidade: numbe
 		const e = await ctx.corpo.estado();
 		const obras = protegidas(ctx, e.dimensao);
 		// Só as que se alcança do chão: as do alto da copa custariam uma subida cada.
-		const folhas = (await ctx.corpo.varrer(copa ? 1 : 3, [folha], 800)).achados.filter((p) => p.y - e.y < 6 && p.y - e.y > -8 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1) && !(copa && dentroDe(c, copa.pe, 1))) && (!copa || noPlano(p, copa.pe) < COPA_INTEIRA))
+		const folhas = (await ctx.corpo.varrer(copa ? 1 : 3, [folha], 800)).achados.filter((p) => p.y - e.y < (copa ? 9 : 6) && p.y - e.y > -8 && !pular.has(chave(p)) && !obras.some((c) => dentroDe(c, p, 1) && !(copa && dentroDe(c, copa.pe, 1))) && (!copa || noPlano(p, copa.pe) < COPA_INTEIRA))
 			.sort((a, b) => distancia(a, e) - distancia(b, e));
 		if (copa && (folhas.length === 0 || tiradas >= copa.folhas)) return;
 		if (folhas.length < 6 && !copa) {
