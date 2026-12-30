@@ -961,7 +961,7 @@ test("a obra que já começou também recebe madeira e pedra de quem está sem o
 test("vila grande em chão liso sai inteira, no primeiro terreno olhado", async () => {
 	for (const casas of [16, 20]) {
 		const m = await comVila(["G1", "G2"], `faz uma vila com ${casas} casas`);
-		assert.equal(m.golems.flatMap((g) => g.historico).filter((t) => t.tipo === "olhar").length, 1);
+		assert.equal(m.golems.flatMap((g) => g.historico).filter((t) => t.tipo === "olhar" && t.texto.includes("da vila")).length, 1);
 		assert.ok(m.chefe.vila!.lotes.filter((l) => l.tipo === "casa").length >= casas);
 		assert.doesNotThrow(() => lerTarefa(structuredClone(m.golems.flatMap((g) => g.historico).find((t) => t.tipo === "olhar")!)));
 	}
@@ -995,4 +995,31 @@ test("a mina pronta fica para quem não tem mais nada a fazer, um de cada vez e 
 	await m.passar(outro, 21 * 60_000);
 	await m.passar(outro);
 	assert.equal(naMina().length, 1, "de novo, passado o tempo");
+});
+
+test("rua cheia: o chefe manda olhar a ponta e põe lá o que não coube; se ninguém chega, avisa e não insiste para sempre", async () => {
+	const encher = async () => {
+		const m = await comTudo(["G1", "G2"], () => true);
+		let r = "";
+		for (let i = 0; i < 30 && !r.includes("A rua encheu"); i++) r = await m.outro.pedir(ana, "acrescenta uma casa pequena");
+		assert.match(r, /A rua encheu/);
+		return m;
+	};
+	const olhando = (m: Awaited<ReturnType<typeof comTudo>>) => m.golems.filter((g) => g.atual?.tipo === "olhar");
+	const casas = (m: Awaited<ReturnType<typeof comTudo>>) => m.memoria.guardado<any>("vila").lotes.filter((l: any) => l.tipo === "casa").length;
+	const m = await encher();
+	const antes = casas(m);
+	for (let i = 0; i < 6 && olhando(m).length === 0; i++) { for (const g of m.golems) if (g.atual) g.acabar(); await m.passar(m.outro); }
+	assert.equal(olhando(m).length, 1, m.golems.map(oque).join());
+	assert.deepEqual(lerTarefa(structuredClone(olhando(m)[0]!.atual!)), olhando(m)[0]!.atual);
+	olhando(m)[0]!.acabar();
+	for (let i = 0; i < 3; i++) await m.passar(m.outro);
+	assert.equal(casas(m), antes + 1);
+	assert.ok(m.ditos.some((d) => d.includes("a rua cresceu")), m.ditos.slice(-4).join(" | "));
+	assert.equal(olhando(m).length, 0);
+	const n = await encher();
+	let idas = 0;
+	for (let i = 0; i < 400; i++) { await n.passar(n.outro, 60_000); for (const g of n.golems) if (g.atual?.tipo === "olhar") { idas++; g.acabar("não achei caminho"); } else if (g.atual) g.acabar(); }
+	assert.ok(idas >= 3 && idas <= 6, `${idas} idas`);
+	assert.ok(n.ditos.some((d) => d.includes("não achei terreno")), n.ditos.slice(-4).join(" | "));
 });

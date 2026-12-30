@@ -1,8 +1,8 @@
 import { basename, dirname } from "node:path";
 import { type Cerebro, type OrdemAoChefe, SemIA } from "@golem/cerebro";
 import {
-	acrescentar, areaDaVila, bausDoProjeto, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
-	lugaresDasCamas, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
+	acrescentar, alongarRua, areaDaVila, bausDoProjeto, type Caixa2, type CampoDaVila, chaoDoLote, deFrente, descreverVila, desenhar, type Lote, loteDe, lugaresDoEstoque, mudarEstilo, paraPng, type PedidoDeObra, planejarVila, raioDaVila, type Relevo,
+	juntarRelevos, lugaresDasCamas, pontasDaRua, RAIO_DA_PONTA, seAtrapalham, tirar, trocar, type Vila, VilaInviavel, type Vista, voltaDoLote,
 } from "@golem/construcao";
 import type { Pos } from "@golem/corpo";
 import { type Caixa, E_NOITE } from "@golem/habilidades";
@@ -91,6 +91,8 @@ interface Estado {
 	dormitorio?: { vila: string; camas: Pos[] };
 	/** A vila em que não coube um armazém. */
 	semArmazem?: string;
+	/** O que não coube na rua: alguém vai olhar o terreno da ponta, para ela continuar. */
+	crescer?: { pedidos: { pedido: PedidoDeObra; vezes: number }[]; ponta: Pos; vistas: string[] };
 }
 /** Sem lugar para tudo, que parte do pedido tentar, e o menor que ainda é uma vila. */
 const PARTES = [1, 0.85, 0.75, 0.5, 0.35];
@@ -570,6 +572,12 @@ export class Chefe implements Central {
 			const oque = this.#oque(e);
 			const n = (this.#falhas.get(oque) ?? 0) + 1;
 			this.#falhas.set(oque, n);
+			// Três idas e ninguém chegou a essa ponta: vale tentar a outra.
+			if (e.tipo === "olhar" && this.#estado.crescer && n >= 3) {
+				this.#falhas.delete(oque);
+				this.#cresceu({});
+				return;
+			}
 			this.#castigos.set(`${e.golem} ${oque}`, this.#agora() + Math.min(MAX_CASTIGO, this.#prazos.castigo * 2 ** (n - 1)));
 			if (n === 3) this.#falar(`${e.texto} já deu errado três vezes. O último motivo: ${motivo}. Continuo tentando; você também pode trocar ou tirar esse lote se ele ainda não começou.`);
 		}
@@ -583,6 +591,7 @@ export class Chefe implements Central {
 		this.#falhas.delete(this.#oque(e));
 		if (e.tipo === "olhar") {
 			if (this.#estado.fase === "olhando") this.#planejar(d, r);
+			else this.#cresceu(d);
 		} else if (e.tipo === "erguer") {
 			const l = this.#vila && loteDe(this.#vila, e.lote!);
 			if (l) {
@@ -661,6 +670,53 @@ export class Chefe implements Central {
 		this.#salvarVila();
 		const { x, y, z } = this.#vila.centro;
 		this.#falar(`plano pronto: ${this.#lotes().filter((l) => l.tipo === "casa").length} casas e torres em volta da praça em (${x} ${y} ${z}), ${this.#contagem()[1]} obras ao todo. Diga "plano" para ver cada lote.`);
+		// O que é útil e não coube não some do plano: espera a rua crescer.
+		const { pedido: p } = this.#estado;
+		const semLugar = (p ? uteisDe(p) : []).filter((u) => !this.#lotes().some((l) => (u.campo ? l.tipo === u.campo : l.pedido?.modelo === u.modelo)));
+		if (semLugar.length > 0 && this.#crescer(semLugar.map((pedido) => ({ pedido, vezes: 1 })))) this.#falar(`falta lugar na rua para ${semLugar.map((u) => (u.modelo ? "o armazém" : u.campo === "mina" ? "a mina" : `o ${u.campo}`)).join(" e ")}: mando olhar o terreno na ponta dela.`);
+	}
+
+	/** Guarda o que não coube e escolhe a ponta da rua que alguém vai olhar. `false`: a rua não tem para onde ir. */
+	#crescer(pedidos: { pedido: PedidoDeObra; vezes: number }[]): boolean {
+		const { crescer } = this.#estado;
+		if (crescer) crescer.pedidos.push(...pedidos);
+		else {
+			const ponta = pontasDaRua(this.#vila!, this.#relevo!)[0];
+			if (!ponta) return false;
+			this.#estado.crescer = { pedidos, ponta, vistas: [] };
+		}
+		this.#salvar();
+		return true;
+	}
+
+	/** Alguém olhou a ponta da rua, ou não chegou lá: a rua vai até onde der e recebe o que esperava. */
+	#cresceu(d: Pick<EntregaDoGolem, "relevo">): void {
+		const c = this.#estado.crescer;
+		delete this.#estado.crescer;
+		if (!c || !this.#vila || !this.#relevo || this.#estado.fase === "sem-vila") return;
+		if (d.relevo) {
+			this.#relevo = juntarRelevos(this.#relevo, d.relevo);
+			this.#memoria.guardar("relevo", this.#relevo);
+			alongarRua(this.#vila, this.#relevo);
+		}
+		const novas: Lote[] = [], faltam: typeof c.pedidos = [];
+		for (const { pedido, vezes } of c.pedidos) {
+			let n = 0;
+			try {
+				for (; n < vezes; n++) novas.push(acrescentar(this.#vila, this.#relevo, pedido));
+			} catch (x) {
+				if (!(x instanceof VilaInviavel)) throw x;
+				faltam.push({ pedido, vezes: vezes - n });
+			}
+		}
+		const vistas = [...c.vistas, `${c.ponta.x},${c.ponta.z}`];
+		const ponta = faltam.length === 0 ? undefined : pontasDaRua(this.#vila, this.#relevo).find((p) => !vistas.includes(`${p.x},${p.z}`));
+		if (ponta) this.#estado.crescer = { pedidos: faltam, ponta, vistas };
+		const nomes = novas.map((l) => l.nome).join(", ");
+		if (nomes) this.#falar(this.#mudou(`a rua cresceu, e coube: ${nomes}.`));
+		if (faltam.length > 0 && !ponta) this.#falar("olhei as pontas da rua e não achei terreno para o resto do que você pediu. A vila fica como está.");
+		this.#salvarVila();
+		this.#salvar();
 	}
 
 	/** A maior parte do pedido que cabe neste terreno. As construções vêm da mais importante para a menos. */
@@ -841,6 +897,9 @@ export class Chefe implements Central {
 			return { tarefa: { tipo: "olhar", texto: "olhar o terreno da vila", centro, raio: pedido.casas + (pedido.torres ?? 0) > VILA_GRANDE ? RAIO_MAXIMO : raioDaVila(pedido.casas + (pedido.torres ?? 0) + 2 + uteisDe(pedido).length, maiorDe(pedido)) } };
 		}
 		if (!this.#vila || !this.#relevo) return undefined;
+		const { crescer } = this.#estado;
+		if (crescer && (fase === "erguendo" || fase === "pronta") && r.sabe.includes("olhar") && !entregas.some((e) => e.tipo === "olhar") && !this.#castigado(c.id, "olhar "))
+			return { tarefa: { tipo: "olhar", texto: "olhar o terreno no fim da rua", centro: crescer.ponta, raio: RAIO_DA_PONTA } };
 		// Vila pronta também tem trigo para colher, e gente que come e gasta ferramenta.
 		if (fase === "pronta") return this.#campoPara(c, r) ?? (this.#prepara(r) ? this.#equiparPara(c, r) : undefined) ?? this.#luzPara(c, r, true) ?? (this.#prepara(r) ? this.#juntarPara(c, r) : undefined) ?? this.#campoPara(c, r, DE_SOBRA);
 		if (fase !== "erguendo") return undefined;
@@ -1048,7 +1107,13 @@ export class Chefe implements Central {
 				try {
 					for (let i = 0; i < o.vezes; i++) novas.push(acrescentar(vila, relevo, o.pedido.campo === "cercado" ? { ...CERCADO, ...o.pedido } : o.pedido));
 				} catch (e) {
-					if (!(e instanceof VilaInviavel) || novas.length === 0) throw e;
+					if (!(e instanceof VilaInviavel)) throw e;
+					const pedido = o.pedido.campo === "cercado" ? { ...CERCADO, ...o.pedido } : o.pedido;
+					if (this.#crescer([{ pedido, vezes: o.vezes - novas.length }])) {
+						const espera = "A rua encheu: mando olhar o terreno na ponta dela, para continuar de lá.";
+						return novas.length === 0 ? espera : this.#mudou(`acrescentei ${novas.map((l) => l.nome).join(", ")}. ${espera}`);
+					}
+					if (novas.length === 0) throw e;
 				}
 				return this.#mudou(`acrescentei ${novas.map((l) => l.nome).join(", ")}${novas.length < o.vezes ? `; as outras ${o.vezes - novas.length} não couberam` : ""}.`);
 			}
@@ -1143,6 +1208,7 @@ export class Chefe implements Central {
 		delete this.#estado.primeiro;
 		delete this.#estado.luz;
 		delete this.#estado.cuidados;
+		delete this.#estado.crescer;
 		this.#menor = undefined;
 		delete this.#estado.proximo;
 		Object.assign(this.#estado, structuredClone(VAZIO), { feitas, fase: "olhando", vila: `v${this.#agora().toString(36)}`, pedido });

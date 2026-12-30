@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	acrescentar, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
+	acrescentar, alongarRua, chaoDoLote, colunaEm, comEstacao, completar, ESTILOS, gerar, idDe, itemDe, juntarRelevos, lerEstado, type Lote, lugaresDasCamas, lugaresDoEstoque, mudarEstilo, type PedidoDeObra, planejarVila, pontasDaRua, plantaDoEstilo, raioDaVila, type Relevo, seAtrapalham, suavizar, TAMANHOS,
 	tirar, trocar, validar, type Vila, VilaInviavel,
 } from "../src/index.ts";
 
@@ -264,4 +264,29 @@ test("vila maior e casas grandes também cabem", () => {
 	const doze = Array.from({ length: 12 }, (): PedidoDeObra => ({ tamanho: "media", estilo: "campo" }));
 	const r = relevo(raioDaVila(12, "media"), morro);
 	conferirPlano(planejarVila(pedido(doze), r), r);
+});
+
+test("rua cheia: olhando o terreno da ponta, ela continua de onde parou e cabe mais", () => {
+	const r = relevo(50, morro);
+	const v = planejarVila(pedido(), r);
+	const encher = () => { for (let i = 0; i < 40; i++) acrescentar(v, r, { estilo: "cabana" }); };
+	assert.throws(encher, VilaInviavel);
+	const [antes, lotes] = [structuredClone(v.rua), structuredClone(casas(v))];
+	const [ponta] = pontasDaRua(v, r);
+	assert.ok(ponta, "a rua só parou porque ninguém viu o que vem depois");
+	const visto = relevo(48, (x, z) => morro(x + ponta.x, z + ponta.z));
+	const maior = juntarRelevos(r, { ...visto, x: visto.x + ponta.x, z: visto.z + ponta.z });
+	assert.equal(colunaEm(maior, 0, 0)!.y, colunaEm(r, 0, 0)!.y);
+	assert.ok(alongarRua(v, maior) > 40);
+	for (const [i, y] of antes.alturas.entries()) assert.equal(v.rua.alturas[antes.de + i - v.rua.de], y, "o que já estava traçado não muda");
+	assert.ok(v.rua.alturas.every((y, i, t) => i === 0 || Math.abs(y - t[i - 1]!) <= 1), "sem degrau de dois blocos");
+	const nova = acrescentar(v, maior, { campo: "mina" });
+	assert.equal(nova.tipo, "mina");
+	assert.deepEqual(casas(v).slice(0, lotes.length).map((l) => l.origem), lotes.map((l) => l.origem));
+	conferirPlano(v, maior);
+});
+
+test("rua que acaba na água não tem ponta para olhar", () => {
+	const r = relevo(60, () => 64, (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 45);
+	assert.deepEqual(pontasDaRua(planejarVila(pedido(), r), r), []);
 });

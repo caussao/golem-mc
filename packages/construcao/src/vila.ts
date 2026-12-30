@@ -177,6 +177,47 @@ const alturaDaRua = (v: Pick<Vila, "rua">, u: number): number | undefined => v.r
 const cruzam = (a: Caixa2, b: Caixa2, folga = 0) =>
 	a.x - folga < b.x + b.largura && b.x - folga < a.x + a.largura && a.z - folga < b.z + b.fundo && b.z - folga < a.z + a.fundo;
 
+/** A rua daqui para a frente, a partir de `de` blocos do centro e na altura `base`, até onde dá para passar. */
+function esticar(relevo: Relevo, v: Pick<Vila, "centro" | "eixo">, sentido: 1 | -1, de: number, base: number): { usavel: number[]; chao: number[]; /** Parou porque ninguém olhou o que vem depois. */ beira: boolean } {
+	const chao: number[] = [];
+	let beira = false;
+	for (let i = 1; ; i++) {
+		const faixa = [-2, -1, 0, 1, 2].map((w) => noMundo(v, sentido * (de + i), w)).map((p) => colunaEm(relevo, p.x, p.z));
+		beira = faixa.some((c) => !c);
+		if (beira || faixa.some((c) => c!.ruim)) break;
+		chao.push(mediana(faixa.map((c) => c!.y)));
+	}
+	// Começa na altura de onde sai e muda no máximo um bloco por passo.
+	const altura = suavizar(chao).map((y, i) => Math.min(base + i + 1, Math.max(base - i - 1, y)));
+	const fim = altura.findIndex((y, i) => Math.abs(y - chao[i]!) > DESNIVEL_DA_RUA);
+	return { usavel: fim < 0 ? altura : altura.slice(0, fim), chao, beira: beira && fim < 0 };
+}
+
+/** De ponta a ponta. Mais que isto, um Golem passa o dia andando. */
+const MAIOR_RUA = 280;
+/** Quanto além da ponta se fica para olhar o que vem depois, e até onde se olha dali. */
+const ALEM_DA_PONTA = 40;
+export const RAIO_DA_PONTA = 48;
+
+const pontas = (v: Vila) => ([1, -1] as const).map((sentido) => ({ sentido, de: sentido > 0 ? v.rua.de + v.rua.alturas.length - 1 : -v.rua.de, base: v.rua.alturas.at(sentido > 0 ? -1 : 0)! }));
+
+/** De onde olhar para a rua poder crescer: as pontas que só param porque ninguém viu o que vem depois. A mais perto da praça primeiro. */
+export function pontasDaRua(v: Vila, relevo: Relevo): Pos[] {
+	if (v.rua.alturas.length >= MAIOR_RUA) return [];
+	return pontas(v).filter((p) => esticar(relevo, v, p.sentido, p.de, p.base).beira).sort((a, b) => a.de - b.de)
+		.map((p) => ({ ...noMundo(v, p.sentido * (p.de + ALEM_DA_PONTA), 0), y: p.base }));
+}
+
+/** Continua a rua pelo que o relevo agora mostra. O que já estava traçado não muda. Devolve quantos blocos ganhou. */
+export function alongarRua(v: Vila, relevo: Relevo): number {
+	const antes = v.rua.alturas.length;
+	for (const p of pontas(v)) {
+		const mais = esticar(relevo, v, p.sentido, p.de, p.base).usavel.slice(0, Math.max(0, MAIOR_RUA - v.rua.alturas.length));
+		v.rua = p.sentido > 0 ? { de: v.rua.de, alturas: [...v.rua.alturas, ...mais] } : { de: v.rua.de - mais.length, alturas: [...mais.reverse(), ...v.rua.alturas] };
+	}
+	return v.rua.alturas.length - antes;
+}
+
 /** Altura da rua ao longo do eixo, até onde dá para passar. `undefined`: nem a praça cabe. */
 function tracarRua(relevo: Relevo, v: Pick<Vila, "centro" | "eixo">): { rua: Vila["rua"]; custo: number } | undefined {
 	const praca: number[] = [];
@@ -190,16 +231,7 @@ function tracarRua(relevo: Relevo, v: Pick<Vila, "centro" | "eixo">): { rua: Vil
 	if (praca.some((y) => y - base > MAIOR_CORTE || base - y > MAIOR_ATERRO)) return undefined;
 	let custo = praca.reduce((s, y) => s + Math.abs(y - base), 0);
 	const braco = (sentido: 1 | -1): number[] => {
-		const chao: number[] = [];
-		for (let i = 1; ; i++) {
-			const faixa = [-2, -1, 0, 1, 2].map((w) => noMundo(v, sentido * (MEIA_PRACA + i), w)).map((p) => colunaEm(relevo, p.x, p.z));
-			if (faixa.some((c) => !c || c.ruim)) break;
-			chao.push(mediana(faixa.map((c) => c!.y)));
-		}
-		// Começa na altura da praça e muda no máximo um bloco por passo.
-		const altura = suavizar(chao).map((y, i) => Math.min(base + i + 1, Math.max(base - i - 1, y)));
-		const fim = altura.findIndex((y, i) => Math.abs(y - chao[i]!) > DESNIVEL_DA_RUA);
-		const usavel = fim < 0 ? altura : altura.slice(0, fim);
+		const { usavel, chao } = esticar(relevo, v, sentido, MEIA_PRACA, base);
 		// Só conta o começo: uma rua que poderia ir mais longe não é pior por isso.
 		custo += usavel.slice(0, 30).reduce((s, y, i) => s + Math.abs(y - chao[i]!) * 1.5, 0);
 		return usavel;

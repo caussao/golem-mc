@@ -12,6 +12,18 @@ export function colunaEm(r: Relevo, x: number, z: number): ColunaDoRelevo | unde
 	return c < 0 || l < 0 || c >= r.largura || l >= r.fundo ? undefined : r.colunas[l * r.largura + c];
 }
 
+/** Os dois mapas em um só. O antigo manda onde os dois veem: foi por ele que se planejou, e o que já se ergueu mudou o chão. */
+export function juntarRelevos(antes: Relevo, novo: Relevo): Relevo {
+	const x = Math.min(antes.x, novo.x), z = Math.min(antes.z, novo.z);
+	const largura = Math.max(antes.x + antes.largura, novo.x + novo.largura) - x, fundo = Math.max(antes.z + antes.fundo, novo.z + novo.fundo) - z;
+	const colunas = Array.from({ length: largura * fundo }, (_, i): ColunaDoRelevo => {
+		const [cx, cz] = [x + i % largura, z + Math.floor(i / largura)];
+		const a = colunaEm(antes, cx, cz);
+		return a && !a.ruim ? a : colunaEm(novo, cx, cz) ?? a ?? { y: 0, ruim: true, arvore: 0 };
+	});
+	return { x, z, largura, fundo, colunas };
+}
+
 export const mediana = (ns: readonly number[]): number => [...ns].sort((a, b) => a - b)[Math.floor(ns.length / 2)]!;
 
 /**
